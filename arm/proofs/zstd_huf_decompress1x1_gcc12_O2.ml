@@ -19,7 +19,7 @@ needs "arm/proofs/zstd_huf_read_dtable_x1_gcc12_O2.ml";;
 (* bytes of the description: if there is none, the result is an error        *)
 (* (0x73b8), and otherwise the function ends with the tail call of           *)
 (* HUF_decompress1X1_usingDTable_internal at 0x73b4, which decodes it to the *)
-(* n bytes at dst. The stack frame of 64 bytes is below the 432 bytes of     *)
+(* n bytes at dst. The stack frame of 64 bytes is above the 432 bytes of     *)
 (* HUF_readDTableX1_wksp, hence the region of 496 bytes below the stack      *)
 (* pointer, and its hypothesis on the stack pointer becomes                  *)
 (* ~(stackpointer = word 336). For an input that the RFC accepts and a table *)
