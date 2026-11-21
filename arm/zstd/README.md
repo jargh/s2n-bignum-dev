@@ -63,15 +63,18 @@ the binary, with no relocations. The code uses the register x18, which is
 an ordinary temporary register on Linux, so the `Makefile` has a rule to
 assemble it without the check for x18 that the other code has. The
 functions in the decoding of Huffman-coded literals in one stream and in
-four streams, with single-symbol and double-symbol tables, and those that
-build the tables and choose between them are at these addresses:
+four streams, with single-symbol and double-symbol tables, those that build
+the tables and choose between them, and the tests for error codes are at
+these addresses:
 
 | Function                                              | Address |
 |-------------------------------------------------------|---------|
 | `HUF_readStats_body_default`                          | 0x770   |
 | `FSE_readNCount_body_default`                         | 0x940   |
-| `FSE_readNCount_bmi2` (a branch to the above)         | 0xc60   |
-| `FSE_readNCount` (a branch to the above)              | 0xc64   |
+| `FSE_isError`                                         | 0xc20   |
+| `HUF_isError`                                         | 0xc40   |
+| `FSE_readNCount_bmi2` (a branch to the second)        | 0xc60   |
+| `FSE_readNCount` (a branch to the second)             | 0xc64   |
 | `HUF_readStats_wksp` (a branch to the first)          | 0xca0   |
 | `FSE_buildDTable_internal`                            | 0xe80   |
 | `FSE_decompress_wksp_bmi2`                            | 0x10f4  |
@@ -171,6 +174,8 @@ theorems for the functions that it calls:
   `HUF_DECOMPRESS1X2_DCTX_WKSP_RFC` for `HUF_decompress1X2_DCtx_wksp`, and
   `HUF_DECOMPRESS1X_USINGDTABLE_X1` and `HUF_DECOMPRESS1X_USINGDTABLE_X2`
   for `HUF_decompress1X_usingDTable`
+- `zstd_is_error_gcc12_O2.ml`: `HUF_ISERROR_CORRECT` and
+  `FSE_ISERROR_CORRECT` for `HUF_isError` and `FSE_isError`
 
 Each theorem states the correctness of the function and its memory safety,
 for any input: the loads and stores, in the trace `read events`, are within
@@ -178,6 +183,11 @@ lists of readable and writable regions (`memaccess_inbounds`). The calls of
 `memcpy` and `memset` are given contracts (`memcpy_memsafe_contract` and
 `memset_memsafe_contract`), which say what they write and include the
 regions of their own loads and stores.
+
+The error codes in the statements are the results for which `zstd_is_error`
+holds, and `HUF_ISERROR_CORRECT` and `FSE_ISERROR_CORRECT` show that it is
+exactly the test of zstd's own `HUF_isError` and `FSE_isError`, as
+compiled: they return 1 for those results and 0 for the others.
 
 `HUF_DECOMPRESS1X1_DCTX_WKSP_CORRECT` says that, with a workspace of at
 least 1492 bytes and a decoding table with room for the table log of the
