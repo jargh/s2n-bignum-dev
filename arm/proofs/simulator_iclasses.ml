@@ -49,6 +49,8 @@ let iclasses =
   "10010001000000001000001100110110"; (* unmatched case... *)
   "1001000100xxxxxxxxxxxx1110100010"; (* another: add x2, x29, #xxx *)
   "xx0100010xxxxxxxxxxxxxx0xxxxxx0x"; (* e.g. add x25, x22, #32 *)
+  "xx0100010xxxxxxxxxxxxx0xxxxxxxx0"; (* e.g. add x16, x15, #8 *)
+  "xx0100010xxxxxxxxxxxxxxx0xxxxxx0"; (* e.g. add x12, x27, #8 *)
   (*** Rd of ADDS/SUBS cannot be SP *)
   "xx1100010xxxxxxxxxxxxxxxxx0xxxxx";
   "xx1100010xxxxxxxxxxxxxxxx0xxxxxx";
@@ -94,6 +96,24 @@ let iclasses =
   "xx101011001xxxxxxxx100xxx0xxxxxx";
   "xx101011001xxxxxxxx0xxxxxx011111";
   "xx101011001xxxxxxxx100xxxx011111";
+
+  (*** The same with the zero bit of Rn (and of Rd with it unless S is set)
+   *** at the other positions, and two register pairs from compiled code
+   *** that share no zero bit (e.g. add x5, x30, w5, uxtb). ***)
+  "xx001011001xxxxxxxx0xxxx0xxxx0xx";
+  "xx001011001xxxxxxxx0xxx0xxxx0xxx";
+  "xx001011001xxxxxxxx0xx0xxxx0xxxx";
+  "xx001011001xxxxxxxx100xx0xxxx0xx";
+  "xx001011001xxxxxxxx100x0xxxx0xxx";
+  "xx001011001xxxxxxxx1000xxxx0xxxx";
+  "xx001011001xxxxxxxx0xxxxxx0x0xxx";
+  "xx001011001xxxxxxxx0xx0xxxxx0xxx";
+  "xx101011001xxxxxxxx0xxxx0xxxxxxx";
+  "xx101011001xxxxxxxx0xxx0xxxxxxxx";
+  "xx101011001xxxxxxxx0xx0xxxxxxxxx";
+  "xx101011001xxxxxxxx100xx0xxxxxxx";
+  "xx101011001xxxxxxxx100x0xxxxxxxx";
+  "xx101011001xxxxxxxx1000xxxxxxxxx";
 
   (*** AND, ANDS, EOR, ORR with immediate operand, no negated forms ***)
   (*** Again we want to avoid using SP except for in ANDS ***)
