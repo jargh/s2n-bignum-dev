@@ -439,8 +439,9 @@ let decode_hi = new_definition `decode_hi x (v:bool) sz (opc:3 word) rm l =
   // | F,_,7 -> SOME (IDIV rm,l)
   | T,_,0 -> SOME (INC rm,l)
   | T,_,1 -> SOME (DEC rm,l)
-  // Indirect CALL/JMP (T,T,2 and T,T,4) and PUSH r/m (T,T,6) are
-  // deliberately not supported, and so are decoded as NONE below. No case
+  // FF /4 (JMP r/m), with a 64-bit operand, is decoded by the caller;
+  // indirect CALL (T,T,2) and PUSH r/m (T,T,6) are deliberately not
+  // supported, and so are decoded as NONE below. No case
   // uses v, so its type is given explicitly above.
   | _ -> NONE`;;
 
@@ -1118,10 +1119,22 @@ let decode_aux = new_definition `!pfxs rex l. decode_aux pfxs rex l =
      | (F, RepZ, SG0) -> SOME (MOVSB T (%rdi) (%rsi) (%rcx),l)
      | (F, RepNZ, SG0) -> SOME (MOVSB T (%rdi) (%rsi) (%rcx),l)
      | _ -> NONE)
+  | [0xa5:8] -> if rex_W rex then
+    (match pfxs with
+     | (F, Rep0, SG0) -> SOME (MOVSQ F (%rdi) (%rsi) (Imm8(word 1)),l)
+     | (F, RepZ, SG0) -> SOME (MOVSQ T (%rdi) (%rsi) (%rcx),l)
+     | _ -> NONE)
+    else NONE
   | [0b1010100:7; v] -> if has_pfxs pfxs then NONE else
     let sz = op_size T (rex_W rex) v pfxs in
     read_imm (to_wordsize sz) l >>= \(imm,l).
     SOME (TEST (%(gpr_adjust (word 0) sz)) imm,l)
+  | [0xab:8] -> if rex_W rex then
+    (match pfxs with
+     | (F, Rep0, SG0) -> SOME (STOSQ F (%rdi) (%rax) (Imm8(word 1)),l)
+     | (F, RepZ, SG0) -> SOME (STOSQ T (%rdi) (%rax) (%rcx),l)
+     | _ -> NONE)
+    else NONE
   | [0xb:4; v; r:3] -> if has_unhandled_pfxs pfxs then NONE else
     let sz = op_size_W rex v pfxs in
     read_full_imm (to_wordsize sz) l >>= \(imm,l).
@@ -1825,8 +1838,11 @@ let decode_aux = new_definition `!pfxs rex l. decode_aux pfxs rex l =
     SOME (STD,l)
   | [0xf:4; x; 0b11:2; v] -> if has_pfxs pfxs then NONE else
     let sz = op_size_W rex v pfxs in
-    read_opcode_ModRM_operand rex sz l >>= \((opc,rm),l).
-    decode_hi x v (to_wordsize sz) opc rm l
+    read_opcode_ModRM rex l >>= \((opc,rm),l).
+    if x /\ v /\ opc = word 4
+    then SOME (JUMP_INDIRECT (operand_of_RM Full_64 rm),l)
+    else let rm = operand_of_RM sz rm in
+         decode_hi x v (to_wordsize sz) opc rm l
   | _ -> NONE`;;
 
 let decode = new_definition `decode l =

@@ -329,6 +329,7 @@ let instruction_INDUCTION,instruction_RECURSION = define_type
    | IMUL2 (operand#operand) operand
    | INC operand
    | JUMP condition operand
+   | JUMP_INDIRECT operand
    | LEA operand bsid
    | LEAVE
    | LZCNT operand operand
@@ -336,6 +337,7 @@ let instruction_INDUCTION,instruction_RECURSION = define_type
    | MOVD operand operand
    | MOVQ operand operand
    | MOVSB bool operand operand operand
+   | MOVSQ bool operand operand operand
    | MOVSX operand operand
    | MOVZX operand operand
    | MOVAPS operand operand
@@ -384,6 +386,7 @@ let instruction_INDUCTION,instruction_RECURSION = define_type
    | SHRD operand operand operand
    | STCF
    | STD
+   | STOSQ bool operand operand operand
    | SUB operand operand
    | TEST operand operand
    | TZCNT operand operand
