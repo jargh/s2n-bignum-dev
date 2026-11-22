@@ -13,9 +13,11 @@
 #
 # Usage: python3 -I difftest.py OUTDIR [SEED] [N]
 #
-#   OUTDIR  the build directory of arm/wireguard/build.sh, with test/ built
-#           by harness/build.sh; on a host other than AArch64 the harness
-#           runs under qemu-aarch64 -L /usr/aarch64-linux-gnu.
+#   OUTDIR  the build directory of arm/wireguard/build.sh or
+#           x86/wireguard/build.sh, with test/ built by harness/build.sh;
+#           for the AArch64 image on another host the harness runs under
+#           qemu-aarch64 -L /usr/aarch64-linux-gnu, and the x86-64 image
+#           (wireguard.elf) needs an x86-64 host.
 
 import os, platform, random, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,10 +29,14 @@ count = int(sys.argv[3]) if len(sys.argv) > 3 else 20
 rng = random.Random(seed)
 rb = lambda n: bytes(rng.getrandbits(8) for _ in range(n))
 
-HARNESS = [os.path.join(out, 'test', 'wg_harness'),
-           os.path.join(out, 'wireguard.so')]
-if platform.machine() not in ('aarch64', 'arm64'):
-    HARNESS = ['qemu-aarch64', '-L', '/usr/aarch64-linux-gnu'] + HARNESS
+if os.path.exists(os.path.join(out, 'wireguard.elf')):
+    HARNESS = [os.path.join(out, 'test', 'wg_harness'),
+               os.path.join(out, 'wireguard.elf')]
+else:
+    HARNESS = [os.path.join(out, 'test', 'wg_harness'),
+               os.path.join(out, 'wireguard.so')]
+    if platform.machine() not in ('aarch64', 'arm64'):
+        HARNESS = ['qemu-aarch64', '-L', '/usr/aarch64-linux-gnu'] + HARNESS
 
 failures = 0
 def check(name, got, want):

@@ -3,11 +3,13 @@
 
 // ----------------------------------------------------------------------------
 // A test harness that runs the code of the verified WireGuard image itself:
-// it loads wireguard.so (as built by arm/wireguard/build.sh) with dlopen and
-// provides the kernel functions that the image calls through its PLT, in a
-// simple single-threaded form. The image's own peerlookup.c code keeps the
-// index and public-key tables. The kernel structures are blocks of zeroed
-// memory with the fields at the offsets of wg_offsets.h (gen_offsets.sh).
+// it loads wireguard.so (as built by arm/wireguard/build.sh) with dlopen, or
+// on x86-64 maps wireguard.elf (as built by x86/wireguard/build.sh) at the
+// address that it is linked for, and provides the kernel functions that the
+// image calls through its PLT, in a simple single-threaded form. The
+// image's own peerlookup.c code keeps the index and public-key tables. The
+// kernel structures are blocks of zeroed memory with the fields at the
+// offsets of wg_offsets.h (gen_offsets.sh).
 //
 // Commands are read from stdin, one per line; results are printed to
 // stdout as "name hex" lines. Devices and peers are numbered from 0.
@@ -38,6 +40,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__x86_64__)
+#include <elf.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "wg_offsets.h"
 
@@ -161,6 +170,82 @@ static void *(*pubkey_alloc)(void);
 static void (*pubkey_add)(void *, void *);
 static void *(*index_alloc)(void);
 
+#if defined(__x86_64__)
+
+// The x86-64 image is an executable linked at 0x400000, as its code has
+// absolute addresses of its data (see x86/wireguard/README.md): map its
+// segments there (this harness is linked away from them), point its GOT
+// entries, the relocations of .rela.plt, at the kernel functions of this
+// harness (exported with -rdynamic), and find its functions in its symbol
+// table. Its accesses to __preempt_count through the %gs segment, whose
+// base is 0 in a process, go to the variable in its data.
+
+static const uint8_t *elf;
+
+static const Elf64_Shdr *section(const char *name)
+{
+  const Elf64_Ehdr *eh = (const Elf64_Ehdr *)elf;
+  const Elf64_Shdr *sh = (const Elf64_Shdr *)(elf + eh->e_shoff);
+  const char *names = (const char *)elf + sh[eh->e_shstrndx].sh_offset;
+  for (int i = 0; i < eh->e_shnum; i++)
+    if (!strcmp(names + sh[i].sh_name, name)) return &sh[i];
+  fprintf(stderr, "harness: no section %s\n", name);
+  exit(2);
+}
+
+static void *sym(void *h, const char *name)
+{
+  (void)h;
+  const Elf64_Shdr *st = section(".symtab"), *ss = section(".strtab");
+  const Elf64_Sym *s = (const Elf64_Sym *)(elf + st->sh_offset);
+  for (size_t i = 0; i < st->sh_size / sizeof *s; i++)
+    if (s[i].st_value &&
+        !strcmp((const char *)elf + ss->sh_offset + s[i].st_name, name))
+      return (void *)(uintptr_t)s[i].st_value;
+  fprintf(stderr, "harness: no symbol %s\n", name);
+  exit(2);
+}
+
+static void *open_image(const char *path)
+{
+  int fd = open(path, O_RDONLY);
+  struct stat st;
+  if (fd < 0 || fstat(fd, &st)) die("cannot open the image");
+  elf = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  if (elf == MAP_FAILED) die("cannot read the image");
+  const Elf64_Ehdr *eh = (const Elf64_Ehdr *)elf;
+  if (memcmp(eh->e_ident, ELFMAG, SELFMAG) || eh->e_type != ET_EXEC ||
+      eh->e_machine != EM_X86_64) die("not an x86-64 executable");
+  const Elf64_Phdr *ph = (const Elf64_Phdr *)(elf + eh->e_phoff);
+  for (int i = 0; i < eh->e_phnum; i++) {
+    if (ph[i].p_type != PT_LOAD) continue;
+    uintptr_t lo = ph[i].p_vaddr & ~(uintptr_t)4095;
+    uintptr_t hi = (ph[i].p_vaddr + ph[i].p_memsz + 4095) & ~(uintptr_t)4095;
+    void *m = mmap((void *)lo, hi - lo, PROT_READ | PROT_WRITE | PROT_EXEC,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (m != (void *)lo) die("cannot map the image at its address");
+    memcpy((void *)(uintptr_t)ph[i].p_vaddr, elf + ph[i].p_offset,
+           ph[i].p_filesz);
+  }
+  const Elf64_Shdr *rp = section(".rela.plt"), *ds = section(".dynsym"),
+                   *dn = section(".dynstr");
+  const Elf64_Rela *r = (const Elf64_Rela *)(elf + rp->sh_offset);
+  const Elf64_Sym *dsym = (const Elf64_Sym *)(elf + ds->sh_offset);
+  for (size_t i = 0; i < rp->sh_size / sizeof *r; i++) {
+    if (ELF64_R_TYPE(r[i].r_info) != R_X86_64_JUMP_SLOT)
+      die("unexpected relocation");
+    const Elf64_Sym *y = &dsym[ELF64_R_SYM(r[i].r_info)];
+    const char *name = (const char *)elf + dn->sh_offset + y->st_name;
+    void *f = dlsym(RTLD_DEFAULT, name);
+    if (!f) { fprintf(stderr, "harness: no function %s\n", name); exit(2); }
+    *(void **)(uintptr_t)r[i].r_offset = f;
+  }
+  close(fd);
+  return NULL;
+}
+
+#else
+
 static void *sym(void *h, const char *name)
 {
   void *p = dlsym(h, name);
@@ -168,14 +253,22 @@ static void *sym(void *h, const char *name)
   return p;
 }
 
+#endif
+
 static void load_image(const char *path)
 {
+#if defined(__x86_64__)
+  // With page_offset_base and phys_base 0, as in the image, the zero page
+  // that the AEAD code computes is empty_zero_page itself.
+  void *h = open_image(path);
+#else
   void *h = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
   if (!h) { fprintf(stderr, "harness: %s\n", dlerror()); exit(2); }
   // __va(__pa_symbol(empty_zero_page)) is empty_zero_page itself with these
   // values: the linear map coincides with the image.
   *(uint64_t *)sym(h, "kimage_voffset") = 0;
   *(uint64_t *)sym(h, "memstart_addr") = 0xfff0000000000000ULL;
+#endif
   noise_init = sym(h, "wg_noise_init");
   set_private_key = sym(h, "wg_noise_set_static_identity_private_key");
   handshake_init = sym(h, "wg_noise_handshake_init");
@@ -259,6 +352,8 @@ static void *new_device(void)
   return dev;
 }
 
+#if defined(__aarch64__)
+
 // The kernel code reads the current task as MRS Xt, SP_EL0 (for the RCU
 // read-side sections of wg_noise_handshake_begin_session), which traps at
 // EL0: emulate it with a zeroed task structure.
@@ -276,14 +371,18 @@ static void sigill(int sig, siginfo_t *si, void *uc_)
   uc->uc_mcontext.pc += 4;
 }
 
+#endif
+
 int main(int argc, char **argv)
 {
-  if (argc != 2) die("usage: wg_harness wireguard.so < commands");
+  if (argc != 2) die("usage: wg_harness IMAGE < commands");
+#if defined(__aarch64__)
   struct sigaction sa;
   memset(&sa, 0, sizeof sa);
   sa.sa_sigaction = sigill;
   sa.sa_flags = SA_SIGINFO;
   sigaction(SIGILL, &sa, NULL);
+#endif
   load_image(argv[1]);
   setvbuf(stdout, NULL, _IOLBF, 0);
   static char line[1 << 17];
