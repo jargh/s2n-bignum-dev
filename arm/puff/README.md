@@ -110,7 +110,9 @@ facts about the specification in `../../common/rfc1951_theory.ml`.
 
 ## License
 
-The code in the transcription is compiled from `puff.c`, which comes with
+The code in the transcription is compiled from `puff.c`, so
+`puff_gcc12_O2.S` is under its license, the zlib license (SPDX `Zlib`),
+not under the license of the rest of the repository. `puff.c` comes with
 this notice:
 
 ```

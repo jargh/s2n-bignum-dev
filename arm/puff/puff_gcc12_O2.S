@@ -1,6 +1,6 @@
 // Copyright (C) 2002-2013 Mark Adler (puff.c, see README.md)
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-// SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
+// SPDX-License-Identifier: Zlib
 
 // ----------------------------------------------------------------------------
 // The code and read-only data of libpuff.so (gcc 12, -O2)

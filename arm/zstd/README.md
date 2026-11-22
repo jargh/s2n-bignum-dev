@@ -302,7 +302,9 @@ and tactics are in `../proofs/utils/zstd_huf.ml`, with those of
 
 The code in the transcription is compiled from zstd, which is available
 under either the BSD license below or the GNU General Public License,
-version 2, at the option of the user (see zstd's `LICENSE` and `COPYING`):
+version 2, at the option of the user (see zstd's `LICENSE` and `COPYING`).
+`zstd_huf_gcc12_O2.S` is distributed under the BSD license (SPDX
+`BSD-3-Clause`), not under the license of the rest of the repository:
 
 ```
 BSD License
