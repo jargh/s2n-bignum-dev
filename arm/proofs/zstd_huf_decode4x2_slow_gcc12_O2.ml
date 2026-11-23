@@ -294,6 +294,113 @@ let t2_good jj =
    read (memory :> bytes(op,jj)) s =
    num_of_bytelist(FST(huf_decode ws ml (st:byte list) r jj))`;;
 
+(*** The facts with the decoding or a conditional hidden from the steps ***)
+(*** of the simulation as ml2_hide t (none is about an address): in the ***)
+(*** proofs that a store or the frame of a big step misses the other    ***)
+(*** memory facts, the arithmetic of the state update takes all the     ***)
+(*** facts and splits the cases of each of them (the truncated          ***)
+(*** subtraction of a position 8 * ofs + 64 - bc, the conditional of a  ***)
+(*** status of the main loop), doubling its time for each               ***)
+
+let ml2_hide = new_definition `ml2_hide (p:bool) <=> p`;;
+
+let ML2_HIDE_TAC : tactic =
+  let bad t = can (find_term (fun u -> is_cond u ||
+                (is_const u && fst(dest_const u) = "huf_decode"))) t in
+  let numrel t =
+    (is_binary "=" t || is_binary "<" t || is_binary "<=" t) &&
+    type_of(lhand t) = `:num` in
+  RULE_ASSUM_TAC(fun th -> let t = concl th in
+    if numrel t && bad t then EQ_MP (SYM(SPEC t ml2_hide)) th else th);;
+
+let ML2_UNHIDE_TAC : tactic =
+  RULE_ASSUM_TAC(fun th -> match concl th with
+      Comb(Const("ml2_hide",_),p) -> EQ_MP (SPEC p ml2_hide) th
+    | _ -> th);;
+
+(*** The same for the memory safety at the end of a piece (its arithmetic ***)
+(*** for the regions takes all the facts too)                             ***)
+
+let ML2_MEMSAFE_ELIM_TAC =
+  ML2_HIDE_TAC THEN MEMSAFE_ELIM_TAC THEN ML2_UNHIDE_TAC;;
+
+let ML2_FINAL_TAC = ENSURES_FINAL_STATE_TAC THEN ML2_MEMSAFE_ELIM_TAC;;
+
+(*** The conjuncts left after a big step, by T4_CONJ_TAC without its last ***)
+(*** arithmetic (which splits the cases of all the disjunctions of the    ***)
+(*** facts) for those with words or reads, which it cannot prove          ***)
+
+let ML2_T4_CONJ_TAC : tactic =
+  let wordy t = can (find_term (fun u -> is_const u &&
+                  mem (fst(dest_const u)) ["word"; "read"])) t in
+  REPEAT CONJ_TAC THEN
+  (FIRST_ASSUM ACCEPT_TAC ORELSE
+   (CONV_TAC(ONCE_DEPTH_CONV NUM_EXP_CONV) THEN REWRITE_TAC[WORD_ADD_0] THEN
+    NO_TAC) ORELSE
+   W(fun (_,w) -> if wordy w then NO_TAC else ZSTD_ARITH_TAC));;
+
+(*** The conjuncts with nothing decoded (the bytes, position and state of ***)
+(*** the decoding of no symbols), without the facts, and those of the     ***)
+(*** stream offsets as ml_ofsok facts                                     ***)
+
+let ML2_ZERO_TAC : tactic =
+  REWRITE_TAC[WORD_ADD_0; huf_decode; num_of_bytelist; READ_MEMORY_BYTES_0]
+  THEN NO_TAC;;
+
+let ML2_OFSOK_TAC : tactic =
+  REWRITE_TAC[GSYM ml_ofsok] THEN FIRST_ASSUM ACCEPT_TAC;;
+
+(*** The hypotheses of a piece as ML_HYP_TAC, the nonoverlapping ones ***)
+(*** first with the facts hidden                                      ***)
+
+let ML2_HYP_TAC : tactic =
+  let is_nonov t =
+    try fst(dest_const(fst(strip_comb t))) = "nonoverlapping"
+    with Failure _ -> false in
+  REPEAT CONJ_TAC THEN
+  W(fun (_,w) ->
+    if is_nonov w then
+      FIRST [ML_FACT_TAC; ML2_HIDE_TAC THEN NONOVERLAPPING_TAC; ML_HYP_TAC]
+    else ML_HYP_TAC);;
+
+(*** ARM_BIGSTEP_TAC (GEN_BIGSTEP_TAC of common/execution.ml for ARM),  ***)
+(*** with the facts of the postcondition of the piece hidden too before ***)
+(*** the state update                                                   ***)
+
+let ML2_ARM_BIGSTEP_TAC =
+  let lemma = prove
+   (`P s /\ (!s':S. Q s' /\ C s s' ==> eventually step R s')
+     ==> ensures step P Q C ==> eventually step R s`,
+    STRIP_TAC THEN GEN_REWRITE_TAC LAND_CONV [ensures] THEN
+    DISCH_THEN(MP_TAC o SPEC `s:S`) THEN ASM_REWRITE_TAC[] THEN
+    MATCH_MP_TAC(MESON[]
+     `(!s:S. eventually step P s ==> eventually step Q s)
+      ==> eventually step P s ==> eventually step Q s`) THEN
+    GEN_REWRITE_TAC I [EVENTUALLY_IMP_EVENTUALLY] THEN
+    ASM_REWRITE_TAC[]) in
+  fun (execth1,_) sname (asl,w) ->
+    let sv = mk_var(sname,type_of(rand(rand w))) in
+    (GEN_REWRITE_TAC (LAND_CONV o TOP_DEPTH_CONV)
+      (!simulation_precanon_thms) THEN
+     MATCH_MP_TAC lemma THEN CONJ_TAC THENL
+      [BETA_TAC THEN ASM_REWRITE_TAC[];
+       BETA_TAC THEN X_GEN_TAC sv THEN
+       REPEAT(DISCH_THEN(CONJUNCTS_THEN2 STRIP_ASSUME_TAC MP_TAC)) THEN
+       ML2_HIDE_TAC THEN
+       GEN_REWRITE_TAC (LAND_CONV o TOP_DEPTH_CONV) [MAYCHANGE; SEQ_ID] THEN
+       GEN_REWRITE_TAC (LAND_CONV o TOP_DEPTH_CONV) [GSYM SEQ_ASSOC] THEN
+       GEN_REWRITE_TAC (LAND_CONV o TOP_DEPTH_CONV) [ASSIGNS_SEQ] THEN
+       GEN_REWRITE_TAC (LAND_CONV o TOP_DEPTH_CONV) [ASSIGNS_THM] THEN
+       CONV_TAC(LAND_CONV(TOP_DEPTH_CONV BETA_CONV)) THEN
+       REWRITE_TAC[LEFT_IMP_EXISTS_THM] THEN REPEAT_GEN_ALPHA_TAC THEN
+       NONSELFMODIFYING_STATE_UPDATE_TAC
+        (MATCH_MP aligned_bytes_loaded_update execth1) THEN
+       ASSUMPTION_STATE_UPDATE_TAC THEN
+       MAYCHANGE_STATE_UPDATE_TAC THEN
+       DISCH_THEN(K ALL_TAC) THEN
+       DISCARD_OLDSTATE_TAC sname])
+    (asl,w);;
+
 (*** The code of the function, and its simulation, as FL2_STEP_TAC: the ***)
 (*** small words normalized only in the values that a step changed       ***)
 
@@ -315,7 +422,7 @@ let ML2_STEP_TAC n =
       | _ -> false) asl in
   fun (asl0,w0 as gl) ->
     let old = reads (rand w0) asl0 in
-    (ARM_STEPS_TAC SLOW2_EXEC [n] THEN
+    (ML2_HIDE_TAC THEN ARM_STEPS_TAC SLOW2_EXEC [n] THEN ML2_UNHIDE_TAC THEN
      (fun (asl,w as gl) ->
         let s = rand w in
         let conv = ZSTD_SMALL_WORD_CONV asl in
@@ -1123,7 +1230,7 @@ let TAIL2_INIT_TAC =
 let TAIL2_BODY_TAC spec a_head bcreg =
   TAIL2_INIT_TAC THEN ML2_SIM_UNTIL_TAC [a_head] THEN
   ML2_DECODE_TAC `st:byte list` `r:num` `ofs:num` `jj:num` THEN
-  FL_EXPAND_POST_TAC THEN PUFF_FINAL_TAC THEN
+  FL_EXPAND_POST_TAC THEN ML2_FINAL_TAC THEN
   W(fun (asl,w) ->
     let s = t2_state asl spec.op2 in
     let jv = fl_num_norm(t2_regval asl s spec.op2)
@@ -1177,10 +1284,10 @@ let TAIL2_TO_BODY_TAC body_th a_body ofs' bc' =
     DISJ1_TAC THEN EXISTS_TAC `m':num` THEN CONJ_TAC THENL
      [ML2_ARITH_TAC; FIRST_ASSUM ACCEPT_TAC])
    body_th [ofs',`ofs:num`; bc',`bc:num`] THEN
-  MEMSAFE_ELIM_TAC THEN ASM_REWRITE_TAC[WORD_ADD_0] THEN T2_CONJ_TAC;;
+  ML2_MEMSAFE_ELIM_TAC THEN ASM_REWRITE_TAC[WORD_ADD_0] THEN T2_CONJ_TAC;;
 
 let TAIL2_TO_MID_TAC a_mid ofs' bc' =
-  ML2_SIM_UNTIL_TAC [a_mid] THEN FL_EXPAND_POST_TAC THEN PUFF_FINAL_TAC THEN
+  ML2_SIM_UNTIL_TAC [a_mid] THEN FL_EXPAND_POST_TAC THEN ML2_FINAL_TAC THEN
   DISJ2_TAC THEN
   MAP_EVERY EXISTS_TAC [`jj:num`; ofs'; bc'] THEN
   ASM_REWRITE_TAC[WORD_ADD_0] THEN T2_CONJ_TAC;;
@@ -1265,7 +1372,7 @@ let TAIL2_L1_LOOK_TAC spec ofs' bc' =
   ABBREV_TAC `tt = 2 EXP tl` THEN
   ML2_SIM_UNTIL1_TAC [spec.a_r1] THEN
   ML2_DECODE_TAC `st:byte list` `r:num` ofs' `jj:num` THEN
-  FL_EXPAND_POST_TAC THEN PUFF_FINAL_TAC THEN DISJ1_TAC THEN
+  FL_EXPAND_POST_TAC THEN ML2_FINAL_TAC THEN DISJ1_TAC THEN
   W(fun (asl,w) ->
     let s = t2_state asl spec.op2 in
     let jv = fl_num_norm(t2_regval asl s spec.op2)
@@ -1288,7 +1395,7 @@ let T2_REG_ABBREV_TAC (c:term) : tactic =
 let TAIL2_TO_AFTER_TAC spec ofs' bc' =
   T2_REG_ABBREV_TAC spec.f1 THEN
   ML2_SIM_SPLIT_UNTIL_TAC [spec.a_after1] THEN FL_EXPAND_POST_TAC THEN
-  PUFF_FINAL_TAC THEN DISJ2_TAC THEN
+  ML2_FINAL_TAC THEN DISJ2_TAC THEN
   MAP_EVERY EXISTS_TAC [`jj:num`; ofs'; bc'] THEN
   ASM_REWRITE_TAC[WORD_ADD_0] THEN T2_CONJ_TAC;;
 
@@ -1422,7 +1529,7 @@ let TAIL2_L0_TAC spec =
     T2_OPVAL_TAC [jv] THEN ASM_CASES_TAC room) THEN
   ML2_SIM_UNTIL1_TAC [spec.a_l0; spec.a_last] THEN
   ML2_DECODE_TAC `st:byte list` `r:num` `0` `jj:num` THEN
-  FL_EXPAND_POST_TAC THEN PUFF_FINAL_TAC THENL
+  FL_EXPAND_POST_TAC THEN ML2_FINAL_TAC THENL
    [DISJ1_TAC THEN
     W(fun (asl,w) ->
       let s = t2_state asl spec.op2 in
@@ -1498,7 +1605,7 @@ let T2_LAST_MEM_TAC =
 (*** The postcondition at the end of the tail ***)
 
 let T2_POST_TAC =
-  FL_EXPAND_POST_TAC THEN PUFF_FINAL_TAC THEN REPEAT CONJ_TAC THEN
+  FL_EXPAND_POST_TAC THEN ML2_FINAL_TAC THEN REPEAT CONJ_TAC THEN
   FIRST [T2_CONJ_TAC; ASM_REWRITE_TAC[WORD_ADD_0] THEN NO_TAC;
          ASM_REWRITE_TAC[] THEN AP_TERM_TAC THEN ML2_ARITH_TAC];;
 
@@ -1550,11 +1657,11 @@ let TAIL2_AFTER1_TAC spec l0_th =
     ML2_SIM_UNTIL_TAC [spec.a_l0] THEN T4_SHIFT_TAC THEN
     FL_EXPAND_POST_TAC THEN
     ZSTD_CONTINUE_WITH_TAC (GEN_TAC THEN DISCH_THEN ACCEPT_TAC) l0_th [] THEN
-    MEMSAFE_ELIM_TAC THEN EXISTS_TAC `L - jj` THEN
+    ML2_MEMSAFE_ELIM_TAC THEN EXISTS_TAC `L - jj` THEN
     MAP_EVERY EXISTS_TAC [`jj:num`; `bc:num`] THEN
     ASM_REWRITE_TAC[WORD_ADD_0] THEN T2_CONJ_TAC;
     ML2_SIM_UNTIL_TAC [spec.a_last] THEN FL_EXPAND_POST_TAC THEN
-    PUFF_FINAL_TAC THEN
+    ML2_FINAL_TAC THEN
     MAP_EVERY EXISTS_TAC [`jj:num`; `ofs:num`; `bc:num`] THEN
     ASM_REWRITE_TAC[WORD_ADD_0] THEN T2_CONJ_TAC];;
 
@@ -1587,7 +1694,7 @@ let TAIL2_MID_TAC spec r1last_th =
     FL_EXPAND_POST_TAC THEN
     ZSTD_CONTINUE_WITH_TAC (GEN_TAC THEN DISCH_THEN ACCEPT_TAC)
       r1last_th [] THEN
-    MEMSAFE_ELIM_TAC THEN EXISTS_TAC `L - jj` THEN
+    ML2_MEMSAFE_ELIM_TAC THEN EXISTS_TAC `L - jj` THEN
     MAP_EVERY EXISTS_TAC [`jj:num`; `ofs:num`; `bc:num`] THEN
     REPEAT CONJ_TAC THEN
     TRY(W(fun (asl,w) ->
@@ -1595,7 +1702,7 @@ let TAIL2_MID_TAC spec r1last_th =
       then DISJ1_TAC else NO_TAC)) THEN
     ASM_REWRITE_TAC[WORD_ADD_0] THEN T2_CONJ_TAC;
     ML2_SIM_UNTIL_TAC [spec.a_last] THEN FL_EXPAND_POST_TAC THEN
-    PUFF_FINAL_TAC THEN
+    ML2_FINAL_TAC THEN
     MAP_EVERY EXISTS_TAC [`jj:num`; `ofs:num`; `bc:num`] THEN
     ASM_REWRITE_TAC[WORD_ADD_0] THEN T2_CONJ_TAC];;
 
@@ -1630,7 +1737,8 @@ let TAIL2_CALL_TAC spec =
   W(fun (asl,w) ->
     let s = fst(dest_var(rand(rand w))) in
     let n = int_of_string(String.sub s 1 (String.length s - 1)) in
-    ARM_BIGSTEP_TAC SLOW2_EXEC ("s"^string_of_int(n + 1))) THENL
+    ML2_HIDE_TAC THEN ML2_ARM_BIGSTEP_TAC SLOW2_EXEC ("s"^string_of_int(n + 1))
+    THEN ML2_UNHIDE_TAC) THENL
    [T4_CONJ_TAC; EVENTS_UNABBREV_TAC];;
 
 (*** To the end of the main loop of the tail, jj' bytes decoded and the ***)
@@ -1638,7 +1746,7 @@ let TAIL2_CALL_TAC spec =
 
 let TAIL2_ENTRY_TO_MID_TAC spec jj' ofs' bc' =
   ML2_SIM_UNTIL_TAC [spec.a_mid] THEN FL_EXPAND_POST_TAC THEN
-  PUFF_FINAL_TAC THEN MAP_EVERY EXISTS_TAC [jj'; ofs'; bc'] THEN
+  ML2_FINAL_TAC THEN MAP_EVERY EXISTS_TAC [jj'; ofs'; bc'] THEN
   ASM_REWRITE_TAC[WORD_ADD_0] THEN T2_CONJ_TAC;;
 
 (*** At most 7 bytes left: the reload by the call, none at the start, or ***)
@@ -1670,7 +1778,7 @@ let TAIL2_SHORT_TAC spec =
 let TAIL2_ENTRY_LOOP_TAC a_head loop_th =
   ML2_SIM_UNTIL_TAC [a_head] THEN T4_SHIFT_TAC THEN FL_EXPAND_POST_TAC THEN
   ZSTD_CONTINUE_WITH_TAC (GEN_TAC THEN DISCH_THEN ACCEPT_TAC) loop_th [] THEN
-  MEMSAFE_ELIM_TAC THEN EXISTS_TAC `L - jj` THEN
+  ML2_MEMSAFE_ELIM_TAC THEN EXISTS_TAC `L - jj` THEN
   MAP_EVERY EXISTS_TAC [`jj:num`; `ofs:num`; `bc:num`] THEN
   REPEAT CONJ_TAC THEN
   TRY(W(fun (asl,w) ->
@@ -2242,7 +2350,7 @@ let ML2_BODY_TAC =
   (fun gl -> ml2_counter := 0; ALL_TAC gl) THEN
   ML2_SIM_UNTIL_NOW_TAC ml2_stream_terms [0x39d0] THEN
   ML2_BODY_MEM_TAC THEN
-  FL_EXPAND_POST_TAC THEN PUFF_FINAL_TAC THEN REPEAT CONJ_TAC THENL
+  FL_EXPAND_POST_TAC THEN ML2_FINAL_TAC THEN REPEAT CONJ_TAC THENL
    [FIRST_ASSUM ACCEPT_TAC; ALL_TAC; ALL_TAC; ALL_TAC; ALL_TAC] THEN
   W(fun (asl,w) ->
     let m = find (fun m -> free_in (ml2_var m.mk2 ("st",`:byte list`)) w)
@@ -2370,7 +2478,7 @@ let RL2_TAC (sp:rl2spec) : tactic =
     ML2_SIM_UNTIL_TAC [sp.rb2] THEN
     RULE_ASSUM_TAC(REWRITE_RULE[MP (SPECL [`src:int64`; `ofs:num`;
       `bc DIV 8`] T4_SUB_ADDR) (ASSUME `bc DIV 8 <= ofs`)]) THEN
-    PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN T4_CONJ_TAC;
+    ML2_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN T4_CONJ_TAC;
     MP_TAC(SPECL [`src:int64`; `ofs:num`] VAL_WORD_ADD_NOWRAP) THEN
     ANTS_TAC THENL
      [REWRITE_TAC[DIMINDEX_64] THEN
@@ -2378,7 +2486,7 @@ let RL2_TAC (sp:rl2spec) : tactic =
        [`val(src:int64) + LENGTH(st:byte list) + 8 < 2 EXP 64`;
         `ofs <= LENGTH(st:byte list)`] THEN ARITH_TAC;
       DISCH_TAC] THEN
-    ML2_SIM_UNTIL_TAC [sp.rb2] THEN PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN
+    ML2_SIM_UNTIL_TAC [sp.rb2] THEN ML2_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN
     T4_CONJ_TAC];;
 
 let RL2_1 = prove(rl2_goal rl2_1, RL2_TAC rl2_1);;
@@ -2482,7 +2590,7 @@ let RL2_4_TAC : tactic =
     ML2_SIM_UNTIL_TAC [0x3750; 0x4bbc] THEN
     RULE_ASSUM_TAC(REWRITE_RULE[MP (SPECL [`src:int64`; `ofs:num`;
       `bc DIV 8`] T4_SUB_ADDR) (ASSUME `bc DIV 8 <= ofs`)]) THEN
-    PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN
+    ML2_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN
     FIRST [T4_CONJ_TAC; RL2_4_FIN_TAC];
     MP_TAC(SPECL [`src:int64`; `ofs:num`] VAL_WORD_ADD_NOWRAP) THEN
     ANTS_TAC THENL
@@ -2491,7 +2599,7 @@ let RL2_4_TAC : tactic =
        [`val(src:int64) + LENGTH(st:byte list) + 8 < 2 EXP 64`;
         `ofs <= LENGTH(st:byte list)`] THEN ARITH_TAC;
       DISCH_TAC] THEN
-    ML2_SIM_UNTIL_TAC [0x47d4] THEN PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN
+    ML2_SIM_UNTIL_TAC [0x47d4] THEN ML2_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN
     T4_CONJ_TAC];;
 
 let RL2_4 = prove(rl2_4_goal, RL2_4_TAC);;
@@ -2590,7 +2698,7 @@ let EX2_TAC ks : tactic =
     FIRST_X_ASSUM(SUBST_ALL_TAC o check (fun th ->
       is_eq(concl th) && lhs(concl th) = mk_var("f"^string_of_int k,`:num`))))
    ks THEN
-  ML2_SIM_UNTIL_TAC [0x3a98] THEN PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN
+  ML2_SIM_UNTIL_TAC [0x3a98] THEN ML2_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN
   T4_CONJ_TAC;;
 
 let EX2_A = prove(ex2_goal 0x47d4 [1;2;3;4], EX2_TAC [1;2;3;4]);;
@@ -2794,14 +2902,16 @@ let ML2_BIGSTEP_TAC th alist : tactic =
     let th' = ml_inst_thm th (("e",ec)::alist) in
     let n = let sn = fst(dest_var s) in
             int_of_string(String.sub sn 1 (String.length sn - 1)) in
-    MP_TAC th' THEN ANTS_TAC THENL [ML_HYP_TAC; ALL_TAC] THEN
-    ARM_BIGSTEP_TAC SLOW2_EXEC ("s"^string_of_int(n + 1)) THEN
+    MP_TAC th' THEN ANTS_TAC THENL [ML2_HYP_TAC; ALL_TAC] THEN
+    ML2_HIDE_TAC THEN ML2_ARM_BIGSTEP_TAC SLOW2_EXEC ("s"^string_of_int(n + 1))
+    THEN ML2_UNHIDE_TAC THEN
     W(fun (_,w) ->
       if is_comb w && (try fst(dest_const(fst(strip_comb w))) = "eventually"
                        with Failure _ -> false)
       then EVENTS_UNABBREV_TAC THEN MEMSAFE_STRIP_TAC
       else REPEAT CONJ_TAC THEN
-           FIRST [ML_PRE_MEMSAFE_TAC; ML_FACT_TAC; T4_CONJ_TAC]));;
+           FIRST [ML_PRE_MEMSAFE_TAC; ML_FACT_TAC; ML2_ZERO_TAC;
+                  ML2_OFSOK_TAC; ML2_T4_CONJ_TAC; T4_CONJ_TAC]));;
 
 (*** The facts of stream q for its reload, with the bits used after the ***)
 (*** body (in the register of q)                                        ***)
@@ -2972,7 +3082,7 @@ let ML2_LOOP_ON_TAC vals : tactic =
      [`8 <= ofs1`; `8 <= ofs2`; `8 <= ofs3`; `8 <= ofs4`; `w3 = 0`;
       mk_binop `(<=):num->num->bool`
         (mk_binop `(+):num->num->num` j4 `8`) `L4:num`]) THEN
-  PUFF_FINAL_TAC THEN
+  ML2_FINAL_TAC THEN
   MAP_EVERY (fun (_,b) -> ML_DIVISION_TAC b) vals THEN
   DISJ1_TAC THEN
   EXISTS_TAC (mk_binop `(-):num->num->num` `L4:num` (fst(el 3 vals))) THEN
@@ -3009,7 +3119,7 @@ let ML2_LOOP_OFF_CASE_TAC vals : tactic =
     RULE_ASSUM_TAC(rule [`~(8 <= ofs4)`])];;
 
 let ML2_LOOP_OFF_TAC vals : tactic =
-  ML2_LOOP_OFF_CASE_TAC vals THEN PUFF_FINAL_TAC THEN
+  ML2_LOOP_OFF_CASE_TAC vals THEN ML2_FINAL_TAC THEN
   MAP_EVERY (fun (_,b) -> ML_DIVISION_TAC b) vals THEN
   DISJ2_TAC THEN
   MAP_EVERY EXISTS_TAC
@@ -3190,8 +3300,8 @@ let ST2_CORRECT = prove
       MP (MP (SPEC `tl:num` ST_SHIFT_LEMMA)
              (MP (ARITH_RULE `tl <= 12 ==> tl < 13`) (ASSUME `tl <= 12`)))
          (ASSUME `1 <= tl`)] THEN
-    PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[];
-    ML2_SIM_UNTIL_TAC [0x3a98] THEN PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN
+    ML2_FINAL_TAC THEN ASM_REWRITE_TAC[];
+    ML2_SIM_UNTIL_TAC [0x3a98] THEN ML2_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN
     ML2_ARITH_TAC]);;
 
 (*** The rest of the slow path, valid case: from the check of the order ***)
@@ -3286,7 +3396,7 @@ let endchk2_goal =
            MAYCHANGE [NF; ZF; CF; VF] ,, MAYCHANGE [events])`;;
 
 let ENDCHK2_FIN_TAC =
-  ML2_SIM_UNTIL_TAC [0x333c] THEN PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[];;
+  ML2_SIM_UNTIL_TAC [0x333c] THEN ML2_FINAL_TAC THEN ASM_REWRITE_TAC[];;
 
 let ENDCHK2_CORRECT = prove
  (endchk2_goal,
@@ -3479,7 +3589,7 @@ let RS2_CORRECT = prove
   MAP_EVERY (fun (k,th) -> RS2_TAIL_STEP_TAC k th)
    [1,RS2_TAIL1; 2,RS2_TAIL2; 3,RS2_TAIL3; 4,RS2_TAIL4] THEN
   RS2_ENDCHK_TAC THEN
-  PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[WORD_ADD_0]);;
+  ML2_FINAL_TAC THEN ASM_REWRITE_TAC[WORD_ADD_0]);;
 
 (*** The initializations of the BIT_DStreams of the four streams of the ***)
 (*** slow path (0x34f8, 0x3540, 0x3584, 0x35c8), as those of the 4X1     ***)
@@ -3495,7 +3605,8 @@ let ZSTD2_STEP_TAC n =
         Comb(Comb(Const("=",_),Comb(Comb(Const("read",_),c),s')),t)
           when s' = s && not(c = `events`) -> can (find_term is_cond) t
       | _ -> false) asl in
-  ARM_STEPS_TAC SLOW2_EXEC [n] THEN ZSTD_SMALL_WORD_TAC THEN
+  ML2_HIDE_TAC THEN ARM_STEPS_TAC SLOW2_EXEC [n] THEN ML2_UNHIDE_TAC THEN
+  ZSTD_SMALL_WORD_TAC THEN
   (fun gl -> if conditional gl then
                (TRY W32_DECIDE_FLAGS_TAC THEN TRY PTR_DECIDE_FLAGS_TAC THEN
                 TRY(CMP_FLAGS_TAC `word_sub (word x) (word y):int64`
@@ -3529,11 +3640,11 @@ let IN2_LONG_TAC (sp:inspec) : tactic =
   ZSTD2_SIM_UNTIL_TAC [sp.icbz] THEN
   ASM_CASES_TAC `EL (l - 1) (st:byte list) = word 0` THENL
    [ZSTD2_SIM_UNTIL_TAC [0x333c] THEN IN_EVADDR_TAC sp THEN
-    PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[];
+    ML2_FINAL_TAC THEN ASM_REWRITE_TAC[];
     SUBGOAL_THEN `~(val(EL (l - 1) (st:byte list)) = 0)` ASSUME_TAC THENL
      [ASM_REWRITE_TAC[VAL_EQ_0]; ALL_TAC] THEN
     ZSTD2_SIM_UNTIL_TAC [sp.iend] THEN IN_EVADDR_TAC sp THEN
-    PUFF_FINAL_TAC THEN
+    ML2_FINAL_TAC THEN
     IN_SHIFT_RULE_TAC THEN
     REWRITE_TAC[ADD_CLAUSES; NUM_REDUCE_CONV `2 EXP 64`] THEN
     ASM_REWRITE_TAC[]];;
@@ -3542,16 +3653,16 @@ let IN2_SHORT_TAC (sp:inspec) k : tactic =
   IN_BYTES_TAC sp.ibase k THEN ZSTD2_SIM_UNTIL_TAC [sp.ishort] THEN
   IN_FIRST_TAC sp THEN IN_LAST_CASES_TAC k THENL
    [ZSTD2_SIM_UNTIL_TAC [0x333c] THEN IN_EVADDR_TAC sp THEN
-    PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[];
+    ML2_FINAL_TAC THEN ASM_REWRITE_TAC[];
     ZSTD2_SIM_UNTIL_TAC [sp.iend] THEN IN_EVADDR_TAC sp THEN
-    PUFF_FINAL_TAC THEN
+    ML2_FINAL_TAC THEN
     IN_SHORT_FIN_TAC k];;
 
 let IN2_TAC (sp:inspec) : tactic =
   REWRITE_TAC[GSYM puff_memsafe] THEN ZSTD_INTRO_TAC THEN
   ENSURES_INIT_TAC "s0" THEN
   ASM_CASES_TAC `l = 0` THENL
-   [ZSTD2_SIM_UNTIL_TAC [0x333c] THEN PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[];
+   [ZSTD2_SIM_UNTIL_TAC [0x333c] THEN ML2_FINAL_TAC THEN ASM_REWRITE_TAC[];
     ALL_TAC] THEN
   ASM_CASES_TAC `8 <= l` THENL [IN2_LONG_TAC sp; ALL_TAC] THEN
   SUBGOAL_THEN `l = 1 \/ l = 2 \/ l = 3 \/ l = 4 \/ l = 5 \/ l = 6 \/ l = 7`
@@ -3820,7 +3931,7 @@ let EN2_NOWRAP_TAC : tactic =
       `val(src:int64) + LENGTH(blk:byte list) + 8 < 2 EXP 64`] THEN
     ARITH_TAC;
     ALL_TAC] THEN
-  ZSTD2_SIM_UNTIL_TAC [0x34f8] THEN PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[];;
+  ZSTD2_SIM_UNTIL_TAC [0x34f8] THEN ML2_FINAL_TAC THEN ASM_REWRITE_TAC[];;
 
 let EN2_WRAP_TAC : tactic =
   ZSTD2_SIM_UNTIL_TAC [0x3318] THEN
@@ -3841,7 +3952,7 @@ let EN2_WRAP_TAC : tactic =
       `val(src:int64) + LENGTH(blk:byte list) + 8 < 2 EXP 64`;
       `j0 < 65536`; `j1 < 65536`; `j2 < 65536`] THEN ARITH_TAC;
     ALL_TAC] THEN
-  ZSTD2_SIM_UNTIL_TAC [0x333c] THEN PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN
+  ZSTD2_SIM_UNTIL_TAC [0x333c] THEN ML2_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN
   UNDISCH_TAC `~(6 + j0 + j1 + j2 <= LENGTH(blk:byte list))` THEN ARITH_TAC;;
 
 let EN2_CORRECT = prove
@@ -3850,11 +3961,11 @@ let EN2_CORRECT = prove
   ENSURES_INIT_TAC "s0" THEN
   ASM_CASES_TAC `5 < n` THENL
    [ALL_TAC;
-    ZSTD2_SIM_UNTIL_TAC [0x333c] THEN PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[]]
+    ZSTD2_SIM_UNTIL_TAC [0x333c] THEN ML2_FINAL_TAC THEN ASM_REWRITE_TAC[]]
   THEN EN2_CCMP_TAC THEN
   ASM_CASES_TAC `9 < LENGTH(blk:byte list)` THENL
    [ALL_TAC;
-    ZSTD2_SIM_UNTIL_TAC [0x333c] THEN PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[]]
+    ZSTD2_SIM_UNTIL_TAC [0x333c] THEN ML2_FINAL_TAC THEN ASM_REWRITE_TAC[]]
   THEN EN_JUMP_TAC THEN ZSTD2_SIM_UNTIL_TAC [0x3310] THEN EN_OPS_TAC THEN
   ASM_CASES_TAC `6 + j0 + j1 + j2 <= LENGTH(blk:byte list)` THENL
    [EN2_NOWRAP_TAC; EN2_WRAP_TAC]);;
@@ -4068,15 +4179,42 @@ let BK2_BIGSTEP_TAC th alist : tactic =
     let th' = ml_inst_thm th (("e",ec)::alist) in
     let n = let sn = fst(dest_var s) in
             int_of_string(String.sub sn 1 (String.length sn - 1)) in
-    MP_TAC th' THEN ANTS_TAC THENL [ML_HYP_TAC; ALL_TAC] THEN
-    ARM_BIGSTEP_TAC SLOW2_EXEC ("s"^string_of_int(n + 1)) THEN
+    MP_TAC th' THEN ANTS_TAC THENL [ML2_HYP_TAC; ALL_TAC] THEN
+    ML2_HIDE_TAC THEN ML2_ARM_BIGSTEP_TAC SLOW2_EXEC ("s"^string_of_int(n + 1))
+    THEN ML2_UNHIDE_TAC THEN
     W(fun (_,w) ->
       if is_comb w && (try fst(dest_const(fst(strip_comb w))) = "eventually"
                        with Failure _ -> false)
       then EVENTS_UNABBREV_TAC THEN MEMSAFE_STRIP_TAC
       else REPEAT CONJ_TAC THEN
-           FIRST [ML_PRE_MEMSAFE_TAC; ML_FACT_TAC; T4_CONJ_TAC;
-                  BK_PRE_TAC]));;
+           FIRST [ML_PRE_MEMSAFE_TAC; ML_FACT_TAC; ML2_ZERO_TAC;
+                  ML2_OFSOK_TAC; ML2_T4_CONJ_TAC; BK_PRE_TAC;
+                  T4_CONJ_TAC]));;
+
+(*** Going on with the theorem th of a later piece, as BK_GOON_TAC, with ***)
+(*** the hypotheses and conjuncts as in the big steps                    ***)
+
+let BK2_GOON_TAC th alist : tactic =
+  W(fun (asl,w) ->
+    let th1 = ml_inst_thm th alist in
+    let hyp = lhand(concl th1) in
+    let hth = TAC_PROOF((asl,hyp),ML2_HYP_TAC) in
+    let eth0 = MP th1 hth in
+    let _,bod = dest_abs(rand(rator w)) in
+    let c = rator(rator(rand bod)) in
+    let c0 = rand(concl eth0) in
+    let sth = TAC_PROOF((asl,list_mk_icomb "subsumed" [c0;c]),
+                        SUBSUMED_MAYCHANGE_TAC) in
+    let eth = MATCH_MP ENSURES_FRAME_SUBSUMED (CONJ sth eth0) in
+    MATCH_MP_TAC(MATCH_MP EVENTUALLY_ENSURES eth) THEN
+    CONJ_TAC THENL [MAYCHANGE_IDEMPOT_TAC; ALL_TAC] THEN
+    CONJ_TAC THENL
+     [BETA_TAC THEN ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN
+      FIRST [ML_FACT_TAC; ML2_ZERO_TAC; ML2_OFSOK_TAC; ML2_T4_CONJ_TAC;
+             BK_PRE_TAC; T4_CONJ_TAC];
+      CONJ_TAC THENL
+       [MONOTONE_MAYCHANGE_TAC;
+        BETA_TAC THEN GEN_TAC THEN DISCH_TAC THEN ASM_REWRITE_TAC[]]]);;
 
 (*** Facts about the outputs (as BK_FACTS_TAC), the outputs not at 0 ***)
 
@@ -4172,10 +4310,10 @@ let BK2_LOOP_TAC : tactic =
               else BK2_BIGSTEP_TAC EX2_B (bk_auto_alist EX2_B gl)) THEN
   RS_2EXP64_TAC THEN
   W(fun (asl,w) ->
-    BK_GOON_TAC RS2_CORRECT (bk2_alist @ bk2_state_alist asl));;
+    BK2_GOON_TAC RS2_CORRECT (bk2_alist @ bk2_state_alist asl));;
 
 let BK2_SKIP_TAC : tactic =
-  RS_2EXP64_TAC THEN BK_GOON_TAC RS2_CORRECT (bk2_alist @ bk2_skip_alist);;
+  RS_2EXP64_TAC THEN BK2_GOON_TAC RS2_CORRECT (bk2_alist @ bk2_skip_alist);;
 
 let BK2_TAC : tactic =
   ZSTD_INTRO_TAC THEN PUFF_INIT_TAC "s0" THEN BK2_FACTS_TAC THEN
@@ -4544,7 +4682,7 @@ let TAIL2S_INIT_TAC =
 
 let TAIL2S_BODY_TAC spec a_head bcreg =
   TAIL2S_INIT_TAC THEN SF2_SIM_UNTIL_TAC [a_head] THEN
-  FL_EXPAND_POST_TAC THEN PUFF_FINAL_TAC THEN
+  FL_EXPAND_POST_TAC THEN ML2_FINAL_TAC THEN
   W(fun (asl,w) ->
     let s = t2_state asl spec.op2 in
     let jv = fl_num_norm(t2_regval asl s spec.op2)
@@ -4590,10 +4728,10 @@ let TAIL2S_TO_BODY_TAC body_th a_body ofs' bc' =
     DISJ1_TAC THEN EXISTS_TAC `m':num` THEN CONJ_TAC THENL
      [ML2_ARITH_TAC; FIRST_ASSUM ACCEPT_TAC])
    body_th [ofs',`ofs:num`; bc',`bc:num`] THEN
-  MEMSAFE_ELIM_TAC THEN ASM_REWRITE_TAC[WORD_ADD_0] THEN T2_CONJ_TAC;;
+  ML2_MEMSAFE_ELIM_TAC THEN ASM_REWRITE_TAC[WORD_ADD_0] THEN T2_CONJ_TAC;;
 
 let TAIL2S_TO_MID_TAC a_mid ofs' bc' =
-  ML2_SIM_UNTIL_TAC [a_mid] THEN FL_EXPAND_POST_TAC THEN PUFF_FINAL_TAC THEN
+  ML2_SIM_UNTIL_TAC [a_mid] THEN FL_EXPAND_POST_TAC THEN ML2_FINAL_TAC THEN
   DISJ2_TAC THEN
   MAP_EVERY EXISTS_TAC [`jj:num`; ofs'; bc';
     mk_comb(mk_comb(`word_add:int64->int64->int64`,`src:int64`),
@@ -4723,7 +4861,7 @@ let TAIL2S_L1_LOOK_TAC spec ofs' bc' =
             int_of_string(String.sub v 1 (String.length v - 1)) in
     ML2_STEP_TAC (n + 1) THEN SF2_NORM_TAC) THEN
   SF2_SIM_SPLIT_UNTIL_TAC [spec.a_r1; spec.a_after1] THEN
-  FL_EXPAND_POST_TAC THEN PUFF_FINAL_TAC THEN
+  FL_EXPAND_POST_TAC THEN ML2_FINAL_TAC THEN
   W(fun (asl,w) ->
     let s = t2_state asl spec.op2 in
     let jv = fl_num_norm(t2_regval asl s spec.op2)
@@ -4744,7 +4882,7 @@ let TAIL2S_L1_LOOK_TAC spec ofs' bc' =
 let TAIL2S_TO_AFTER_TAC spec ofs' bc' =
   T2_REG_ABBREV_TAC spec.f1 THEN
   ML2_SIM_SPLIT_UNTIL_TAC [spec.a_after1] THEN FL_EXPAND_POST_TAC THEN
-  PUFF_FINAL_TAC THEN DISJ2_TAC THEN
+  ML2_FINAL_TAC THEN DISJ2_TAC THEN
   MAP_EVERY EXISTS_TAC [`jj:num`; ofs'; bc';
     mk_comb(mk_comb(`word_add:int64->int64->int64`,`src:int64`),
             mk_comb(`word:num->int64`,ofs'))] THEN
@@ -4808,7 +4946,7 @@ let t2s_last_goal spec = mk_tail2s_goal spec [] (t2s_last spec)
 (*** are                                                               ***)
 
 let T2S_POST_TAC spec : tactic =
-  FL_EXPAND_POST_TAC THEN PUFF_FINAL_TAC THEN
+  FL_EXPAND_POST_TAC THEN ML2_FINAL_TAC THEN
   W(fun (asl,w) ->
     let s = t2_state asl spec.op2 in
     let rv c = rhs(concl(snd(find (fun (_,th) -> let t = concl th in
@@ -4879,7 +5017,7 @@ let TAIL2S_L0_TAC spec =
             int_of_string(String.sub v 1 (String.length v - 1)) in
     ML2_STEP_TAC (n + 1) THEN SF2_NORM_TAC) THEN
   SF2_SIM_UNTIL_TAC [spec.a_l0; spec.a_last] THEN
-  FL_EXPAND_POST_TAC THEN PUFF_FINAL_TAC THENL
+  FL_EXPAND_POST_TAC THEN ML2_FINAL_TAC THENL
    [DISJ1_TAC THEN
     W(fun (asl,w) ->
       let s = t2_state asl spec.op2 in
@@ -4943,7 +5081,7 @@ let T2S_TRANS_TAC spec mid th1 th2 =
 let T2S_GOON_TAC th (mm:term option) (ws:term list) : tactic =
   FL_EXPAND_POST_TAC THEN
   ZSTD_CONTINUE_WITH_TAC (GEN_TAC THEN DISCH_THEN ACCEPT_TAC) th [] THEN
-  MEMSAFE_ELIM_TAC THEN
+  ML2_MEMSAFE_ELIM_TAC THEN
   (match mm with Some m -> EXISTS_TAC m | None -> ALL_TAC) THEN
   MAP_EVERY EXISTS_TAC ws THEN
   REPEAT CONJ_TAC THEN
@@ -5282,7 +5420,7 @@ let ML2S_BODY_TAC =
   ABBREV_TAC `tt = 2 EXP tl` THEN
   (fun gl -> ml2_counter := 0; ALL_TAC gl) THEN
   SF2_SIM_UNTIL_TAC [0x39d0] THEN
-  FL_EXPAND_POST_TAC THEN PUFF_FINAL_TAC THEN REPEAT CONJ_TAC THENL
+  FL_EXPAND_POST_TAC THEN ML2_FINAL_TAC THEN REPEAT CONJ_TAC THENL
    [FIRST_ASSUM ACCEPT_TAC; ALL_TAC; ALL_TAC; ALL_TAC; ALL_TAC] THEN
   W(fun (asl,w) ->
     let m = find (fun m -> free_in (ml2_var m.mk2 ("st",`:byte list`)) w)
@@ -5690,11 +5828,11 @@ let RS2S_OK_TAC : tactic =
   MAP_EVERY (fun (k,th) -> RS2S_TAIL_STEP_TAC k th)
    [1,RS2S_TAIL1; 2,RS2S_TAIL2; 3,RS2S_TAIL3; 4,RS2S_TAIL4] THEN
   RS2S_ENDCHK_TAC THEN
-  PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN
+  ML2_FINAL_TAC THEN ASM_REWRITE_TAC[] THEN
   COND_CASES_TAC THEN REWRITE_TAC[];;
 
 let RS2S_BAD_TAC : tactic =
-  PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[];;
+  ML2_FINAL_TAC THEN ASM_REWRITE_TAC[];;
 
 let RS2S_CORRECT = prove
  (rs2s_goal,
@@ -5857,7 +5995,7 @@ let bk2s_m_alist = [("M1",`n:num`); ("M2",`n - q`); ("M3",`n - 2 * q`)];;
 let BK2S_RS_TAC : tactic =
   W(fun gl ->
     let th = ml_inst_thm RS2S_CORRECT (bk2_alist @ bk2s_m_alist) in
-    BK_GOON_TAC RS2S_CORRECT
+    BK2_GOON_TAC RS2S_CORRECT
       (bk2_alist @ bk2s_m_alist @ bk_auto_alist th gl));;
 
 let BK2S_LOOP_TAC : tactic =
@@ -5871,7 +6009,7 @@ let BK2S_LOOP_TAC : tactic =
 
 let BK2S_SKIP_TAC : tactic =
   BK2S_NONOV_TAC THEN RS_2EXP64_TAC THEN
-  BK_GOON_TAC RS2S_CORRECT (bk2_alist @ bk2s_m_alist @ bk2_skip_alist);;
+  BK2_GOON_TAC RS2S_CORRECT (bk2_alist @ bk2s_m_alist @ bk2_skip_alist);;
 
 let BK2S_TAC : tactic =
   ZSTD_INTRO_TAC THEN PUFF_INIT_TAC "s0" THEN BK2_FACTS_TAC THEN
@@ -5906,7 +6044,7 @@ let sp2s_goal =
 (*** An error at the epilogue ***)
 
 let SP2S_FAIL_TAC : tactic =
-  PUFF_FINAL_TAC THEN ASM_REWRITE_TAC[zstd_is_error] THEN
+  ML2_FINAL_TAC THEN ASM_REWRITE_TAC[zstd_is_error] THEN
   REPEAT COND_CASES_TAC THEN ASM_REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
   CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[];;
 
