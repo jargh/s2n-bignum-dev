@@ -312,6 +312,8 @@ let decode = new_definition `!w:int32. decode w =
                   (XREG' Rd) (XREG' Rn) (XREG' Rm) (XREG' Ra)
                 else (if o0 then arm_MSUB else arm_MADD)
                   (WREG' Rd) (WREG' Rn) (WREG' Rm) (WREG' Ra))
+  | [0b1101011000111111000000:22; Rn:5; 0:5] ->
+    SOME (arm_BLR (XREG' Rn))
   | [0b1101011000011111000000:22; Rn:5; 0:5] ->
     SOME (arm_BR (XREG' Rn))
   | [0b1101011001011111000000:22; Rn:5; 0:5] ->
@@ -320,6 +322,9 @@ let decode = new_definition `!w:int32. decode w =
     if ~(sf <=> N) then NONE
     else SOME (if sf then arm_REV (XREG' Rd) (XREG' Rn)
                else arm_REV (WREG' Rd) (WREG' Rn))
+  | [sf; 0b101101011000000000001:21; Rn:5; Rd:5] ->
+    SOME (if sf then arm_REV16 (XREG' Rd) (XREG' Rn)
+          else arm_REV16 (WREG' Rd) (WREG' Rn))
   | [0b10011011010:11; Rm:5; 0b011111:6; Rn:5; Rd:5] ->
     SOME (arm_SMULH (XREG' Rd) (XREG' Rn) (XREG' Rm))
   | [0b10011011110:11; Rm:5; 0b011111:6; Rn:5; Rd:5] ->

@@ -1408,10 +1408,32 @@ let arm_BR = define
         (PC := pc_next ,,
          events := CONS (EventJump (pc,pc_next)) (read events s)) s`;;
 
+(*** BLR is BL to the address in a register. The target is read before    ***)
+(*** X30 is written, so BLR X30 branches to the old value of X30.          ***)
+
+let arm_BLR = define
+ `arm_BLR Rn =
+    \s. let pc_incr = read PC s in
+        let pc = word_sub pc_incr (word 4) in
+        let pc_next = read Rn s in
+        (X30 := pc_incr ,,
+         PC := pc_next ,,
+         events := CONS (EventJump (pc,pc_next)) (read events s)) s`;;
+
 let arm_REV = define
  `arm_REV Rd Rn =
     \s. let n = read Rn s in
         let d = word_bytereverse n in
+        (Rd := d) s`;;
+
+(*** REV16 swaps the two bytes of each 16-bit halfword (32 or 64 bits).   ***)
+
+let arm_REV16 = define
+ `arm_REV16 Rd Rn =
+    \s. let n:N word = read Rn s in
+        let d:N word =
+          word_or (word_and (word_ushr n 8) (word 0x00ff00ff00ff00ff))
+                  (word_and (word_shl n 8) (word 0xff00ff00ff00ff00)) in
         (Rd := d) s`;;
 
 let arm_REV64_VEC = define
@@ -4283,7 +4305,7 @@ let ARM_OPERATION_CLAUSES =
       [arm_ADC; arm_ADCS_ALT; arm_ADD; arm_ADD_VEC_ALT; arm_ADDV_ALT; arm_ABS_VEC_ALT; arm_ADDS_ALT; arm_ADR;
        arm_ADRP; arm_AND; arm_AND_VEC; arm_ANDS; arm_ASR; arm_ASRV;
        arm_B; arm_BCAX; arm_BFM; arm_BIC; arm_BIC_VEC; arm_BICS; arm_BIF; arm_BIT;
-       arm_BL; arm_BL_ABSOLUTE; arm_BR; arm_Bcond;
+       arm_BL; arm_BL_ABSOLUTE; arm_BLR; arm_BR; arm_Bcond;
        arm_CBNZ_ALT; arm_CBZ_ALT; arm_CCMN; arm_CCMP; arm_CLZ;
        arm_CMGE_VEC_ALT; arm_CMGT_VEC_ALT; arm_CMHI_VEC_ALT; arm_CMLE_VEC_ZERO_ALT; arm_CNT_ALT;
        arm_CSEL; arm_CSINC; arm_CSINV; arm_CSNEG;
@@ -4301,7 +4323,7 @@ let ARM_OPERATION_CLAUSES =
        arm_ORN; arm_ORR; arm_ORR_VEC;
        arm_PMUL_VEC_ALT;
        arm_PMULL_VEC_ALT; arm_PMULL2_VEC_ALT;
-       arm_RET; arm_REV; arm_REV32_VEC_ALT; arm_REV64_VEC_ALT; arm_RORV;
+       arm_RET; arm_REV; arm_REV16; arm_REV32_VEC_ALT; arm_REV64_VEC_ALT; arm_RORV;
        arm_RSHRN_ALT; arm_RSHRN2_ALT;
        arm_SADDW_ALT; arm_SADDW2_ALT;
        arm_SBC; arm_SBCS_ALT; arm_SBFM; arm_SHL_VEC_ALT; arm_SHRN_ALT; arm_SHRN2_ALT;

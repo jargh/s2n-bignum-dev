@@ -316,6 +316,9 @@ let iclasses =
   "0101101011000000000010xxxxxxxxxx";
   "1101101011000000000011xxxxxxxxxx";
 
+  (*** REV16, 32 and 64 bits ***)
+  "x101101011000000000001xxxxxxxxxx";
+
   (*** REV64 ***)
   "01001110xx100000000010xxxxxxxxxx";
 
@@ -859,9 +862,10 @@ let check_insns () =
     "xx0100010xxxxxxxxxxxxx11111xxxxx";
     "11001011001xxxxxxxxxxx11111xxxxx";
 
-    (*** ret, br ***)
+    (*** ret, br, blr ***)
     "1101011001011111000000xxxxx00000";
     "1101011000011111000000xxxxx00000";
+    "1101011000111111000000xxxxx00000";
 
     (*** bti c: the BTI landing pad at the head of an indirectly-called   ***)
     (*** subroutine.  A hint with no register or memory effect, so there  ***)
