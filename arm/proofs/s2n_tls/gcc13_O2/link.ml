@@ -13,6 +13,7 @@
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_calculate_stacktrace_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_validate_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_init_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ensure_memmove_trace_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -20,5 +21,7 @@ let S2N_BLOB_VALIDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_BLOB_VALIDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_BLOB_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_BLOB_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ENSURE_MEMMOVE_TRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_ENSURE_MEMMOVE_TRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
