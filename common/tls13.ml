@@ -1261,7 +1261,8 @@ let TLS_DECODES_GET_PRE_SHARED_KEY_SERVER = prove
 
 (* ------------------------------------------------------------------------- *)
 (* Evaluation of the encodings and of the conditions of well-formedness for  *)
-(* explicit contents, with explicit lists and numerals.                      *)
+(* explicit contents, with explicit lists and numerals, by call-by-value     *)
+(* evaluation (compute.ml).                                                  *)
 (* ------------------------------------------------------------------------- *)
 
 let TLS_MSG_TYPES =
@@ -1319,10 +1320,17 @@ let BYTELIST_OF_NUM_CONV =
     | _ -> failwith "BYTELIST_OF_NUM_CONV";;
 
 let TLS_EVAL_CONV =
-  REWRITE_CONV(TLS_ENCODINGS @ TLS_MSG_TYPES @ TLS_EXT_TYPES @
-               [MAP; ITLIST; ALL]) THENC
-  REDEPTH_CONV
-   (LENGTH_CONV ORELSEC BYTELIST_OF_NUM_CONV ORELSEC REVERSE_CONV ORELSEC
-    GEN_REWRITE_CONV I [APPEND] ORELSEC WORD_RED_CONV ORELSEC
-    NUM_RED_CONV) THENC
-  REWRITE_CONV[];;
+  let cs = Compute.bool_compset() in
+  Compute.add_thms (TLS_ENCODINGS @ TLS_MSG_TYPES @ TLS_EXT_TYPES @
+                    [MAP; ITLIST; ALL; APPEND]) cs;
+  List.iter (fun t -> Compute.add_conv (t,1,LENGTH_CONV) cs)
+   [`LENGTH:byte list->num`; `LENGTH:(byte list)list->num`];
+  List.iter (fun t -> Compute.add_conv (t,1,WORD_RED_CONV) cs)
+   [`val:byte->num`; `val:int16->num`; `val:int32->num`];
+  List.iter (fun t -> Compute.add_conv (t,2,NUM_RED_CONV) cs)
+   [`(+):num->num->num`; `(-):num->num->num`; `( * ):num->num->num`;
+    `(EXP):num->num->num`; `(DIV):num->num->num`; `(MOD):num->num->num`;
+    `(<=):num->num->bool`; `(<):num->num->bool`; `(=):num->num->bool`];
+  Compute.add_conv (`bytelist_of_num`,2,BYTELIST_OF_NUM_CONV) cs;
+  Compute.add_conv (`REVERSE:byte list->byte list`,1,REVERSE_CONV) cs;
+  Compute.CBV_CONV cs THENC REWRITE_CONV[];;
