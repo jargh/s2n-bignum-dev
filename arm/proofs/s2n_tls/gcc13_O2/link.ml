@@ -18,6 +18,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_add_overflow_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_slice_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_zero_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_init_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_read_bytes_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_read_uint8_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_read_uint16_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -35,5 +38,11 @@ let S2N_BLOB_ZERO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_BLOB_ZERO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_STUFFER_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_STUFFER_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_READ_BYTES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_READ_BYTES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_READ_UINT8_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_READ_UINT8_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_READ_UINT16_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_READ_UINT16_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
