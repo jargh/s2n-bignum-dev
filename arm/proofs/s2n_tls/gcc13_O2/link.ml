@@ -1,0 +1,24 @@
+(*
+ * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
+ *)
+
+(* ========================================================================= *)
+(* The proofs of this build in one session: each proof file proves its       *)
+(* theorems relative to the contracts of the callees, which relative_close   *)
+(* discharges with the proved theorems for them; relative_report checks that *)
+(* every stated contract has been proved.                                    *)
+(* ========================================================================= *)
+
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_calculate_stacktrace_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_validate_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_init_proof.ml";;
+
+let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_BLOB_VALIDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_BLOB_VALIDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_BLOB_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_BLOB_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+
+relative_report ();;
