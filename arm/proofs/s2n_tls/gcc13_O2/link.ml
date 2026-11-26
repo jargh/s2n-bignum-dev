@@ -47,6 +47,15 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_supported_sig_scheme_list_proof.ml";
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_signature_algorithms_recv_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_server_name_parse_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_server_name_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_get_protocol_version_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_get_security_policy_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_is_quic_enabled_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_get_minimum_supported_version_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_type_check_tls13_flag_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_hello_retry_handshake_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_queue_reader_unsupported_protocol_version_alert_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extensions_client_supported_versions_process_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_supported_versions_recv_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -130,4 +139,31 @@ let S2N_CLIENT_SERVER_NAME_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_CLIENT_SERVER_NAME_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_CLIENT_SERVER_NAME_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_GET_PROTOCOL_VERSION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_GET_PROTOCOL_VERSION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_GET_SECURITY_POLICY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_GET_SECURITY_POLICY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_IS_QUIC_ENABLED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_IS_QUIC_ENABLED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_GET_MINIMUM_SUPPORTED_VERSION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_CONNECTION_GET_MINIMUM_SUPPORTED_VERSION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HANDSHAKE_TYPE_CHECK_TLS13_FLAG_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_HANDSHAKE_TYPE_CHECK_TLS13_FLAG_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_IS_HELLO_RETRY_HANDSHAKE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_IS_HELLO_RETRY_HANDSHAKE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_QUEUE_READER_UNSUPPORTED_PROTOCOL_VERSION_ALERT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_QUEUE_READER_UNSUPPORTED_PROTOCOL_VERSION_ALERT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSIONS_CLIENT_SUPPORTED_VERSIONS_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_EXTENSIONS_CLIENT_SUPPORTED_VERSIONS_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_SUPPORTED_VERSIONS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CLIENT_SUPPORTED_VERSIONS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 relative_report ();;
