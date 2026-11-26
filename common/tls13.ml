@@ -6,14 +6,14 @@
 (* ========================================================================= *)
 (* The syntax of TLS 1.3 messages (RFC 8446). The specification of each kind *)
 (* of message is a function giving its bytes from its contents, together     *)
-(* with the conditions on the contents (such as the bounds on the lengths    *)
-(* of vectors) for it to be well-formed. Decoders of messages, which an      *)
+(* with the conditions on the contents (such as the bounds on the lengths of *)
+(* vectors) for it to be well-formed. Decoders of messages, which an         *)
 (* implementation's parser can be compared with, are defined separately and  *)
 (* proved to be the inverses of the encodings of well-formed contents. The   *)
-(* contents are as in the RFC's structures, and the conditions are those of  *)
-(* the syntax only, not the requirements on the values (such as a            *)
-(* legacy_version of 0x0303). Known-answer tests are in                      *)
-(* common/tls13_kats.ml.                                                     *)
+(* contents are as in the RFC's structures (and RFC 6066's for the           *)
+(* server_name extension), and the conditions are those of the syntax only,  *)
+(* not the requirements on the values (such as a legacy_version of 0x0303).  *)
+(* Known-answer tests are in common/tls13_kats.ml.                           *)
 (* ========================================================================= *)
 
 needs "common/words2.ml";;
@@ -473,6 +473,28 @@ let tls_offered_psks_wf = define
 
 let tls_pre_shared_key_server = new_definition
  `tls_pre_shared_key_server (i:int16) = tls_u16 i`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The data of the server_name extension of a ClientHello (RFC 6066, 3): a   *)
+(* vector of names, each its type (0 for host_name, the only one defined)    *)
+(* and, for a host name, a vector of its bytes. Names of other types, whose  *)
+(* syntax is not defined, are not covered.                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let tls_host_name = new_definition
+ `tls_host_name (h:byte list) = CONS (word 0) (tls_vector 2 h)`;;
+
+let tls_host_name_wf = new_definition
+ `tls_host_name_wf (h:byte list) <=> tls_bounded 1 (2 EXP 16 - 1) h`;;
+
+let tls_server_name_list = new_definition
+ `tls_server_name_list (hs:(byte list)list) =
+    tls_vector 2 (tls_list tls_host_name hs)`;;
+
+let tls_server_name_list_wf = new_definition
+ `tls_server_name_list_wf (hs:(byte list)list) <=>
+    ALL tls_host_name_wf hs /\
+    tls_bounded 1 (2 EXP 16 - 1) (tls_list tls_host_name hs)`;;
 
 (* ========================================================================= *)
 (* Decoders. A decoder p of some kind of value, applied to a byte list l,    *)
@@ -1259,6 +1281,41 @@ let TLS_DECODES_GET_PRE_SHARED_KEY_SERVER = prove
    [tls_get_pre_shared_key_server; tls_pre_shared_key_server]
    TLS_DECODES_GET_U16);;
 
+let tls_get_host_name = new_definition
+ `tls_get_host_name l =
+    tls_bind (tls_get_u8 l)
+     (\t r. if t = word 0 then tls_get_vector 2 1 (2 EXP 16 - 1) r
+            else NONE)`;;
+
+let TLS_DECODES_GET_HOST_NAME = prove
+ (`tls_decodes tls_get_host_name tls_host_name tls_host_name_wf`,
+  REWRITE_TAC[tls_decodes; tls_get_host_name; tls_host_name;
+              tls_host_name_wf; TLS_BIND_EQ_SOME] THEN
+  REWRITE_TAC[REWRITE_RULE[tls_decodes; APPEND] TLS_DECODES_GET_U8] THEN
+  REWRITE_TAC[COND_RAND; COND_RATOR; option_DISTINCT] THEN
+  REWRITE_TAC[REWRITE_RULE[tls_decodes] (MATCH_MP TLS_DECODES_GET_VECTOR
+   (ARITH_RULE `2 EXP 16 - 1 < 256 EXP 2`))] THEN
+  REWRITE_TAC[TAUT `(if p then q else F) <=> p /\ q`; APPEND] THEN
+  MESON_TAC[]);;
+
+let tls_get_server_name_list = new_definition
+ `tls_get_server_name_list =
+    tls_get_vector_of 2 1 (2 EXP 16 - 1) tls_get_host_name`;;
+
+let TLS_DECODES_GET_SERVER_NAME_LIST = prove
+ (`tls_decodes tls_get_server_name_list tls_server_name_list
+               tls_server_name_list_wf`,
+  MP_TAC(ISPECL [`2`; `1`; `2 EXP 16 - 1`; `tls_get_host_name`;
+                 `tls_host_name`; `tls_host_name_wf`]
+         TLS_DECODES_GET_VECTOR_OF) THEN
+  REWRITE_TAC[TLS_DECODES_GET_HOST_NAME] THEN
+  ANTS_TAC THENL
+   [CONV_TAC NUM_REDUCE_CONV THEN
+    REWRITE_TAC[tls_host_name; NOT_CONS_NIL];
+    DISCH_THEN(TLS_DECODES_ALIAS_TAC
+     [tls_get_server_name_list; tls_server_name_list;
+      tls_server_name_list_wf])]);;
+
 (* ------------------------------------------------------------------------- *)
 (* Evaluation of the encodings and of the conditions of well-formedness for  *)
 (* explicit contents, with explicit lists and numerals, by call-by-value     *)
@@ -1302,7 +1359,9 @@ let TLS_ENCODINGS =
   tls_key_share_server_wf; tls_psk_key_exchange_modes;
   tls_psk_key_exchange_modes_wf; tls_early_data_indication;
   tls_psk_identity; tls_psk_identity_wf; tls_offered_psks;
-  tls_offered_psks_wf; tls_pre_shared_key_server; tls_option;
+  tls_offered_psks_wf; tls_pre_shared_key_server; tls_host_name;
+  tls_host_name_wf; tls_server_name_list; tls_server_name_list_wf;
+  tls_option;
   tls_option_wf; tls_list; tls_vector; tls_bounded; tls_u16; tls_u32;
   tls_uint];;
 

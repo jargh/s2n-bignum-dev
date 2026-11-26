@@ -42,7 +42,8 @@ let TLS_KAT_TAC defs =
                TLS_DECODES_GET_KEY_SHARE_HELLO_RETRY_REQUEST;
               MATCH_MP TLS_DECODE_DECODES TLS_DECODES_GET_OFFERED_PSKS;
               MATCH_MP TLS_DECODE_DECODES
-               TLS_DECODES_GET_PRE_SHARED_KEY_SERVER]
+               TLS_DECODES_GET_PRE_SHARED_KEY_SERVER;
+              MATCH_MP TLS_DECODE_DECODES TLS_DECODES_GET_SERVER_NAME_LIST]
   THEN REWRITE_TAC defs THEN CONV_TAC TLS_EVAL_CONV;;
 
 
@@ -168,6 +169,14 @@ let RFC8448_1RTT_CLIENT_HELLO = prove
        (word 0x002d,[word 0x01; word 0x01]);
        (word 0x001c,[word 0x40; word 0x01])]))`,
   TLS_KAT_TAC [rfc8448_1rtt_client_hello; rfc8448_1rtt_client_hello_body]);;
+
+let RFC8448_1RTT_CLIENT_HELLO_SERVER_NAME = prove
+ (`tls_decode tls_get_server_name_list
+    [word 0x00; word 0x09; word 0x00; word 0x00; word 0x06; word 0x73;
+     word 0x65; word 0x72; word 0x76; word 0x65; word 0x72] =
+   SOME
+    ([[word 0x73; word 0x65; word 0x72; word 0x76; word 0x65; word 0x72]])`,
+  TLS_KAT_TAC []);;
 
 let RFC8448_1RTT_CLIENT_HELLO_SUPPORTED_GROUPS = prove
  (`tls_decode tls_get_named_group_list
@@ -1193,6 +1202,14 @@ let RFC8448_0RTT_CLIENT_HELLO = prove
         word 0xa3; word 0x1b; word 0x9e; word 0x5f; word 0x9d])]))`,
   TLS_KAT_TAC [rfc8448_0rtt_client_hello; rfc8448_0rtt_client_hello_body]);;
 
+let RFC8448_0RTT_CLIENT_HELLO_SERVER_NAME = prove
+ (`tls_decode tls_get_server_name_list
+    [word 0x00; word 0x09; word 0x00; word 0x00; word 0x06; word 0x73;
+     word 0x65; word 0x72; word 0x76; word 0x65; word 0x72] =
+   SOME
+    ([[word 0x73; word 0x65; word 0x72; word 0x76; word 0x65; word 0x72]])`,
+  TLS_KAT_TAC []);;
+
 let RFC8448_0RTT_CLIENT_HELLO_SUPPORTED_GROUPS = prove
  (`tls_decode tls_get_named_group_list
     [word 0x00; word 0x12; word 0x00; word 0x1d; word 0x00; word 0x17;
@@ -1692,6 +1709,14 @@ let RFC8448_HRR_CLIENT_HELLO_1 = prove
        (word 0x002d,[word 0x01; word 0x01]);
        (word 0x001c,[word 0x40; word 0x01])]))`,
   TLS_KAT_TAC [rfc8448_hrr_client_hello_1; rfc8448_hrr_client_hello_1_body]);;
+
+let RFC8448_HRR_CLIENT_HELLO_1_SERVER_NAME = prove
+ (`tls_decode tls_get_server_name_list
+    [word 0x00; word 0x09; word 0x00; word 0x00; word 0x06; word 0x73;
+     word 0x65; word 0x72; word 0x76; word 0x65; word 0x72] =
+   SOME
+    ([[word 0x73; word 0x65; word 0x72; word 0x76; word 0x65; word 0x72]])`,
+  TLS_KAT_TAC []);;
 
 let RFC8448_HRR_CLIENT_HELLO_1_SUPPORTED_GROUPS = prove
  (`tls_decode tls_get_named_group_list
@@ -2203,6 +2228,14 @@ let RFC8448_HRR_CLIENT_HELLO_2 = prove
         word 0x00; word 0x00; word 0x00; word 0x00; word 0x00; word 0x00;
         word 0x00])]))`,
   TLS_KAT_TAC [rfc8448_hrr_client_hello_2; rfc8448_hrr_client_hello_2_body]);;
+
+let RFC8448_HRR_CLIENT_HELLO_2_SERVER_NAME = prove
+ (`tls_decode tls_get_server_name_list
+    [word 0x00; word 0x09; word 0x00; word 0x00; word 0x06; word 0x73;
+     word 0x65; word 0x72; word 0x76; word 0x65; word 0x72] =
+   SOME
+    ([[word 0x73; word 0x65; word 0x72; word 0x76; word 0x65; word 0x72]])`,
+  TLS_KAT_TAC []);;
 
 let RFC8448_HRR_CLIENT_HELLO_2_SUPPORTED_GROUPS = prove
  (`tls_decode tls_get_named_group_list
@@ -3010,6 +3043,14 @@ let RFC8448_AUTH_CLIENT_HELLO = prove
        (word 0x002d,[word 0x01; word 0x01]);
        (word 0x001c,[word 0x40; word 0x01])]))`,
   TLS_KAT_TAC [rfc8448_auth_client_hello; rfc8448_auth_client_hello_body]);;
+
+let RFC8448_AUTH_CLIENT_HELLO_SERVER_NAME = prove
+ (`tls_decode tls_get_server_name_list
+    [word 0x00; word 0x09; word 0x00; word 0x00; word 0x06; word 0x73;
+     word 0x65; word 0x72; word 0x76; word 0x65; word 0x72] =
+   SOME
+    ([[word 0x73; word 0x65; word 0x72; word 0x76; word 0x65; word 0x72]])`,
+  TLS_KAT_TAC []);;
 
 let RFC8448_AUTH_CLIENT_HELLO_SUPPORTED_GROUPS = prove
  (`tls_decode tls_get_named_group_list
@@ -4067,6 +4108,14 @@ let RFC8448_COMPAT_CLIENT_HELLO = prove
        (word 0x001c,[word 0x40; word 0x01])]))`,
   TLS_KAT_TAC [rfc8448_compat_client_hello;
                rfc8448_compat_client_hello_body]);;
+
+let RFC8448_COMPAT_CLIENT_HELLO_SERVER_NAME = prove
+ (`tls_decode tls_get_server_name_list
+    [word 0x00; word 0x09; word 0x00; word 0x00; word 0x06; word 0x73;
+     word 0x65; word 0x72; word 0x76; word 0x65; word 0x72] =
+   SOME
+    ([[word 0x73; word 0x65; word 0x72; word 0x76; word 0x65; word 0x72]])`,
+  TLS_KAT_TAC []);;
 
 let RFC8448_COMPAT_CLIENT_HELLO_SUPPORTED_GROUPS = prove
  (`tls_decode tls_get_named_group_list
