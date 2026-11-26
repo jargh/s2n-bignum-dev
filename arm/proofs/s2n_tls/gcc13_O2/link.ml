@@ -42,6 +42,11 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_mem_malloc_no_mlock_impl_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_mem_free_no_mlock_impl_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_free_without_wipe_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_free_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_skip_read_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_supported_sig_scheme_list_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_signature_algorithms_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_server_name_parse_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_server_name_recv_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -111,5 +116,18 @@ let S2N_FREE_WITHOUT_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_FREE_WITHOUT_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
-
+let S2N_STUFFER_SKIP_READ_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_SKIP_READ_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_SIGNATURE_ALGORITHMS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CLIENT_SIGNATURE_ALGORITHMS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_SERVER_NAME_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CLIENT_SERVER_NAME_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_SERVER_NAME_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CLIENT_SERVER_NAME_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 relative_report ();;
