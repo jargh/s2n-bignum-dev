@@ -496,6 +496,114 @@ let tls_server_name_list_wf = new_definition
     ALL tls_host_name_wf hs /\
     tls_bounded 1 (2 EXP 16 - 1) (tls_list tls_host_name hs)`;;
 
+(* ------------------------------------------------------------------------- *)
+(* Records (RFC 8446, 5.1 and 5.2): the content type, the                    *)
+(* legacy_record_version and the fragment (for a protected record, the       *)
+(* encrypted_record), as a vector with a 2-byte length of at most 2^14 bytes *)
+(* for a TLSPlaintext and 2^14 + 256 for a TLSCiphertext. The plaintext of a *)
+(* protected record (TLSInnerPlaintext) is its content, then its content     *)
+(* type, which is not 0, then zeros of padding, with at most 2^14 + 1 bytes  *)
+(* in all.                                                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let tls_content_invalid = new_definition
+ `tls_content_invalid:byte = word 0`;;
+let tls_content_change_cipher_spec = new_definition
+ `tls_content_change_cipher_spec:byte = word 20`;;
+let tls_content_alert = new_definition
+ `tls_content_alert:byte = word 21`;;
+let tls_content_handshake = new_definition
+ `tls_content_handshake:byte = word 22`;;
+let tls_content_application_data = new_definition
+ `tls_content_application_data:byte = word 23`;;
+
+let tls_record = define
+ `tls_record (t:byte,v:int16,f:byte list) =
+    CONS t (APPEND (tls_u16 v) (tls_vector 2 f))`;;
+
+let tls_plaintext_wf = define
+ `tls_plaintext_wf (t:byte,v:int16,f:byte list) <=>
+    tls_bounded 0 (2 EXP 14) f`;;
+
+let tls_ciphertext_wf = define
+ `tls_ciphertext_wf (t:byte,v:int16,f:byte list) <=>
+    tls_bounded 0 (2 EXP 14 + 256) f`;;
+
+let tls_inner_plaintext = define
+ `tls_inner_plaintext (c:byte list,t:byte,n:num) =
+    APPEND c (CONS t (REPLICATE n (word 0)))`;;
+
+let tls_inner_plaintext_wf = define
+ `tls_inner_plaintext_wf (c:byte list,t:byte,n:num) <=>
+    ~(t = word 0) /\ LENGTH c + 1 + n <= 2 EXP 14 + 1`;;
+
+(* ------------------------------------------------------------------------- *)
+(* Alerts (RFC 8446, 6): the level and the description, one byte each.       *)
+(* ------------------------------------------------------------------------- *)
+
+let tls_alert = define
+ `tls_alert (lv:byte,d:byte) = [lv; d]`;;
+
+let tls_alert_warning = new_definition
+ `tls_alert_warning:byte = word 1`;;
+let tls_alert_fatal = new_definition
+ `tls_alert_fatal:byte = word 2`;;
+
+let tls_alert_close_notify = new_definition
+ `tls_alert_close_notify:byte = word 0`;;
+let tls_alert_unexpected_message = new_definition
+ `tls_alert_unexpected_message:byte = word 10`;;
+let tls_alert_bad_record_mac = new_definition
+ `tls_alert_bad_record_mac:byte = word 20`;;
+let tls_alert_record_overflow = new_definition
+ `tls_alert_record_overflow:byte = word 22`;;
+let tls_alert_handshake_failure = new_definition
+ `tls_alert_handshake_failure:byte = word 40`;;
+let tls_alert_bad_certificate = new_definition
+ `tls_alert_bad_certificate:byte = word 42`;;
+let tls_alert_unsupported_certificate = new_definition
+ `tls_alert_unsupported_certificate:byte = word 43`;;
+let tls_alert_certificate_revoked = new_definition
+ `tls_alert_certificate_revoked:byte = word 44`;;
+let tls_alert_certificate_expired = new_definition
+ `tls_alert_certificate_expired:byte = word 45`;;
+let tls_alert_certificate_unknown = new_definition
+ `tls_alert_certificate_unknown:byte = word 46`;;
+let tls_alert_illegal_parameter = new_definition
+ `tls_alert_illegal_parameter:byte = word 47`;;
+let tls_alert_unknown_ca = new_definition
+ `tls_alert_unknown_ca:byte = word 48`;;
+let tls_alert_access_denied = new_definition
+ `tls_alert_access_denied:byte = word 49`;;
+let tls_alert_decode_error = new_definition
+ `tls_alert_decode_error:byte = word 50`;;
+let tls_alert_decrypt_error = new_definition
+ `tls_alert_decrypt_error:byte = word 51`;;
+let tls_alert_protocol_version = new_definition
+ `tls_alert_protocol_version:byte = word 70`;;
+let tls_alert_insufficient_security = new_definition
+ `tls_alert_insufficient_security:byte = word 71`;;
+let tls_alert_internal_error = new_definition
+ `tls_alert_internal_error:byte = word 80`;;
+let tls_alert_inappropriate_fallback = new_definition
+ `tls_alert_inappropriate_fallback:byte = word 86`;;
+let tls_alert_user_canceled = new_definition
+ `tls_alert_user_canceled:byte = word 90`;;
+let tls_alert_missing_extension = new_definition
+ `tls_alert_missing_extension:byte = word 109`;;
+let tls_alert_unsupported_extension = new_definition
+ `tls_alert_unsupported_extension:byte = word 110`;;
+let tls_alert_unrecognized_name = new_definition
+ `tls_alert_unrecognized_name:byte = word 112`;;
+let tls_alert_bad_certificate_status_response = new_definition
+ `tls_alert_bad_certificate_status_response:byte = word 113`;;
+let tls_alert_unknown_psk_identity = new_definition
+ `tls_alert_unknown_psk_identity:byte = word 115`;;
+let tls_alert_certificate_required = new_definition
+ `tls_alert_certificate_required:byte = word 116`;;
+let tls_alert_no_application_protocol = new_definition
+ `tls_alert_no_application_protocol:byte = word 120`;;
+
 (* ========================================================================= *)
 (* Decoders. A decoder p of some kind of value, applied to a byte list l,    *)
 (* gives SOME(x,r) if l starts with the encoding of a value x, followed by   *)
@@ -1317,6 +1425,115 @@ let TLS_DECODES_GET_SERVER_NAME_LIST = prove
       tls_server_name_list_wf])]);;
 
 (* ------------------------------------------------------------------------- *)
+(* Decoders of records (with the bound on the length of the fragment of a    *)
+(* TLSPlaintext or a TLSCiphertext), of alerts, and of the plaintext of a    *)
+(* protected record, whose content type is its last byte that is not 0.      *)
+(* ------------------------------------------------------------------------- *)
+
+let tls_get_record = new_definition
+ `tls_get_record hi l =
+    tls_bind (tls_get_u8 l) (\t r.
+    tls_bind (tls_get_u16 r) (\v r.
+    tls_bind (tls_get_vector 2 0 hi r) (\f r. SOME((t,v,f),r))))`;;
+
+let tls_get_plaintext = new_definition
+ `tls_get_plaintext = tls_get_record (2 EXP 14)`;;
+
+let tls_get_ciphertext = new_definition
+ `tls_get_ciphertext = tls_get_record (2 EXP 14 + 256)`;;
+
+let TLS_DECODES_GET_PLAINTEXT = prove
+ (`tls_decodes tls_get_plaintext tls_record tls_plaintext_wf`,
+  TLS_DECODES_TAC ([],[])
+   [tls_get_plaintext; tls_get_record; tls_record; tls_plaintext_wf]
+   [TLS_DECODES_GET_U8; TLS_DECODES_GET_U16;
+    MATCH_MP TLS_DECODES_GET_VECTOR (ARITH_RULE `2 EXP 14 < 256 EXP 2`)]);;
+
+let TLS_DECODES_GET_CIPHERTEXT = prove
+ (`tls_decodes tls_get_ciphertext tls_record tls_ciphertext_wf`,
+  TLS_DECODES_TAC ([],[])
+   [tls_get_ciphertext; tls_get_record; tls_record; tls_ciphertext_wf]
+   [TLS_DECODES_GET_U8; TLS_DECODES_GET_U16;
+    MATCH_MP TLS_DECODES_GET_VECTOR
+     (ARITH_RULE `2 EXP 14 + 256 < 256 EXP 2`)]);;
+
+let tls_get_alert = new_definition
+ `tls_get_alert l =
+    tls_bind (tls_get_u8 l)
+     (\lv r. tls_bind (tls_get_u8 r) (\d r. SOME((lv,d),r)))`;;
+
+let TLS_DECODES_GET_ALERT = prove
+ (`tls_decodes tls_get_alert tls_alert (\a. T)`,
+  TLS_DECODES_TAC ([],[]) [tls_get_alert; tls_alert]
+   [TLS_DECODES_GET_U8]);;
+
+let tls_unpad = define
+ `tls_unpad n ([]:byte list) = NONE /\
+  tls_unpad n (CONS h t) =
+    if h = word 0 then tls_unpad (n + 1) t else SOME(REVERSE t,h,n)`;;
+
+let TLS_UNPAD = prove
+ (`!r m c t n.
+        tls_unpad m r = SOME(c,t,n) <=>
+        m <= n /\ ~(t = word 0) /\
+        r = APPEND (REPLICATE (n - m) (word 0)) (CONS t (REVERSE c))`,
+  LIST_INDUCT_TAC THEN REWRITE_TAC[tls_unpad; option_DISTINCT] THENL
+   [REPEAT GEN_TAC THEN
+    MATCH_MP_TAC(TAUT `~r ==> ~(p /\ q /\ r)`) THEN
+    DISCH_THEN(MP_TAC o AP_TERM `LENGTH:byte list->num`) THEN
+    REWRITE_TAC[LENGTH; LENGTH_APPEND] THEN ARITH_TAC;
+    ALL_TAC] THEN
+  MAP_EVERY X_GEN_TAC
+   [`m:num`; `c:byte list`; `u:byte`; `n:num`] THEN
+  COND_CASES_TAC THEN ASM_REWRITE_TAC[] THENL
+   [ASM_CASES_TAC `m + 1 <= n` THENL
+     [SUBGOAL_THEN `n - m = SUC(n - (m + 1))` SUBST1_TAC THENL
+       [ASM_ARITH_TAC; ALL_TAC] THEN
+      REWRITE_TAC[REPLICATE; APPEND; CONS_11] THEN
+      ASM_SIMP_TAC[ARITH_RULE `m + 1 <= n ==> m <= n`];
+      ASM_REWRITE_TAC[] THEN
+      ASM_CASES_TAC `n:num = m` THENL
+       [ASM_REWRITE_TAC[SUB_REFL; REPLICATE; APPEND; CONS_11] THEN
+        MESON_TAC[];
+        ASM_ARITH_TAC]];
+    REWRITE_TAC[option_INJ; PAIR_EQ] THEN
+    ASM_CASES_TAC `n:num = m` THENL
+     [ASM_REWRITE_TAC[SUB_REFL; REPLICATE; APPEND; CONS_11; LE_REFL] THEN
+      ASM_MESON_TAC[REVERSE_REVERSE];
+      ASM_CASES_TAC `m <= n` THEN ASM_REWRITE_TAC[] THEN
+      SUBGOAL_THEN `n - m = SUC(n - (m + 1))` SUBST1_TAC THENL
+       [ASM_ARITH_TAC; ALL_TAC] THEN
+      REWRITE_TAC[REPLICATE; APPEND; CONS_11] THEN ASM_MESON_TAC[]]]);;
+
+let tls_decode_inner_plaintext = new_definition
+ `tls_decode_inner_plaintext (l:byte list) =
+    if LENGTH l <= 2 EXP 14 + 1 then tls_unpad 0 (REVERSE l) else NONE`;;
+
+let REVERSE_REPLICATE = prove
+ (`!n x:A. REVERSE(REPLICATE n x) = REPLICATE n x`,
+  let lemma = prove
+   (`!n x:A. APPEND (REPLICATE n x) [x] = CONS x (REPLICATE n x)`,
+    INDUCT_TAC THEN ASM_REWRITE_TAC[REPLICATE; APPEND]) in
+  INDUCT_TAC THEN ASM_REWRITE_TAC[REPLICATE; REVERSE; lemma]);;
+
+let TLS_DECODE_INNER_PLAINTEXT = prove
+ (`!l x. tls_decode_inner_plaintext l = SOME x <=>
+         tls_inner_plaintext_wf x /\ l = tls_inner_plaintext x`,
+  GEN_TAC THEN REWRITE_TAC[FORALL_PAIR_THM] THEN
+  MAP_EVERY X_GEN_TAC [`c:byte list`; `t:byte`; `n:num`] THEN
+  REWRITE_TAC[tls_decode_inner_plaintext; tls_inner_plaintext_wf;
+              tls_inner_plaintext] THEN
+  REWRITE_TAC[COND_RAND; COND_RATOR; option_DISTINCT; TLS_UNPAD;
+              SUB_0; LE_0; TAUT `(if p then q else F) <=> p /\ q`] THEN
+  REWRITE_TAC[MESON[REVERSE_REVERSE]
+   `REVERSE l = x <=> l = REVERSE x`] THEN
+  REWRITE_TAC[REVERSE_APPEND; REVERSE; REVERSE_REPLICATE; REVERSE_REVERSE;
+              GSYM APPEND_ASSOC; APPEND] THEN
+  ASM_CASES_TAC `l:byte list = APPEND c (CONS t (REPLICATE n (word 0)))` THEN
+  ASM_REWRITE_TAC[LENGTH_APPEND; LENGTH; LENGTH_REPLICATE] THEN
+  EQ_TAC THEN STRIP_TAC THEN ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC);;
+
+(* ------------------------------------------------------------------------- *)
 (* Evaluation of the encodings and of the conditions of well-formedness for  *)
 (* explicit contents, with explicit lists and numerals, by call-by-value     *)
 (* evaluation (compute.ml).                                                  *)
@@ -1340,6 +1557,26 @@ let TLS_EXT_TYPES =
   tls_ext_oid_filters; tls_ext_post_handshake_auth;
   tls_ext_signature_algorithms_cert; tls_ext_key_share];;
 
+let TLS_CONTENT_TYPES =
+ [tls_content_invalid; tls_content_change_cipher_spec; tls_content_alert;
+  tls_content_handshake; tls_content_application_data];;
+
+let TLS_ALERTS =
+ [tls_alert_warning; tls_alert_fatal; tls_alert_close_notify;
+  tls_alert_unexpected_message; tls_alert_bad_record_mac;
+  tls_alert_record_overflow; tls_alert_handshake_failure;
+  tls_alert_bad_certificate; tls_alert_unsupported_certificate;
+  tls_alert_certificate_revoked; tls_alert_certificate_expired;
+  tls_alert_certificate_unknown; tls_alert_illegal_parameter;
+  tls_alert_unknown_ca; tls_alert_access_denied; tls_alert_decode_error;
+  tls_alert_decrypt_error; tls_alert_protocol_version;
+  tls_alert_insufficient_security; tls_alert_internal_error;
+  tls_alert_inappropriate_fallback; tls_alert_user_canceled;
+  tls_alert_missing_extension; tls_alert_unsupported_extension;
+  tls_alert_unrecognized_name; tls_alert_bad_certificate_status_response;
+  tls_alert_unknown_psk_identity; tls_alert_certificate_required;
+  tls_alert_no_application_protocol];;
+
 let TLS_ENCODINGS =
  [tls_handshake; tls_handshake_wf; tls_extension; tls_extension_wf;
   tls_extensions; tls_extensions_wf; tls_client_hello; tls_client_hello_wf;
@@ -1361,7 +1598,8 @@ let TLS_ENCODINGS =
   tls_psk_identity; tls_psk_identity_wf; tls_offered_psks;
   tls_offered_psks_wf; tls_pre_shared_key_server; tls_host_name;
   tls_host_name_wf; tls_server_name_list; tls_server_name_list_wf;
-  tls_option;
+  tls_record; tls_plaintext_wf; tls_ciphertext_wf; tls_inner_plaintext;
+  tls_inner_plaintext_wf; tls_alert; tls_option;
   tls_option_wf; tls_list; tls_vector; tls_bounded; tls_u16; tls_u32;
   tls_uint];;
 
@@ -1381,11 +1619,15 @@ let BYTELIST_OF_NUM_CONV =
 let TLS_EVAL_CONV =
   let cs = Compute.bool_compset() in
   Compute.add_thms (TLS_ENCODINGS @ TLS_MSG_TYPES @ TLS_EXT_TYPES @
-                    [MAP; ITLIST; ALL; APPEND]) cs;
+                    TLS_CONTENT_TYPES @ TLS_ALERTS @
+                    [MAP; ITLIST; ALL; APPEND; REPLICATE]) cs;
   List.iter (fun t -> Compute.add_conv (t,1,LENGTH_CONV) cs)
    [`LENGTH:byte list->num`; `LENGTH:(byte list)list->num`];
   List.iter (fun t -> Compute.add_conv (t,1,WORD_RED_CONV) cs)
    [`val:byte->num`; `val:int16->num`; `val:int32->num`];
+  List.iter (fun t -> Compute.add_conv (t,2,WORD_RED_CONV) cs)
+   [`(=):byte->byte->bool`; `(=):int16->int16->bool`;
+    `(=):int32->int32->bool`];
   List.iter (fun t -> Compute.add_conv (t,2,NUM_RED_CONV) cs)
    [`(+):num->num->num`; `(-):num->num->num`; `( * ):num->num->num`;
     `(EXP):num->num->num`; `(DIV):num->num->num`; `(MOD):num->num->num`;
