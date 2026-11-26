@@ -21,6 +21,12 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_init_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_read_bytes_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_read_uint8_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_read_uint16_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_raw_read_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_reserve_space_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_skip_write_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_init_written_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_erase_and_read_bytes_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_supported_iana_value_to_id_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -44,5 +50,19 @@ let S2N_STUFFER_READ_UINT8_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_STUFFER_READ_UINT8_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_STUFFER_READ_UINT16_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_STUFFER_READ_UINT16_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_RAW_READ_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_RAW_READ_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_RESERVE_SPACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_RESERVE_SPACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_SKIP_WRITE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_SKIP_WRITE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_INIT_WRITTEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_INIT_WRITTEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_ERASE_AND_READ_BYTES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_STUFFER_ERASE_AND_READ_BYTES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_SUPPORTED_IANA_VALUE_TO_ID_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_EXTENSION_SUPPORTED_IANA_VALUE_TO_ID_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
