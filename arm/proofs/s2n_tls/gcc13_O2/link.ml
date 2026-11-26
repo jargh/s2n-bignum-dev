@@ -36,6 +36,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_write_uint24_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_write_header_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_rewrite_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_finish_header_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_parse_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_hello_parse_raw_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -92,5 +94,9 @@ let S2N_STUFFER_REWRITE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_HANDSHAKE_FINISH_HEADER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_HANDSHAKE_FINISH_HEADER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_LIST_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EXTENSION_LIST_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_HELLO_PARSE_RAW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CLIENT_HELLO_PARSE_RAW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
