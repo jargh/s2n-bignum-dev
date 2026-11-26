@@ -61,6 +61,18 @@ byte; its SHA-256 is
    offsets of the fields of s2n-tls's structures and the values of its error
    codes in this build, read from the debug information of a probe compiled
    with the flags of the library's own objects.
+ - `../proofs/s2n_tls/gcc13_O2/F_spec.ml` and `F_proof.ml`: the statement of
+   the correctness of the function F of the image, assumed in the spec file
+   (with `assume_spec` of `common/relative.ml`) and proved in the proof file
+   relative to the statements of the functions that F calls; `link.ml` loads
+   all the proofs, closes the assumptions with `relative_close`, and checks
+   with `relative_report` that every assumed statement has been proved. The
+   external functions (`__tls_get_addr` and functions of the C library) have
+   contracts in `../proofs/s2n_tls/contracts.ml`.
+ - `common/tls13.ml` (at the top of the repository): the syntax of TLS 1.3
+   messages (RFC 8446), for the statements about the parsers and writers of
+   messages, with tests on the example handshake of RFC 8448 in
+   `common/tls13_kats.ml`.
 
 ## Licensing
 
