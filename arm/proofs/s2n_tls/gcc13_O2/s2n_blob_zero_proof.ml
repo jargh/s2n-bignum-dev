@@ -47,22 +47,6 @@ let S2N_BLOB_ZERO_BRANCH_TAC sn =
   SIMP_TAC[WORD_ZX_ZX; DIMINDEX_32; DIMINDEX_64; ARITH] THEN
   ASM_REWRITE_TAC[] THEN DISCH_TAC;;
 
-(* An error report that, after the ADRPs and ADDs of its debug strings,      *)
-(* branches into the code of another one: the 29 steps from the ADRP at      *)
-(* step k to the return of s2n_calculate_stacktrace, as S2N_ERROR_REPORT_TAC *)
-(* with one more step for the branch.                                        *)
-
-let S2N_BLOB_ZERO_JOINED_ERROR_TAC (ex,cstac) k =
-  ARM_STEPS_TAC ex [k] THEN S2N_ADRP_TAC THEN
-  ARM_STEPS_TAC ex ((k + 1)--(k + 2)) THEN S2N_PLT_TAC ex (k + 2) THEN
-  S2N_CALL_TAC "tls_dbg" ex [`read X30 s`] (k + 7) THEN
-  ARM_STEPS_TAC ex ((k + 8)--(k + 10)) THEN S2N_ADRP_TAC THEN
-  ARM_STEPS_TAC ex ((k + 11)--(k + 15)) THEN S2N_ADRP_TAC THEN
-  ARM_STEPS_TAC ex ((k + 16)--(k + 17)) THEN S2N_PLT_TAC ex (k + 17) THEN
-  S2N_CALL_TAC "tls_errno" ex [`read X30 s`] (k + 22) THEN
-  ARM_STEPS_TAC ex ((k + 23)--(k + 27)) THEN
-  cstac [`pc:num`; `read X30 s`] (k + 28);;
-
 let S2N_BLOB_ZERO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
  (S2N_BLOB_ZERO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
   let ex = S2N_BLOB_ZERO_GCC13_O2_EXEC in
@@ -116,7 +100,7 @@ let S2N_BLOB_ZERO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
   ARM_STEPS_TAC ex [8] THEN
   ASM_CASES_TAC `data:int64 = word 0` THEN ASM_REWRITE_TAC[] THENL
    [(* A NULL data pointer with a nonzero size *)
-    ARM_STEPS_TAC ex [9] THEN S2N_BLOB_ZERO_JOINED_ERROR_TAC (ex,cs) 10 THEN
+    ARM_STEPS_TAC ex [9] THEN S2N_JOINED_ERROR_REPORT_TAC (ex,cs) 10 THEN
     ARM_STEPS_TAC ex (39--41) THEN
     ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN CONV_TAC WORD_RULE;
     ALL_TAC] THEN

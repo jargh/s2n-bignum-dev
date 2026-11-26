@@ -33,22 +33,6 @@ let S2N_BLOB_SLICE_SUM_NONZERO = prove
   CONV_TAC(NUM_REDUCE_CONV THENC ONCE_DEPTH_CONV DIVIDES_CONV) THEN
   REWRITE_TAC[]);;
 
-(* The 32-bit argument w, given by an assumption read Wn s0 = w, is the low  *)
-(* half of the ghost x of read Xn: substitute word_zx x for w.               *)
-
-let S2N_BLOB_SLICE_WARG_TAC w x =
-  SUBGOAL_THEN (mk_eq(w,mk_comb(`word_zx:int64->int32`,x)))
-   SUBST_ALL_TAC THENL
-   [FIRST_X_ASSUM(MP_TAC o check (fun th ->
-      is_eq(concl th) && rand(concl th) = w &&
-      (match lhand(concl th) with
-         Comb(Comb(Const("read",_),_),Var("s0",_)) -> true
-       | _ -> false))) THEN
-    ASM_REWRITE_TAC[WREG_EXPAND_CLAUSES; READ_COMPONENT_COMPOSE;
-                    READ_ZEROTOP_32] THEN
-    MESON_TAC[];
-    ALL_TAC];;
-
 let S2N_BLOB_SLICE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
  (S2N_BLOB_SLICE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
   let ex = S2N_BLOB_SLICE_GCC13_O2_EXEC in
@@ -104,8 +88,8 @@ let S2N_BLOB_SLICE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
   (* The call of s2n_add_overflow, for both of its results *)
   SUBGOAL_THEN `~(val(slice:int64) = 0)` ASSUME_TAC THENL
    [ASM_REWRITE_TAC[VAL_EQ_0]; ALL_TAC] THEN
-  S2N_BLOB_SLICE_WARG_TAC `offset:int32` `x2:int64` THEN
-  S2N_BLOB_SLICE_WARG_TAC `size:int32` `x3:int64` THEN
+  S2N_WARG_TAC `offset:int32` `x2:int64` THEN
+  S2N_WARG_TAC `size:int32` `x3:int64` THEN
   ARM_STEPS_TAC ex (1--15) THEN
   SUBGOAL_THEN `read W0 s15 = word_zx (x2:int64) /\
                 read W1 s15 = word_zx (x3:int64)` STRIP_ASSUME_TAC THENL

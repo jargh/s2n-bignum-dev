@@ -17,27 +17,6 @@ needs "arm/proofs/s2n_tls/gcc13_O2/common.ml";;
 let S2N_STUFFER_INIT_GCC13_O2_EXEC =
   S2N_TLS_GCC13_O2_EXEC ["s2n_stuffer_init"; "plt_tls_get_addr"];;
 
-(* The 24 bytes of a blob as the three 64-bit words that the code copies     *)
-
-let S2N_STUFFER_INIT_BYTES24 = prove
- (`!(a:int64) s.
-     read (memory :> bytes(a,24)) s =
-     val(read (memory :> bytes64 a) s) +
-     2 EXP 64 * val(read (memory :> bytes64 (word_add a (word 8))) s) +
-     2 EXP 128 * val(read (memory :> bytes64 (word_add a (word 16))) s)`,
-  REPEAT GEN_TAC THEN
-  REWRITE_TAC[bytes64; asword; through; read; READ_COMPONENT_COMPOSE] THEN
-  REWRITE_TAC[VAL_WORD; DIMINDEX_64;
-              ARITH_RULE `2 EXP 64 = 2 EXP (8 * 8)`] THEN
-  SIMP_TAC[READ_BYTES_BOUND; MOD_LT] THEN
-  GEN_REWRITE_TAC (LAND_CONV o ONCE_DEPTH_CONV)
-   [ARITH_RULE `24 = 8 + 16`] THEN
-  REWRITE_TAC[READ_BYTES_COMBINE] THEN
-  GEN_REWRITE_TAC (LAND_CONV o ONCE_DEPTH_CONV)
-   [ARITH_RULE `16 = 8 + 8`] THEN
-  REWRITE_TAC[READ_BYTES_COMBINE; GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THEN
-  CONV_TAC NUM_REDUCE_CONV THEN ARITH_TAC);;
-
 let S2N_STUFFER_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
  (S2N_STUFFER_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
   let ex = S2N_STUFFER_INIT_GCC13_O2_EXEC in
@@ -98,7 +77,7 @@ let S2N_STUFFER_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
            2 EXP 128 * val(d2:int64)` SUBST_ALL_TAC THENL
    [FIRST_X_ASSUM(SUBST1_TAC o SYM o check (fun th ->
       is_eq(concl th) && rand(concl th) = `blob:num`)) THEN
-    ASM_REWRITE_TAC[S2N_STUFFER_INIT_BYTES24];
+    ASM_REWRITE_TAC[S2N_READ_BYTES24];
     ALL_TAC] THEN
   (* The copy and the stores, the byte of the flags loaded and stored back *)
   ARM_STEPS_TAC ex (10--12) THEN
@@ -113,6 +92,6 @@ let S2N_STUFFER_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     GEN_REWRITE_RULE I [el 2 (CONJUNCTS READ_MEMORY_BYTESIZED_UNSPLIT)] o
     check (fun th -> is_eq(concl th) && lhand(concl th) =
       `read (memory :> bytes64 (word_add stuffer (word 24))) s22`)) THEN
-  ASM_REWRITE_TAC[S2N_STUFFER_INIT_BYTES24; BIT_WORD_ZX; BIT_WORD_AND] THEN
+  ASM_REWRITE_TAC[S2N_READ_BYTES24; BIT_WORD_ZX; BIT_WORD_AND] THEN
   SIMP_TAC[DIMINDEX_8; DIMINDEX_32; DIMINDEX_64; ARITH] THEN
   CONV_TAC(ONCE_DEPTH_CONV BIT_WORD_CONV) THEN REWRITE_TAC[]);;

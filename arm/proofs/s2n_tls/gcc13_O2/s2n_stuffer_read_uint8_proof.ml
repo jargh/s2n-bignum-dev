@@ -16,38 +16,6 @@ let S2N_STUFFER_READ_UINT8_GCC13_O2_EXEC =
   S2N_TLS_GCC13_O2_EXEC ["s2n_stuffer_read_uint8"];;
 
 (* ------------------------------------------------------------------------- *)
-(* As in s2n_stuffer_read_bytes_proof.ml (to move to common.ml): the end of  *)
-(* a path when callees wrote the stack below the frame of the function.      *)
-(* ------------------------------------------------------------------------- *)
-
-let S2N_STACK_ADDR_CONV =
-  let pth = WORD_RULE `word_sub (x:int64) y = word_add x (word_neg y)` in
-  GEN_REWRITE_CONV TOP_DEPTH_CONV [pth] THENC
-  GEN_REWRITE_CONV TOP_DEPTH_CONV [GSYM WORD_ADD_ASSOC] THENC
-  DEPTH_CONV WORD_NUM_RED_CONV;;
-
-let S2N_MONOTONE_MAYCHANGE_TAC =
-  let pth = prove
-   (`R s s' ==> R subsumed R' ==> R' s s'`,
-    REWRITE_TAC[subsumed] THEN MESON_TAC[]) in
-  FIRST_ASSUM
-   (MATCH_MP_TAC o MATCH_MP pth o check (maychange_term o concl)) THEN
-  REWRITE_TAC[ETA_AX] THEN CONV_TAC S2N_STACK_ADDR_CONV THEN
-  SUBSUMED_MAYCHANGE_TAC;;
-
-let S2N_FINAL_TAC =
-  ENSURES_FINAL_STATE_TAC THEN
-  W(fun (asl,w) ->
-    let mcjs,ocjs = partition maychange_term (conjuncts w) in
-    if mcjs = [] then ALL_TAC
-    else if ocjs = [] then S2N_MONOTONE_MAYCHANGE_TAC
-    else
-      let w' = mk_conj(list_mk_conj ocjs,list_mk_conj mcjs) in
-      GEN_REWRITE_TAC I [CONJ_ACI_RULE(mk_eq(w,w'))] THEN
-      CONJ_TAC THENL [ALL_TAC; S2N_MONOTONE_MAYCHANGE_TAC]) THEN
-  ASM_REWRITE_TAC[];;
-
-(* ------------------------------------------------------------------------- *)
 (* The proof. The callee's statement is used with the contents of the        *)
 (* stuffer and of the byte to read in the state of the call as its ghost     *)
 (* values, so that its precondition holds also when u or the stuffer is      *)

@@ -37,22 +37,6 @@ let S2N_ADD_OVERFLOW_CARRY = prove
         b + a < 18446744073709551616`] THEN
   ARITH_TAC);;
 
-(* The 32-bit argument w, given by an assumption read Wn s0 = w, is the low  *)
-(* half of the ghost x of read Xn: substitute word_zx x for w.               *)
-
-let S2N_ADD_OVERFLOW_WARG_TAC w x =
-  SUBGOAL_THEN (mk_eq(w,mk_comb(`word_zx:int64->int32`,x)))
-   SUBST_ALL_TAC THENL
-   [FIRST_X_ASSUM(MP_TAC o check (fun th ->
-      is_eq(concl th) && rand(concl th) = w &&
-      (match lhand(concl th) with
-         Comb(Comb(Const("read",_),_),Var("s0",_)) -> true
-       | _ -> false))) THEN
-    ASM_REWRITE_TAC[WREG_EXPAND_CLAUSES; READ_COMPONENT_COMPOSE;
-                    READ_ZEROTOP_32] THEN
-    MESON_TAC[];
-    ALL_TAC];;
-
 let S2N_ADD_OVERFLOW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
  (S2N_ADD_OVERFLOW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
   let ex = S2N_ADD_OVERFLOW_GCC13_O2_EXEC in
@@ -84,8 +68,8 @@ let S2N_ADD_OVERFLOW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
   (* out is not NULL; a and b are the low halves of X0 and X1 *)
   SUBGOAL_THEN `~(val(out:int64) = 0)` ASSUME_TAC THENL
    [ASM_REWRITE_TAC[VAL_EQ_0]; ALL_TAC] THEN
-  S2N_ADD_OVERFLOW_WARG_TAC `a:int32` `x0:int64` THEN
-  S2N_ADD_OVERFLOW_WARG_TAC `b:int32` `x1:int64` THEN
+  S2N_WARG_TAC `a:int32` `x0:int64` THEN
+  S2N_WARG_TAC `b:int32` `x1:int64` THEN
   ARM_STEPS_TAC ex (1--8) THEN
   RULE_ASSUM_TAC(REWRITE_RULE[S2N_ADD_OVERFLOW_CARRY]) THEN
   ASM_CASES_TAC
