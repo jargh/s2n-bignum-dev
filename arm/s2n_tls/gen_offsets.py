@@ -28,13 +28,33 @@ STRUCTS = [
     ('s2n_client_hello', 'tls/s2n_client_hello.h'),
     ('typedef s2n_parsed_extension', 'tls/extensions/s2n_extension_list.h'),
     ('typedef s2n_parsed_extensions_list', 'tls/extensions/s2n_extension_list.h'),
+    ('s2n_connection', 'tls/s2n_connection.h'),
+    ('s2n_crypto_parameters', 'tls/s2n_crypto.h'),
+    ('s2n_kex_parameters', 'tls/s2n_crypto.h'),
+    ('s2n_handshake_parameters', 'tls/s2n_handshake.h'),
+    ('s2n_handshake', 'tls/s2n_handshake.h'),
+    ('s2n_security_policy', 'tls/s2n_security_policies.h'),
+    ('s2n_cipher_preferences', 'tls/s2n_cipher_preferences.h'),
+    ('s2n_ecc_preferences', 'tls/s2n_ecc_preferences.h'),
+    ('s2n_kem_preferences', 'tls/s2n_kem_preferences.h'),
+    ('s2n_signature_preferences', 'tls/s2n_signature_scheme.h'),
+    ('s2n_cipher_suite', 'tls/s2n_cipher_suites.h'),
+    ('s2n_ecc_evp_params', 'crypto/s2n_ecc_evp.h'),
+    ('s2n_psk_parameters', 'tls/s2n_psk.h'),
+    ('s2n_early_data_config', 'tls/s2n_early_data.h'),
+    ('s2n_config', 'tls/s2n_config.h'),
 ]
 
 # Enumerations whose values are wanted, as (enumerator prefix, a header in
-# which an enumerator with that prefix is declared). All enumerators of the
-# enumeration types that have one with the prefix are listed.
+# which an enumerator with that prefix is declared, the name of the type,
+# for a variable of it in the probe so that the type is in the debug
+# information). All enumerators of the enumeration types that have one
+# with the prefix are listed.
 ENUMS = [
-    ('S2N_ERR_', 'error/s2n_errno.h'),
+    ('S2N_ERR_', 'error/s2n_errno.h', 's2n_error'),
+    ('CLIENT_HELLO', 'tls/s2n_handshake.h', None),
+    ('NEGOTIATED', 'tls/s2n_handshake_type.h', 's2n_handshake_type_flag'),
+    ('S2N_EXTENSION_', 'api/s2n.h', 's2n_tls_extension_type'),
 ]
 
 def run(cmd, **kw):
@@ -87,11 +107,13 @@ def main():
     with open(probe, 'w') as f:
         for h in sorted(set(h for s, h in STRUCTS)):
             f.write('#include "%s"\n' % h)
-        for h in sorted(set(h for p_, h in ENUMS)):
+        for h in sorted(set(h for p_, h, t_ in ENUMS)):
             f.write('#include "%s"\n' % h)
         # Use each enumeration type so that its enumerators are in the
         # debug information
-        f.write('s2n_error s2n_offsets_probe_err;\n')
+        for p_, h, t_ in ENUMS:
+            if t_ is not None:
+                f.write('%s s2n_offsets_probe_%s;\n' % (t_, t_))
         f.write('int s2n_offsets_probe_enum = S2N_ERR_T_OK;\n')
         for s, h in STRUCTS:
             if s.startswith('typedef '):
@@ -155,7 +177,7 @@ def main():
                 continue
             off = base + num(a.get('DW_AT_data_member_location', '0'))
             rows.append((prefix + name, off))
-            rows.append((prefix + name + '_size', size_of(t)))
+            rows.append((prefix + name + '_size', size_of(t), 'size'))
             k = strip_type(t)
             if k is not None:
                 walk(k, prefix + name + '__', off)
@@ -169,9 +191,14 @@ def main():
             i = next(k for k, d in enumerate(dw) if d[1] == 'DW_TAG_structure_type'
                      and d[2].get('DW_AT_name', '').strip('"') == s and
                      'DW_AT_byte_size' in d[2])
-        rows.append((s + '_size', num(dw[i][2]['DW_AT_byte_size'])))
+        rows.append((s + '_size', num(dw[i][2]['DW_AT_byte_size']), 'size'))
         walk(i, s + '__', 0)
-    for prefix, h in ENUMS:
+    # The size of a field f is f_size, unless another field has that name;
+    # then it is f_sizeof.
+    names = set(r[0] for r in rows if len(r) == 2)
+    rows = [(r[0] + 'of', r[1]) if len(r) == 3 and r[0] in names
+            else (r[0], r[1]) for r in rows]
+    for prefix, h, t_ in ENUMS:
         for k, d in enumerate(dw):
             if d[1] != 'DW_TAG_enumeration_type':
                 continue
