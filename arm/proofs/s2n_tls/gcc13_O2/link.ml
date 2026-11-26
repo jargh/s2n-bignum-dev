@@ -38,6 +38,10 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_rewrite_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_finish_header_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_parse_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_hello_parse_raw_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_mem_malloc_no_mlock_impl_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_mem_free_no_mlock_impl_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_free_without_wipe_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_free_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -98,5 +102,14 @@ let S2N_EXTENSION_LIST_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_EXTENSION_LIST_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_CLIENT_HELLO_PARSE_RAW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CLIENT_HELLO_PARSE_RAW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_MEM_MALLOC_NO_MLOCK_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_MEM_MALLOC_NO_MLOCK_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_MEM_FREE_NO_MLOCK_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_MEM_FREE_NO_MLOCK_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_FREE_WITHOUT_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_FREE_WITHOUT_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
