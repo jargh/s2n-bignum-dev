@@ -65,6 +65,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_write_reservation_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_write_vector_size_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_supported_versions_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_write_message_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_realloc_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_alloc_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -199,5 +201,9 @@ let S2N_SERVER_SUPPORTED_VERSIONS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_SERVER_HELLO_WRITE_MESSAGE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_SERVER_HELLO_WRITE_MESSAGE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_REALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_REALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_ALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
