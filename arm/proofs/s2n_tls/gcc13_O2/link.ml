@@ -67,6 +67,10 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_supported_versions_send_proof.ml";
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_write_message_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_realloc_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_alloc_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_type_list_get_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_send_if_tls13_connection_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_send_supported_versions_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -205,5 +209,16 @@ let S2N_REALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_REALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_ALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_ALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_TYPE_LIST_GET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EXTENSION_TYPE_LIST_GET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EXTENSION_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_SEND_IF_TLS13_CONNECTION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EXTENSION_SEND_IF_TLS13_CONNECTION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_SEND_SUPPORTED_VERSIONS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EXTENSION_SEND_SUPPORTED_VERSIONS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
