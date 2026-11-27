@@ -148,6 +148,9 @@ let iclasses =
   (*** LSLV, LSRV ***)
   "x0011010110xxxxx0010xxxxxxxxxxxx";
 
+  (*** UDIV, 32 and 64 bits ***)
+  "x0011010110xxxxx000010xxxxxxxxxx";
+
   (*** UBFM, SBFM ***)
   "xx0100110xxxxxxxxxxxxxxxxxxxxxxx";
 
@@ -168,6 +171,9 @@ let iclasses =
 
   (*** UMADDL, UMSUBL ***)
   "10011011101xxxxxxxxxxxxxxxxxxxxx";
+
+  (*** SMADDL, SMSUBL ***)
+  "10011011001xxxxxxxxxxxxxxxxxxxxx";
 
   (****** NEON INSTRUCTIONS *****)
   (*** ADD ***)

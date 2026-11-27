@@ -294,6 +294,9 @@ let decode = new_definition `!w:int32. decode w =
   | [sf; 0b0011010110:10; Rm:5; 0b0010:4; op2:2; Rn:5; Rd:5] ->
     if sf then arm_lsvop op2 (XREG' Rd) (XREG' Rn) (XREG' Rm)
           else arm_lsvop op2 (WREG' Rd) (WREG' Rn) (WREG' Rm)
+  | [sf; 0b0011010110:10; Rm:5; 0b000010:6; Rn:5; Rd:5] ->
+    if sf then SOME (arm_UDIV (XREG' Rd) (XREG' Rn) (XREG' Rm))
+          else SOME (arm_UDIV (WREG' Rd) (WREG' Rn) (WREG' Rm))
   | [sf; uopc; 0b0100110:7; N; immr:6; imms:6; Rn:5; Rd:5] ->
     if ~(sf <=> N) then NONE
     else if sf then arm_bfmop uopc (XREG' Rd) (XREG' Rn) (val immr) (val imms)
@@ -331,6 +334,9 @@ let decode = new_definition `!w:int32. decode w =
     SOME (arm_UMULH (XREG' Rd) (XREG' Rn) (XREG' Rm))
   | [0b10011011101:11; Rm:5; o0; Ra:5; Rn:5; Rd:5] ->
     SOME ((if o0 then arm_UMSUBL else arm_UMADDL)
+          (XREG' Rd) (WREG' Rn) (WREG' Rm) (XREG' Ra))
+  | [0b10011011001:11; Rm:5; o0; Ra:5; Rn:5; Rd:5] ->
+    SOME ((if o0 then arm_SMSUBL else arm_SMADDL)
           (XREG' Rd) (WREG' Rn) (WREG' Rm) (XREG' Ra))
   | [0:1; immlo:2; 0b10000:5; immhi:19; Rd:5] ->
     SOME (arm_ADR (XREG' Rd) (word_join immhi immlo))
@@ -448,6 +454,33 @@ let decode = new_definition `!w:int32. decode w =
       (if S then Shiftreg_Offset (Extendedreg (WREG' Rm) SXTW) 1
             else Register_Offset (Extendedreg (WREG' Rm) SXTW)))
 
+    // LDRSW (an X destination only), post-indexed and pre-indexed immediate
+  | [0b1011100010:10; 0:1; imm9:9; 0b01:2; Rn:5; Rt:5] ->
+    SOME (arm_LDRSW (XREG' Rt) (XREG_SP Rn)
+      (Postimmediate_Offset (word_sx imm9)))
+  | [0b1011100010:10; 0:1; imm9:9; 0b11:2; Rn:5; Rt:5] ->
+    SOME (arm_LDRSW (XREG' Rt) (XREG_SP Rn)
+      (Preimmediate_Offset (word_sx imm9)))
+    // LDRSW, unsigned immediate scaled by the four-byte access size
+  | [0b1011100110:10; imm12:12; Rn:5; Rt:5] ->
+    SOME (arm_LDRSW (XREG' Rt) (XREG_SP Rn)
+      (Immediate_Offset (word (4 * val imm12))))
+    // LDRSW, X-register offset optionally scaled by the access size
+  | [0b1011100010:10; 1:1; Rm:5; 0b011:3; S; 0b10:2; Rn:5; Rt:5] ->
+    SOME (arm_LDRSW (XREG' Rt) (XREG_SP Rn)
+      (if S then Shiftreg_Offset (XREG' Rm) 2
+            else Register_Offset (XREG' Rm)))
+    // LDRSW with a UXTW or SXTW register offset, optionally scaled by the
+    // access size.
+  | [0b1011100010:10; 1:1; Rm:5; 0b010:3; S; 0b10:2; Rn:5; Rt:5] ->
+    SOME (arm_LDRSW (XREG' Rt) (XREG_SP Rn)
+      (if S then Shiftreg_Offset (Extendedreg (WREG' Rm) UXTW) 2
+            else Register_Offset (Extendedreg (WREG' Rm) UXTW)))
+  | [0b1011100010:10; 1:1; Rm:5; 0b110:3; S; 0b10:2; Rn:5; Rt:5] ->
+    SOME (arm_LDRSW (XREG' Rt) (XREG_SP Rn)
+      (if S then Shiftreg_Offset (Extendedreg (WREG' Rm) SXTW) 2
+            else Register_Offset (Extendedreg (WREG' Rm) SXTW)))
+
   | [x; 0b010100:6; pre; 0b1:1; ld; imm7:7; Rt2:5; Rn:5; Rt:5] ->
     SOME (arm_ldstp ld x Rt Rt2 (XREG_SP Rn)
       ((if pre then Preimmediate_Offset else Postimmediate_Offset)
@@ -547,6 +580,10 @@ let decode = new_definition `!w:int32. decode w =
   // LDURSH
   | [0b011110001:9; w; 0:1; imm9:9; 0:2; Rn:5; Rt:5] ->
     SOME (arm_ldrsh w Rt (XREG_SP Rn) (Immediate_Offset (word_sx imm9)))
+
+  // LDURSW
+  | [0b1011100010:10; 0:1; imm9:9; 0:2; Rn:5; Rt:5] ->
+    SOME (arm_LDRSW (XREG' Rt) (XREG_SP Rn) (Immediate_Offset (word_sx imm9)))
 
   // LD1/ST1 (multiple structures), 1 register,
   //   Post-immediate offset and post-register offset, and no offset.

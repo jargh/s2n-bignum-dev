@@ -1768,6 +1768,22 @@ let arm_RSHRN2 = define
             usimd8 (\(x:(16)word). word_rshrn x amnt:(8)word) n in
         (Rd := word_join res (word_subword d (0,64):(64)word):(128)word) s`;;
 
+let arm_SMADDL = define
+ `arm_SMADDL Rd Rn Rm Ra =
+    \s. let n:int32 = read Rn (s:armstate)
+        and m:int32 = read Rm s
+        and a:int64 = read Ra s in
+        let d:int64 = iword(&(val a) + ival n * ival m) in
+        (Rd := d) s`;;
+
+let arm_SMSUBL = define
+ `arm_SMSUBL Rd Rn Rm Ra =
+    \s. let n:int32 = read Rn (s:armstate)
+        and m:int32 = read Rm s
+        and a:int64 = read Ra s in
+        let d:int64 = iword(&(val a) - ival n * ival m) in
+        (Rd := d) s`;;
+
 let arm_SMULH = define
  `arm_SMULH Rd Rn Rm =
     \s. let n:N word = read Rn (s:armstate)
@@ -2140,6 +2156,15 @@ let arm_UMSUBL = define
         and m:int32 = read Rm s
         and a:int64 = read Ra s in
         let d:int64 = iword(&(val a) - &(val n) * &(val m)) in
+        (Rd := d) s`;;
+
+(*** Unsigned division: a divisor of zero gives zero, as val n DIV 0 = 0 ***)
+
+let arm_UDIV = define
+ `arm_UDIV Rd Rn Rm =
+    \s. let n:N word = read Rn (s:armstate)
+        and m:N word = read Rm s in
+        let d:N word = word_udiv n m in
         (Rd := d) s`;;
 
 let arm_UMOV = define
@@ -3087,6 +3112,20 @@ let arm_LDRSH = define
             else (=))
          else ASSIGNS entirety) s`;;
 
+let arm_LDRSW = define
+ `arm_LDRSW (Rt:(armstate,int64)component) Rn off =
+    \s. let base = read Rn s in
+        let addr = word_add base (offset_address off s) in
+        (if (Rn = SP ==> aligned 16 base) /\
+            (offset_writesback off ==> orthogonal_components Rt Rn)
+         then
+           Rt := word_sx (read (memory :> bytes32 addr) s) ,,
+           events := CONS (EventLoad (addr,4)) (read events s) ,,
+           (if offset_writesback off
+            then Rn := word_add base (offset_writeback off s)
+            else (=))
+         else ASSIGNS entirety) s`;;
+
 (*** the actually encodable offsets are a bit more limited for LDP ***)
 (*** But this is all ignored at the present level and left to decoder ***)
 
@@ -3747,6 +3786,9 @@ let arm_ROR = define `arm_ROR Rd Rs lsb = arm_EXTR Rd Rs Rs lsb`;;
 
 let arm_TST = define `arm_TST Rm Rn = arm_ANDS ZR Rm Rn`;;
 
+let arm_SMNEGL = define `arm_SMNEGL Rd Rn Rm = arm_SMSUBL Rd Rn Rm XZR`;;
+let arm_SMULL = define `arm_SMULL Rd Rn Rm = arm_SMADDL Rd Rn Rm XZR`;;
+
 let arm_UMNEGL = define `arm_UMNEGL Rd Rn Rm = arm_UMSUBL Rd Rn Rm XZR`;;
 let arm_UMULL = define `arm_UMULL Rd Rn Rm = arm_UMADDL Rd Rn Rm XZR`;;
 
@@ -3758,7 +3800,7 @@ let ARM_INSTRUCTION_ALIASES =
   arm_CNEG; arm_CMN; arm_CMP;arm_CSET; arm_CSETM;
   arm_MOV; arm_MOV_VEC;
   arm_MNEG; arm_MUL; arm_MVN; arm_NEG;
-  arm_NEGS; arm_NGC; arm_NGCS; arm_ROR; arm_TST;
+  arm_NEGS; arm_NGC; arm_NGCS; arm_ROR; arm_SMNEGL; arm_SMULL; arm_TST;
   arm_UMNEGL; arm_UMULL];;
 
 (* ------------------------------------------------------------------------- *)
@@ -4335,7 +4377,7 @@ let ARM_OPERATION_CLAUSES =
        arm_SMLSL_VEC_ALT; arm_SMLSL2_VEC_ALT;
        arm_SMULL_VEC_ALT; arm_SMULL2_VEC_ALT;
        arm_SSHLL_VEC_ALT; arm_SSHLL2_VEC_ALT;
-       arm_SMULH;
+       arm_SMADDL; arm_SMSUBL; arm_SMULH;
        arm_SQDMULH_VEC_ALT;
        arm_SQRDMULH_VEC_ALT;
        arm_SQRSHRUN_ALT; arm_SQRSHRUN2_ALT;
@@ -4344,7 +4386,7 @@ let ARM_OPERATION_CLAUSES =
        arm_SUB; arm_SUB_VEC_ALT; arm_SUBS_ALT;
        arm_TBL_ALT; arm_TBL2_ALT; arm_TBL3_ALT; arm_TBNZ_ALT; arm_TBZ_ALT;
        arm_TRN1_ALT; arm_TRN2_ALT;
-       arm_UADALP_ALT; arm_UADDLP_ALT; arm_UADDLV_ALT; arm_UMAX_VEC_ALT; arm_UMAXV_ALT; arm_UBFM; arm_UMOV; arm_UMADDL;
+       arm_UADALP_ALT; arm_UADDLP_ALT; arm_UADDLV_ALT; arm_UMAX_VEC_ALT; arm_UMAXV_ALT; arm_UBFM; arm_UDIV; arm_UMOV; arm_UMADDL;
        arm_UMLAL_VEC_ALT; arm_UMLAL2_VEC_ALT;
        arm_UMLSL_VEC_ALT; arm_UMLSL2_VEC_ALT;
        arm_UMSUBL;
@@ -4384,7 +4426,7 @@ let ARM_OPERATION_CLAUSES =
 let ARM_LOAD_STORE_CLAUSES =
   map (CONV_RULE(TOP_DEPTH_CONV let_CONV) o SPEC_ALL)
       [arm_LDR; arm_STR; arm_LDRB; arm_STRB;
-       arm_LDRH; arm_STRH; arm_LDRSB; arm_LDRSH;
+       arm_LDRH; arm_STRH; arm_LDRSB; arm_LDRSH; arm_LDRSW;
        arm_LDP; arm_STP;
        arm_LDP3; arm_STP3;
        arm_LDP4; arm_STP4;

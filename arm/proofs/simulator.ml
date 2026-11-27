@@ -1024,21 +1024,105 @@ let cosimulate_ldrsh() =
       [add_Xn_SP_imm rn stackoff; movz_Xn_imm rm regoff; code;
        sub_Xn_SP_Xn rn];;
 
+(*** This covers LDRSW with unsigned, pre-indexed, post-indexed and
+ *** unscaled immediate offsets, plus an optionally scaled X-register
+ *** offset (its UXTW and SXTW offsets are in cosimulate_ldst_extreg).
+ ***)
+
+let cosimulate_ldrsw() =
+  let rn = Random.int 32
+  and mode = Random.int 5 in
+  let rm = (rn + 1 + Random.int 31) mod 32
+  and rt = (rn + 1 + Random.int 31) mod 32 in
+  let stackoff =
+    if rn = 31 then Random.int 15 * 16
+    else Random.int 253 in
+  if mode = 0 then
+    let imm12 = Random.int ((252 - stackoff) / 4 + 1) in
+    let code =
+      pow2 22 */ num 0b1011100110 +/
+      pow2 10 */ num imm12 +/
+      pow2 5 */ num rn +/
+      num rt in
+    if rn = 31 then
+      [add_Xn_SP_imm 31 stackoff; code; sub_Xn_SP_imm 31 stackoff]
+    else
+      [add_Xn_SP_imm rn stackoff; code; sub_Xn_SP_Xn rn]
+  else if mode = 1 then
+    let delta = if rn = 31 then Random.int 16 else Random.int 31 - 15 in
+    let imm9 = if delta < 0 then delta + 512 else delta in
+    let code =
+      pow2 22 */ num 0b1011100010 +/
+      pow2 12 */ num imm9 +/
+      pow2 10 */ num 0b01 +/
+      pow2 5 */ num rn +/
+      num rt in
+    if rn = 31 then
+      [add_Xn_SP_imm 31 stackoff; code;
+       sub_Xn_SP_imm 31 (stackoff + delta)]
+    else
+      [add_Xn_SP_imm rn stackoff; code; sub_Xn_SP_Xn rn]
+  else if mode = 2 then
+    let targetoff = Random.int 253 in
+    let delta = targetoff - stackoff in
+    let imm9 = if delta < 0 then delta + 512 else delta in
+    let code =
+      pow2 22 */ num 0b1011100010 +/
+      pow2 12 */ num imm9 +/
+      pow2 10 */ num 0b11 +/
+      pow2 5 */ num rn +/
+      num rt in
+    if rn = 31 then
+      [add_Xn_SP_imm 31 stackoff; code; sub_Xn_SP_imm 31 targetoff]
+    else
+      [add_Xn_SP_imm rn stackoff; code; sub_Xn_SP_Xn rn]
+  else if mode = 3 then
+    let targetoff = Random.int 253 in
+    let delta = targetoff - stackoff in
+    let imm9 = if delta < 0 then delta + 512 else delta in
+    let code =
+      pow2 22 */ num 0b1011100010 +/
+      pow2 12 */ num imm9 +/
+      pow2 5 */ num rn +/
+      num rt in
+    if rn = 31 then
+      [add_Xn_SP_imm 31 stackoff; code; sub_Xn_SP_imm 31 stackoff]
+    else
+      [add_Xn_SP_imm rn stackoff; code; sub_Xn_SP_Xn rn]
+  else
+    let shift = Random.int 2 in
+    let regoff = Random.int ((252 - stackoff) / (1 lsl (2 * shift)) + 1) in
+    let code =
+      pow2 22 */ num 0b1011100010 +/
+      pow2 21 +/
+      pow2 16 */ num rm +/
+      pow2 13 */ num 0b011 +/
+      pow2 12 */ num shift +/
+      pow2 10 */ num 0b10 +/
+      pow2 5 */ num rn +/
+      num rt in
+    if rn = 31 then
+      [add_Xn_SP_imm 31 stackoff; movz_Xn_imm rm regoff; code;
+       sub_Xn_SP_imm 31 stackoff]
+    else
+      [add_Xn_SP_imm rn stackoff; movz_Xn_imm rm regoff; code;
+       sub_Xn_SP_Xn rn];;
+
 (*** This covers UXTW and SXTW register offsets for LDRB/STRB, LDRH/STRH,
- *** LDRSB, LDRSH and the 32-bit and 64-bit LDR/STR. Both byte encodings
+ *** LDRSB, LDRSH, LDRSW and the 32-bit and 64-bit LDR/STR. Both byte encodings
  *** of S are exercised; for the other sizes S selects an unscaled index
  *** or one scaled by the access size. UXTW cases have nonzero upper
  *** X-register bits, while SXTW cases use negative W-register indices.
  ***)
 
 let cosimulate_ldst_extreg() =
-  let kind = Random.int 6
+  let kind = Random.int 7
   and rn = Random.int 32
   and sxtw = Random.bool()
   and s = Random.int 2 in
   let lgaccess =
     if kind = 1 || kind = 3 then 1
-    else if kind = 4 then 2
+    else if kind = 4 || kind = 6 then 2
     else if kind = 5 then 3
     else 0 in
   let access = 1 lsl lgaccess in
@@ -1063,14 +1147,15 @@ let cosimulate_ldst_extreg() =
     else (256 - access - stackoff) / scale in
   let regoff = 1 + Random.int maxunits in
   let option = if sxtw then 0b110 else 0b010 in
-  let op = Random.int 2 in
+  let op = if kind = 6 then 0 else Random.int 2 in
   let prefix =
     if kind = 0 then 0b001110000
     else if kind = 1 then 0b011110000
     else if kind = 2 then 0b001110001
     else if kind = 3 then 0b011110001
     else if kind = 4 then 0b101110000
-    else 0b111110000 in
+    else if kind = 5 then 0b111110000
+    else 0b101110001 in
   let code =
     pow2 23 */ num prefix +/
     pow2 22 */ num op +/
@@ -1528,7 +1613,8 @@ let cosimulate_sp_subst() =
 let memclasses =
    [cosimulate_ldstr; cosimulate_ldstp; cosimulate_ldstp_gpr; cosimulate_ldst_12;
     cosimulate_ldst_1_2reg; cosimulate_ldstrb; cosimulate_ldsth;
-    cosimulate_ldrsb; cosimulate_ldrsh; cosimulate_ldst_extreg;
+    cosimulate_ldrsb; cosimulate_ldrsh; cosimulate_ldrsw;
+    cosimulate_ldst_extreg;
     cosimulate_ld1r;
     cosimulate_ldst3; cosimulate_ldstu;
     cosimulate_ldst1_3reg; cosimulate_ldst1_4reg;
