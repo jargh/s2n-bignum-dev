@@ -61,6 +61,13 @@ byte; its SHA-256 is
    offsets of the fields of s2n-tls's structures and the values of its error
    codes in this build, read from the debug information of a probe compiled
    with the flags of the library's own objects.
+ - `../proofs/s2n_tls/gcc13_O2/relocs.ml`, from `gen_relocs.py`: the slots
+   of the writable data that the dynamic loader fills in (its RELATIVE
+   relocations, to addresses in the image, and the addresses of imported
+   symbols), in the format of `common/elf_image.ml` (from the snappy
+   branch), whose tactics give selected slots as facts. The library is
+   linked with `-z now -z relro`, so the slots are filled before any of its
+   code runs.
  - `../proofs/s2n_tls/gcc13_O2/F_spec.ml` and `F_proof.ml`: the statement of
    the correctness of the function F of the image, assumed in the spec file
    (with `assume_spec` of `common/relative.ml`) and proved in the proof file
@@ -68,11 +75,21 @@ byte; its SHA-256 is
    all the proofs, closes the assumptions with `relative_close`, and checks
    with `relative_report` that every assumed statement has been proved. The
    external functions (`__tls_get_addr` and functions of the C library) have
-   contracts in `../proofs/s2n_tls/contracts.ml`.
+   contracts in `../proofs/s2n_tls/contracts.ml`; the allocation callbacks
+   are specified by the abstract allocator interface of
+   `../proofs/utils/alloc_contract.ml` and `alloc_call.ml` (from the
+   stateful-interfaces branch), and functions called through pointers in
+   s2n-tls's tables (such as the callbacks of an extension type) by
+   contracts of a fixed form defined in the spec file of the caller and
+   discharged for each target from its proved statement.
  - `common/tls13.ml` (at the top of the repository): the syntax of TLS 1.3
-   messages (RFC 8446), for the statements about the parsers and writers of
-   messages, with tests on the example handshake of RFC 8448 in
-   `common/tls13_kats.ml`.
+   messages and records (RFC 8446, and the server_name extension of RFC
+   6066), with decoders proved to invert it, for the statements about the
+   parsers and writers of messages, with tests on the five example
+   handshakes of RFC 8448 in `common/tls13_kats.ml`; and
+   `common/tls13_server.ml`, the state machine of a TLS 1.3 server of RFC
+   8446, Appendix A.2, with tests on the same handshakes in
+   `common/tls13_server_kats.ml`.
 
 ## Licensing
 
