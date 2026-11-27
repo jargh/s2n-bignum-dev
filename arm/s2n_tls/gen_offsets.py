@@ -43,6 +43,12 @@ STRUCTS = [
     ('s2n_psk_parameters', 'tls/s2n_psk.h'),
     ('s2n_early_data_config', 'tls/s2n_early_data.h'),
     ('s2n_config', 'tls/s2n_config.h'),
+    ('typedef s2n_extension_type', 'tls/extensions/s2n_extension_type.h'),
+    ('typedef s2n_extension_type_list',
+     'tls/extensions/s2n_extension_type_lists.h'),
+    ('s2n_kex', 'tls/s2n_kex.h'),
+    ('s2n_kem', 'tls/s2n_kem.h'),
+    ('s2n_kem_group', 'tls/s2n_kem.h'),
 ]
 
 # Enumerations whose values are wanted, as (enumerator prefix, a header in
@@ -61,6 +67,8 @@ ENUMS = [
     ('S2N_EXTENSION_', 'api/s2n.h', 's2n_tls_extension_type'),
     ('S2N_SERVER', 'api/s2n.h', 's2n_mode'),
     ('S2N_TLS_ALERT_CLOSE_NOTIFY', 'tls/s2n_alerts.h', 's2n_tls_alert_code'),
+    ('S2N_EXTENSION_LIST_IDS_COUNT', 'tls/extensions/s2n_extension_list.h',
+     's2n_extension_list_id'),
 ]
 
 # Macros whose values are wanted: the probe gives each its value as an
@@ -86,6 +94,8 @@ MACROS = [
       'TLS_EXTENSION_PSK_KEY_EXCHANGE_MODES', 'TLS_EXTENSION_KEY_SHARE',
       'TLS_EXTENSION_QUIC_TRANSPORT_PARAMETERS',
       'TLS_EXTENSION_PQ_KEM_PARAMETERS']),
+    ('tls/extensions/s2n_extension_type.h',
+     ['S2N_SUPPORTED_EXTENSIONS_COUNT']),
 ]
 MACRO_PREFIX = 's2n_offsets_probe_macro_'
 
@@ -234,9 +244,11 @@ def main():
     names = set(r[0] for r in rows if len(r) == 2)
     rows = [(r[0] + 'of', r[1]) if len(r) == 3 and r[0] in names
             else (r[0], r[1]) for r in rows]
+    # Each enumeration is listed once, even if several prefixes match it.
+    listed = set()
     for prefix, h, t_ in ENUMS + [(MACRO_PREFIX, None, None)]:
         for k, d in enumerate(dw):
-            if d[1] != 'DW_TAG_enumeration_type':
+            if d[1] != 'DW_TAG_enumeration_type' or k in listed:
                 continue
             es = [e for e in dw[k + 1:] if e[0] <= d[0]][:0] or []
             items = []
@@ -247,6 +259,7 @@ def main():
                     items.append((dw[j][2].get('DW_AT_name', '"?"').strip('"'),
                                   num(dw[j][2].get('DW_AT_const_value', '0'))))
             if any(n.startswith(prefix) for n, v in items):
+                listed.add(k)
                 rows.extend((n[len(MACRO_PREFIX):] if n.startswith(MACRO_PREFIX)
                              else n, v) for n, v in items)
     print('(*\n * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.\n'
