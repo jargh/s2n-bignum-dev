@@ -255,7 +255,7 @@ let TLS_SERVER_RETRIES = prove
   REWRITE_TAC[tls_server_retries; REPLICATE; ITLIST; APPEND]);;
 
 let TLS_SERVER_FLIGHTS = prove
- (`!e r a m c x.
+ (`!e r a x.
      APPEND (tls_server_flight1 e r a) x =
      CONS SendServerHello
       (CONS (SendEncryptedExtensions e)
