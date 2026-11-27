@@ -1025,19 +1025,24 @@ let cosimulate_ldrsh() =
        sub_Xn_SP_Xn rn];;
 
 (*** This covers UXTW and SXTW register offsets for LDRB/STRB, LDRH/STRH,
- *** LDRSB and LDRSH. Both byte encodings of S are exercised; halfword S
- *** selects an unscaled or two-byte-scaled index. UXTW cases have nonzero
- *** upper X-register bits, while SXTW cases use negative W-register indices.
+ *** LDRSB, LDRSH and the 32-bit and 64-bit LDR/STR. Both byte encodings
+ *** of S are exercised; for the other sizes S selects an unscaled index
+ *** or one scaled by the access size. UXTW cases have nonzero upper
+ *** X-register bits, while SXTW cases use negative W-register indices.
  ***)
 
 let cosimulate_ldst_extreg() =
-  let kind = Random.int 4
+  let kind = Random.int 6
   and rn = Random.int 32
   and sxtw = Random.bool()
   and s = Random.int 2 in
-  let halfword = kind = 1 || kind = 3 in
-  let access = if halfword then 2 else 1 in
-  let shift = if halfword then s else 0 in
+  let lgaccess =
+    if kind = 1 || kind = 3 then 1
+    else if kind = 4 then 2
+    else if kind = 5 then 3
+    else 0 in
+  let access = 1 lsl lgaccess in
+  let shift = s * lgaccess in
   let scale = 1 lsl shift in
   let rm =
     if rn = 31 then Random.int 31
@@ -1063,7 +1068,9 @@ let cosimulate_ldst_extreg() =
     if kind = 0 then 0b001110000
     else if kind = 1 then 0b011110000
     else if kind = 2 then 0b001110001
-    else 0b011110001 in
+    else if kind = 3 then 0b011110001
+    else if kind = 4 then 0b101110000
+    else 0b111110000 in
   let code =
     pow2 23 */ num prefix +/
     pow2 22 */ num op +/
