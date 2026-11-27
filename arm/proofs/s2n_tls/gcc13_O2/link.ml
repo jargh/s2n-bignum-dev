@@ -95,6 +95,14 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_recv_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_is_missing_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_process_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_process_server_name_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_psk_key_exchange_modes_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_set_max_fragment_length_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_max_frag_len_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_cert_status_request_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_protocol_preferences_read_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_get_protocol_preferences_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_set_early_data_state_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_end_of_early_data_recv_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -305,5 +313,28 @@ let S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_EXTENSION_PROCESS_SERVER_NAME_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_EXTENSION_PROCESS_SERVER_NAME_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_PSK_KEY_EXCHANGE_MODES_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_PSK_KEY_EXCHANGE_MODES_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_SET_MAX_FRAGMENT_LENGTH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_SET_MAX_FRAGMENT_LENGTH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_MAX_FRAG_LEN_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CLIENT_MAX_FRAG_LEN_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_CERT_STATUS_REQUEST_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CLIENT_CERT_STATUS_REQUEST_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_PROTOCOL_PREFERENCES_READ_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_PROTOCOL_PREFERENCES_READ_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_GET_PROTOCOL_PREFERENCES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_GET_PROTOCOL_PREFERENCES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_SET_EARLY_DATA_STATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_SET_EARLY_DATA_STATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_END_OF_EARLY_DATA_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_END_OF_EARLY_DATA_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
