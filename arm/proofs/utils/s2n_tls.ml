@@ -159,7 +159,8 @@ let S2N_PCREL_MEMORY_TAC =
 (* with the theorem lenth for the length of the image (from                 *)
 (* s2n_image_length) instead of LENGTH_CONV. S2N_SUBROUTINE_SIM_TAC         *)
 (* (lenth,execth,subth) ilist n takes the step n after the "bl" at step     *)
-(* n - 1.                                                                    *)
+(* n - 1. After the big step, the goal of the callee's precondition (if it  *)
+(* is not already true) and the continuation are told apart by their form. *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_SUBROUTINE_SIM_TAC (lenth,execth,subth) =
@@ -190,10 +191,14 @@ let S2N_SUBROUTINE_SIM_TAC (lenth,execth,subth) =
     CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)) THEN
     CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV PC_PLUS_CONV)) THEN
     ASM_REWRITE_TAC[] THEN
-    ARM_BIGSTEP_TAC execth sname' THENL
-     [REWRITE_TAC[ADD_CLAUSES] THEN
-      (FIRST_X_ASSUM MATCH_ACCEPT_TAC ORELSE
-       (CONJ_TAC THENL [FIRST_X_ASSUM MATCH_ACCEPT_TAC; ALL_TAC])) ORELSE
-      (PRINT_GOAL_TAC THEN FAIL_TAC
-        "S2N_SUBROUTINE_SIM_TAC: could not discharge the precondition");
-      RULE_ASSUM_TAC(CONV_RULE(TRY_CONV PC_PLUS_CONV))];;
+    ARM_BIGSTEP_TAC execth sname' THEN
+    W(fun (_,w) ->
+      match w with
+        Comb(Comb(Comb(Const("eventually",_),_),_),_) ->
+          RULE_ASSUM_TAC(CONV_RULE(TRY_CONV PC_PLUS_CONV))
+      | _ ->
+          REWRITE_TAC[ADD_CLAUSES] THEN
+          (FIRST_X_ASSUM MATCH_ACCEPT_TAC ORELSE
+           (CONJ_TAC THENL [FIRST_X_ASSUM MATCH_ACCEPT_TAC; ALL_TAC])) ORELSE
+          (PRINT_GOAL_TAC THEN FAIL_TAC
+            "S2N_SUBROUTINE_SIM_TAC: could not discharge the precondition"));;
