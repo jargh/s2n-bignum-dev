@@ -54,8 +54,40 @@ ENUMS = [
     ('S2N_ERR_', 'error/s2n_errno.h', 's2n_error'),
     ('CLIENT_HELLO', 'tls/s2n_handshake.h', None),
     ('NEGOTIATED', 'tls/s2n_handshake_type.h', 's2n_handshake_type_flag'),
+    ('TLS12_PERFECT_FORWARD_SECRECY', 'tls/s2n_handshake_type.h',
+     's2n_tls12_handshake_type_flag'),
+    ('HELLO_RETRY_REQUEST', 'tls/s2n_handshake_type.h',
+     's2n_tls13_handshake_type_flag'),
     ('S2N_EXTENSION_', 'api/s2n.h', 's2n_tls_extension_type'),
+    ('S2N_SERVER', 'api/s2n.h', 's2n_mode'),
+    ('S2N_TLS_ALERT_CLOSE_NOTIFY', 'tls/s2n_alerts.h', 's2n_tls_alert_code'),
 ]
+
+# Macros whose values are wanted: the probe gives each its value as an
+# enumerator MACRO_PREFIX + name of an enumeration of its own, whose names
+# are then listed without the prefix.
+MACROS = [
+    ('api/s2n.h', ['S2N_SSLv2', 'S2N_SSLv3', 'S2N_TLS10', 'S2N_TLS11',
+                   'S2N_TLS12', 'S2N_TLS13']),
+    ('tls/s2n_alerts.h', ['S2N_TLS_ALERT_LEVEL_WARNING',
+                          'S2N_TLS_ALERT_LEVEL_FATAL']),
+    ('tls/s2n_tls_parameters.h',
+     ['TLS_CHANGE_CIPHER_SPEC', 'TLS_ALERT', 'TLS_HANDSHAKE',
+      'TLS_APPLICATION_DATA', 'TLS_HANDSHAKE_HEADER_LENGTH',
+      'TLS_PSK_KE_MODE', 'TLS_PSK_DHE_KE_MODE',
+      'TLS_EXTENSION_SERVER_NAME', 'TLS_EXTENSION_MAX_FRAG_LEN',
+      'TLS_EXTENSION_STATUS_REQUEST', 'TLS_EXTENSION_SUPPORTED_GROUPS',
+      'TLS_EXTENSION_EC_POINT_FORMATS', 'TLS_EXTENSION_SIGNATURE_ALGORITHMS',
+      'TLS_EXTENSION_ALPN', 'TLS_EXTENSION_SCT_LIST', 'TLS_EXTENSION_EMS',
+      'TLS_EXTENSION_SESSION_TICKET', 'TLS_EXTENSION_PRE_SHARED_KEY',
+      'TLS_EXTENSION_CERT_AUTHORITIES', 'TLS_EXTENSION_RENEGOTIATION_INFO',
+      'TLS_EXTENSION_NPN', 'TLS_EXTENSION_EARLY_DATA',
+      'TLS_EXTENSION_SUPPORTED_VERSIONS', 'TLS_EXTENSION_COOKIE',
+      'TLS_EXTENSION_PSK_KEY_EXCHANGE_MODES', 'TLS_EXTENSION_KEY_SHARE',
+      'TLS_EXTENSION_QUIC_TRANSPORT_PARAMETERS',
+      'TLS_EXTENSION_PQ_KEM_PARAMETERS']),
+]
+MACRO_PREFIX = 's2n_offsets_probe_macro_'
 
 def run(cmd, **kw):
     r = subprocess.run(cmd, capture_output=True, text=True, **kw)
@@ -107,13 +139,17 @@ def main():
     with open(probe, 'w') as f:
         for h in sorted(set(h for s, h in STRUCTS)):
             f.write('#include "%s"\n' % h)
-        for h in sorted(set(h for p_, h, t_ in ENUMS)):
+        for h in sorted(set(h for p_, h, t_ in ENUMS) |
+                        set(h for h, ms in MACROS)):
             f.write('#include "%s"\n' % h)
         # Use each enumeration type so that its enumerators are in the
         # debug information
         for p_, h, t_ in ENUMS:
             if t_ is not None:
                 f.write('%s s2n_offsets_probe_%s;\n' % (t_, t_))
+        f.write('enum s2n_offsets_probe_macros {\n%s\n};\n' % ',\n'.join(
+            '  %s%s = %s' % (MACRO_PREFIX, m, m) for h, ms in MACROS for m in ms))
+        f.write('enum s2n_offsets_probe_macros s2n_offsets_probe_macros_var;\n')
         f.write('int s2n_offsets_probe_enum = S2N_ERR_T_OK;\n')
         for s, h in STRUCTS:
             if s.startswith('typedef '):
@@ -198,7 +234,7 @@ def main():
     names = set(r[0] for r in rows if len(r) == 2)
     rows = [(r[0] + 'of', r[1]) if len(r) == 3 and r[0] in names
             else (r[0], r[1]) for r in rows]
-    for prefix, h, t_ in ENUMS:
+    for prefix, h, t_ in ENUMS + [(MACRO_PREFIX, None, None)]:
         for k, d in enumerate(dw):
             if d[1] != 'DW_TAG_enumeration_type':
                 continue
@@ -211,7 +247,8 @@ def main():
                     items.append((dw[j][2].get('DW_AT_name', '"?"').strip('"'),
                                   num(dw[j][2].get('DW_AT_const_value', '0'))))
             if any(n.startswith(prefix) for n, v in items):
-                rows.extend(items)
+                rows.extend((n[len(MACRO_PREFIX):] if n.startswith(MACRO_PREFIX)
+                             else n, v) for n, v in items)
     print('(*\n * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.\n'
           ' * SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0\n *)\n')
     print('(* The offsets and sizes of the fields of s2n-tls structures, and the   *)')

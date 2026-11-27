@@ -121,12 +121,21 @@ def tls_slots(readelf, path):
                     out.append((tlsyms[v], a))
     return sorted(out, key=lambda x: x[1]), tlvars
 
-def got_slots(readelf, path):
+def got_slots(readelf, path, syms=None, got_range=None):
+    """The GOT slots of the imported symbols (JUMP_SLOT, GLOB_DAT) and, given
+    the symbols (address -> name) and the range of .got, those of the
+    library's own symbols (RELATIVE relocations in .got whose addend is the
+    address of a symbol)."""
     got = {}
     for l in run([readelf, '-rW', path]).splitlines():
         p = l.split()
         if len(p) >= 5 and p[2] in ('R_AARCH64_JUMP_SLOT', 'R_AARCH64_GLOB_DAT'):
             got[p[4].split("@")[0]] = int(p[0], 16)
+        elif (syms and got_range and len(p) >= 4 and
+              p[2] == 'R_AARCH64_RELATIVE'):
+            a, v = int(p[0], 16), int(p[3], 16)
+            if got_range[0] <= a < got_range[1] and v in syms:
+                got.setdefault(syms[v], a)
     return got
 
 def target(operands):
@@ -332,8 +341,15 @@ class Layout:
         for v, a in tl:
             seen[v] += 1
             self.tls[v.lstrip('_') + ('' if count[v] == 1 else '_%d' % seen[v])] = a
+        own = {}
+        for a, sz, t, n in sorted(syms):
+            if t in 'bBdDrRtT':
+                own.setdefault(a, CLONE.sub('', n).replace('.', '_'))
+        gsec = sec.get('.got', (0, 0))
         self.got = collections.OrderedDict(
-            (s.lstrip('_'), a) for s, a in sorted(got_slots(readelf, path).items(), key=lambda x: x[1]))
+            (s.lstrip('_'), a) for s, a in sorted(
+                got_slots(readelf, path, own, (gsec[0], gsec[0] + gsec[1])).items(),
+                key=lambda x: x[1]))
         # Vectors of constants without symbols, loaded with ADRP and LDR
         # (of a Q, D or S register) by each function
         named = [(a, a + sz) for a, sz in self.data.values()]
