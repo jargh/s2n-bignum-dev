@@ -90,6 +90,11 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_get_kem_preferences_proof.ml";
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_supported_groups_parse_count_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_cookie_recv_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_supported_groups_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_noop_if_missing_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_is_missing_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_process_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_process_server_name_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -288,5 +293,17 @@ let S2N_CLIENT_COOKIE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_CLIENT_SUPPORTED_GROUPS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_CLIENT_SUPPORTED_GROUPS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_NOOP_IF_MISSING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EXTENSION_NOOP_IF_MISSING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EXTENSION_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_IS_MISSING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EXTENSION_IS_MISSING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_PROCESS_SERVER_NAME_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EXTENSION_PROCESS_SERVER_NAME_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
