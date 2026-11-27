@@ -77,6 +77,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_kex_includes_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_get_compatible_cert_chain_and_key_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_cipher_suite_valid_for_auth_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_cipher_suite_from_iana_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_hello_get_parsed_extension_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -243,5 +245,10 @@ let S2N_IS_CIPHER_SUITE_VALID_FOR_AUTH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_CIPHER_SUITE_FROM_IANA_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_CIPHER_SUITE_FROM_IANA_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_LIST_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EXTENSION_LIST_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_HELLO_GET_PARSED_EXTENSION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CLIENT_HELLO_GET_PARSED_EXTENSION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
