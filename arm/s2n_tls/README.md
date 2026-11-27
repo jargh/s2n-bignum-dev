@@ -68,6 +68,14 @@ byte; its SHA-256 is
    branch), whose tactics give selected slots as facts. The library is
    linked with `-z now -z relro`, so the slots are filled before any of its
    code runs.
+ - `../proofs/s2n_tls/gcc13_O2/tls13_tables.ml`, from `gen_tls13_tables.py`:
+   the initial contents of the tables of the writable data that drive the
+   TLS 1.3 handshakes (`tls13_handshakes`, the message types of each
+   handshake type, and `tls13_state_machine`, the record type, message
+   type, writer and handlers of each message type), as bytes for the
+   preconditions of the code and in a structured form;
+   `tls13_tables_rfc.ml` relates them to the state machine of
+   `common/tls13_server.ml`.
  - `../proofs/s2n_tls/gcc13_O2/F_spec.ml` and `F_proof.ml`: the statement of
    the correctness of the function F of the image, assumed in the spec file
    (with `assume_spec` of `common/relative.ml`) and proved in the proof file
