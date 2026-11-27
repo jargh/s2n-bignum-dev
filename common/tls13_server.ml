@@ -534,3 +534,58 @@ let tls_server_handshake_event = define
 let tls_server_event_of = new_definition
  `tls_server_event_of recv (msg:byte list) =
     tls_server_handshake_event recv (tls_decode tls_get_handshake msg)`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The change_cipher_spec records of the compatibility mode (RFC 8446, 5 and *)
+(* D.4), with the handshake's events in the server's sequence of records.   *)
+(* Such a record may be received after the first ClientHello and before the *)
+(* client's Finished, and "Either side can send change_cipher_spec at any   *)
+(* time during the handshake" (D.4), which is taken as the same window; and *)
+(* if the client's first ClientHello has a non-empty legacy_session_id      *)
+(* (compat), the server sends one immediately after its first handshake     *)
+(* message, a ServerHello or a HelloRetryRequest. The conditions are given  *)
+(* as functions that can be evaluated on a given sequence.                  *)
+(* ------------------------------------------------------------------------- *)
+
+let tls_server_record_event_INDUCT,tls_server_record_event_RECURSION =
+ define_type
+ "tls_server_record_event =
+    HandshakeEvent tls_server_event
+  | SendChangeCipherSpec
+  | RecvChangeCipherSpec";;
+
+let TLS_SERVER_RECORD_EVENT_DISTINCT =
+  distinctness "tls_server_record_event";;
+
+let TLS_SERVER_RECORD_EVENT_INJECTIVE =
+  injectivity "tls_server_record_event";;
+
+let tls_server_record_handshake = define
+ `tls_server_record_handshake (HandshakeEvent e) = [e] /\
+  tls_server_record_handshake SendChangeCipherSpec = [] /\
+  tls_server_record_handshake RecvChangeCipherSpec = []`;;
+
+let tls_server_handshake_events = new_definition
+ `tls_server_handshake_events rs =
+    ITLIST APPEND (MAP tls_server_record_handshake rs) []`;;
+
+let tls_server_ccs_window = define
+ `(tls_server_ccs_window seen [] <=> T) /\
+  (tls_server_ccs_window seen (CONS r rs) <=>
+     ((r = SendChangeCipherSpec \/ r = RecvChangeCipherSpec)
+      ==> seen /\ MEM (HandshakeEvent RecvFinished) rs) /\
+     tls_server_ccs_window (seen \/ r = HandshakeEvent RecvClientHello) rs)`;;
+
+let tls_server_ccs_first = define
+ `(tls_server_ccs_first [] <=> F) /\
+  (tls_server_ccs_first (CONS r rs) <=>
+     if r = HandshakeEvent SendServerHello \/
+        r = HandshakeEvent SendHelloRetryRequest
+     then ~(rs = []) /\ HD rs = SendChangeCipherSpec
+     else tls_server_ccs_first rs)`;;
+
+let tls_server_handshake_records = new_definition
+ `tls_server_handshake_records compat rs <=>
+    tls_server_handshake (tls_server_handshake_events rs) /\
+    tls_server_ccs_window F rs /\
+    (compat ==> tls_server_ccs_first rs)`;;

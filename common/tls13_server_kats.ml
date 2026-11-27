@@ -178,3 +178,33 @@ let RFC8448_COMPAT_SERVER_HANDSHAKE = prove
     RFC8448_COMPAT_SERVER_CERTIFICATE_VERIFY; RFC8448_COMPAT_SERVER_FINISHED;
     RFC8448_COMPAT_CLIENT_FINISHED]
    [`0`; `F`; `F`; `T`; `0`; `F`]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The records of the compatibility mode handshake (RFC 8448, 7), whose      *)
+(* ClientHello has a non-empty legacy_session_id, with the                   *)
+(* change_cipher_spec records of the server (after its ServerHello) and of   *)
+(* the client (before its Finished).                                         *)
+(* ------------------------------------------------------------------------- *)
+
+let RFC8448_COMPAT_SERVER_RECORDS = prove
+ (`(?v r s c m e.
+      tls_decode tls_get_client_hello rfc8448_compat_client_hello_body =
+      SOME(ClientHello v r s c m e) /\ ~(s = [])) /\
+   tls_server_handshake_records T
+    [HandshakeEvent RecvClientHello; HandshakeEvent SendServerHello;
+     SendChangeCipherSpec; HandshakeEvent (SendEncryptedExtensions F);
+     HandshakeEvent SendCertificate; HandshakeEvent SendCertificateVerify;
+     HandshakeEvent SendFinished; RecvChangeCipherSpec;
+     HandshakeEvent RecvFinished]`,
+  CONJ_TAC THENL
+   [REWRITE_TAC[RFC8448_COMPAT_CLIENT_HELLO; injectivity "option";
+                injectivity "tls_client_hello"] THEN
+    MESON_TAC[NOT_CONS_NIL];
+    ALL_TAC] THEN
+  REWRITE_TAC[tls_server_handshake_records; tls_server_handshake_events;
+              MAP; tls_server_record_handshake; ITLIST; APPEND] THEN
+  REWRITE_TAC[CONJUNCT2 RFC8448_COMPAT_SERVER_HANDSHAKE] THEN
+  REWRITE_TAC[tls_server_ccs_window; tls_server_ccs_first; MEM; HD;
+              NOT_CONS_NIL; TLS_SERVER_RECORD_EVENT_DISTINCT;
+              TLS_SERVER_RECORD_EVENT_INJECTIVE; TLS_SERVER_EVENT_DISTINCT;
+              TLS_SERVER_EVENT_INJECTIVE]);;
