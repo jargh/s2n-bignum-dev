@@ -12,6 +12,11 @@
 (* bytes of the connection that the contracts mention, and the fields of it  *)
 (* that the statement of s2n_extension_process reads but this one does not   *)
 (* need, are ghosts.                                                         *)
+(*                                                                           *)
+(* The table may be inside the connection: the disjointness of the entry of  *)
+(* the extension from the bitmaps and from the buffer of the server name,    *)
+(* which the statement assumes, gives the preconditions of                   *)
+(* s2n_extension_process about the entry.                                    *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_process_server_name_spec.ml";;

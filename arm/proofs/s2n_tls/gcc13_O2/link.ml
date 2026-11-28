@@ -137,6 +137,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_is_complete_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_extensions_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_retry_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_process_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_extensions_recv_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -448,5 +451,11 @@ let S2N_SERVER_HELLO_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_SERVER_HELLO_RETRY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_SERVER_HELLO_RETRY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_LIST_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EXTENSION_LIST_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_LIST_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EXTENSION_LIST_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SERVER_EXTENSIONS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SERVER_EXTENSIONS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;

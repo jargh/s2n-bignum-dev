@@ -16,6 +16,13 @@
 (* split before their calls. The stack pointer is offset by the size of the  *)
 (* whole stack region, so that the addresses in the frame and in the frames  *)
 (* of the callees are all of the form stackpointer + k.                      *)
+(*                                                                           *)
+(* The statement allows the table inside the connection (it requires the     *)
+(* entry disjoint from the bitmaps of the extensions, not from the whole     *)
+(* connection): the processed byte, which the code loads again after the     *)
+(* call of s2n_extension_recv or s2n_extension_is_missing, is kept over the  *)
+(* call because it is disjoint from the bitmaps and from the region of the   *)
+(* callbacks, which are all that the callees write in the connection.        *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_process_spec.ml";;

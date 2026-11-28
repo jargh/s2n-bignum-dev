@@ -38,7 +38,12 @@
 (* s2n_connection__extension_responses_received or                           *)
 (* s2n_connection__extension_requests_received, by s2n_extension_recv.       *)
 (*                                                                           *)
-(* The function does not test conn for NULL (its callees do). The statement  *)
+(* The function does not test conn for NULL (its callees do). The table may  *)
+(* be inside the connection (the table of the extensions of the ClientHello  *)
+(* is, at s2n_connection__client_hello__extensions), so that the callbacks   *)
+(* can read the entry: the statement only requires the entry to be disjoint  *)
+(* from the 9 bytes of the bitmaps of the extensions (from                   *)
+(* s2n_connection__extension_requests_sent) and from the region (wa,wl). It  *)
 (* assumes that the table at parsed and the data of a received extension do  *)
 (* not reach the end of the address space, and the table of the ids as       *)
 (* s2n_extension_type_init makes it (as s2n_extension_send_spec.ml). It uses *)
@@ -109,8 +114,10 @@ let S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
             word(pc + data_s_s2n_stack_traces_enabled),1;
             word(pc + data_s2n_extension_ianas_to_ids),60;
             word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
-            ea,el; ext,40;
-            word_add parsed (word(32 * s2n_extension_id_gcc13_O2 iana)),32] /\
+            ea,el; ext,40] /\
+          nonoverlapping
+           (word_add parsed (word(32 * s2n_extension_id_gcc13_O2 iana)),32)
+           (word_add conn (word s2n_connection__extension_requests_sent),9) /\
           ALL (nonoverlapping (wa,wl))
            [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
             word(pc + got_memmove),8; word(pc + got_memset),8;

@@ -4,7 +4,7 @@
  *)
 
 (* ========================================================================= *)
-(* s2n_extension_process(&s2n_client_server_name_extension, conn, parsed)   *)
+(* s2n_extension_process(&s2n_client_server_name_extension, conn, parsed)    *)
 (* in the image: the theorem of s2n_extension_process_spec.ml for the        *)
 (* extension type of the server_name extension of a ClientHello (RFC 6066,   *)
 (* 3), the data object data_s2n_client_server_name_extension of the library  *)
@@ -25,7 +25,7 @@
 (* ptype, processed flag in pproc, data d): for a NULL parsed the error      *)
 (* S2N_ERR_NULL is reported and the result is -1; if the entry is processed  *)
 (* already the result is 0; for an extension not received (pdata NULL) the   *)
-(* result is 0 and the entry is marked processed (nothing else changes; the *)
+(* result is 0 and the entry is marked processed (nothing else changes; the  *)
 (* error is S2N_ERR_NULL for a NULL conn); otherwise the error is            *)
 (* S2N_ERR_INVALID_PARSED_EXTENSIONS if the type of the entry is not 0, and  *)
 (* S2N_ERR_NULL for a NULL conn, and else the data d are received by         *)
@@ -39,8 +39,13 @@
 (* The contracts of the callbacks in s2n_extension_process_spec.ml are       *)
 (* proved, from the theorems of the two functions, in                        *)
 (* s2n_extension_process_server_name_proof.ml, for the buffer of the server  *)
-(* name as the region that they may write. The statement assumes what       *)
-(* s2n_extension_process and s2n_client_server_name_recv need.               *)
+(* name as the region that they may write. The statement assumes what        *)
+(* s2n_extension_process and s2n_client_server_name_recv need. The table may *)
+(* be inside the connection (the table of the ClientHello is, at             *)
+(* s2n_connection__client_hello__extensions), but the entry of the extension *)
+(* (at parsed + 64) must not overlap the bitmaps of the extensions (the 9    *)
+(* bytes from s2n_connection__extension_requests_sent) or the buffer of the  *)
+(* server name.                                                              *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_process_spec.ml";;
@@ -52,7 +57,7 @@ let () = ignore(layout "s2n_connection__server_name");;
 
 (* ------------------------------------------------------------------------- *)
 (* The buffer of the server name after the receipt of the extension data d,  *)
-(* for its contents sn, as s2n_client_server_name_recv computes it.         *)
+(* for its contents sn, as s2n_client_server_name_recv computes it.          *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_extension_process_server_name_set_gcc13_O2 = define
@@ -109,8 +114,10 @@ let S2N_EXTENSION_PROCESS_SERVER_NAME_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
             word(pc + data_s_s2n_stack_traces_enabled),1;
             word(pc + data_s2n_extension_ianas_to_ids),60;
             word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
-            ea,el; word(pc + data_s2n_client_server_name_extension),40;
-            word_add parsed (word 64),32]) /\
+            ea,el; word(pc + data_s2n_client_server_name_extension),40] /\
+          ALL (nonoverlapping (word_add parsed (word 64),32))
+           [word_add conn (word s2n_connection__extension_requests_sent),9;
+            word_add conn (word s2n_connection__server_name),256]) /\
      (~(parsed = word 0) /\ ~(pdata = word 0)
       ==> val pdata + val psize < 2 EXP 64 /\
           ALL (nonoverlapping (pdata,val psize))
