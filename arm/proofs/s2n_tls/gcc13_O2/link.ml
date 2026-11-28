@@ -106,6 +106,18 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_end_of_early_data_recv_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_protocol_preferences_contain_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_select_server_preference_protocol_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_alpn_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_type_check_flag_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_type_set_flag_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_type_reset_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_choose_state_machine_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_type_set_tls13_flag_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_get_current_message_type_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_is_managed_corked_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_socket_was_corked_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_socket_write_cork_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_socket_write_uncork_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_socket_quickack_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_advance_message_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -347,5 +359,35 @@ let S2N_SELECT_SERVER_PREFERENCE_PROTOCOL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
    S2N_SELECT_SERVER_PREFERENCE_PROTOCOL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_CLIENT_ALPN_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CLIENT_ALPN_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HANDSHAKE_TYPE_CHECK_FLAG_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_HANDSHAKE_TYPE_CHECK_FLAG_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HANDSHAKE_TYPE_SET_FLAG_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_HANDSHAKE_TYPE_SET_FLAG_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HANDSHAKE_TYPE_RESET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HANDSHAKE_TYPE_RESET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONN_CHOOSE_STATE_MACHINE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONN_CHOOSE_STATE_MACHINE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HANDSHAKE_TYPE_SET_TLS13_FLAG_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_HANDSHAKE_TYPE_SET_TLS13_FLAG_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONN_GET_CURRENT_MESSAGE_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONN_GET_CURRENT_MESSAGE_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_IS_MANAGED_CORKED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_IS_MANAGED_CORKED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SOCKET_WAS_CORKED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SOCKET_WAS_CORKED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SOCKET_WRITE_CORK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SOCKET_WRITE_CORK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SOCKET_WRITE_UNCORK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SOCKET_WRITE_UNCORK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SOCKET_QUICKACK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SOCKET_QUICKACK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ADVANCE_MESSAGE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_ADVANCE_MESSAGE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
