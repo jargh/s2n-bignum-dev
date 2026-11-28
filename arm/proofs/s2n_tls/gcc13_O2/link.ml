@@ -181,6 +181,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_signature_scheme_validate_for_recv_proof.
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_signature_algorithms_get_legacy_default_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_sig_scheme_valid_for_auth_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_signature_algorithm_select_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/tls13_handshake_type_rfc.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
