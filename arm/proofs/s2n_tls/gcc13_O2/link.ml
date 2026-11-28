@@ -182,6 +182,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_signature_algorithms_get_legacy_default_p
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_sig_scheme_valid_for_auth_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_signature_algorithm_select_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/tls13_handshake_type_rfc.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_in_test_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_parse_client_hello_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -613,5 +615,9 @@ let S2N_IS_SIG_SCHEME_VALID_FOR_AUTH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_SIGNATURE_ALGORITHM_SELECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_SIGNATURE_ALGORITHM_SELECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_IN_TEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_IN_TEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_PARSE_CLIENT_HELLO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_PARSE_CLIENT_HELLO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
