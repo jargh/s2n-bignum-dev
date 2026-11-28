@@ -165,6 +165,12 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_alerts_write_error_or_close_notify_proof.
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_process_alert_fragment_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_middlebox_compat_enabled_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_set_handshake_type_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_validate_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_is_valid_for_connection_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_is_trial_decryption_allowed_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_get_server_max_size_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_accept_or_reject_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_setup_middlebox_compat_for_early_data_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -549,5 +555,22 @@ let S2N_IS_MIDDLEBOX_COMPAT_ENABLED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_CONN_SET_HANDSHAKE_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_CONN_SET_HANDSHAKE_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EARLY_DATA_VALIDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EARLY_DATA_VALIDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EARLY_DATA_IS_VALID_FOR_CONNECTION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EARLY_DATA_IS_VALID_FOR_CONNECTION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EARLY_DATA_IS_TRIAL_DECRYPTION_ALLOWED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_EARLY_DATA_IS_TRIAL_DECRYPTION_ALLOWED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EARLY_DATA_GET_SERVER_MAX_SIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EARLY_DATA_GET_SERVER_MAX_SIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EARLY_DATA_ACCEPT_OR_REJECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EARLY_DATA_ACCEPT_OR_REJECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SETUP_MIDDLEBOX_COMPAT_FOR_EARLY_DATA_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_SETUP_MIDDLEBOX_COMPAT_FOR_EARLY_DATA_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
