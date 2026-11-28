@@ -152,6 +152,17 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_quic_transport_params_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_early_data_indication_should_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_early_data_indication_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_encrypted_extensions_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_queue_reader_handshake_failure_alert_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_reread_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_header_parse_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_sslv2_record_header_parse_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_atomic_flag_set_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_set_closed_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_get_client_auth_type_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_is_client_auth_enabled_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_allowed_to_cache_connection_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_alerts_write_error_or_close_notify_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_process_alert_fragment_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -502,5 +513,33 @@ let S2N_SERVER_EARLY_DATA_INDICATION_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_ENCRYPTED_EXTENSIONS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_ENCRYPTED_EXTENSIONS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_QUEUE_READER_HANDSHAKE_FAILURE_ALERT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_QUEUE_READER_HANDSHAKE_FAILURE_ALERT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_REREAD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_REREAD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_RECORD_HEADER_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_RECORD_HEADER_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SSLV2_RECORD_HEADER_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_SSLV2_RECORD_HEADER_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ATOMIC_FLAG_SET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_ATOMIC_FLAG_SET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_SET_CLOSED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CONNECTION_SET_CLOSED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_GET_CLIENT_AUTH_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_GET_CLIENT_AUTH_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_IS_CLIENT_AUTH_ENABLED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_IS_CLIENT_AUTH_ENABLED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ALLOWED_TO_CACHE_CONNECTION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_ALLOWED_TO_CACHE_CONNECTION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ALERTS_WRITE_ERROR_OR_CLOSE_NOTIFY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_ALERTS_WRITE_ERROR_OR_CLOSE_NOTIFY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_PROCESS_ALERT_FRAGMENT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_PROCESS_ALERT_FRAGMENT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
