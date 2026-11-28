@@ -195,6 +195,16 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_in_init_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_parse_record_type_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_buffer_in_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecc_preferences_includes_curve_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_security_policy_supports_tls13_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_validate_tls13_support_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_supports_tls13_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_skip_to_char_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_create_wildcard_hostname_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_char_to_lower_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_find_cert_matches_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_find_name_matching_certs_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_select_certs_for_server_auth_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -657,5 +667,32 @@ let S2N_RECV_BUFFER_IN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_RECV_BUFFER_IN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ECC_PREFERENCES_INCLUDES_CURVE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_ECC_PREFERENCES_INCLUDES_CURVE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SECURITY_POLICY_SUPPORTS_TLS13_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_SECURITY_POLICY_SUPPORTS_TLS13_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_VALIDATE_TLS13_SUPPORT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_VALIDATE_TLS13_SUPPORT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_SUPPORTS_TLS13_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_SUPPORTS_TLS13_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_SKIP_TO_CHAR_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_SKIP_TO_CHAR_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CREATE_WILDCARD_HOSTNAME_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CREATE_WILDCARD_HOSTNAME_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_BLOB_CHAR_TO_LOWER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_BLOB_CHAR_TO_LOWER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_FIND_CERT_MATCHES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_FIND_CERT_MATCHES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SELECT_CERTS_FOR_SERVER_AUTH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_SELECT_CERTS_FOR_SERVER_AUTH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
