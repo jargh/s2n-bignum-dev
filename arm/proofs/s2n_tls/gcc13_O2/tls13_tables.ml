@@ -48,6 +48,7 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/base.ml";;
+needs "common/tls13.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/layout.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/offsets.ml";;
 

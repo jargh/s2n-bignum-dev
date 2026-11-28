@@ -337,6 +337,7 @@ def main():
          sfx.upper(), digest))
     o.write('(* %s *)\n%s\n(* %s *)\n\n' % ('=' * 73, box(intro), '=' * 73))
     o.write('needs "arm/proofs/base.ml";;\n'
+            'needs "common/tls13.ml";;\n'
             'needs "arm/proofs/s2n_tls/%s/layout.ml";;\n'
             'needs "arm/proofs/s2n_tls/%s/offsets.ml";;\n\n'
             % (build, build))
