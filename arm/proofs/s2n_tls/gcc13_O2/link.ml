@@ -127,6 +127,16 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_read_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_copy_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_resize_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_collect_client_hello_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_psk_should_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_psk_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_validate_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_raw_write_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_wipe_n_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_hello_retry_message_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_is_complete_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_extensions_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_retry_send_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -417,5 +427,26 @@ let S2N_STUFFER_RESIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_STUFFER_RESIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_COLLECT_CLIENT_HELLO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_COLLECT_CLIENT_HELLO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SERVER_PSK_SHOULD_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SERVER_PSK_SHOULD_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SERVER_PSK_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SERVER_PSK_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HANDSHAKE_VALIDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HANDSHAKE_VALIDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_RAW_WRITE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_RAW_WRITE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_WIPE_N_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_WIPE_N_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_IS_HELLO_RETRY_MESSAGE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_IS_HELLO_RETRY_MESSAGE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HANDSHAKE_IS_COMPLETE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HANDSHAKE_IS_COMPLETE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SERVER_EXTENSIONS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SERVER_EXTENSIONS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SERVER_HELLO_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SERVER_HELLO_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SERVER_HELLO_RETRY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_SERVER_HELLO_RETRY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
