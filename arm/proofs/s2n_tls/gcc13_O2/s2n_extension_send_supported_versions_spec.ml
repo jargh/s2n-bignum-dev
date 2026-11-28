@@ -32,18 +32,25 @@
 (* s2n_server_supported_versions_send_spec.ml). The bitmap of the requests   *)
 (* sent does not change (a response is not a request).                       *)
 (*                                                                           *)
-(* The callbacks' contracts of s2n_extension_send_spec.ml are proved, from   *)
-(* the theorems of the two functions, in                                     *)
-(* s2n_extension_send_supported_versions_proof.ml.                           *)
+(* The stuffer out is either outside the connection (ins false) or its      *)
+(* stuffer handshake.io (ins true), and the bytes of the connection are      *)
+(* s2n_extension_send_io_gcc13_O2 ins cc wc hwm fl, as in                    *)
+(* s2n_extension_send_spec.ml. The callbacks' extended contracts of          *)
+(* s2n_extension_send_spec.ml are proved, from the theorems of the two       *)
+(* functions, in s2n_extension_send_supported_versions_proof.ml, for both    *)
+(* locations of the stuffer (the send callback only reads the server         *)
+(* protocol version of the connection, which is not in the stuffer).         *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_send_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_supported_versions_send_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_send_if_tls13_connection_spec.ml";;
 
+let () = ignore(layout "s2n_connection__handshake__io");;
+
 let S2N_EXTENSION_SEND_SUPPORTED_VERSIONS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
- `!conn out actual mode cv sv rcv snt bdata bsize rc wc hwm fl
-   pc returnaddress stackpointer tga mmf msf tlsb ea el ev.
+ `!conn out ins cc actual mode cv sv rcv snt bdata bsize rc wc hwm fl
+   pc returnaddress stackpointer tga mmf msf tlsb ea el ev xa xl xv.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\ 336 <= val stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
@@ -54,38 +61,41 @@ let S2N_EXTENSION_SEND_SUPPORTED_VERSIONS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
           word(pc + data_s_s2n_stack_traces_enabled),1;
           word(pc + data_s2n_extension_ianas_to_ids),60;
           word(pc + data_s2n_server_supported_versions_extension),40;
-          tlsb,libs2n_tls_size; ea,el] /\
+          tlsb,libs2n_tls_size; ea,el; xa,xl] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
           word(pc + got_memmove),8; word(pc + got_memset),8;
           word(pc + data_s_s2n_stack_traces_enabled),1;
           word(pc + data_s2n_server_supported_versions_extension),40;
-          ea,el] /\
+          ea,el; xa,xl] /\
      (~(conn = word 0)
       ==> ALL (nonoverlapping (conn,s2n_connection_size))
            [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
             word(pc + got_memmove),8; word(pc + got_memset),8;
             word(pc + data_s_s2n_stack_traces_enabled),1;
             word_sub stackpointer (word 336),336; tlsb,libs2n_tls_size;
-            ea,el;
+            ea,el; xa,xl;
             word(pc + data_s2n_server_supported_versions_extension),40]) /\
      (~(conn = word 0) /\ ~(out = word 0)
       ==> val rc <= val wc /\ val wc <= val hwm /\ val hwm <= val bsize /\
           (val bsize < val wc + 6 ==> ~bit 1 fl) /\
           val bdata + val bsize <= 2 EXP 64 /\
+          (if ins
+           then out = word_add conn (word s2n_connection__handshake__io)
+           else nonoverlapping (out,40) (conn,s2n_connection_size)) /\
           ALL (nonoverlapping (out,40))
            [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
             word(pc + got_memmove),8; word(pc + got_memset),8;
             word(pc + data_s_s2n_stack_traces_enabled),1;
             word_sub stackpointer (word 336),336; tlsb,libs2n_tls_size;
-            ea,el; bdata,val bsize; conn,s2n_connection_size;
+            ea,el; bdata,val bsize; xa,xl;
             word(pc + data_s2n_server_supported_versions_extension),40] /\
           ALL (nonoverlapping (bdata,val bsize))
            [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
             word(pc + got_memmove),8; word(pc + got_memset),8;
             word(pc + data_s_s2n_stack_traces_enabled),1;
             word_sub stackpointer (word 336),336; tlsb,libs2n_tls_size;
-            ea,el; conn,s2n_connection_size;
+            ea,el; conn,s2n_connection_size; xa,xl;
             word(pc + data_s2n_server_supported_versions_extension),40])
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
@@ -113,6 +123,8 @@ let S2N_EXTENSION_SEND_SUPPORTED_VERSIONS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
                       (word(pc + data_s2n_server_supported_versions_extension +
                             s2n_extension_type__should_send))) s =
                word(pc + s2n_extension_send_if_tls13_connection) /\
+               read (memory :> bytes(conn,s2n_connection_size)) s =
+               s2n_extension_send_io_gcc13_O2 ins cc wc hwm fl /\
                read (memory :> bytes8(word_add conn
                       (word s2n_connection__actual_protocol_version))) s =
                actual /\
@@ -147,7 +159,8 @@ let S2N_EXTENSION_SEND_SUPPORTED_VERSIONS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\
-               read (memory :> bytes(ea,el)) s = ev)
+               read (memory :> bytes(ea,el)) s = ev /\
+               read (memory :> bytes(xa,xl)) s = xv)
           (\s. read PC s = returnaddress /\
                (if conn = word 0 then
                   read X0 s = word 0xffffffff /\

@@ -20,31 +20,39 @@
 (* -1 as soon as one of the callees fails (the function reports no error of  *)
 (* its own: the error is the callee's).                                      *)
 (*                                                                           *)
-(* The statement is for lists whose types are all responses (bit 0 of their  *)
-(* is_response byte set), as the lists that a server sends in reply are;     *)
-(* lists with requests are not covered. For a response, s2n_extension_send   *)
-(* (s2n_extension_send_spec.ml) does not change the connection, so the       *)
-(* contracts of the callbacks, which are about the bytes cc of the           *)
-(* connection, are the same for all the calls. The array is at arr, the type *)
-(* j < n at tys j (not NULL), with the IANA value iana j, the response flag  *)
-(* resp j, the minimum version minv j and the callbacks sendf j and shouldf  *)
-(* j (not NULL), whose contracts (those of s2n_extension_send_spec.ml, for   *)
-(* the bytes cc) give the result b j of should_send and the data d j that    *)
-(* send writes, or the error err j that it reports if d j does not fit.      *)
-(* These are constant data in the writable data of the library (its pointers *)
-(* set by the loader's relocations, see gcc13_O2/relocs.ml), given as        *)
-(* preconditions of the state, as are the pointer arr and the count n in the *)
-(* entry of the list.                                                        *)
+(* The array is at arr, the type j < n at tys j (not NULL), with the IANA    *)
+(* value iana j, the response flag resp j, the minimum version minv j and    *)
+(* the callbacks sendf j and shouldf j (not NULL), whose contracts (the      *)
+(* extended contracts of s2n_extension_send_spec.ml) give the result b j of  *)
+(* should_send and the data d j that send writes, or the error err j that it *)
+(* reports if d j does not fit. These are constant data in the writable data *)
+(* of the library (its pointers set by the loader's relocations, see         *)
+(* gcc13_O2/relocs.ml), given as preconditions of the state, as are the      *)
+(* pointer arr and the count n in the entry of the list.                     *)
 (*                                                                           *)
 (* With the actual protocol version av and the bitmap rcv of the requests    *)
 (* received of the connection (as in s2n_extension_send_spec.ml): the type j *)
-(* is sent (s2n_els_sent_gcc13_O2) if its bit is set in rcv, av is not below *)
-(* its minimum version, and should_send returns true; the extensions written *)
-(* are those of the types sent, in the order of the list                     *)
-(* (s2n_els_exts_gcc13_O2), and the first call that fails gives the error    *)
-(* (s2n_els_error_gcc13_O2): an unsupported type, or a type sent whose       *)
+(* is sent (s2n_els_sent_gcc13_O2) if, for a response, its bit is set in     *)
+(* rcv, av is not below its minimum version, and should_send returns true;   *)
+(* the extensions written are those of the types sent, in the order of the   *)
+(* list (s2n_els_exts_gcc13_O2), and the first call that fails gives the     *)
+(* error (s2n_els_error_gcc13_O2): an unsupported type, or a type sent whose *)
 (* extension does not fit after the extensions before it (the 4 bytes of its *)
 (* type and length, or its data) or whose data have 2 EXP 16 bytes or more.  *)
+(* Each request sent sets the bit of its id in the bitmap of the requests    *)
+(* sent (s2n_els_snt_gcc13_O2, from its value snt at the start).             *)
+(*                                                                           *)
+(* The stuffer out is either disjoint from the connection (ins false) or the *)
+(* stuffer handshake.io of the connection (ins true); the bytes of the       *)
+(* connection are s2n_extension_send_io_gcc13_O2 ins cc wc hwm fl, i.e. cc   *)
+(* with the fields of the stuffer in the second case. The calls change the   *)
+(* connection (the bitmap of the requests sent, and in the second case the   *)
+(* cursors and the flags of the stuffer), so the statement threads its bytes *)
+(* through the calls, as s2n_extension_list_process_spec.ml does: the        *)
+(* callbacks of the type j have their contracts for the bytes of the         *)
+(* connection at their calls (s2n_els_conn_gcc13_O2, from the extensions     *)
+(* written and the bitmap of the requests sent by the first j calls), and    *)
+(* they may read a second region (xa,xl) of fixed contents xv.               *)
 (*                                                                           *)
 (* The errors: S2N_ERR_SAFETY if list_type is not below 10, S2N_ERR_NULL if  *)
 (* out is NULL, S2N_ERR_STUFFER_IS_FULL if the 2 bytes of the length do not  *)
@@ -52,8 +60,9 @@
 (* the extensions have 2 EXP 16 bytes or more. On success the bytes from the *)
 (* write cursor wc are tls_extensions es, the write cursor and the high      *)
 (* water mark advance over them, the tainted flag of the stuffer (bit 2 of   *)
-(* its byte at 36) is cleared if an extension is written, and the connection *)
-(* is unchanged.                                                             *)
+(* its byte at 36) is cleared if an extension is written, the bitmap of the  *)
+(* requests sent has the bits of the requests sent, and the rest of the      *)
+(* connection is unchanged.                                                  *)
 (*                                                                           *)
 (* As for s2n_extension_send, the statement covers only the cases where the  *)
 (* extensions fit or the stuffer is not growable (bit 1 of fl clear); it     *)
@@ -83,9 +92,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_send_spec.ml";;
 (* ------------------------------------------------------------------------- *)
 
 let s2n_els_sent_gcc13_O2 = new_definition
- `s2n_els_sent_gcc13_O2 (iana:int16) (minv:int16) (b:bool) (av:byte)
-                        (rcv:num) <=>
-    ODD(rcv DIV 2 EXP s2n_extension_id_gcc13_O2 iana) /\
+ `s2n_els_sent_gcc13_O2 (iana:int16) (resp:byte) (minv:int16) (b:bool)
+                        (av:byte) (rcv:num) <=>
+    (bit 0 resp ==> ODD(rcv DIV 2 EXP s2n_extension_id_gcc13_O2 iana)) /\
     ~(val av < val minv) /\ b`;;
 
 (* ------------------------------------------------------------------------- *)
@@ -94,11 +103,12 @@ let s2n_els_sent_gcc13_O2 = new_definition
 (* ------------------------------------------------------------------------- *)
 
 let s2n_els_exts_gcc13_O2 = new_recursive_definition num_RECURSION
- `s2n_els_exts_gcc13_O2 (iana:num->int16) (minv:num->int16) (b:num->bool)
-                        (d:num->byte list) (av:byte) (rcv:num) 0 = [] /\
-  s2n_els_exts_gcc13_O2 iana minv b d av rcv (SUC i) =
-    APPEND (s2n_els_exts_gcc13_O2 iana minv b d av rcv i)
-           (if s2n_els_sent_gcc13_O2 (iana i) (minv i) (b i) av rcv
+ `s2n_els_exts_gcc13_O2 (iana:num->int16) (resp:num->byte) (minv:num->int16)
+                        (b:num->bool) (d:num->byte list) (av:byte) (rcv:num)
+                        0 = [] /\
+  s2n_els_exts_gcc13_O2 iana resp minv b d av rcv (SUC i) =
+    APPEND (s2n_els_exts_gcc13_O2 iana resp minv b d av rcv i)
+           (if s2n_els_sent_gcc13_O2 (iana i) (resp i) (minv i) (b i) av rcv
             then [iana i,d i] else [])`;;
 
 (* ------------------------------------------------------------------------- *)
@@ -121,30 +131,67 @@ let s2n_els_room_gcc13_O2 = new_recursive_definition num_RECURSION
 (* ------------------------------------------------------------------------- *)
 
 let s2n_els_call_error_gcc13_O2 = new_definition
- `s2n_els_call_error_gcc13_O2 (iana:int16) (minv:int16) (b:bool)
-     (d:byte list) (err:num) (av:byte) (rcv:num) (bsize:num) (w:num) =
+ `s2n_els_call_error_gcc13_O2 (iana:int16) (resp:byte) (minv:int16)
+     (b:bool) (d:byte list) (err:num) (av:byte) (rcv:num) (bsize:num)
+     (w:num) =
     if ~MEM iana s2n_supported_extensions_gcc13_O2
     then SOME S2N_ERR_UNRECOGNIZED_EXTENSION
-    else if ~s2n_els_sent_gcc13_O2 iana minv b av rcv then NONE
+    else if ~s2n_els_sent_gcc13_O2 iana resp minv b av rcv then NONE
     else if bsize < w + 4 then SOME S2N_ERR_STUFFER_IS_FULL
     else if bsize < w + 4 + LENGTH d then SOME err
     else if 2 EXP 16 <= LENGTH d then SOME S2N_ERR_SIZE_MISMATCH
     else NONE`;;
 
 let s2n_els_error_gcc13_O2 = new_recursive_definition num_RECURSION
- `s2n_els_error_gcc13_O2 (iana:num->int16) (minv:num->int16) (b:num->bool)
-     (d:num->byte list) (err:num->num) (av:byte) (rcv:num) (bsize:num)
-     (w:num) 0 = NONE /\
-  s2n_els_error_gcc13_O2 iana minv b d err av rcv bsize w (SUC i) =
-    if s2n_els_error_gcc13_O2 iana minv b d err av rcv bsize w i = NONE
-    then s2n_els_call_error_gcc13_O2 (iana i) (minv i) (b i) (d i) (err i)
-          av rcv bsize
+ `s2n_els_error_gcc13_O2 (iana:num->int16) (resp:num->byte) (minv:num->int16)
+     (b:num->bool) (d:num->byte list) (err:num->num) (av:byte) (rcv:num)
+     (bsize:num) (w:num) 0 = NONE /\
+  s2n_els_error_gcc13_O2 iana resp minv b d err av rcv bsize w (SUC i) =
+    if s2n_els_error_gcc13_O2 iana resp minv b d err av rcv bsize w i = NONE
+    then s2n_els_call_error_gcc13_O2 (iana i) (resp i) (minv i) (b i) (d i)
+          (err i) av rcv bsize
           (w + LENGTH(tls_list tls_extension
-                       (s2n_els_exts_gcc13_O2 iana minv b d av rcv i)))
-    else s2n_els_error_gcc13_O2 iana minv b d err av rcv bsize w i`;;
+                       (s2n_els_exts_gcc13_O2 iana resp minv b d av rcv i)))
+    else s2n_els_error_gcc13_O2 iana resp minv b d err av rcv bsize w i`;;
 
 let s2n_els_code_gcc13_O2 = define
  `s2n_els_code_gcc13_O2 (SOME(e:num)) = e`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The bitmap of the requests sent after the first i calls, from snt: each   *)
+(* request sent sets the bit of its id (s2n_extension_send_mark_gcc13_O2).   *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_els_snt_gcc13_O2 = new_recursive_definition num_RECURSION
+ `s2n_els_snt_gcc13_O2 (iana:num->int16) (resp:num->byte) (minv:num->int16)
+     (b:num->bool) (av:byte) (rcv:num) (snt:num) 0 = snt /\
+  s2n_els_snt_gcc13_O2 iana resp minv b av rcv snt (SUC i) =
+    if s2n_els_sent_gcc13_O2 (iana i) (resp i) (minv i) (b i) av rcv /\
+       ~bit 0 (resp i)
+    then s2n_extension_send_mark_gcc13_O2
+          (s2n_els_snt_gcc13_O2 iana resp minv b av rcv snt i)
+          (s2n_extension_id_gcc13_O2 (iana i))
+    else s2n_els_snt_gcc13_O2 iana resp minv b av rcv snt i`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The bytes of the connection when the extensions es have been written and  *)
+(* the bitmap of the requests sent is snt, with k more bytes written after   *)
+(* them: from cc (as in the precondition) with that bitmap, and for the      *)
+(* stuffer handshake.io (ins) its write cursor wc + k + the bytes of es, the *)
+(* high water mark and the flags. The callbacks of a type are called with k  *)
+(* = 2 (should_send: the 2 bytes of the length of the block) and k = 6       *)
+(* (send: also the 4 bytes of the type and the length of its extension).     *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_els_conn_gcc13_O2 = new_definition
+ `s2n_els_conn_gcc13_O2 (ins:bool) (cc:num) (wc:int32) (hwm:int32)
+     (fl:byte) (es:tls_exts) (snt:num) (k:num) =
+    s2n_extension_send_io_gcc13_O2 ins
+     (s2n_extension_send_put_gcc13_O2 cc
+       s2n_connection__extension_requests_sent 3 snt)
+     (word(val wc + k + LENGTH(tls_list tls_extension es)))
+     (word(MAX (val hwm) (val wc + k + LENGTH(tls_list tls_extension es))))
+     (if es = [] then fl else word_and fl (word 251))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The statement.                                                            *)
@@ -153,35 +200,49 @@ let s2n_els_code_gcc13_O2 = define
 let () = ignore(layout "data_extension_lists");;
 let () = ignore(layout "s2n_extension_type_list__count");;
 let () = ignore(layout "s2n_extension_type__should_send");;
+let () = ignore(layout "s2n_connection__extension_requests_sent");;
+let () = ignore(layout "s2n_connection__handshake__io");;
 
 let S2N_EXTENSION_LIST_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
- `!list_type conn out n arr tys iana resp minv sendf shouldf b d err
-   cc av rcv bdata bsize rc wc hwm fl pc returnaddress stackpointer
-   tga mmf msf tlsb ea el ev.
+ `!list_type conn out ins n arr tys iana resp minv sendf shouldf b d err
+   cc av rcv snt bdata bsize rc wc hwm fl pc returnaddress stackpointer
+   tga mmf msf tlsb ea el ev xa xl xv.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\ 416 <= val stackpointer /\ n < 256 /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memmove_contract mmf ea el ev /\ memset_contract msf ea el ev /\
      (!j. j < n
-          ==> s2n_extension_send_should_send_contract_gcc13_O2 (shouldf j)
-               256 pc tga mmf msf tlsb ea el ev conn cc (b j) /\
-              s2n_extension_send_send_contract_gcc13_O2 (sendf j)
-               256 pc tga mmf msf tlsb ea el ev conn cc (d j) /\
-              s2n_extension_send_send_error_contract_gcc13_O2 (sendf j)
-               256 pc tga mmf msf tlsb ea el ev conn cc (d j) (err j) /\
+          ==> s2n_extension_send_should_send_xcontract_gcc13_O2 (shouldf j)
+               256 pc tga mmf msf tlsb ea el ev xa xl xv conn
+               (s2n_els_conn_gcc13_O2 ins cc wc hwm fl
+                 (s2n_els_exts_gcc13_O2 iana resp minv b d av rcv j)
+                 (s2n_els_snt_gcc13_O2 iana resp minv b av rcv snt j) 2)
+               (b j) /\
+              s2n_extension_send_send_xcontract_gcc13_O2 (sendf j)
+               256 pc tga mmf msf tlsb ea el ev xa xl xv ins conn
+               (s2n_els_conn_gcc13_O2 ins cc wc hwm fl
+                 (s2n_els_exts_gcc13_O2 iana resp minv b d av rcv j)
+                 (s2n_els_snt_gcc13_O2 iana resp minv b av rcv snt j) 6)
+               (d j) /\
+              s2n_extension_send_send_error_xcontract_gcc13_O2 (sendf j)
+               256 pc tga mmf msf tlsb ea el ev xa xl xv ins conn
+               (s2n_els_conn_gcc13_O2 ins cc wc hwm fl
+                 (s2n_els_exts_gcc13_O2 iana resp minv b d av rcv j)
+                 (s2n_els_snt_gcc13_O2 iana resp minv b av rcv snt j) 6)
+               (d j) (err j) /\
               ~(tys j = word 0) /\ ~(shouldf j = word 0) /\
-              ~(sendf j = word 0) /\ bit 0 (resp j)) /\
+              ~(sendf j = word 0)) /\
      ~(conn = word 0) /\
      ALL (nonoverlapping (word_sub stackpointer (word 416),416))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          tlsb,libs2n_tls_size; ea,el] /\
+          tlsb,libs2n_tls_size; ea,el; xa,xl] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el] /\
+          ea,el; xa,xl] /\
      ALL (nonoverlapping (conn,s2n_connection_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
-          ea,el] /\
+          ea,el; xa,xl] /\
      ALL (nonoverlapping (arr,8 * n))
          [word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
           conn,s2n_connection_size] /\
@@ -195,15 +256,17 @@ let S2N_EXTENSION_LIST_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           (val bsize < val wc + 2 + s2n_els_room_gcc13_O2 d n
            ==> ~bit 1 fl) /\
           val bdata + val bsize <= 2 EXP 64 /\
+          (if ins
+           then out = word_add conn (word s2n_connection__handshake__io)
+           else nonoverlapping (out,40) (conn,s2n_connection_size)) /\
           ALL (nonoverlapping (out,40))
            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
             word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
-            ea,el; bdata,val bsize; conn,s2n_connection_size;
-            arr,8 * n] /\
+            ea,el; bdata,val bsize; arr,8 * n; xa,xl] /\
           ALL (nonoverlapping (bdata,val bsize))
            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
             word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
-            ea,el; conn,s2n_connection_size; arr,8 * n] /\
+            ea,el; conn,s2n_connection_size; arr,8 * n; xa,xl] /\
           (!j. j < n
                ==> ALL (nonoverlapping (tys j,40))
                     [out,40; bdata,val bsize]))
@@ -240,13 +303,17 @@ let S2N_EXTENSION_LIST_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                         read (memory :> bytes64(word_add (tys j)
                                (word s2n_extension_type__should_send))) s =
                         shouldf j) /\
-               read (memory :> bytes(conn,s2n_connection_size)) s = cc /\
+               read (memory :> bytes(conn,s2n_connection_size)) s =
+               s2n_extension_send_io_gcc13_O2 ins cc wc hwm fl /\
                read (memory :> bytes8(word_add conn
                       (word s2n_connection__actual_protocol_version))) s =
                av /\
                read (memory :> bytes(word_add conn
                       (word s2n_connection__extension_requests_received),3))
                     s = rcv /\
+               read (memory :> bytes(word_add conn
+                      (word s2n_connection__extension_requests_sent),3))
+                    s = snt /\
                read (memory :> bytes64 out) s = bdata /\
                read (memory :> bytes32(word_add out (word 8))) s = bsize /\
                read (memory :> bytes32(word_add out (word 24))) s = rc /\
@@ -264,7 +331,8 @@ let S2N_EXTENSION_LIST_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\
-               read (memory :> bytes(ea,el)) s = ev)
+               read (memory :> bytes(ea,el)) s = ev /\
+               read (memory :> bytes(xa,xl)) s = xv)
           (\s. read PC s = returnaddress /\
                (if S2N_EXTENSION_LIST_IDS_COUNT <= val list_type then
                   read X0 s = word 0xffffffff /\
@@ -278,18 +346,18 @@ let S2N_EXTENSION_LIST_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s = word S2N_ERR_STUFFER_IS_FULL
-                else if ~(s2n_els_error_gcc13_O2 iana minv b d err av rcv
+                else if ~(s2n_els_error_gcc13_O2 iana resp minv b d err av rcv
                            (val bsize) (val wc + 2) n = NONE) then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s =
                   word(s2n_els_code_gcc13_O2
-                        (s2n_els_error_gcc13_O2 iana minv b d err av rcv
+                        (s2n_els_error_gcc13_O2 iana resp minv b d err av rcv
                           (val bsize) (val wc + 2) n))
                 else if 2 EXP 16 <=
                         LENGTH(tls_list tls_extension
-                                (s2n_els_exts_gcc13_O2 iana minv b d av rcv
-                                  n)) then
+                                (s2n_els_exts_gcc13_O2 iana resp minv b d av
+                                  rcv n)) then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s = word S2N_ERR_SIZE_MISMATCH
@@ -298,20 +366,25 @@ let S2N_EXTENSION_LIST_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                   read (memory :> bytes32(word_add out (word 28))) s =
                   word_add wc
                    (word(LENGTH(tls_extensions
-                          (s2n_els_exts_gcc13_O2 iana minv b d av rcv n)))) /\
+                          (s2n_els_exts_gcc13_O2 iana resp minv b d av rcv
+                            n)))) /\
                   read (memory :> bytes32(word_add out (word 32))) s =
                   word(MAX (val hwm)
                     (val wc + LENGTH(tls_extensions
-                          (s2n_els_exts_gcc13_O2 iana minv b d av rcv n)))) /\
+                          (s2n_els_exts_gcc13_O2 iana resp minv b d av rcv
+                            n)))) /\
                   read (memory :> bytes8(word_add out (word 36))) s =
-                  (if s2n_els_exts_gcc13_O2 iana minv b d av rcv n = []
+                  (if s2n_els_exts_gcc13_O2 iana resp minv b d av rcv n = []
                    then fl else word_and fl (word 251)) /\
                   read (memory :> bytelist(word_add bdata (word(val wc)),
                     LENGTH(tls_extensions
-                     (s2n_els_exts_gcc13_O2 iana minv b d av rcv n)))) s =
+                     (s2n_els_exts_gcc13_O2 iana resp minv b d av rcv n)))) s =
                   tls_extensions
-                   (s2n_els_exts_gcc13_O2 iana minv b d av rcv n) /\
-                  read (memory :> bytes(conn,s2n_connection_size)) s = cc))
+                   (s2n_els_exts_gcc13_O2 iana resp minv b d av rcv n) /\
+                  read (memory :> bytes(word_add conn
+                         (word s2n_connection__extension_requests_sent),3))
+                       s =
+                  s2n_els_snt_gcc13_O2 iana resp minv b av rcv snt n))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word 416),416)] ,,
            (if S2N_EXTENSION_LIST_IDS_COUNT <= val list_type \/ out = word 0

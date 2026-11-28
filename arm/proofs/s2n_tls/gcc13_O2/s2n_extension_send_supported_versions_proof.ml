@@ -8,9 +8,13 @@
 (* the theorem of s2n_extension_send_spec.ml for the fields of the extension *)
 (* type, with the contracts of its callbacks proved from the theorems of     *)
 (* s2n_extension_send_if_tls13_connection and                                *)
-(* s2n_server_supported_versions_send. The contracts are about the bytes cc *)
-(* of the connection, so the proof takes them as a ghost and first shows     *)
-(* that the fields of the precondition are the bytes of cc.                  *)
+(* s2n_server_supported_versions_send. The contracts are about the bytes of *)
+(* the connection, so the proof first shows that the fields of the           *)
+(* precondition are the bytes of cc (the stuffer handshake.io, where the     *)
+(* bytes may differ from cc, has none of them). The extended contracts of    *)
+(* the send callback cover both locations of the stuffer: for handshake.io   *)
+(* the separation of the stuffer from the server protocol version, which     *)
+(* the callee needs, comes from the offsets of the two fields.               *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_send_supported_versions_spec.ml";;
@@ -145,7 +149,16 @@ let S2N_SV_SEND_TAC =
               MODIFIABLE_UPPER_SIMD_REGS] THEN
   STRIP_TAC THEN
   SUBGOAL_THEN `val(wc:int32) <= val(bsize:int32) /\ ~(out:int64 = word 0)`
-  STRIP_ASSUME_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC];;
+  STRIP_ASSUME_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN
+   `nonoverlapping (out:int64,40)
+     (word_add conn (word s2n_connection__server_protocol_version),1)`
+  ASSUME_TAC THENL
+   [FIRST_ASSUM(MP_TAC o check (fun th -> is_cond(concl th))) THEN
+    COND_CASES_TAC THEN DISCH_TAC THENL
+     [FIRST_X_ASSUM SUBST1_TAC; ALL_TAC] THEN
+    NONOVERLAPPING_TAC;
+    ALL_TAC];;
 
 let S2N_SV_SEND_CALL_TAC =
   ENSURES_INIT_TAC "s0" THEN
@@ -164,16 +177,16 @@ let S2N_SV_SEND_CALL_TAC =
   ARM_BIGSTEP_TAC S2N_SV_EXEC "s1";;
 
 let S2N_SV_SEND = prove
- (`!pc tga mmf msf tlsb ea el ev conn cc sv.
+ (`!pc tga mmf msf tlsb ea el ev xa xl xv ins conn cc sv.
      word(cc DIV 2 EXP (8 * s2n_connection__server_protocol_version)) =
      (sv:byte)
-     ==> s2n_extension_send_send_contract_gcc13_O2
+     ==> s2n_extension_send_send_xcontract_gcc13_O2
           (word(pc + s2n_server_supported_versions_send)) 256 pc
-          tga mmf msf tlsb ea el ev conn cc
+          tga mmf msf tlsb ea el ev xa xl xv ins conn cc
           (tls_supported_versions_server
             (word(256 * (val sv DIV 10) + val sv MOD 10)))`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
-  REWRITE_TAC[s2n_extension_send_send_contract_gcc13_O2;
+  REWRITE_TAC[s2n_extension_send_send_xcontract_gcc13_O2;
               S2N_SV_VERSION_LENGTH] THEN
   S2N_SV_SEND_TAC THEN
   SUBGOAL_THEN `~(val(bsize:int32) < val(wc:int32) + 1) /\
@@ -209,17 +222,17 @@ let S2N_SV_FINAL_TAC =
   ASM_REWRITE_TAC[];;
 
 let S2N_SV_SEND_ERROR = prove
- (`!pc tga mmf msf tlsb ea el ev conn cc sv.
+ (`!pc tga mmf msf tlsb ea el ev xa xl xv ins conn cc sv.
      word(cc DIV 2 EXP (8 * s2n_connection__server_protocol_version)) =
      (sv:byte)
-     ==> s2n_extension_send_send_error_contract_gcc13_O2
+     ==> s2n_extension_send_send_error_xcontract_gcc13_O2
           (word(pc + s2n_server_supported_versions_send)) 256 pc
-          tga mmf msf tlsb ea el ev conn cc
+          tga mmf msf tlsb ea el ev xa xl xv ins conn cc
           (tls_supported_versions_server
             (word(256 * (val sv DIV 10) + val sv MOD 10)))
           S2N_ERR_STUFFER_IS_FULL`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
-  REWRITE_TAC[s2n_extension_send_send_error_contract_gcc13_O2;
+  REWRITE_TAC[s2n_extension_send_send_error_xcontract_gcc13_O2;
               S2N_SV_VERSION_LENGTH] THEN
   S2N_SV_SEND_TAC THEN
   ASM_CASES_TAC `val(bsize:int32) < val(wc:int32) + 1` THENL
@@ -276,33 +289,82 @@ let S2N_SV_ADDR = prove
   REWRITE_TAC[GSYM WORD_ADD; ADD_ASSOC]);;
 
 (* ------------------------------------------------------------------------- *)
-(* The proof: the bytes cc of the connection as a ghost; if the fields of    *)
-(* the precondition are not those of cc, the precondition is false;         *)
-(* otherwise the theorem of s2n_extension_send for the extension type, with  *)
-(* the contracts above, whose precondition, postcondition (the two errors of *)
-(* a full stuffer are merged) and frame are those of the statement.          *)
+(* The fields of the connection in the bytes with the fields of the stuffer: *)
+(* those of cc (they are below the write cursor of handshake.io).            *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_SV_IO_WORD = prove
+ (`!ins cc (w:int32) (h:int32) (f:byte) k.
+     k + 4 <= 1900
+     ==> (word(s2n_extension_send_io_gcc13_O2 ins cc w h f DIV
+               2 EXP (8 * k)):byte =
+          word(cc DIV 2 EXP (8 * k))) /\
+         (word(s2n_extension_send_io_gcc13_O2 ins cc w h f DIV
+               2 EXP (8 * k)):int32 =
+          word(cc DIV 2 EXP (8 * k)))`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`ins:bool`; `cc:num`; `w:int32`; `h:int32`; `f:byte`;
+                `k:num`; `1`] S2N_EXTENSION_SEND_IO_BYTES) THEN
+  MP_TAC(SPECL [`ins:bool`; `cc:num`; `w:int32`; `h:int32`; `f:byte`;
+                `k:num`; `4`] S2N_EXTENSION_SEND_IO_BYTES) THEN
+  ASM_SIMP_TAC[ARITH_RULE `k + 4 <= 1900 ==> k + 1 <= 1900`] THEN
+  REWRITE_TAC[s2n_extension_send_bytes_gcc13_O2] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN REPEAT DISCH_TAC THEN
+  ONCE_REWRITE_TAC[GSYM WORD_MOD_SIZE] THEN
+  REWRITE_TAC[DIMINDEX_8; DIMINDEX_32] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_SV_IO_FIELDS = prove
+ (`!ins cc (w:int32) (h:int32) (f:byte) actual mode cv sv.
+     s2n_sv_fields_gcc13_O2 (s2n_extension_send_io_gcc13_O2 ins cc w h f)
+      actual mode cv sv <=>
+     s2n_sv_fields_gcc13_O2 cc actual mode cv sv`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_sv_fields_gcc13_O2] THEN
+  SIMP_TAC[S2N_SV_IO_WORD; ARITH]);;
+
+(* A conditional hypothesis of the theorem of s2n_extension_send from the    *)
+(* one of the statement with the same condition (their lists of regions are  *)
+(* in different orders)                                                      *)
+
+let S2N_SV_IMP_TAC =
+  W(fun (asl,w) ->
+    if not(is_imp w) then NO_TAC else
+    DISCH_TAC THEN
+    FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      is_imp(concl th) && lhand(concl th) = lhand w)) THEN
+    ASM_REWRITE_TAC[] THEN STRIP_TAC THEN REPEAT CONJ_TAC THEN
+    TRY(FIRST_ASSUM ACCEPT_TAC) THEN NONOVERLAPPING_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* The proof: if the fields of the precondition are not those of cc, the     *)
+(* precondition is false; otherwise the theorem of s2n_extension_send for    *)
+(* the extension type, with the contracts above (the should_send one         *)
+(* extended), whose precondition, postcondition (the two errors of a full    *)
+(* stuffer are merged) and frame are those of the statement.                 *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_EXTENSION_SEND_SUPPORTED_VERSIONS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   prove
  (S2N_EXTENSION_SEND_SUPPORTED_VERSIONS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
-  MAP_EVERY X_GEN_TAC [`conn:int64`; `out:int64`; `actual:byte`;
-    `mode:int32`; `cv:byte`; `sv:byte`; `rcv:num`; `snt:num`;
+  MAP_EVERY X_GEN_TAC [`conn:int64`; `out:int64`; `ins:bool`; `cc:num`;
+    `actual:byte`; `mode:int32`; `cv:byte`; `sv:byte`; `rcv:num`; `snt:num`;
     `bdata:int64`; `bsize:int32`; `rc:int32`; `wc:int32`; `hwm:int32`;
     `fl:byte`; `pc:num`; `returnaddress:int64`; `stackpointer:int64`;
     `tga:int64`; `mmf:int64`; `msf:int64`; `tlsb:int64`; `ea:int64`;
-    `el:num`; `ev:num`] THEN
+    `el:num`; `ev:num`; `xa:int64`; `xl:num`; `xv:num`] THEN
   REWRITE_TAC[ALL] THEN STRIP_TAC THEN
-  GHOST_INTRO_TAC `cc:num`
-   `read (memory :> bytes(conn,s2n_connection_size))` THEN
   ASM_CASES_TAC `s2n_sv_fields_gcc13_O2 cc actual mode cv sv` THENL
    [ALL_TAC;
     REWRITE_TAC[ensures] THEN X_GEN_TAC `s:armstate` THEN STRIP_TAC THEN
     FIRST_ASSUM(MP_TAC o MATCH_MP S2N_SV_FIELDS o check (fun th ->
-      is_eq(concl th) && rhs(concl th) = `cc:num`)) THEN
+      is_eq(concl th) &&
+      lhand(concl th) = `read (memory :> bytes(conn,4280)) s`)) THEN
     ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
     FIRST_X_ASSUM(MP_TAC o check (fun th ->
       concl th = `~s2n_sv_fields_gcc13_O2 cc actual mode cv sv`)) THEN
+    SUBST1_TAC(SYM(SPECL [`ins:bool`; `cc:num`; `wc:int32`; `hwm:int32`;
+                          `fl:byte`; `actual:byte`; `mode:int32`; `cv:byte`;
+                          `sv:byte`] S2N_SV_IO_FIELDS)) THEN
     ASM_REWRITE_TAC[s2n_sv_fields_gcc13_O2]] THEN
   SUBGOAL_THEN
    `~(word(pc + data_s2n_server_supported_versions_extension):int64 =
@@ -315,7 +377,8 @@ let S2N_EXTENSION_SEND_SUPPORTED_VERSIONS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
     ALL_TAC] THEN
   MP_TAC(SPECL
    [`word(pc + data_s2n_server_supported_versions_extension):int64`;
-    `conn:int64`; `out:int64`; `tls_ext_supported_versions`; `word 1:byte`;
+    `conn:int64`; `out:int64`; `ins:bool`; `tls_ext_supported_versions`;
+    `word 1:byte`;
     `word 0:int16`; `word(pc + s2n_server_supported_versions_send):int64`;
     `word(pc + s2n_extension_send_if_tls13_connection):int64`; `cc:num`;
     `actual:byte`; `rcv:num`; `snt:num`;
@@ -325,7 +388,8 @@ let S2N_EXTENSION_SEND_SUPPORTED_VERSIONS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
     `S2N_ERR_STUFFER_IS_FULL:num`; `bdata:int64`; `bsize:int32`;
     `rc:int32`; `wc:int32`; `hwm:int32`; `fl:byte`; `pc:num`;
     `returnaddress:int64`; `stackpointer:int64`; `tga:int64`; `mmf:int64`;
-    `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`]
+    `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`;
+    `xa:int64`; `xl:num`; `xv:num`]
    S2N_EXTENSION_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT) THEN
   ASM_REWRITE_TAC[S2N_SV_FACTS; S2N_SV_VERSION_LENGTH; S2N_SV_ADDR; ALL] THEN
   CONV_TAC(ONCE_DEPTH_CONV NUM_ADD_CONV) THEN
@@ -334,12 +398,16 @@ let S2N_EXTENSION_SEND_SUPPORTED_VERSIONS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
       concl th = `s2n_sv_fields_gcc13_O2 cc actual mode cv sv`)) THEN
   ANTS_TAC THENL
    [REPEAT CONJ_TAC THEN
-    TRY(MATCH_MP_TAC S2N_SV_SHOULD_SEND THEN ASM_REWRITE_TAC[] THEN
-        NO_TAC) THEN
-    TRY(MATCH_MP_TAC S2N_SV_SEND THEN ASM_REWRITE_TAC[] THEN NO_TAC) THEN
-    TRY(MATCH_MP_TAC S2N_SV_SEND_ERROR THEN ASM_REWRITE_TAC[] THEN NO_TAC) THEN
+    TRY(MATCH_MP_TAC S2N_EXTENSION_SEND_SHOULD_SEND_XCONTRACT THEN
+        MATCH_MP_TAC S2N_SV_SHOULD_SEND THEN
+        ASM_REWRITE_TAC[S2N_SV_IO_FIELDS] THEN NO_TAC) THEN
+    TRY(MATCH_MP_TAC S2N_SV_SEND THEN
+        ASM_SIMP_TAC[S2N_SV_IO_WORD; ARITH] THEN NO_TAC) THEN
+    TRY(MATCH_MP_TAC S2N_SV_SEND_ERROR THEN
+        ASM_SIMP_TAC[S2N_SV_IO_WORD; ARITH] THEN NO_TAC) THEN
     TRY(NONOVERLAPPING_TAC THEN NO_TAC) THEN
-    FIRST_ASSUM ACCEPT_TAC;
+    TRY(FIRST_ASSUM ACCEPT_TAC THEN NO_TAC) THEN
+    S2N_SV_IMP_TAC;
     ALL_TAC] THEN
   MATCH_MP_TAC ENSURES_SUBLEMMA_THM THEN REPEAT CONJ_TAC THENL
    [GEN_TAC THEN BETA_TAC THEN CONV_TAC(DEPTH_CONV NUM_ADD_CONV) THEN

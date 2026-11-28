@@ -17,7 +17,10 @@
 (* first store: they are carried to the call of s2n_extension_list_send as   *)
 (* the predicate s2n_sxs_data_gcc13_O2 of the state, which the frame of the  *)
 (* path up to the call (the stack and registers) preserves                   *)
-(* (S2N_SXS_DATA_PRESERVED), as in s2n_extension_list_send_proof.ml.         *)
+(* (S2N_SXS_DATA_PRESERVED), as in s2n_extension_list_send_proof.ml. The     *)
+(* bitmap of the requests sent that s2n_extension_list_send leaves is        *)
+(* carried over the removal of an empty block, which writes the cursors of   *)
+(* the stuffer (inside the connection in the case of handshake.io).          *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_extensions_send_spec.ml";;
@@ -334,15 +337,16 @@ let S2N_SERVER_EXTENSIONS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
   let ihrm = sim S2N_IS_HELLO_RETRY_MESSAGE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
   and wipe = sim S2N_SXS_WIPE2 in
   let lsargs =
-   [`conn:int64`; `out:int64`; `n:num`; `arr:int64`; `tys:num->int64`;
-    `iana:num->int16`; `resp:num->byte`; `minv:num->int16`;
-    `sendf:num->int64`; `shouldf:num->int64`; `b:num->bool`;
-    `d:num->byte list`; `err:num->num`; `cc:num`; `av:byte`; `rcv:num`;
-    `bdata:int64`; `bsize:int32`; `rc:int32`; `wc:int32`; `hwm:int32`;
-    `fl:byte`; `pc:num`; `read X30 s`; `read SP s`; `tga:int64`;
-    `mmf:int64`; `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`;
-    `ev:num`] in
-  let es = `s2n_els_exts_gcc13_O2 iana minv b d av rcv n` in
+   [`conn:int64`; `out:int64`; `ins:bool`; `n:num`; `arr:int64`;
+    `tys:num->int64`; `iana:num->int16`; `resp:num->byte`;
+    `minv:num->int16`; `sendf:num->int64`; `shouldf:num->int64`;
+    `b:num->bool`; `d:num->byte list`; `err:num->num`; `cc:num`;
+    `av:byte`; `rcv:num`; `snt:num`; `bdata:int64`; `bsize:int32`;
+    `rc:int32`; `wc:int32`; `hwm:int32`; `fl:byte`; `pc:num`;
+    `read X30 s`; `read SP s`; `tga:int64`; `mmf:int64`; `msf:int64`;
+    `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `xa:int64`; `xl:num`;
+    `xv:num`] in
+  let es = `s2n_els_exts_gcc13_O2 iana resp minv b d av rcv n` in
   let state k = mk_var("s"^string_of_int k,`:armstate`) in
   (* The data of the list at the state k, from s0 and the frame so far     *)
   let data_tac a1 a2 k =
@@ -472,12 +476,13 @@ let S2N_SERVER_EXTENSIONS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     ASM_CASES_TAC `val(bsize:int32) < val(wc:int32) + 2` THENL
      [call THEN errexit c; ALL_TAC] THEN
     ASM_CASES_TAC
-     `s2n_els_error_gcc13_O2 iana minv b d err av rcv (val(bsize:int32))
-       (val(wc:int32) + 2) n = NONE` THENL
+     `s2n_els_error_gcc13_O2 iana resp minv b d err av rcv
+       (val(bsize:int32)) (val(wc:int32) + 2) n = NONE` THENL
      [ALL_TAC; call THEN errexit c] THEN
     ASM_CASES_TAC
      `2 EXP 16 <= LENGTH(tls_list tls_extension
-                          (s2n_els_exts_gcc13_O2 iana minv b d av rcv n))`
+                          (s2n_els_exts_gcc13_O2 iana resp minv b d av rcv
+                            n))`
     THENL [call THEN errexit c; ALL_TAC] THEN
     SUBGOAL_THEN `val(wc:int32) + 2 <= val(bsize:int32)` ASSUME_TAC THENL
      [UNDISCH_TAC `~(val(bsize:int32) < val(wc:int32) + 2)` THEN ARITH_TAC;
@@ -490,15 +495,16 @@ let S2N_SERVER_EXTENSIONS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
       ALL_TAC] THEN
     ASM_CASES_TAC (mk_eq(es,`[]:tls_exts`)) THENL
      [call THEN empty_tac c; call THEN nonempty_tac c] in
-  MAP_EVERY X_GEN_TAC [`conn:int64`; `out:int64`; `sm:int32`;
+  MAP_EVERY X_GEN_TAC [`conn:int64`; `out:int64`; `ins:bool`; `sm:int32`;
     `htype:int32`; `mn:int32`; `hs12:num`; `n:num`; `arr:int64`;
     `tys:num->int64`; `iana:num->int16`; `resp:num->byte`;
     `minv:num->int16`; `sendf:num->int64`; `shouldf:num->int64`;
     `b:num->bool`; `d:num->byte list`; `err:num->num`; `cc:num`; `av:byte`;
-    `rcv:num`; `bdata:int64`; `bsize:int32`; `rc:int32`; `wc:int32`;
-    `hwm:int32`; `fl:byte`; `pc:num`; `returnaddress:int64`;
+    `rcv:num`; `snt:num`; `bdata:int64`; `bsize:int32`; `rc:int32`;
+    `wc:int32`; `hwm:int32`; `fl:byte`; `pc:num`; `returnaddress:int64`;
     `stackpointer:int64`; `tga:int64`; `mmf:int64`; `msf:int64`;
-    `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] THEN
+    `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `xa:int64`; `xl:num`;
+    `xv:num`] THEN
   REWRITE_TAC[ALL; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
   DISCH_THEN(fun th ->
     let aligned,rest = CONJ_PAIR th in
@@ -508,6 +514,15 @@ let S2N_SERVER_EXTENSIONS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     ASSUME_TAC aligned THEN ASSUME_TAC size THEN ASSUME_TAC spal THEN
     ASSUME_TAC contract THEN S2N_TLS_CONTRACTS_TAC contract THEN
     STRIP_ASSUME_TAC th) THEN
+  (* The bitmap of the requests sent is separate from the stuffer           *)
+  SUBGOAL_THEN `nonoverlapping (out:int64,40) (word_add conn (word 80),3)`
+  ASSUME_TAC THENL
+   [FIRST_ASSUM(MP_TAC o check (fun th -> is_cond(concl th) &&
+      lhand(rator(concl th)) = `ins:bool`)) THEN
+    COND_CASES_TAC THEN DISCH_TAC THENL
+     [FIRST_X_ASSUM SUBST1_TAC; ALL_TAC] THEN
+    NONOVERLAPPING_TAC;
+    ALL_TAC] THEN
   ASM_CASES_TAC
    `s2n_conn_message_type_gcc13_O2 sm hs12 (val(htype:int32))
      (val(mn:int32)) = HELLO_RETRY_MSG` THENL
