@@ -184,6 +184,10 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_signature_algorithm_select_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/tls13_handshake_type_rfc.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_in_test_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_parse_client_hello_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_parse_ecc_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_recv_hybrid_partial_ecc_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_set_hello_retry_required_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_recv_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -619,5 +623,16 @@ let S2N_IN_TEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_IN_TEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_PARSE_CLIENT_HELLO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_PARSE_CLIENT_HELLO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_KEY_SHARE_RECV_HYBRID_PARTIAL_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_CLIENT_KEY_SHARE_RECV_HYBRID_PARTIAL_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SET_HELLO_RETRY_REQUIRED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_SET_HELLO_RETRY_REQUIRED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
