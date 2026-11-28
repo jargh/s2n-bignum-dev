@@ -205,6 +205,18 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_char_to_lower_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_find_cert_matches_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_find_name_matching_certs_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_select_certs_for_server_auth_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ec_point_format_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_quic_transport_params_if_missing_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_psk_is_missing_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_early_data_indication_is_missing_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_set_psk_mode_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_free_object_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_free_or_wipe_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_hello_free_raw_message_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_is_consumed_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_free_without_wipe_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_dynamic_free_in_buffer_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_dynamic_free_out_buffer_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -694,5 +706,36 @@ let S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_SELECT_CERTS_FOR_SERVER_AUTH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_SELECT_CERTS_FOR_SERVER_AUTH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EC_POINT_FORMAT_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EC_POINT_FORMAT_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_QUIC_TRANSPORT_PARAMS_IF_MISSING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_QUIC_TRANSPORT_PARAMS_IF_MISSING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_PSK_IS_MISSING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CLIENT_PSK_IS_MISSING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_EARLY_DATA_INDICATION_IS_MISSING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_CLIENT_EARLY_DATA_INDICATION_IS_MISSING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_SET_PSK_MODE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_SET_PSK_MODE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_FREE_OBJECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_FREE_OBJECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_FREE_OR_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_FREE_OR_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_HELLO_FREE_RAW_MESSAGE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CLIENT_HELLO_FREE_RAW_MESSAGE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_IS_CONSUMED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_IS_CONSUMED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_FREE_WITHOUT_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_STUFFER_FREE_WITHOUT_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_DYNAMIC_FREE_IN_BUFFER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_DYNAMIC_FREE_IN_BUFFER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_DYNAMIC_FREE_OUT_BUFFER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_DYNAMIC_FREE_OUT_BUFFER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
