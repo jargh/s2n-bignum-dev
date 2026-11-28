@@ -171,6 +171,16 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_is_trial_decryption_allowed_pr
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_get_server_max_size_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_accept_or_reject_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_setup_middlebox_compat_for_early_data_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_get_signature_preferences_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_get_auth_method_for_cert_type_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_signature_algorithm_get_pkey_type_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_rsa_pss_signing_supported_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_rsa_pss_certs_supported_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_signature_scheme_validate_for_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_signature_scheme_validate_for_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_signature_algorithms_get_legacy_default_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_sig_scheme_valid_for_auth_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_signature_algorithm_select_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -572,5 +582,35 @@ let S2N_EARLY_DATA_ACCEPT_OR_REJECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_SETUP_MIDDLEBOX_COMPAT_FOR_EARLY_DATA_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
  = relative_close
    S2N_SETUP_MIDDLEBOX_COMPAT_FOR_EARLY_DATA_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_GET_SIGNATURE_PREFERENCES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_CONNECTION_GET_SIGNATURE_PREFERENCES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_GET_AUTH_METHOD_FOR_CERT_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_GET_AUTH_METHOD_FOR_CERT_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SIGNATURE_ALGORITHM_GET_PKEY_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_SIGNATURE_ALGORITHM_GET_PKEY_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_IS_RSA_PSS_SIGNING_SUPPORTED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_IS_RSA_PSS_SIGNING_SUPPORTED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_IS_RSA_PSS_CERTS_SUPPORTED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_IS_RSA_PSS_CERTS_SUPPORTED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SIGNATURE_SCHEME_VALIDATE_FOR_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_SIGNATURE_SCHEME_VALIDATE_FOR_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SIGNATURE_SCHEME_VALIDATE_FOR_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_SIGNATURE_SCHEME_VALIDATE_FOR_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SIGNATURE_ALGORITHMS_GET_LEGACY_DEFAULT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_SIGNATURE_ALGORITHMS_GET_LEGACY_DEFAULT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_IS_SIG_SCHEME_VALID_FOR_AUTH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_IS_SIG_SCHEME_VALID_FOR_AUTH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SIGNATURE_ALGORITHM_SELECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_SIGNATURE_ALGORITHM_SELECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
