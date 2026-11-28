@@ -163,6 +163,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_is_client_auth_enabled_proof.m
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_allowed_to_cache_connection_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_alerts_write_error_or_close_notify_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_process_alert_fragment_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_middlebox_compat_enabled_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_set_handshake_type_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -541,5 +543,11 @@ let S2N_ALERTS_WRITE_ERROR_OR_CLOSE_NOTIFY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
    S2N_ALERTS_WRITE_ERROR_OR_CLOSE_NOTIFY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_PROCESS_ALERT_FRAGMENT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_PROCESS_ALERT_FRAGMENT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_IS_MIDDLEBOX_COMPAT_ENABLED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_IS_MIDDLEBOX_COMPAT_ENABLED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONN_SET_HANDSHAKE_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONN_SET_HANDSHAKE_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
