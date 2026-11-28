@@ -188,6 +188,13 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_parse_ecc_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_recv_hybrid_partial_ecc_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_set_hello_retry_required_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_recv_stuffer_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_io_check_read_result_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_in_bytes_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_in_init_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_parse_record_type_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_buffer_in_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -634,5 +641,21 @@ let S2N_SET_HELLO_RETRY_REQUIRED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
    S2N_SET_HELLO_RETRY_REQUIRED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_RECV_STUFFER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_RECV_STUFFER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_IO_CHECK_READ_RESULT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_IO_CHECK_READ_RESULT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_READ_IN_BYTES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_READ_IN_BYTES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_RECV_IN_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_RECV_IN_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_PARSE_RECORD_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_TLS13_PARSE_RECORD_TYPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_RECV_BUFFER_IN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_RECV_BUFFER_IN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
