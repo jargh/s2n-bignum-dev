@@ -304,6 +304,14 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_set_blocked_error_from_errno_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_send_stuffer_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_flush_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_message_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_check_ecdhe_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecc_evp_generate_key_x25519_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecc_evp_generate_key_nist_curves_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecc_evp_generate_ephemeral_key_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecc_evp_write_params_point_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecc_evp_compute_shared_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecc_evp_compute_shared_secret_from_params_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_compute_ecc_shared_secret_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1031,5 +1039,29 @@ let S2N_FLUSH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_FLUSH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_HANDSHAKE_MESSAGE_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_HANDSHAKE_MESSAGE_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SERVER_KEY_SHARE_SEND_CHECK_ECDHE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_SERVER_KEY_SHARE_SEND_CHECK_ECDHE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ECC_EVP_GENERATE_KEY_X25519_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_ECC_EVP_GENERATE_KEY_X25519_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ECC_EVP_GENERATE_KEY_NIST_CURVES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_ECC_EVP_GENERATE_KEY_NIST_CURVES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ECC_EVP_GENERATE_EPHEMERAL_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_ECC_EVP_GENERATE_EPHEMERAL_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ECC_EVP_WRITE_PARAMS_POINT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_ECC_EVP_WRITE_PARAMS_POINT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_ECC_EVP_COMPUTE_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_FROM_PARAMS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_ECC_EVP_COMPUTE_SHARED_SECRET_FROM_PARAMS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_COMPUTE_ECC_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_TLS13_COMPUTE_ECC_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
