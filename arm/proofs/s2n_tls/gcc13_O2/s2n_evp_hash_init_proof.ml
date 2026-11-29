@@ -114,11 +114,12 @@ let S2N_EVP_HASH_INIT_FRAME_TAC =
 (* frame.                                                                    *)
 
 let S2N_EVP_HASH_INIT_END_TAC =
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[EVP_MD_CTX_FRAME_REFL] THEN
   REPEAT CONJ_TAC THEN
   FIRST [S2N_EVP_HASH_INIT_FRAME_TAC;
          REWRITE_TAC[LEFT_EXISTS_AND_THM; RIGHT_EXISTS_AND_THM; UNWIND_THM1;
-                     UNWIND_THM2] THEN ASM_REWRITE_TAC[] THEN NO_TAC;
+                     UNWIND_THM2] THEN
+         ASM_REWRITE_TAC[EVP_MD_CTX_FRAME_REFL; COND_ID] THEN NO_TAC;
          CONV_TAC WORD_RULE];;
 
 let S2N_EVP_HASH_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
@@ -162,6 +163,10 @@ let S2N_EVP_HASH_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
    [S2N_ERROR_REPORT_TAC (ex,cs) 5 THEN
     ARM_STEPS_TAC ex (33--36) THEN S2N_EVP_HASH_INIT_END_TAC;
     ALL_TAC] THEN
+  (* The context is one (for the error paths below, too) *)
+  FIRST_X_ASSUM(MP_TAC o check (fun th -> is_imp(concl th) &&
+    lhand(concl th) = `~(ctx:int64 = word 0)`)) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
   (* No algorithm *)
   ARM_STEPS_TAC ex [5] THEN
   ASM_CASES_TAC `word_zx(x1:int64):int32 = word 0` THEN
@@ -192,9 +197,6 @@ let S2N_EVP_HASH_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     ARM_STEPS_TAC ex (40--43) THEN S2N_EVP_HASH_INIT_END_TAC;
     ALL_TAC] THEN
   (* The call of EVP_DigestInit_ex *)
-  FIRST_X_ASSUM(MP_TAC o check (fun th -> is_imp(concl th) &&
-    lhand(concl th) = `~(ctx:int64 = word 0)`)) THEN
-  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
   SUBGOAL_THEN `1 <= val(word_zx(x1:int64):int32) /\
                 val(word_zx(x1:int64):int32) <= 8`
   STRIP_ASSUME_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN

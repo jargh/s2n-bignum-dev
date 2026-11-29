@@ -360,11 +360,12 @@ let S2N_EVP_HASH_DIGEST_FRAME_TAC =
 (* frame.                                                                    *)
 
 let S2N_EVP_HASH_DIGEST_END_TAC =
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[EVP_MD_CTX_FRAME_REFL] THEN
   REPEAT CONJ_TAC THEN
   FIRST [S2N_EVP_HASH_DIGEST_FRAME_TAC;
          REWRITE_TAC[LEFT_EXISTS_AND_THM; RIGHT_EXISTS_AND_THM; UNWIND_THM1;
-                     UNWIND_THM2] THEN ASM_REWRITE_TAC[] THEN NO_TAC;
+                     UNWIND_THM2] THEN
+         ASM_REWRITE_TAC[EVP_MD_CTX_FRAME_REFL] THEN NO_TAC;
          CONV_TAC WORD_RULE];;
 
 (* Facts about the window of the AWS-LC functions at stackpointer + 16, from *)

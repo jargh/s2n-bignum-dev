@@ -84,7 +84,9 @@ let S2N_HASH_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                 else if impl = word 0 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_NULL
+                       s = word S2N_ERR_NULL /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       evp_md_ctx_frame mdr ko m ctx m'
                 else
                   read X0 s = word 0 /\
                   read (memory :> bytes32(word_add st (word 8))) s = word 0 /\

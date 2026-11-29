@@ -67,7 +67,10 @@ let S2N_EVP_HASH_RESET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       evp_md_ctx_frame mdr ko m ctx m') \/
                 (read X0 s = word 0xffffffff /\
                  read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                      s = word S2N_ERR_HASH_WIPE_FAILED)))
+                      s = word S2N_ERR_HASH_WIPE_FAILED /\
+                 ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                      mdr m' ctx 0 [] /\
+                      evp_md_ctx_frame mdr ko m ctx m')))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk + 16)),
                                       sk + 16);

@@ -141,9 +141,9 @@ let S2N_HASH_UPDATE_END_TAC =
   FIRST [S2N_HASH_UPDATE_FRAME_TAC;
          REWRITE_TAC[LEFT_EXISTS_AND_THM; RIGHT_EXISTS_AND_THM; UNWIND_THM1;
                      UNWIND_THM2] THEN
-         ASM_REWRITE_TAC[EVP_MD_CTX_FRAME_REFL; WORD_ZX_ZX_32_64] THEN
+         ASM_REWRITE_TAC[EVP_MD_CTX_FRAME_REFL; WORD_ZX_ZX_32_64; COND_ID] THEN
          CONV_TAC NUM_REDUCE_CONV THEN
-         ASM_REWRITE_TAC[EVP_MD_CTX_FRAME_REFL] THEN NO_TAC;
+         ASM_REWRITE_TAC[EVP_MD_CTX_FRAME_REFL; COND_ID] THEN NO_TAC;
          CONV_TAC WORD_RULE];;
 
 (* ------------------------------------------------------------------------- *)
@@ -307,6 +307,12 @@ let S2N_HASH_UPDATE_VAL_LENGTH = prove
   REPEAT STRIP_TAC THEN REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
   ASM_SIMP_TAC[MOD_LT]);;
 
+(* The context of a state that is consistent with something is a context     *)
+
+let S2N_HASH_UPDATE_LIVE = prove
+ (`!c p q (l:bool). (if c then p /\ q /\ l else l) ==> l`,
+  REPEAT GEN_TAC THEN COND_CASES_TAC THEN SIMP_TAC[]);;
+
 let S2N_HASH_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
  (S2N_HASH_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
   let ex = S2N_HASH_UPDATE_GCC13_O2_EXEC in
@@ -358,6 +364,8 @@ let S2N_HASH_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     ASM_CASES_TAC `data:int64 = word 0` THEN
     S2N_PC_TAC[WORD_SUB_0; VAL_EQ_0; WORD_ZX_ZX_32_64] in
   let prec_err =
+    TRY(FIRST_ASSUM(ASSUME_TAC o MATCH_MP S2N_HASH_UPDATE_LIVE o
+          check (is_cond o concl))) THEN
     S2N_ERROR_REPORT_TAC (ex,cs) 9 THEN
     ARM_STEPS_TAC ex (37--41) THEN S2N_HASH_UPDATE_END_TAC in
   (* Not ready for input *)

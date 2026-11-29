@@ -151,9 +151,9 @@ let S2N_HASH_COPY_END_TAC =
          REWRITE_TAC[LEFT_EXISTS_AND_THM; RIGHT_EXISTS_AND_THM; UNWIND_THM1;
                      UNWIND_THM2] THEN
          ASM_REWRITE_TAC[EVP_MD_CTX_FRAME_REFL; WORD_ZX_ZX_32_64;
-                         S2N_HASH_COPY_ZX8] THEN
+                         S2N_HASH_COPY_ZX8; COND_ID] THEN
          CONV_TAC NUM_REDUCE_CONV THEN
-         ASM_REWRITE_TAC[EVP_MD_CTX_FRAME_REFL] THEN NO_TAC;
+         ASM_REWRITE_TAC[EVP_MD_CTX_FRAME_REFL; COND_ID] THEN NO_TAC;
          CONV_TAC WORD_RULE];;
 
 (* ------------------------------------------------------------------------- *)
@@ -320,7 +320,7 @@ let S2N_HASH_COPY_RELS_TAC =
     and kept = mapfilter (fun (fr,r) ->
       MATCH_MP EVP_MD_CTX_FRAME_OTHER (CONJ fr (CONJ ne r)))
       (pairs frames rels) in
-    if copied = [] || kept = [] then FAIL_TAC "S2N_HASH_COPY_RELS_TAC"
+    if kept = [] then FAIL_TAC "S2N_HASH_COPY_RELS_TAC"
     else MAP_EVERY ASSUME_TAC (copied @ kept));;
 
 let S2N_HASH_COPY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
@@ -404,4 +404,6 @@ let S2N_HASH_COPY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     ASM_CASES_TAC `ready:bool` THEN
     FIRST_X_ASSUM(MP_TAC o check (is_cond o concl)) THEN
     ASM_REWRITE_TAC[] THEN REPEAT(DISCH_THEN STRIP_ASSUME_TAC) THEN
-    (evp 13 THENL [S2N_HASH_COPY_RELS_TAC THEN result_tac; failed_tac])]);;
+    (evp 13 THENL
+      [S2N_HASH_COPY_RELS_TAC THEN result_tac;
+       S2N_HASH_COPY_RELS_TAC THEN failed_tac])]);;

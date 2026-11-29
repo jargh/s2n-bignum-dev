@@ -111,20 +111,31 @@ let S2N_HASH_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                (if st = word 0 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_NULL
+                       s = word S2N_ERR_NULL /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       evp_md_ctx_frame mdr ko m ctx m'
                 else if ~(size = word 0) /\ out = word 0 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_PRECONDITION_VIOLATION
+                       s = word S2N_ERR_PRECONDITION_VIOLATION /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       mdr m' ctx 0 [] /\
+                       evp_md_ctx_frame mdr ko m ctx m'
                 else if ~ready then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_HASH_NOT_READY
+                       s = word S2N_ERR_HASH_NOT_READY /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       mdr m' ctx 0 [] /\
+                       evp_md_ctx_frame mdr ko m ctx m'
                 else if ~(val size = EL alg s2n_hash_digest_sizes_gcc13_O2)
                 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_SAFETY
+                       s = word S2N_ERR_SAFETY /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       mdr m' ctx 0 [] /\
+                       evp_md_ctx_frame mdr ko m ctx m'
                 else if alg = 0 then
                   read X0 s = word 0 /\
                   ?m'. read (memory :> bytes(ka,kl)) s = m' /\
@@ -142,11 +153,17 @@ let S2N_HASH_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                   (read X0 s = word 0xffffffff /\
                    read (memory :> bytes32
                           (word_add tlsb (word tls_s2n_errno))) s =
-                   word S2N_ERR_HASH_DIGEST_FAILED)
+                   word S2N_ERR_HASH_DIGEST_FAILED /\
+                   ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                        mdr m' ctx 0 [] /\
+                        evp_md_ctx_frame mdr ko m ctx m')
                 else if val size < HL alg then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_HASH_DIGEST_FAILED
+                       s = word S2N_ERR_HASH_DIGEST_FAILED /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       mdr m' ctx 0 [] /\
+                       evp_md_ctx_frame mdr ko m ctx m'
                 else
                   (read X0 s = word 0 /\
                    LENGTH(H alg bs) = HL alg /\
@@ -158,7 +175,10 @@ let S2N_HASH_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                   (read X0 s = word 0xffffffff /\
                    read (memory :> bytes32
                           (word_add tlsb (word tls_s2n_errno))) s =
-                   word S2N_ERR_HASH_DIGEST_FAILED)))
+                   word S2N_ERR_HASH_DIGEST_FAILED /\
+                   ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                        mdr m' ctx 0 [] /\
+                        evp_md_ctx_frame mdr ko m ctx m')))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk + 96)),
                                       sk + 96);

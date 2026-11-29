@@ -46,13 +46,16 @@
 (* address where no relation held before and has the initial relation; a     *)
 (* NULL result is allowed. A call that can fail may always fail              *)
 (* (nondeterministically, with its error result, and with the context it     *)
-(* works on and any output changed arbitrarily, while every other context    *)
-(* keeps its relations and the other objects are unchanged, as in a real     *)
-(* AWS-LC), so the proofs of the callers cover their error paths and nothing *)
-(* is assumed about failure-freedom. The contracts ask only for what any     *)
-(* implementation of the interface does, and some cover only the cases that  *)
-(* s2n-tls uses: the size and EVP_DigestFinal_ex only for the algorithms 1   *)
-(* to 7, EVP_DigestFinalXOF only for 8 and EVP_DigestInit_ex with no engine. *)
+(* works on and any output changed arbitrarily, except that the context is   *)
+(* still a context, while every other context keeps its relations and the    *)
+(* other objects are unchanged, as in a real AWS-LC, where a failed call     *)
+(* leaves its context allocated), so the proofs of the callers cover their   *)
+(* error paths and nothing is assumed about failure-freedom, and callers can *)
+(* still free the context after a failure. The contracts ask only for what   *)
+(* any implementation of the interface does, and some cover only the cases   *)
+(* that s2n-tls uses: the size and EVP_DigestFinal_ex only for the           *)
+(* algorithms 1 to 7, EVP_DigestFinalXOF only for 8 and EVP_DigestInit_ex    *)
+(* with no engine.                                                           *)
 (*                                                                           *)
 (* A real AWS-LC satisfies the contracts with its own H, HL and mds and this *)
 (* relation: mdr m p a bs holds exactly when there is a context at p in m    *)
@@ -159,8 +162,9 @@ let evp_md_ctx_free_contract = new_definition
                          memory :> bytes(ka,kl)])`;;
 
 (* ------------------------------------------------------------------------- *)
-(* EVP_MD_CTX_reset(ctx), for a context: on success (the int result 1) it    *)
-(* has the initial relation (in AWS-LC no algorithm is set).                 *)
+(* EVP_MD_CTX_reset(ctx), for a context: it has the initial relation         *)
+(* afterwards (in AWS-LC no algorithm is set), whether it succeeds (the int  *)
+(* result 1) or not.                                                         *)
 (* ------------------------------------------------------------------------- *)
 
 let evp_md_ctx_reset_contract = new_definition
@@ -183,7 +187,7 @@ let evp_md_ctx_reset_contract = new_definition
              (\s. read PC s = returnaddress /\
                   ?r m'. read X0 s = r /\
                          read (memory :> bytes(ka,kl)) s = m' /\
-                         (word_zx r:int32 = word 1 ==> mdr m' ctx 0 []) /\
+                         mdr m' ctx 0 [] /\
                          evp_md_ctx_frame mdr ko m ctx m')
              (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
               MAYCHANGE [X18; X30] ,,
@@ -192,7 +196,8 @@ let evp_md_ctx_reset_contract = new_definition
 
 (* ------------------------------------------------------------------------- *)
 (* EVP_MD_CTX_copy_ex(out, src), for two different contexts: on success the  *)
-(* context out has every relation that src has.                              *)
+(* context out has every relation that src has; in any case out is still a   *)
+(* context.                                                                  *)
 (* ------------------------------------------------------------------------- *)
 
 let evp_md_ctx_copy_ex_contract = new_definition
@@ -217,6 +222,7 @@ let evp_md_ctx_copy_ex_contract = new_definition
                          read (memory :> bytes(ka,kl)) s = m' /\
                          (word_zx r:int32 = word 1
                           ==> !a bs. mdr m src a bs ==> mdr m' out a bs) /\
+                         mdr m' out 0 [] /\
                          evp_md_ctx_frame mdr ko m out m')
              (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
               MAYCHANGE [X18; X30] ,,
@@ -286,7 +292,7 @@ let evp_md_ctx_size_contract = new_definition
 (* ------------------------------------------------------------------------- *)
 (* EVP_DigestInit_ex(ctx, type, NULL), for a context and the object type of  *)
 (* the algorithm a (from 1 to 8): on success (1) the context is consistent   *)
-(* with having absorbed no bytes under a, and is still a context.            *)
+(* with having absorbed no bytes under a; in any case it is still a context. *)
 (* ------------------------------------------------------------------------- *)
 
 let evp_digestinit_ex_contract = new_definition
@@ -310,7 +316,8 @@ let evp_digestinit_ex_contract = new_definition
                   ?r m'. read X0 s = r /\
                          read (memory :> bytes(ka,kl)) s = m' /\
                          (word_zx r:int32 = word 1
-                          ==> mdr m' ctx a [] /\ mdr m' ctx 0 []) /\
+                          ==> mdr m' ctx a []) /\
+                         mdr m' ctx 0 [] /\
                          evp_md_ctx_frame mdr ko m ctx m')
              (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
               MAYCHANGE [X18; X30] ,,
@@ -320,7 +327,7 @@ let evp_digestinit_ex_contract = new_definition
 (* ------------------------------------------------------------------------- *)
 (* EVP_DigestUpdate(ctx, data, len), for a context consistent with the bytes *)
 (* bs under an algorithm a and the len bytes d at data: on success (1) it is *)
-(* consistent with APPEND bs d, and is still a context.                      *)
+(* consistent with APPEND bs d; in any case it is still a context.           *)
 (* ------------------------------------------------------------------------- *)
 
 let evp_digestupdate_contract = new_definition
@@ -347,7 +354,8 @@ let evp_digestupdate_contract = new_definition
                   ?r m'. read X0 s = r /\
                          read (memory :> bytes(ka,kl)) s = m' /\
                          (word_zx r:int32 = word 1
-                          ==> mdr m' ctx a (APPEND bs d) /\ mdr m' ctx 0 []) /\
+                          ==> mdr m' ctx a (APPEND bs d)) /\
+                         mdr m' ctx 0 [] /\
                          evp_md_ctx_frame mdr ko m ctx m')
              (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
               MAYCHANGE [X18; X30] ,,
@@ -358,8 +366,9 @@ let evp_digestupdate_contract = new_definition
 (* EVP_DigestFinal_ex(ctx, out, sz), for a context consistent with the bytes *)
 (* bs under one of the algorithms a from 1 to 7 and a non-NULL sz: on        *)
 (* success (1) the HL a bytes at out are the digest H a bs, the 32-bit       *)
-(* unsigned at sz is HL a, and the context is still a context (it cannot     *)
-(* absorb bytes in AWS-LC, so the contract says nothing more about it).      *)
+(* unsigned at sz is HL a; in any case the context is still a context (it    *)
+(* cannot absorb bytes in AWS-LC after a final call, so the contract says    *)
+(* nothing more about it).                                                   *)
 (* ------------------------------------------------------------------------- *)
 
 let evp_digestfinal_ex_contract = new_definition
@@ -391,8 +400,8 @@ let evp_digestfinal_ex_contract = new_definition
                           ==> LENGTH(H a bs) = HL a /\
                               read (memory :> bytelist(out,HL a)) s =
                               H a bs /\
-                              read (memory :> bytes32 sz) s = word(HL a) /\
-                              mdr m' ctx 0 []) /\
+                              read (memory :> bytes32 sz) s = word(HL a)) /\
+                         mdr m' ctx 0 [] /\
                          evp_md_ctx_frame mdr ko m ctx m')
              (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
               MAYCHANGE [X18; X30] ,,
@@ -405,7 +414,7 @@ let evp_digestfinal_ex_contract = new_definition
 (* EVP_DigestFinalXOF(ctx, out, len), for a context consistent with the      *)
 (* bytes bs under the algorithm 8 (SHAKE256_64): on success (1) len bytes of *)
 (* output are written at out, which are the digest H 8 bs if len is its      *)
-(* length HL 8, and the context is still a context.                          *)
+(* length HL 8; in any case the context is still a context.                  *)
 (* ------------------------------------------------------------------------- *)
 
 let evp_digestfinalxof_contract = new_definition
@@ -434,8 +443,8 @@ let evp_digestfinalxof_contract = new_definition
                           ==> (val len = HL 8
                                ==> LENGTH(H 8 bs) = HL 8 /\
                                    read (memory :> bytelist(out,val len)) s =
-                                   H 8 bs) /\
-                              mdr m' ctx 0 []) /\
+                                   H 8 bs)) /\
+                         mdr m' ctx 0 [] /\
                          evp_md_ctx_frame mdr ko m ctx m')
              (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
               MAYCHANGE [X18; X30] ,,

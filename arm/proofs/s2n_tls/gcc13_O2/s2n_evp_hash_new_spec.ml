@@ -126,7 +126,8 @@ let S2N_EVP_HASH_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                          read X0 s = word 0xffffffff /\
                          read (memory :> bytes32
                                 (word_add tlsb (word tls_s2n_errno))) s =
-                         word S2N_ERR_NULL
+                         word S2N_ERR_NULL /\
+                         evp_md_ctx_frame mdr ko m r m'
                        else
                          read X0 s = word 0 /\
                          (!a bs. ~mdr m r a bs) /\ mdr m' r 0 [] /\
