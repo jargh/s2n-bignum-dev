@@ -278,6 +278,23 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_aead_chacha20_poly1305_set_encryption_key
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_aead_chacha20_poly1305_set_decryption_key_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_aead_chacha20_poly1305_encrypt_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_aead_chacha20_poly1305_decrypt_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_alg_to_evp_md_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_evp_hash_new_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_evp_hash_init_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_evp_hash_update_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_evp_hash_digest_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_evp_hash_copy_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_evp_hash_reset_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_evp_hash_free_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_new_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_init_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_update_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_digest_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_copy_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_reset_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_free_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_state_validate_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_get_currently_in_hash_total_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -949,5 +966,40 @@ let S2N_AEAD_CHACHA20_POLY1305_ENCRYPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_AEAD_CHACHA20_POLY1305_DECRYPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_AEAD_CHACHA20_POLY1305_DECRYPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HASH_ALG_TO_EVP_MD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HASH_ALG_TO_EVP_MD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EVP_HASH_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EVP_HASH_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EVP_HASH_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EVP_HASH_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EVP_HASH_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EVP_HASH_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EVP_HASH_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EVP_HASH_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EVP_HASH_COPY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EVP_HASH_COPY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EVP_HASH_RESET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EVP_HASH_RESET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EVP_HASH_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EVP_HASH_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HASH_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HASH_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HASH_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HASH_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HASH_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HASH_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HASH_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HASH_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HASH_COPY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HASH_COPY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HASH_RESET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HASH_RESET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HASH_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HASH_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HASH_STATE_VALIDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HASH_STATE_VALIDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HASH_GET_CURRENTLY_IN_HASH_TOTAL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_HASH_GET_CURRENTLY_IN_HASH_TOTAL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
