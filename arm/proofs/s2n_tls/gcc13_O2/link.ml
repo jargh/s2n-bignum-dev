@@ -341,6 +341,13 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_parse_stream_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_parse_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_hashes_new_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_retry_recreate_transcript_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_pkey_evp_size_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_pkey_size_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_pkey_init_hash_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_pkey_evp_sign_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_pkey_sign_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_write_signature_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_async_pkey_sign_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1158,5 +1165,19 @@ let S2N_HANDSHAKE_HASHES_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
  = relative_close
    S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_PKEY_EVP_SIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_PKEY_EVP_SIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_PKEY_SIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_PKEY_SIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_PKEY_INIT_HASH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_PKEY_INIT_HASH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_PKEY_EVP_SIGN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_PKEY_EVP_SIGN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_PKEY_SIGN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_PKEY_SIGN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_WRITE_SIGNATURE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_TLS13_WRITE_SIGNATURE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ASYNC_PKEY_SIGN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_ASYNC_PKEY_SIGN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
