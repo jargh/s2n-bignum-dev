@@ -474,8 +474,8 @@ let openssl_malloc_contract = new_definition
 (* block is gone (with whatever object it held).                             *)
 (* ------------------------------------------------------------------------- *)
 
-let openssl_free_contract = new_definition
- `openssl_free_contract (f:int64) (ea:int64) (el:num) (ev:num) (sk:num)
+let openssl_free_aead_contract = new_definition
+ `openssl_free_aead_contract (f:int64) (ea:int64) (el:num) (ev:num) (sk:num)
      (ka:int64) (kl:num) (aeadv:num->int64->(num#byte list)option)
      (blkv:num->int64->num option) (cipv:num->int64->C option)
      (ko:num->K) <=>
