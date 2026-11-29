@@ -258,6 +258,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_sequence_number_to_uint64_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_array_enlarge_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_array_init_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_psk_parameters_init_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_reserve_uint24_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_send_cert_chain_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_cert_send_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -875,5 +878,11 @@ let S2N_ARRAY_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_ARRAY_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_PSK_PARAMETERS_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_PSK_PARAMETERS_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_RESERVE_UINT24_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_RESERVE_UINT24_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SEND_CERT_CHAIN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SEND_CERT_CHAIN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SERVER_CERT_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SERVER_CERT_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
