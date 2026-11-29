@@ -339,6 +339,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_update_required_handshake_hashes_pro
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_parse_aead_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_parse_stream_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_parse_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_hashes_new_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_retry_recreate_transcript_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1151,5 +1153,10 @@ let S2N_RECORD_PARSE_STREAM_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_RECORD_PARSE_STREAM_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_RECORD_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_RECORD_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HANDSHAKE_HASHES_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HANDSHAKE_HASHES_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
