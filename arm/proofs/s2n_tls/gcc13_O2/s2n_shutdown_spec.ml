@@ -24,25 +24,37 @@
 (*    records until the flag close_notify_received (cnr) is set: when it is  *)
 (*    set, *blocked becomes 0 and the result is 0; otherwise                 *)
 (*    s2n_read_full_record reads a record (-1 if that fails), an SSL 2.0     *)
-(*    record gives S2N_ERR_BAD_MESSAGE, an alert record is processed by      *)
-(*    s2n_process_alert_fragment (-1 if that fails: a fatal alert), and      *)
-(*    s2n_record_wipe discards the record (-1 if that fails).                *)
+(*    record gives S2N_ERR_BAD_MESSAGE, a record whose content type is alert *)
+(*    (21) is processed by s2n_process_alert_fragment (-1 if that fails: a   *)
+(*    malformed or fatal alert; a close_notify sets close_notify_received    *)
+(*    and read_closed; an ignored alert, user_canceled under TLS 1.3, wipes  *)
+(*    alert_in), and s2n_record_wipe discards the record (-1 if that fails). *)
 (*                                                                           *)
-(* The statement does not cover the processing of a record that the loop    *)
-(* reads: the statement of s2n_read_full_record_spec.ml, whose contract of   *)
-(* s2n_record_parse may change all of the connection, gives after a          *)
-(* successful read only the record type (and for TLS 1.3 application data   *)
-(* the cursors and the bytes of the content), not the fields of the          *)
-(* connection that s2n_process_alert_fragment, s2n_record_wipe and the next  *)
-(* read need. So the statement assumes that when the loop starts, either     *)
-(* close_notify_received is already set or the bytes of the stream of the   *)
-(* next record (hb, ub and the input inp rst of the receive callback, as in  *)
-(* s2n_read_full_record_spec.ml) do not hold a whole record (fewer than      *)
-(* 5 + len bytes: the peer's close_notify has not arrived), and that         *)
-(* in_status is not 1 (with a decrypted record pending, the loop would       *)
-(* discard it and read again). The loop then makes at most one call of       *)
-(* s2n_read_full_record, which fails: the result is -1 with *blocked 1, the  *)
-(* receive callback having consumed some bytes of its input.                 *)
+(* The loop is covered for the records that the peer sends: the bytes of the *)
+(* stream of records (hb in header_in, ub left to read in buffer_in, and the *)
+(* input inp rst of the receive callback, as in                              *)
+(* s2n_read_full_record_spec.ml) are those of a list recs of whole records   *)
+(* (t, v, f), tls_list tls_record recs (common/tls13.ml: content type t,     *)
+(* version v, fragment f), followed by an incomplete one tl                  *)
+(* (s2n_shutdown_tail_gcc13_O2 below: fewer than 5 bytes, or a header whose  *)
+(* fragment has not fully arrived). The loop terminates: the result is 0     *)
+(* with *blocked 0 and close_notify_received not 0 (a close_notify was       *)
+(* received, which also sets read_closed; the statement gives neither flag   *)
+(* otherwise, as the statement of s2n_process_alert_fragment leaves both     *)
+(* open after an ignored alert), or -1 with *blocked 1 (a read failed, e.g.  *)
+(* at the end of the records that have arrived, or an alert was malformed or *)
+(* fatal); the receive callback has then consumed some bytes of its input.   *)
+(* The records are read under the crypto parameters prm of the peer          *)
+(* (s2n_record_parse_params_gcc13_O2 for a complete handshake: spp for a     *)
+(* client, cp for a server) with an AEAD cipher of TLS 1.3 (as in            *)
+(* s2n_record_parse_spec.ml; the null cipher, CBC, composite, other stream   *)
+(* ciphers and TLS 1.2 AEAD are excluded). With whole records to read, the   *)
+(* statement assumes that recv_buffering (bit 21 of cfl) is off, that the    *)
+(* bytes already buffered do not go beyond the first record, and that each   *)
+(* record fits in buffer_in (5 + LENGTH f <= bsize, and the first one from   *)
+(* its read cursor), so that buffer_in is consumed by each record and        *)
+(* s2n_stuffer_shift is never called; with no whole record to read,          *)
+(* recv_buffering may be on.                                                 *)
 (*                                                                           *)
 (* On all the paths after s2n_shutdown_send succeeds, the output of the     *)
 (* send callback has the pending bytes p and the records of the fragments of *)
@@ -51,8 +63,15 @@
 (* was sent before); when it fails, a prefix of those bytes. The statement   *)
 (* takes the assumptions of the specs of its callees, with the regions of    *)
 (* the send and the receive callbacks separate, and assumes that the         *)
-(* connection has a send callback. It uses 80 bytes of stack for its frame   *)
-(* and 4320 more for its callees (s2n_shutdown_send).                        *)
+(* connection has a send callback and that the record layer of the write     *)
+(* side that the contract of s2n_record_writev may change, (sa,sl), is       *)
+(* separate from the state of the read side (the fields of the peer in prm   *)
+(* and AWS-LC's region (ka,kl); that contract is too coarse to tell what it  *)
+(* leaves of them), and that the blob of in, which the error blinding of     *)
+(* s2n_read_full_record may change, is separate from the configuration, the *)
+(* crypto parameters, the cipher structures and the code of the cache        *)
+(* callback. It uses 80 bytes of stack for its frame and 4624 more for its   *)
+(* callees (s2n_read_full_record), below a stack pointer of at least 4704.   *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -66,6 +85,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_atomic_flag_test_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_set_closed_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_is_complete_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_process_alert_fragment_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_wipe_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_shutdown"; "s2n_connection_size"; "s2n_config_size";
@@ -97,11 +118,60 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__handshake__handshake_type";
    "s2n_connection__handshake__message_number";
    "s2n_config__monotonic_clock"; "s2n_config__monotonic_clock_ctx";
-   "s2n_record_parse"; "s2n_connection_apply_error_blinding";
+   "s2n_connection_apply_error_blinding";
    "data_tls13_handshakes"; "data_tls13_state_machine"; "data_handshakes";
    "data_state_machine"; "libs2n_data"; "libs2n_data_size";
    "got_errno_location"; "got_memmove"; "got_memset"; "TLS_ALERT";
-   "TLS_APPLICATION_DATA"; "S2N_SERVER"; "APPLICATION_DATA"; "S2N_ERR_NULL"];;
+   "TLS_APPLICATION_DATA"; "S2N_SERVER"; "APPLICATION_DATA"; "S2N_ERR_NULL";
+   "s2n_process_alert_fragment"; "s2n_record_wipe";
+   "s2n_connection__header_in__high_water_mark";
+   "s2n_connection__header_in__alloced";
+   "s2n_connection__buffer_in__alloced"; "s2n_connection__initial";
+   "s2n_connection__client"; "s2n_connection__server";
+   "s2n_connection__client_protocol_version";
+   "s2n_connection__server_protocol_version";
+   "s2n_connection__session_id_len";
+   "s2n_connection__client_cert_auth_type_overridden";
+   "s2n_connection__client_cert_auth_type"; "s2n_connection__alert_in_data";
+   "s2n_connection__alert_in"; "s2n_connection__alert_in__blob__size";
+   "s2n_connection__alert_in__read_cursor";
+   "s2n_connection__alert_in__write_cursor";
+   "s2n_connection__alert_in__high_water_mark";
+   "s2n_connection__alert_in__alloced"; "s2n_config__cache_delete";
+   "s2n_config__cache_delete_data";
+   "s2n_config__client_cert_auth_type_overridden";
+   "s2n_config__client_cert_auth_type"; "s2n_config__alert_behavior";
+   "s2n_crypto_parameters_size"; "s2n_cipher_suite_size";
+   "s2n_cipher_suite__record_alg"; "s2n_record_algorithm_size";
+   "s2n_record_algorithm__flags"; "s2n_cipher_size";
+   "s2n_cipher__io__stream__decrypt"; "s2n_cipher__io__aead__fixed_iv_size";
+   "s2n_cipher__io__aead__record_iv_size"; "s2n_cipher__io__aead__tag_size";
+   "s2n_cipher__io__aead__decrypt"; "s2n_session_key__evp_aead_ctx";
+   "s2n_stream_cipher_null_endecrypt"; "data_s2n_null_cipher";
+   "got_s2n_null_cipher"; "data_s2n_evp_hash"; "s2n_hash__copy";
+   "s2n_hash__update"; "s2n_hash__digest"; "s2n_evp_hash_copy";
+   "s2n_evp_hash_update"; "s2n_evp_hash_digest"; "got_EVP_MD_CTX_md";
+   "got_EVP_MD_CTX_size"; "got_EVP_DigestFinal_ex"; "got_EVP_DigestFinalXOF";
+   "got_EVP_MD_CTX_copy_ex"; "got_EVP_DigestUpdate"; "got_EVP_AEAD_CTX_open"];;
+
+(* ------------------------------------------------------------------------- *)
+(* The records that the loop reads: a whole record (t, v, f) of the stream,  *)
+(* with a content type whose bit 7 is clear (no SSL 2.0 header) and a        *)
+(* fragment that fits in a buffer_in of bsz bytes; and the incomplete tail   *)
+(* tl, read from the r-th byte of buffer_in (fewer than 5 bytes, or the      *)
+(* header CONS t (APPEND (tls_u16 v) (tls_u16 len)) of a record of which     *)
+(* fewer than 5 + len bytes have arrived).                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_shutdown_record_ok_gcc13_O2 = define
+ `s2n_shutdown_record_ok_gcc13_O2 bsz (t:byte,v:int16,f:byte list) <=>
+    ~bit 7 t /\ LENGTH f < 2 EXP 16 /\ 5 + LENGTH f <= bsz`;;
+
+let s2n_shutdown_tail_gcc13_O2 = new_definition
+ `s2n_shutdown_tail_gcc13_O2 r bsz (tl:byte list) <=>
+    LENGTH tl < 5 /\ r <= bsz \/
+    ?t v len. SUB_LIST(0,5) tl = CONS t (APPEND (tls_u16 v) (tls_u16 len)) /\
+              ~bit 7 t /\ LENGTH tl < 5 + val len /\ r + val len <= bsz`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The statement.                                                            *)
@@ -110,12 +180,19 @@ let () = List.iter (fun n -> ignore(layout n))
 let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
  `!conn blocked cfl cfg fflags clk cctx sendf recvf ctx rctx wrn w r asent
    ear cnr time0 delay odata osize orc owc p wbo cv1 cv2 cv3a cv3b mx rcd
-   nxt sa sl sv st fr frl sm htype mn hs12 sm12 isv hwc hb bdata bsize brc
-   bwc bhwm ub idata isize ic ifl wb rcl est apv eds mode t v len pt rst
-   pc returnaddress stackpointer tga errf eloc mmf msf tlsb ea el ev io iol
-   outp intr rio riol inp rintr.
+   nxt sa sl sv st fr frl sm htype mn hs12 sm12 isv hwc hhwm hfl hb bdata
+   bsize brc bwc bhwm bfl ub idata isize ic ifl wb rcl est apv eds mode cpv
+   spv sidlen cov ctype arc awc ahwm afl cdel cdata fov ftype beh cb cbl
+   cbv cw cwl ip cp spp prm cs ra c flg ivp mac seqp key ivb seq actx decf
+   a k (aeadv:num->int64->(num#byte list)option)
+   (blkv:num->int64->num option) (cipv:num->int64->C option) (ko:num->K)
+   (OPEN:num->byte list->byte list->byte list->byte list->
+         (byte list)option)
+   am ka kl recs tl rst pc returnaddress stackpointer tga errf eloc mmf msf
+   mdf szf fnf xff cpf duf opf tlsb ea el ev io iol outp intr rio riol inp
+   rintr.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\ 4400 <= val stackpointer /\
+     aligned 16 stackpointer /\ 4704 <= val stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      s2n_connection_recv_stuffer_errno_location_contract errf eloc ea el ev /\
      memmove_contract mmf ea el ev /\ memset_contract msf ea el ev /\
@@ -129,18 +206,21 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
       conn cv1 cv2 (s2n_shutdown_send_view3_gcc13_O2 cv3a cv3b) mx rcd nxt
       sa sl /\
      s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx /\
-     s2n_read_full_record_record_parse_contract_gcc13_O2
-      (word(pc + s2n_record_parse)) 4096 pc tga mmf msf tlsb ea el ev conn
-      sa sl pt /\
      s2n_read_full_record_blinding_contract_gcc13_O2
       (word(pc + s2n_connection_apply_error_blinding)) 4096 pc tga mmf msf
       tlsb ea el ev conn sa sl /\
-     ALL (nonoverlapping (word_sub stackpointer (word 4400),4400))
+     s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga opf
+      tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
+     (bit 3 fflags /\ ~(sidlen = word 0)
+      ==> s2n_process_alert_fragment_cache_delete_contract_gcc13_O2
+           cdel 256 cb cbl cbv cw cwl) /\
+     ALL (nonoverlapping (word_sub stackpointer (word 4704),4704))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el; tlsb,libs2n_tls_size] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el] /\
+     nonoverlapping (word_sub stackpointer (word 4704),4704) (word 0,1) /\
      (~(conn = word 0) /\ ~(blocked = word 0)
       ==> ~(cfg = word 0) /\ ~(odata = word 0) /\ ~(sendf = word 0) /\
           val conn + s2n_connection_size <= 2 EXP 64 /\
@@ -150,31 +230,71 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           (~(sm = word 2)
            ==> s2n_conn_tls12_handshake_entry_gcc13_O2 hs12 (val htype)
                  (val mn) <= APPLICATION_DATA) /\
-          ~(isv = word 1) /\ ~bit 18 cfl /\ val hwc <= 5 /\
+          ~(isv = word 1) /\ ~bit 18 cfl /\
+          val hwc <= val hhwm /\ val hhwm <= 5 /\
           ~(bdata = word 0) /\ val bdata + val bsize < 2 EXP 64 /\
           val brc <= val bwc /\ val bwc <= val bhwm /\ val bhwm <= val bsize /\
-          (val brc + 5) - val hwc + val(len:int16) <= val bsize /\
-          ~bit 0 ifl /\ ~bit 7 t /\
-          (5 <= LENGTH(APPEND hb (APPEND ub (inp rst)))
-           ==> SUB_LIST(0,5) (APPEND hb (APPEND ub (inp rst))) =
-               CONS t (APPEND (tls_u16 v) (tls_u16 len))) /\
-          (cnr = word 0
-           ==> LENGTH(APPEND hb (APPEND ub (inp rst))) < 5 + val len) /\
+          ~bit 0 ifl /\
+          val arc <= val awc /\ val awc <= val ahwm /\ val ahwm <= 2 /\
+          ~bit 1 afl /\
+          ~(c = word(pc + data_s2n_null_cipher)) /\
+          bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k) /\
+          (if mode = word 1 then spp else cp) = prm /\
+          s2n_record_parse_peer_gcc13_O2 mode prm
+            s2n_crypto_parameters__client_implicit_iv
+            s2n_crypto_parameters__server_implicit_iv = ivp /\
+          s2n_record_parse_peer_gcc13_O2 mode prm
+            s2n_crypto_parameters__client_record_mac
+            s2n_crypto_parameters__server_record_mac = mac /\
+          s2n_record_parse_peer_gcc13_O2 mode prm
+            s2n_crypto_parameters__client_sequence_number
+            s2n_crypto_parameters__server_sequence_number = seqp /\
+          s2n_record_parse_peer_gcc13_O2 mode prm
+            s2n_crypto_parameters__client_key
+            s2n_crypto_parameters__server_key = key /\
+          APPEND hb (APPEND ub (inp rst)) =
+          APPEND (tls_list tls_record recs) tl /\
+          ALL (s2n_shutdown_record_ok_gcc13_O2 (val bsize)) recs /\
+          (~(recs = [])
+           ==> ~bit 21 cfl /\
+               LENGTH hb + LENGTH ub <= 5 + LENGTH(SND(SND(HD recs))) /\
+               (val brc + 5) - val hwc + LENGTH(SND(SND(HD recs))) <=
+               val bsize) /\
+          s2n_shutdown_tail_gcc13_O2
+           (if recs = [] then (val brc + 5) - val hwc else 5) (val bsize) tl /\
           PAIRWISE nonoverlapping
-           [word_sub stackpointer (word 4400),4400; tlsb,libs2n_tls_size;
-            conn,s2n_connection_size; odata,val osize; sa,sl; io,iol;
+           [word_sub stackpointer (word 4704),4704; tlsb,libs2n_tls_size;
+            conn,s2n_connection_size; odata,val osize; io,iol;
             eloc,4; blocked,4; cfg,s2n_config_size; fr,frl;
-            bdata,val bsize; rio,riol] /\
+            bdata,val bsize; rio,riol; prm,s2n_crypto_parameters_size;
+            ka,kl; cb,cbl; cw,cwl] /\
+          ALL (nonoverlapping (sa,sl))
+           [word_sub stackpointer (word 4704),4704; tlsb,libs2n_tls_size;
+            conn,s2n_connection_size; odata,val osize; io,iol;
+            eloc,4; blocked,4; cfg,s2n_config_size; fr,frl;
+            bdata,val bsize; rio,riol; prm,8; ivp,12; seqp,8;
+            word_add key (word 8),8; ka,kl; cb,cbl; cw,cwl] /\
           ALLPAIRS nonoverlapping
-           [word_sub stackpointer (word 4400),4400; tlsb,libs2n_tls_size;
+           [word_sub stackpointer (word 4704),4704; tlsb,libs2n_tls_size;
             conn,s2n_connection_size; odata,val osize; sa,sl; io,iol;
             eloc,4; blocked,4; cfg,s2n_config_size; fr,frl;
-            bdata,val bsize; rio,riol; idata,val isize]
+            bdata,val bsize; rio,riol; idata,val isize;
+            prm,s2n_crypto_parameters_size; ka,kl; cw,cwl]
            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
             ea,el] /\
+          ALLPAIRS nonoverlapping
+           [word_sub stackpointer (word 4704),4704; tlsb,libs2n_tls_size;
+            conn,s2n_connection_size; odata,val osize; sa,sl; io,iol;
+            eloc,4; blocked,4; fr,frl; bdata,val bsize; rio,riol;
+            idata,val isize; prm,s2n_crypto_parameters_size; ka,kl; cw,cwl]
+           [cs,s2n_cipher_suite_size; ra,s2n_record_algorithm_size;
+            c,s2n_cipher_size] /\
+          nonoverlapping (conn,s2n_connection_size) (word 0,1) /\
+          nonoverlapping (prm,s2n_crypto_parameters_size) (word 0,1) /\
           ALL (nonoverlapping (idata,val isize))
-           [word_sub stackpointer (word 4400),4400; io,iol; blocked,4;
-            rio,riol])
+           [word_sub stackpointer (word 4704),4704; io,iol; blocked,4;
+            rio,riol; cfg,s2n_config_size; prm,s2n_crypto_parameters_size;
+            cb,cbl])
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_shutdown) /\
@@ -190,7 +310,19 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                            (word s2n_config__monotonic_clock))) s = clk /\
                     read (memory :> bytes64(word_add cfg
                            (word s2n_config__monotonic_clock_ctx))) s =
-                    cctx) /\
+                    cctx /\
+                    read (memory :> bytes64(word_add cfg
+                           (word s2n_config__cache_delete))) s = cdel /\
+                    read (memory :> bytes64(word_add cfg
+                           (word s2n_config__cache_delete_data))) s =
+                    cdata /\
+                    read (memory :> bytes8(word_add cfg
+                     (word s2n_config__client_cert_auth_type_overridden))) s =
+                    fov /\
+                    read (memory :> bytes32(word_add cfg
+                     (word s2n_config__client_cert_auth_type))) s = ftype /\
+                    read (memory :> bytes32(word_add cfg
+                           (word s2n_config__alert_behavior))) s = beh) /\
                read (memory :> bytes64(word_add conn
                       (word s2n_connection__send))) s = sendf /\
                read (memory :> bytes64(word_add conn
@@ -255,6 +387,11 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes32(word_add conn
                       (word s2n_connection__header_in__write_cursor))) s =
                hwc /\
+               read (memory :> bytes32(word_add conn
+                      (word s2n_connection__header_in__high_water_mark))) s =
+               hhwm /\
+               read (memory :> bytes8(word_add conn
+                      (word s2n_connection__header_in__alloced))) s = hfl /\
                read (memory :> bytelist(word_add conn
                       (word s2n_connection__header_in_data),val hwc)) s =
                hb /\
@@ -272,6 +409,8 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes32(word_add conn
                       (word s2n_connection__buffer_in__high_water_mark))) s =
                bhwm /\
+               read (memory :> bytes8(word_add conn
+                      (word s2n_connection__buffer_in__alloced))) s = bfl /\
                read (memory :> bytelist(word_add bdata (word(val brc)),
                                         val bwc - val brc)) s = ub /\
                read (memory :> bytes64(word_add conn
@@ -294,10 +433,47 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes8(word_add conn
                       (word s2n_connection__actual_protocol_version))) s =
                apv /\
+               read (memory :> bytes8(word_add conn
+                      (word s2n_connection__client_protocol_version))) s =
+               cpv /\
+               read (memory :> bytes8(word_add conn
+                      (word s2n_connection__server_protocol_version))) s =
+               spv /\
+               read (memory :> bytes8(word_add conn
+                      (word s2n_connection__session_id_len))) s = sidlen /\
+               read (memory :> bytes8(word_add conn
+                 (word s2n_connection__client_cert_auth_type_overridden))) s =
+               cov /\
+               read (memory :> bytes32(word_add conn
+                      (word s2n_connection__client_cert_auth_type))) s =
+               ctype /\
                read (memory :> bytes32(word_add conn
                       (word s2n_connection__early_data_state))) s = eds /\
                read (memory :> bytes32(word_add conn
                       (word s2n_connection__mode))) s = mode /\
+               read (memory :> bytes64(word_add conn
+                      (word s2n_connection__initial))) s = ip /\
+               read (memory :> bytes64(word_add conn
+                      (word s2n_connection__client))) s = cp /\
+               read (memory :> bytes64(word_add conn
+                      (word s2n_connection__server))) s = spp /\
+               read (memory :> bytes64(word_add conn
+                      (word s2n_connection__alert_in))) s =
+               word_add conn (word s2n_connection__alert_in_data) /\
+               read (memory :> bytes32(word_add conn
+                      (word s2n_connection__alert_in__blob__size))) s =
+               word 2 /\
+               read (memory :> bytes32(word_add conn
+                      (word s2n_connection__alert_in__read_cursor))) s =
+               arc /\
+               read (memory :> bytes32(word_add conn
+                      (word s2n_connection__alert_in__write_cursor))) s =
+               awc /\
+               read (memory :> bytes32(word_add conn
+                      (word s2n_connection__alert_in__high_water_mark))) s =
+               ahwm /\
+               read (memory :> bytes8(word_add conn
+                      (word s2n_connection__alert_in__alloced))) s = afl /\
                read (memory :> bytes(word(pc + data_tls13_handshakes),32768))
                     s =
                num_of_wordlist tls13_handshakes_gcc13_O2 /\
@@ -308,14 +484,67 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                hs12 /\
                read (memory :> bytes(word(pc + data_state_machine),504)) s =
                sm12 /\
+               read (memory :> bytes64 prm) s = cs /\
+               read (memory :> bytes64(word_add cs
+                      (word s2n_cipher_suite__record_alg))) s = ra /\
+               read (memory :> bytes64 ra) s = c /\
+               read (memory :> bytes32(word_add ra
+                      (word s2n_record_algorithm__flags))) s = flg /\
+               read (memory :> bytes64(word(pc + got_s2n_null_cipher))) s =
+               word(pc + data_s2n_null_cipher) /\
+               read (memory :> bytes32(word(pc + data_s2n_null_cipher))) s =
+               word 0 /\
+               read (memory :> bytes64(word(pc + data_s2n_null_cipher +
+                      s2n_cipher__io__stream__decrypt))) s =
+               word(pc + s2n_stream_cipher_null_endecrypt) /\
+               read (memory :> bytes32 c) s = word 2 /\
+               read (memory :> bytes8(word_add c
+                      (word s2n_cipher__io__aead__fixed_iv_size))) s =
+               word 12 /\
+               read (memory :> bytes8(word_add c
+                      (word s2n_cipher__io__aead__record_iv_size))) s =
+               word 0 /\
+               read (memory :> bytes8(word_add c
+                      (word s2n_cipher__io__aead__tag_size))) s = word 16 /\
+               read (memory :> bytes64(word_add c
+                      (word s2n_cipher__io__aead__decrypt))) s = decf /\
+               read (memory :> bytelist(ivp,12)) s = ivb /\
+               read (memory :> bytelist(seqp,8)) s = seq /\
+               read (memory :> bytes64(word_add key
+                      (word s2n_session_key__evp_aead_ctx))) s = actx /\
+               read (memory :> bytes64
+                      (word(pc + data_s2n_evp_hash + s2n_hash__copy))) s =
+               word(pc + s2n_evp_hash_copy) /\
+               read (memory :> bytes64
+                      (word(pc + data_s2n_evp_hash + s2n_hash__update))) s =
+               word(pc + s2n_evp_hash_update) /\
+               read (memory :> bytes64
+                      (word(pc + data_s2n_evp_hash + s2n_hash__digest))) s =
+               word(pc + s2n_evp_hash_digest) /\
                read (memory :> bytes(sa,sl)) s = sv /\
                read (memory :> bytes(io,iol)) s = st /\
                read (memory :> bytes(rio,riol)) s = rst /\
+               read (memory :> bytes(cb,cbl)) s = cbv /\
+               read (memory :> bytes(ka,kl)) s = am /\
                read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
                read (memory :> bytes64(word(pc + got_errno_location))) s =
                errf /\
                read (memory :> bytes64(word(pc + got_memmove))) s = mmf /\
                read (memory :> bytes64(word(pc + got_memset))) s = msf /\
+               read (memory :> bytes64(word(pc + got_EVP_MD_CTX_md))) s =
+               mdf /\
+               read (memory :> bytes64(word(pc + got_EVP_MD_CTX_size))) s =
+               szf /\
+               read (memory :> bytes64(word(pc + got_EVP_DigestFinal_ex))) s =
+               fnf /\
+               read (memory :> bytes64(word(pc + got_EVP_DigestFinalXOF))) s =
+               xff /\
+               read (memory :> bytes64(word(pc + got_EVP_MD_CTX_copy_ex))) s =
+               cpf /\
+               read (memory :> bytes64(word(pc + got_EVP_DigestUpdate))) s =
+               duf /\
+               read (memory :> bytes64(word(pc + got_EVP_AEAD_CTX_open))) s =
+               opf /\
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\
@@ -363,18 +592,23 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                      read (memory :> bytes32(word_add conn
                             (word s2n_connection__write_closed))) s = word 1
                    else
-                     read X0 s = word 0xffffffff /\
-                     read (memory :> bytes32 blocked) s = word 1 /\
+                     (read X0 s = word 0 /\
+                      read (memory :> bytes32 blocked) s = word 0 /\
+                      ~(read (memory :> bytes32(word_add conn
+                         (word s2n_connection__close_notify_received))) s =
+                        word 0) \/
+                      read X0 s = word 0xffffffff /\
+                      read (memory :> bytes32 blocked) s = word 1) /\
                      (?m. m <= LENGTH(inp rst) /\
                           inp(read (memory :> bytes(rio,riol)) s) =
                           SUB_LIST(m,LENGTH(inp rst) - m) (inp rst)))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            (if conn = word 0 \/ blocked = word 0
-            then MAYCHANGE [memory :> bytes(word_sub stackpointer (word 4400),
-                                            4400);
+            then MAYCHANGE [memory :> bytes(word_sub stackpointer (word 4704),
+                                            4704);
                             memory :> bytes(tlsb,libs2n_tls_size)]
-            else MAYCHANGE [memory :> bytes(word_sub stackpointer (word 4400),
-                                            4400);
+            else MAYCHANGE [memory :> bytes(word_sub stackpointer (word 4704),
+                                            4704);
                             memory :> bytes(tlsb,libs2n_tls_size);
                             memory :> bytes(blocked,4);
                             memory :> bytes(conn,s2n_connection_size);
@@ -385,6 +619,10 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                             memory :> bytes(fr,frl);
                             memory :> bytes(bdata,val bsize);
                             memory :> bytes(idata,val isize);
+                            memory :> bytes(seqp,8);
+                            memory :> bytes(mac,432);
+                            memory :> bytes(ka,kl);
+                            memory :> bytes(cw,cwl);
                             memory :> bytes(rio,riol)]))`;;
 
 let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
