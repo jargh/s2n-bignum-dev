@@ -359,6 +359,12 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_hybrid_partial_ecc_
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecdhe_send_public_key_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecdhe_parameters_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_custom_hkdf_extract_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_custom_hkdf_expand_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_custom_hkdf_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hkdf_extract_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hkdf_expand_label_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hkdf_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1216,5 +1222,17 @@ let S2N_ECDHE_PARAMETERS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_ECDHE_PARAMETERS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_SERVER_KEY_SHARE_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_SERVER_KEY_SHARE_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CUSTOM_HKDF_EXTRACT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CUSTOM_HKDF_EXTRACT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CUSTOM_HKDF_EXPAND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CUSTOM_HKDF_EXPAND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CUSTOM_HKDF_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CUSTOM_HKDF_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HKDF_EXTRACT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HKDF_EXTRACT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HKDF_EXPAND_LABEL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HKDF_EXPAND_LABEL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HKDF_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HKDF_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
