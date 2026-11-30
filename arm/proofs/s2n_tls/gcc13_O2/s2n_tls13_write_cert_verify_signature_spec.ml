@@ -51,12 +51,19 @@
 (* (s2n_tls13_generate_unsigned_cert_verify_content_spec.ml), the states of  *)
 (* the allocator after the two allocations (the content of 98 + HL ha bytes  *)
 (* and the signature of ksz k bytes), and the conditions of                  *)
-(* s2n_async_pkey_sign_spec.ml (the synchronous path; the signature fits the *)
-(* stuffer after iana, or the stuffer is not growable). The objects that the *)
+(* s2n_async_pkey_sign_spec.ml (the synchronous path), with room in the      *)
+(* stuffer for iana and a signature of ksz k bytes with its length (the      *)
+(* statement of s2n_async_pkey_sign does not say that the signature it       *)
+(* writes fits, which the frees after it need). The objects that the         *)
 (* function reads (the connection, its config, cak, the key, the scheme, the *)
 (* handshake hashes) and the data of the stuffer are apart from the owned    *)
-(* regions, AWS-LC's region and the stack. The function uses 144 bytes of    *)
-(* stack for its frame and sk + 2832 below it.                               *)
+(* regions, AWS-LC's region and the stack, and the config, cak, the key and  *)
+(* the scheme from the connection too (the function writes its stuffer       *)
+(* before it reads them); the security parameters sec and the PRF field of   *)
+(* the cipher suite cs, which s2n_tls13_keys_from_conn reads, are apart from *)
+(* the connection, the data of the stuffer, AWS-LC's region and the          *)
+(* thread-local block. The function uses 144 bytes of stack for its frame,   *)
+(* and sk + 2832 below it.                                                   *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -169,7 +176,7 @@ let S2N_TLS13_WRITE_CERT_VERIFY_SIGNATURE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
      ~(cak = word 0) /\ ~(pkey = word 0) /\ ~(epk = word 0) /\
      pkv m epk = SOME k /\ ~(config = word 0) /\ ~bit 13 cfw /\
      val wc <= val bsize /\
-     (val bsize < val wc + 4 + val(ksz k) ==> ~bit 1 fl) /\
+     val wc + 4 + val(ksz k) <= val bsize /\
      val bdata + val bsize <= 2 EXP 64 /\
      ALLPAIRS nonoverlapping
       [word 0,1; word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
@@ -206,8 +213,13 @@ let S2N_TLS13_WRITE_CERT_VERIFY_SIGNATURE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
               ALL (nonoverlapping r)
                [tlsb,libs2n_tls_size; ka,kl;
                 word_sub stackpointer (word(sk + 2976)),sk + 2976;
-                bdata,val bsize; hs,s2n_handshake_hashes_size])
-         [config,376; cak,16; pkey,24; scheme,24]
+                bdata,val bsize; hs,s2n_handshake_hashes_size;
+                conn,s2n_connection_size])
+         [config,376; cak,16; pkey,24; scheme,24] /\
+     ALL (\r. ALL (nonoverlapping r)
+               [tlsb,libs2n_tls_size; ka,kl; bdata,val bsize;
+                conn,s2n_connection_size])
+         [sec,8; word_add cs (word s2n_cipher_suite__prf_alg),4]
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_tls13_write_cert_verify_signature) /\

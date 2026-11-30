@@ -348,6 +348,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_pkey_evp_sign_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_pkey_sign_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_write_signature_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_async_pkey_sign_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_generate_unsigned_cert_verify_content_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_write_cert_verify_signature_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_cert_verify_send_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1179,5 +1182,13 @@ let S2N_TLS13_WRITE_SIGNATURE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_TLS13_WRITE_SIGNATURE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_ASYNC_PKEY_SIGN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_ASYNC_PKEY_SIGN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_GENERATE_UNSIGNED_CERT_VERIFY_CONTENT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_TLS13_GENERATE_UNSIGNED_CERT_VERIFY_CONTENT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_WRITE_CERT_VERIFY_SIGNATURE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_TLS13_WRITE_CERT_VERIFY_SIGNATURE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_CERT_VERIFY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_TLS13_CERT_VERIFY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;

@@ -127,7 +127,7 @@ let S2N_TLS13_CERT_VERIFY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      ~(cak = word 0) /\ ~(pkey = word 0) /\ ~(epk = word 0) /\
      pkv m epk = SOME k /\ ~(config = word 0) /\ ~bit 13 cfw /\
      val wc <= val bsize /\
-     (val bsize < val wc + 4 + val(ksz k) ==> ~bit 1 fl) /\
+     val wc + 4 + val(ksz k) <= val bsize /\
      val bdata + val bsize <= 2 EXP 64 /\
      ALLPAIRS nonoverlapping
       [word 0,1; word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
@@ -164,8 +164,13 @@ let S2N_TLS13_CERT_VERIFY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
               ALL (nonoverlapping r)
                [tlsb,libs2n_tls_size; ka,kl;
                 word_sub stackpointer (word(sk + 2992)),sk + 2992;
-                bdata,val bsize; hs,s2n_handshake_hashes_size])
-         [config,376; cak,16; pkey,24; scheme,24]
+                bdata,val bsize; hs,s2n_handshake_hashes_size;
+                conn,s2n_connection_size])
+         [config,376; cak,16; pkey,24; scheme,24] /\
+     ALL (\r. ALL (nonoverlapping r)
+               [tlsb,libs2n_tls_size; ka,kl; bdata,val bsize;
+                conn,s2n_connection_size])
+         [sec,8; word_add cs (word s2n_cipher_suite__prf_alg),4]
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_tls13_cert_verify_send) /\
