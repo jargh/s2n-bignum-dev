@@ -4,9 +4,8 @@
  *)
 
 (* ========================================================================= *)
-(* Proof of the theorem of s2n_ecdhe_parameters_send_spec.ml (relative to    *)
-(* the contract S2N_EPS_SEND_PUBLIC_KEY there): the NULL tests and the       *)
-(* generation function are split on before the simulation, which             *)
+(* Proof of the theorem of s2n_ecdhe_parameters_send_spec.ml: the NULL tests *)
+(* and the generation function are split on before the simulation, which     *)
 (* S2N_RUN_TAC does, with the two writes of 16-bit numbers and the call of   *)
 (* s2n_ecdhe_send_public_key by their theorems; the write cursor after each  *)
 (* write is put in the form word(val wc + n). At the end the three pieces of *)
@@ -96,7 +95,7 @@ let S2N_EPS_U16_TAC u =
 
 (* ------------------------------------------------------------------------- *)
 (* The composition of the changes of AWS-LC's objects is not needed here:    *)
-(* the contract of s2n_ecdhe_send_public_key gives them. The val forms of    *)
+(* the theorem of s2n_ecdhe_send_public_key gives them. The val forms of     *)
 (* the facts that values are not 0, the conditional postconditions of the    *)
 (* callees and the result.                                                   *)
 (* ------------------------------------------------------------------------- *)
@@ -158,7 +157,7 @@ let S2N_EPS_RUN_TAC =
                 (LENGTH_S2N_TLS_LIBS2N_GCC13_O2_MC, ex, th) in
   let cs = sim S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
   and wu = sim S2N_STUFFER_WRITE_UINT16_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-  and pk = sim S2N_EPS_SEND_PUBLIC_KEY in
+  and pk = sim S2N_ECDHE_SEND_PUBLIC_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT in
   let wu_call k =
     W(fun (asl,w) ->
       let s = mk_var("s"^string_of_int(k-1),`:armstate`) in
@@ -185,8 +184,9 @@ let S2N_EPS_RUN_TAC =
            `ea:int64`; `el:num`; `ev:num`]) k) THEN
     S2N_EPS_COND_TAC THEN S2N_EPS_CURSOR_TAC
   and pk_call k =
-    pk [`params:int64`; `out:int64`; `curve:int64`; `gk:int64`;
-        `nid:int32`; `cs:byte`; `bdata:int64`; `bsize:int32`;
+    pk [`params:int64`; `out:int64`; `curve:int64`; `word 0:int64`;
+        `gk:int64`; `nid:int32`; `cs:byte`; `0`; `0`; `bdata:int64`;
+        `bsize:int32`;
         `read (memory :> bytes32(word_add out (word 28))) s`;
         `read (memory :> bytes32(word_add out (word 32))) s`;
         `read (memory :> bytes8(word_add out (word 36))) s`;

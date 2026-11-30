@@ -356,6 +356,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_kem_encapsulate_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_kem_send_ciphertext_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_check_pq_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_hybrid_partial_ecc_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecdhe_send_public_key_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecdhe_parameters_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1207,5 +1210,11 @@ let S2N_SERVER_KEY_SHARE_SEND_CHECK_PQ_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_SERVER_KEY_SHARE_SEND_HYBRID_PARTIAL_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
  = relative_close
    S2N_SERVER_KEY_SHARE_SEND_HYBRID_PARTIAL_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ECDHE_SEND_PUBLIC_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_ECDHE_SEND_PUBLIC_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_ECDHE_PARAMETERS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_ECDHE_PARAMETERS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SERVER_KEY_SHARE_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SERVER_KEY_SHARE_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
