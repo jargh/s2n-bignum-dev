@@ -365,6 +365,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_custom_hkdf_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hkdf_extract_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hkdf_expand_label_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hkdf_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_keys_init_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_keys_free_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_keys_from_conn_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1234,5 +1237,11 @@ let S2N_HKDF_EXPAND_LABEL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_HKDF_EXPAND_LABEL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_HKDF_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_HKDF_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_KEYS_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_TLS13_KEYS_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_KEYS_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_TLS13_KEYS_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_KEYS_FROM_CONN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_TLS13_KEYS_FROM_CONN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
