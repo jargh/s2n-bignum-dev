@@ -7,15 +7,15 @@
 (* s2n_tls13_compute_ecc_shared_secret(conn, shared_key) in the image: the   *)
 (* (EC)DHE shared secret of a TLS 1.3 connection (RFC 8446, 7.4.2), the      *)
 (* input of HKDF-Extract for the handshake secret (7.1), into the struct     *)
-(* s2n_blob at shared_key, for the struct s2n_connection at conn, from the   *)
-(* two struct s2n_ecc_evp_params of its kex_params: the server's (the curve  *)
-(* scurve and the key spkey, at s2n_ecdhe_server_curve and                   *)
-(* s2n_ecdhe_server_pkey) and the client's (ccurve and cpkey). The local     *)
-(* side's key pair is that of the connection's mode (the 32-bit mode at      *)
-(* s2n_connection__mode, 1 for S2N_CLIENT): for a server it is spkey, a key  *)
-(* pair (g,k) generated for its key_share, and the peer's key is cpkey, the  *)
-(* public key pp of g parsed from the client's key_share; for a client the   *)
-(* other way round (own and peer below).                                     *)
+(* s2n_blob at shared_key (whose 24 bytes are blob at the start), for the    *)
+(* struct s2n_connection at conn, from the two struct s2n_ecc_evp_params of  *)
+(* its kex_params: the server's (the curve scurve and the key spkey, at      *)
+(* s2n_ecdhe_server_curve and s2n_ecdhe_server_pkey) and the client's        *)
+(* (ccurve and cpkey). The local side's key pair is that of the connection's *)
+(* mode (the 32-bit mode at s2n_connection__mode, 1 for S2N_CLIENT): for a   *)
+(* server it is spkey, a key pair (g,k) generated for its key_share, and the *)
+(* peer's key is cpkey, the public key pp of g parsed from the client's      *)
+(* key_share; for a client the other way round (own and peer below).         *)
 (*                                                                           *)
 (* For a NULL conn the error S2N_ERR_NULL is reported; then the curve        *)
 (* preferences of the connection's security policy are obtained with         *)
@@ -25,11 +25,12 @@
 (* differ. Otherwise s2n_ecc_evp_compute_shared_secret_from_params is called *)
 (* with the local and the peer's parameters (see its spec: its NULL checks   *)
 (* of the keys, and the secret dh g k pp computed into the blob by           *)
-(* s2n_ecc_evp_compute_shared_secret), and the result is that of the call;   *)
-(* otherwise it is -1, with nothing else changed. The function uses 48       *)
-(* bytes of stack for its frame and, below it, the stack of the callees (sk  *)
-(* + 256 bytes). The connection does not contain the address 0, and it and   *)
-(* the curve are apart from the stack and the thread-local block.            *)
+(* s2n_ecc_evp_compute_shared_secret, after whose failures the blob keeps    *)
+(* its bytes blob or has its fields 0), and the result is that of the call;  *)
+(* otherwise it is -1, with nothing else changed. The function uses 48 bytes *)
+(* of stack for its frame and, below it, the stack of the callees (sk + 256  *)
+(* bytes). The connection does not contain the address 0, and it and the     *)
+(* curve are apart from the stack and the thread-local block.                *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -51,8 +52,8 @@ let () = List.iter (fun n -> ignore(layout n))
    "S2N_ERR_INVALID_ECC_PREFERENCES"; "S2N_ERR_SAFETY"];;
 
 let S2N_TLS13_COMPUTE_ECC_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
- `!conn shared_key config override cpolicy prefs scurve spkey ccurve cpkey
-   mode own peer iana g k pp fips m h cont pc returnaddress stackpointer
+ `!conn shared_key blob config override cpolicy prefs scurve spkey ccurve
+   cpkey mode own peer iana g k pp fips m h cont pc returnaddress stackpointer
    regions align (heap_repr:H->armstate->bool) live alloc free fm ff sk tga
    msf mmf gkf fcf kcf eff cxf dif spf dvf cff ka kl
    (kv:num->int64->kex_obj option) (ko:num->K)
@@ -121,6 +122,7 @@ let S2N_TLS13_COMPUTE_ECC_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read X30 s = returnaddress /\
                read SP s = stackpointer /\
                read X0 s = conn /\ read X1 s = shared_key /\
+               read (memory :> bytes(shared_key,24)) s = blob /\
                (~(conn = word 0)
                 ==> read (memory :> bytes64(word_add conn
                            (word s2n_connection__config))) s = config /\
@@ -193,28 +195,33 @@ let S2N_TLS13_COMPUTE_ECC_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s = word S2N_ERR_NULL /\
-                  read (memory :> bytes(ka,kl)) s = m /\ heap_repr h s
+                  read (memory :> bytes(ka,kl)) s = m /\ heap_repr h s /\
+                  read (memory :> bytes(shared_key,24)) s = blob
                 else if override = word 0 /\ cpolicy = word 0 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s = word S2N_ERR_INVALID_ECC_PREFERENCES /\
-                  read (memory :> bytes(ka,kl)) s = m /\ heap_repr h s
+                  read (memory :> bytes(ka,kl)) s = m /\ heap_repr h s /\
+                  read (memory :> bytes(shared_key,24)) s = blob
                 else if prefs = word 0 \/ scurve = word 0 \/ ccurve = word 0
                 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s = word S2N_ERR_NULL /\
-                  read (memory :> bytes(ka,kl)) s = m /\ heap_repr h s
+                  read (memory :> bytes(ka,kl)) s = m /\ heap_repr h s /\
+                  read (memory :> bytes(shared_key,24)) s = blob
                 else if ~(scurve = ccurve) then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s = word S2N_ERR_SAFETY /\
-                  read (memory :> bytes(ka,kl)) s = m /\ heap_repr h s
+                  read (memory :> bytes(ka,kl)) s = m /\ heap_repr h s /\
+                  read (memory :> bytes(shared_key,24)) s = blob
                 else if own = word 0 \/ peer = word 0 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s = word S2N_ERR_NULL /\
-                  read (memory :> bytes(ka,kl)) s = m /\ heap_repr h s
+                  read (memory :> bytes(ka,kl)) s = m /\ heap_repr h s /\
+                  read (memory :> bytes(shared_key,24)) s = blob
                 else
                   ?m' h'.
                     read (memory :> bytes(ka,kl)) s = m' /\
@@ -237,7 +244,19 @@ let S2N_TLS13_COMPUTE_ECC_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                                (word_add shared_key (word 16)))
                                              s) /\
                                  live h' = CONS (p,LENGTH(dh g k pp)) (live h))
-                     else read X0 s = word 0xffffffff /\ live h' = live h)))
+                     else
+                       read X0 s = word 0xffffffff /\ live h' = live h /\
+                       (read (memory :> bytes(shared_key,24)) s = blob \/
+                        read (memory :> bytes64 shared_key) s = word 0 /\
+                        read (memory :> bytes32
+                               (word_add shared_key (word 8))) s =
+                        word 0 /\
+                        read (memory :> bytes32
+                               (word_add shared_key (word 12))) s =
+                        word 0 /\
+                        read (memory :> bytes8
+                               (word_add shared_key (word 16))) s =
+                        word 0))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(shared_key,24);
                       memory :> bytes(ka,kl);

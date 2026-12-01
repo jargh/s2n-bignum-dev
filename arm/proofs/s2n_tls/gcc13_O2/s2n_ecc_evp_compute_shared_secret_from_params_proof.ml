@@ -392,9 +392,9 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_FROM_PARAMS_GCC13_O2_IMAGE_SUBROUTINE_CORR
       let mv = rhs(concl(snd(find (fun (_,th) ->
                  is_eq(concl th) && lhs(concl th) = lt) asl))) in
       css [`own:int64`; `peer:int64`; `qiana:int16`; `shared_key:int64`;
-           `g:num`; `k:num`; `pp:byte list`; `fips:byte`; mv; `h:H`;
-           `cont:int64#num->num`; `pc:num`; `read X30 s`; `read SP s`;
-           `regions:(int64#num)list`; `align:num`;
+           `blob:num`; `g:num`; `k:num`; `pp:byte list`; `fips:byte`; mv;
+           `h:H`; `cont:int64#num->num`; `pc:num`; `read X30 s`;
+           `read SP s`; `regions:(int64#num)list`; `align:num`;
            `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
            `alloc:H->num->int64#H`; `free:H->int64->H`; `fm:int64`;
            `ff:int64`; `sk:num`; `tga:int64`; `msf:int64`; `mmf:int64`;
@@ -451,8 +451,8 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_FROM_PARAMS_GCC13_O2_IMAGE_SUBROUTINE_CORR
       if is_imp(concl th) && lhand(concl th) = t
       then STRIP_ASSUME_TAC(MP th (ASSUME t)) else NO_TAC) in
   MAP_EVERY X_GEN_TAC
-   [`priv:int64`; `pub:int64`; `shared_key:int64`; `pcurve:int64`;
-    `own:int64`; `qcurve:int64`; `peer:int64`; `piana:int16`;
+   [`priv:int64`; `pub:int64`; `shared_key:int64`; `blob:num`;
+    `pcurve:int64`; `own:int64`; `qcurve:int64`; `peer:int64`; `piana:int16`;
     `qiana:int16`; `g:num`; `k:num`; `pp:byte list`; `fips:byte`; `m:num`;
     `h:H`; `cont:int64#num->num`; `pc:num`; `returnaddress:int64`] THEN
   WORD_FORALL_OFFSET_TAC 16 THEN

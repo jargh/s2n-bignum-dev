@@ -8,10 +8,10 @@
 (* image: the (EC)DHE shared secret of the key pair (g,k) at own with the    *)
 (* peer's public key pp at peer, for the group with the 16-bit IANA          *)
 (* NamedGroup value iana, into the struct s2n_blob at shared_key (data,      *)
-(* size, allocated and flags as in s2n_alloc_spec.ml). In TLS 1.3 this is    *)
-(* the (EC)DHE input of the key schedule (RFC 8446, 7.4.1 and 7.4.2): with   *)
-(* the abstract key agreement of crypto_kex_contracts.ml, the secret is      *)
-(* dh g k pp.                                                                *)
+(* size, allocated and flags as in s2n_alloc_spec.ml), whose 24 bytes are    *)
+(* blob at the start. In TLS 1.3 this is the (EC)DHE input of the key        *)
+(* schedule (RFC 8446, 7.4.1 and 7.4.2): with the abstract key agreement of  *)
+(* crypto_kex_contracts.ml, the secret is dh g k pp.                         *)
 (*                                                                           *)
 (* If peer or own is NULL the error S2N_ERR_NULL is reported and nothing     *)
 (* else changes. Otherwise, unless iana is 29 or 30 (X25519 or X448), the    *)
@@ -28,11 +28,15 @@
 (* (S2N_ERR_ECDHE_UNSUPPORTED_CURVE, S2N_ERR_ECDHE_INVALID_PUBLIC_KEY,       *)
 (* ..._FIPS or S2N_ERR_ECDHE_SHARED_SECRET), and a failure of s2n_alloc      *)
 (* leaves its own error; the result is then -1 (the statement does not say   *)
-(* which error is reported). Otherwise the result is 0:                      *)
-(* the length of the secret fits 32 bits, the blob's size and allocated      *)
-(* size are that length and its data are the secret, in a new block of the   *)
-(* allocator (with the growable flag) unless the length is 0 (data NULL).    *)
-(* No object of AWS-LC changes (evp_kex_frame at NULL).                      *)
+(* which error is reported), and the blob either keeps its 24 bytes blob (a  *)
+(* failure before s2n_alloc) or has its data pointer, size, allocated size   *)
+(* and flags byte 0 (a failure of s2n_alloc, or of the second derivation,    *)
+(* after which s2n_free zeroes it), so that a caller can release it with     *)
+(* s2n_free_or_wipe. Otherwise the result is 0: the length of the secret     *)
+(* fits 32 bits, the blob's size and allocated size are that length and its  *)
+(* data are the secret, in a new block of the allocator (with the growable   *)
+(* flag) unless the length is 0 (data NULL). No object of AWS-LC changes     *)
+(* (evp_kex_frame at NULL).                                                  *)
 (*                                                                           *)
 (* The allocator is as in s2n_alloc_spec.ml: the live blocks of h keep their *)
 (* contents cont, and the final state h' of the allocator has the live       *)
@@ -66,9 +70,9 @@ let () = List.iter (fun n -> ignore(layout n))
    "libs2n_data"; "libs2n_data_size"; "S2N_ERR_NULL"];;
 
 let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
- `!own peer iana shared_key g k pp fips m h cont pc returnaddress stackpointer
-   regions align (heap_repr:H->armstate->bool) live alloc free fm ff sk tga
-   msf mmf gkf fcf kcf eff cxf dif spf dvf cff ka kl
+ `!own peer iana shared_key blob g k pp fips m h cont pc returnaddress
+   stackpointer regions align (heap_repr:H->armstate->bool) live alloc free
+   fm ff sk tga msf mmf gkf fcf kcf eff cxf dif spf dvf cff ka kl
    (kv:num->int64->kex_obj option) (ko:num->K)
    (dh:num->num->byte list->byte list) tlsb ea el ev.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
@@ -117,6 +121,7 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read SP s = stackpointer /\
                read X0 s = own /\ read X1 s = peer /\
                read (W2 :> bottom_16) s = iana /\ read X3 s = shared_key /\
+               read (memory :> bytes(shared_key,24)) s = blob /\
                read (memory :> bytes64(word(pc + got_malloc))) s = fm /\
                read (memory :> bytes64(word(pc + got_free))) s = ff /\
                read (memory :> bytes64(word(pc + got_memset))) s = msf /\
@@ -161,7 +166,8 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s = word S2N_ERR_NULL /\
                   read (memory :> bytes(ka,kl)) s = m /\
-                  heap_repr h s
+                  heap_repr h s /\
+                  read (memory :> bytes(shared_key,24)) s = blob
                 else
                   ?m' h'.
                     read (memory :> bytes(ka,kl)) s = m' /\
@@ -184,7 +190,19 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                                (word_add shared_key (word 16)))
                                              s) /\
                                  live h' = CONS (p,LENGTH(dh g k pp)) (live h))
-                     else read X0 s = word 0xffffffff /\ live h' = live h)))
+                     else
+                       read X0 s = word 0xffffffff /\ live h' = live h /\
+                       (read (memory :> bytes(shared_key,24)) s = blob \/
+                        read (memory :> bytes64 shared_key) s = word 0 /\
+                        read (memory :> bytes32
+                               (word_add shared_key (word 8))) s =
+                        word 0 /\
+                        read (memory :> bytes32
+                               (word_add shared_key (word 12))) s =
+                        word 0 /\
+                        read (memory :> bytes8
+                               (word_add shared_key (word 16))) s =
+                        word 0))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(shared_key,24);
                       memory :> bytes(ka,kl);

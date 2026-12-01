@@ -505,11 +505,11 @@ let S2N_TLS13_COMPUTE_ECC_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
       let lt = mk_comb(`read (memory :> bytes(ka:int64,kl:num))`,s) in
       let mv = rhs(concl(snd(find (fun (_,th) ->
                  is_eq(concl th) && lhs(concl th) = lt) asl))) in
-      fp [`read X0 s`; `read X1 s`; `shared_key:int64`; `scurve:int64`;
-          `own:int64`; `scurve:int64`; `peer:int64`; `iana:int16`;
-          `iana:int16`; `g:num`; `k:num`; `pp:byte list`; `fips:byte`; mv;
-          `h:H`; `cont:int64#num->num`; `pc:num`; `read X30 s`; `read SP s`;
-          `regions:(int64#num)list`; `align:num`;
+      fp [`read X0 s`; `read X1 s`; `shared_key:int64`; `blob:num`;
+          `scurve:int64`; `own:int64`; `scurve:int64`; `peer:int64`;
+          `iana:int16`; `iana:int16`; `g:num`; `k:num`; `pp:byte list`;
+          `fips:byte`; mv; `h:H`; `cont:int64#num->num`; `pc:num`;
+          `read X30 s`; `read SP s`; `regions:(int64#num)list`; `align:num`;
           `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
           `alloc:H->num->int64#H`; `free:H->int64->H`; `fm:int64`;
           `ff:int64`; `sk:num`; `tga:int64`; `msf:int64`; `mmf:int64`;
@@ -579,12 +579,12 @@ let S2N_TLS13_COMPUTE_ECC_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
       if is_imp(concl th) && lhand(concl th) = t
       then STRIP_ASSUME_TAC(MP th (ASSUME t)) else NO_TAC) in
   MAP_EVERY X_GEN_TAC
-   [`conn:int64`; `shared_key:int64`; `config:int64`; `override:int64`;
-    `cpolicy:int64`; `prefs:int64`; `scurve:int64`; `spkey:int64`;
-    `ccurve:int64`; `cpkey:int64`; `mode:int32`; `own:int64`;
-    `peer:int64`; `iana:int16`; `g:num`; `k:num`; `pp:byte list`;
-    `fips:byte`; `m:num`; `h:H`; `cont:int64#num->num`; `pc:num`;
-    `returnaddress:int64`] THEN
+   [`conn:int64`; `shared_key:int64`; `blob:num`; `config:int64`;
+    `override:int64`; `cpolicy:int64`; `prefs:int64`; `scurve:int64`;
+    `spkey:int64`; `ccurve:int64`; `cpkey:int64`; `mode:int32`;
+    `own:int64`; `peer:int64`; `iana:int16`; `g:num`; `k:num`;
+    `pp:byte list`; `fips:byte`; `m:num`; `h:H`; `cont:int64#num->num`;
+    `pc:num`; `returnaddress:int64`] THEN
   WORD_FORALL_OFFSET_TAC 48 THEN
   MAP_EVERY X_GEN_TAC
    [`stackpointer:int64`; `regions:(int64#num)list`; `align:num`;

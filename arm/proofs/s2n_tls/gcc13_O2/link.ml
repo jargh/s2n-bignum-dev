@@ -370,6 +370,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_keys_free_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_keys_from_conn_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extract_secret_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_compute_pq_shared_secret_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1249,5 +1250,8 @@ let S2N_EXTRACT_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_EXTRACT_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_COMPUTE_PQ_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_TLS13_COMPUTE_PQ_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;

@@ -8,16 +8,18 @@
 (* the image: the shared secret of the struct s2n_ecc_evp_params at priv     *)
 (* (the curve pcurve at 0 and the key own at 8, a key pair (g,k)) with that  *)
 (* at pub (the curve qcurve and the key peer, a public key pp of g), into    *)
-(* the struct s2n_blob at shared_key. If one of the curves or keys is NULL   *)
-(* the error S2N_ERR_NULL is reported; if the IANA values of the two curves  *)
-(* (the 16-bit field iana_id at offset 0 of the struct s2n_ecc_named_curve,  *)
-(* piana and qiana) differ, the error S2N_ERR_ECDHE_UNSUPPORTED_CURVE is     *)
-(* reported; the result is then -1 and nothing else changes. Otherwise the   *)
-(* result is that of s2n_ecc_evp_compute_shared_secret(own, peer, qiana,     *)
-(* shared_key) (a tail of the code; see s2n_ecc_evp_compute_shared_secret_   *)
-(* spec.ml for its outcomes, with the allocator and AWS-LC as there). The    *)
-(* function uses 16 bytes of stack for its frame and, below it, the stack of *)
-(* the callee (sk + 240 bytes).                                              *)
+(* the struct s2n_blob at shared_key, whose 24 bytes are blob at the start.  *)
+(* If one of the curves or keys is NULL the error S2N_ERR_NULL is reported;  *)
+(* if the IANA values of the two curves (the 16-bit field iana_id at offset  *)
+(* 0 of the struct s2n_ecc_named_curve, piana and qiana) differ, the error   *)
+(* S2N_ERR_ECDHE_UNSUPPORTED_CURVE is reported; the result is then -1 and    *)
+(* nothing else changes. Otherwise the result is that of                     *)
+(* s2n_ecc_evp_compute_shared_secret(own, peer, qiana, shared_key) (a tail   *)
+(* of the code; see s2n_ecc_evp_compute_shared_secret_spec.ml for its        *)
+(* outcomes, with the allocator and AWS-LC as there: on failure the blob     *)
+(* keeps its bytes blob or its fields are 0). The function uses 16 bytes of  *)
+(* stack for its frame and, below it, the stack of the callee (sk + 240      *)
+(* bytes).                                                                   *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -35,8 +37,8 @@ let () = List.iter (fun n -> ignore(layout n))
    "S2N_ERR_ECDHE_UNSUPPORTED_CURVE"];;
 
 let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_FROM_PARAMS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
- `!priv pub shared_key pcurve own qcurve peer piana qiana g k pp fips m h
-   cont pc returnaddress stackpointer regions align
+ `!priv pub shared_key blob pcurve own qcurve peer piana qiana g k pp fips
+   m h cont pc returnaddress stackpointer regions align
    (heap_repr:H->armstate->bool) live alloc free fm ff sk tga msf mmf gkf fcf
    kcf eff cxf dif spf dvf cff ka kl (kv:num->int64->kex_obj option)
    (ko:num->K) (dh:num->num->byte list->byte list) tlsb ea el ev.
@@ -92,6 +94,7 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_FROM_PARAMS_GCC13_O2_IMAGE_SUBROUTINE_CORR
                read X30 s = returnaddress /\
                read SP s = stackpointer /\
                read X0 s = priv /\ read X1 s = pub /\ read X2 s = shared_key /\
+               read (memory :> bytes(shared_key,24)) s = blob /\
                read (memory :> bytes64 priv) s = pcurve /\
                read (memory :> bytes64(word_add priv (word 8))) s = own /\
                read (memory :> bytes64 pub) s = qcurve /\
@@ -145,13 +148,15 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_FROM_PARAMS_GCC13_O2_IMAGE_SUBROUTINE_CORR
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s = word S2N_ERR_NULL /\
                   read (memory :> bytes(ka,kl)) s = m /\
-                  heap_repr h s
+                  heap_repr h s /\
+                  read (memory :> bytes(shared_key,24)) s = blob
                 else if ~(qiana = piana) then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s = word S2N_ERR_ECDHE_UNSUPPORTED_CURVE /\
                   read (memory :> bytes(ka,kl)) s = m /\
-                  heap_repr h s
+                  heap_repr h s /\
+                  read (memory :> bytes(shared_key,24)) s = blob
                 else
                   ?m' h'.
                     read (memory :> bytes(ka,kl)) s = m' /\
@@ -174,7 +179,19 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_FROM_PARAMS_GCC13_O2_IMAGE_SUBROUTINE_CORR
                                                (word_add shared_key (word 16)))
                                              s) /\
                                  live h' = CONS (p,LENGTH(dh g k pp)) (live h))
-                     else read X0 s = word 0xffffffff /\ live h' = live h)))
+                     else
+                       read X0 s = word 0xffffffff /\ live h' = live h /\
+                       (read (memory :> bytes(shared_key,24)) s = blob \/
+                        read (memory :> bytes64 shared_key) s = word 0 /\
+                        read (memory :> bytes32
+                               (word_add shared_key (word 8))) s =
+                        word 0 /\
+                        read (memory :> bytes32
+                               (word_add shared_key (word 12))) s =
+                        word 0 /\
+                        read (memory :> bytes8
+                               (word_add shared_key (word 16))) s =
+                        word 0))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(shared_key,24);
                       memory :> bytes(ka,kl);

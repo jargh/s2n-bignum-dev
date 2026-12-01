@@ -1076,7 +1076,11 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
             `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
             `alloc:H->num->int64#H`; `free:H->int64->H`; `ff:int64`;
             `sk:num`; `tga:int64`; `msf:int64`; `tlsb:int64`; `ea:int64`;
-            `el:num`; `ev:num`] k) in
+            `el:num`; `ev:num`] k) THEN
+    TRY(FIRST_X_ASSUM(STRIP_ASSUME_TAC o MATCH_MP S2N_ECCS_BYTES24_0 o
+          check (fun th -> concl th = vsubst
+            [mk_var("s"^string_of_int k,`:armstate`),`s:armstate`]
+            `read (memory :> bytes(shared_key:int64,24)) s = 0`))) in
   let run = S2N_RUN_TAC (ex,
    [layout "s2n_calculate_stacktrace",
     (fun k -> cs [`pc:num`; `read X30 s`] k);
@@ -1155,9 +1159,9 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
     run THEN loop 12 THEN final in
   let split t = ASM_CASES_TAC t THEN ASM_REWRITE_TAC[] in
   MAP_EVERY X_GEN_TAC
-   [`own:int64`; `peer:int64`; `iana:int16`; `shared_key:int64`; `g:num`;
-    `k:num`; `pp:byte list`; `fips:byte`; `m:num`; `h:H`;
-    `cont:int64#num->num`; `pc:num`; `returnaddress:int64`] THEN
+   [`own:int64`; `peer:int64`; `iana:int16`; `shared_key:int64`;
+    `blob:num`; `g:num`; `k:num`; `pp:byte list`; `fips:byte`; `m:num`;
+    `h:H`; `cont:int64#num->num`; `pc:num`; `returnaddress:int64`] THEN
   WORD_FORALL_OFFSET_TAC 64 THEN
   MAP_EVERY X_GEN_TAC
    [`stackpointer:int64`; `regions:(int64#num)list`; `align:num`;
