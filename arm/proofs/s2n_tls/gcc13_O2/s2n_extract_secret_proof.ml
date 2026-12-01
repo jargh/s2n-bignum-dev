@@ -14,6 +14,11 @@
 (* region of the statement, as in s2n_custom_hkdf_extract_proof.ml (REBASE2  *)
 (* and GWINDOW); the generic helpers are copies of those of                  *)
 (* s2n_tls13_keys_init_proof.ml, with the prefix S2N_ES_.                    *)
+(*                                                                           *)
+(* S2N_EXTRACT_SECRET_HKDF_GCC13_O2, the statement of s2n_hkdf_extract with  *)
+(* the facts about the HMAC state in its failure cases gathered into one     *)
+(* conjunct for the non-NULL pointers (DROP_KEPT), is a lemma from the       *)
+(* theorem of s2n_hkdf_extract.                                              *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extract_secret_spec.ml";;
@@ -449,6 +454,82 @@ let S2N_ES_PDATA_TAC =
       | _ -> failwith "S2N_ES_PDATA_TAC" in
     MAP_EVERY (fun th -> try ASSUME_TAC(one th) with Failure _ -> ALL_TAC)
               ths);;
+
+(* ------------------------------------------------------------------------- *)
+(* The theorem of s2n_hkdf_extract in the form that the call below uses      *)
+(* (S2N_EXTRACT_SECRET_HKDF_GCC13_O2): the facts about the HMAC state in the *)
+(* failure cases of its postcondition (that the hash states still have their *)
+(* implementation and contexts, s2n_hmac_ctxs_gcc13_O2, with only those      *)
+(* contexts changed, s2n_hmac_frame) gathered into one conjunct for all the  *)
+(* cases of non-NULL pointers, where the success case gives them from the    *)
+(* representation of the state (STATE_CTXS).                                 *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_ES_IS_KEPT =
+  let rec kept t =
+    if is_imp t then kept(rand t) else
+    is_exists t &&
+    (let _,b = dest_exists t in
+     is_conj b &&
+     (match strip_comb(lhand(rand b)) with
+        Const("s2n_hmac_ctxs_gcc13_O2",_),_ -> true | _ -> false)) in
+  kept;;
+
+let rec S2N_ES_DROP_KEPT t =
+  if is_conj t then
+    let l,r = dest_conj t in
+    if S2N_ES_IS_KEPT r then S2N_ES_DROP_KEPT l
+    else mk_conj(S2N_ES_DROP_KEPT l,S2N_ES_DROP_KEPT r)
+  else if is_disj t then
+    let l,r = dest_disj t in mk_disj(S2N_ES_DROP_KEPT l,S2N_ES_DROP_KEPT r)
+  else if is_cond t then
+    let c,(x,y) = dest_cond t in
+    mk_cond(c,S2N_ES_DROP_KEPT x,S2N_ES_DROP_KEPT y)
+  else t;;
+
+let S2N_EXTRACT_SECRET_HKDF_GCC13_O2_STMT =
+  let vs,body = strip_forall
+    S2N_HKDF_EXTRACT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT in
+  let a,ens = dest_imp body in
+  let ensc,args = strip_comb ens in
+  let p = el 1 args and q = el 2 args and c = el 3 args in
+  let sv,qb = dest_abs q in
+  let extra =
+   `~(st:int64 = word 0) /\ ~(salt:int64 = word 0) /\
+    ~(key:int64 = word 0) /\ ~(prk:int64 = word 0)
+    ==> ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+             s2n_hmac_frame (mdr:num->int64->num->byte list->bool)
+               (ko:num->K) m [ictx; ikctx; octx; okctx] m' /\
+             s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx okctx s` in
+  list_mk_forall(vs,mk_imp(a,
+    list_mk_comb(ensc,[el 0 args; p;
+                       mk_abs(sv,mk_conj(S2N_ES_DROP_KEPT qb,extra)); c])));;
+
+let S2N_ES_STATE_CTXS = prove
+ (`!pc mds (mdr:num->int64->num->byte list->bool) H m st ictx ikctx octx
+    okctx alg key msg s.
+     s2n_hmac_state_gcc13_O2 pc mds mdr H m st ictx ikctx octx okctx alg key
+       msg s
+     ==> s2n_hmac_ctxs_gcc13_O2 pc mdr m st ictx ikctx octx okctx s`,
+  REWRITE_TAC[s2n_hmac_state_gcc13_O2; s2n_hmac_keyed_gcc13_O2] THEN
+  MESON_TAC[]);;
+
+let S2N_EXTRACT_SECRET_HKDF_GCC13_O2 = prove
+ (S2N_EXTRACT_SECRET_HKDF_GCC13_O2_STMT,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun ath ->
+    let eth = MATCH_MP
+      (SPEC_ALL S2N_HKDF_EXTRACT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT) ath in
+    MATCH_MP_TAC ENSURES_POSTCONDITION_THM THEN
+    EXISTS_TAC (rand(rator(concl eth))) THEN REWRITE_TAC[eth]) THEN
+  X_GEN_TAC `s:armstate` THEN BETA_TAC THEN
+  MAP_EVERY ASM_CASES_TAC
+   [`st:int64 = word 0`; `salt:int64 = word 0`; `key:int64 = word 0`;
+    `prk:int64 = word 0`] THEN
+  ASM_REWRITE_TAC[] THEN
+  REPEAT(COND_CASES_TAC THEN ASM_REWRITE_TAC[]) THEN
+  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
+  ASM_MESON_TAC[S2N_ES_STATE_CTXS]);;
 
 (* ------------------------------------------------------------------------- *)
 (* The calls. The hash states of the HMAC state at word_add stackpointer     *)

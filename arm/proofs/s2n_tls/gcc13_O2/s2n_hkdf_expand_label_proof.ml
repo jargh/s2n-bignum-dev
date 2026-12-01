@@ -18,6 +18,9 @@
 (* The paths are split on the NULL tests and the length of the label before  *)
 (* the simulation, on the room for the context and the cases of              *)
 (* s2n_custom_hkdf_expand in the handlers of those calls.                    *)
+(*                                                                           *)
+(* The errors of the length of the label are split on NULL st and secret     *)
+(* (the facts about the HMAC state are needed when they are not NULL).       *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hkdf_expand_label_spec.ml";;
@@ -2023,7 +2026,12 @@ let S2N_HKDF_EXPAND_LABEL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
   ASSUME_TAC THENL
    [MATCH_MP_TAC S2N_ELB_DATA_NZ THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
   ASM_CASES_TAC `249 < val(lsize:int32)` THEN ASM_REWRITE_TAC[] THENL
-   [S2N_ELB_PATH_TAC; ALL_TAC] THEN
+   [ASM_CASES_TAC `st:int64 = word 0` THEN ASM_REWRITE_TAC[] THENL
+     [S2N_ELB_PATH_TAC; ALL_TAC] THEN
+    ASM_CASES_TAC `secret:int64 = word 0` THEN ASM_REWRITE_TAC[] THENL
+     [S2N_ELB_PATH_TAC; ALL_TAC] THEN
+    S2N_ELB_MP_TAC `secret:int64` `T` THEN S2N_ELB_PATH_TAC;
+    ALL_TAC] THEN
   ASM_CASES_TAC `st:int64 = word 0` THEN ASM_REWRITE_TAC[] THENL
    [S2N_ELB_PATH_TAC; ALL_TAC] THEN
   ASM_CASES_TAC `secret:int64 = word 0` THEN ASM_REWRITE_TAC[] THENL

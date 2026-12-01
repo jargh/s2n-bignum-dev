@@ -25,21 +25,17 @@
 (* case every relation of a context of AWS-LC that held before still holds   *)
 (* (the contexts of the HMAC state are new, and freed at the end).           *)
 (*                                                                           *)
-(* The statement of s2n_hkdf_extract_spec.ml does not say what the HMAC      *)
-(* state holds when the call fails, which s2n_hmac_free needs. So this file  *)
-(* takes as a hypothesis (an assumed theorem, S2N_EXTRACT_SECRET_HKDF_GCC13_ *)
-(* O2) that statement with the postcondition, for non-NULL pointers, that    *)
-(* the four hash states of the HMAC state still have the implementation      *)
-(* s2n_evp_hash and their contexts, each still a context of AWS-LC           *)
-(* (s2n_hmac_ctxs_gcc13_O2), and that only those contexts changed            *)
-(* (s2n_hmac_frame). This holds of the code, since the functions of AWS-LC   *)
-(* leave their contexts contexts when they fail (crypto_contracts.ml) and    *)
-(* the HMAC functions do not change the pointers to the implementations and  *)
-(* the contexts, but the committed statements of the HMAC functions do not   *)
-(* keep it on their failure paths; it is to be discharged when they do. The  *)
-(* calls of s2n_hmac_new and s2n_hmac_free use the statements of             *)
-(* s2n_tls13_keys_init_spec.ml and s2n_tls13_keys_free_spec.ml, which say    *)
-(* what the hash states hold on every path.                                  *)
+(* s2n_hmac_free needs the hash states of the HMAC state on every path: the  *)
+(* statement of s2n_hkdf_extract_spec.ml has them for its failure cases too  *)
+(* (for non-NULL pointers the four hash states still have the implementation *)
+(* s2n_evp_hash and their contexts, each still a context of AWS-LC,          *)
+(* s2n_hmac_ctxs_gcc13_O2, and only those contexts changed, s2n_hmac_frame), *)
+(* as the functions of AWS-LC leave their contexts contexts when they fail   *)
+(* (crypto_contracts.ml) and the HMAC functions do not change the pointers   *)
+(* to the implementations and the contexts. The calls of s2n_hmac_new and    *)
+(* s2n_hmac_free use the statements of s2n_tls13_keys_init_spec.ml and       *)
+(* s2n_tls13_keys_free_spec.ml, which say what the hash states hold on every *)
+(* path.                                                                     *)
 (*                                                                           *)
 (* The statement assumes that the blobs are not NULL (the callers' are in    *)
 (* their frames or the connection) and the memory read apart from the        *)
@@ -62,31 +58,6 @@ let () = List.iter (fun n -> ignore(layout n))
   ["s2n_extract_secret"; "s2n_hmac_new"; "s2n_hkdf_extract"; "s2n_hmac_free";
    "got_memset"; "got_EVP_MD_CTX_new"; "got_EVP_MD_CTX_free";
    "data_s2n_fips_mode_enabled"; "s2n_hash__free"];;
-
-(* ------------------------------------------------------------------------- *)
-(* The statement of s2n_hkdf_extract with what the HMAC state keeps (see the *)
-(* header), from that of s2n_hkdf_extract_spec.ml.                           *)
-(* ------------------------------------------------------------------------- *)
-
-let S2N_EXTRACT_SECRET_HKDF_GCC13_O2_STMT =
-  let vs,body = strip_forall
-    S2N_HKDF_EXTRACT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT in
-  let a,ens = dest_imp body in
-  let ensc,args = strip_comb ens in
-  let p = el 1 args and q = el 2 args and c = el 3 args in
-  let sv,qb = dest_abs q in
-  let extra =
-   `~(st:int64 = word 0) /\ ~(salt:int64 = word 0) /\
-    ~(key:int64 = word 0) /\ ~(prk:int64 = word 0)
-    ==> ?m'. read (memory :> bytes(ka,kl)) s = m' /\
-             s2n_hmac_frame (mdr:num->int64->num->byte list->bool)
-               (ko:num->K) m [ictx; ikctx; octx; okctx] m' /\
-             s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx okctx s` in
-  list_mk_forall(vs,mk_imp(a,
-    list_mk_comb(ensc,[el 0 args; p; mk_abs(sv,mk_conj(qb,extra)); c])));;
-
-let S2N_EXTRACT_SECRET_HKDF_GCC13_O2 =
-  assume_spec S2N_EXTRACT_SECRET_HKDF_GCC13_O2_STMT;;
 
 (* ------------------------------------------------------------------------- *)
 (* The statement.                                                            *)

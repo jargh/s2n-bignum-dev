@@ -31,14 +31,12 @@
 (* at least hl for an algorithm up to 8), as its callers' buffers of         *)
 (* S2N_TLS13_SECRET_MAX_LEN (48) bytes have for the PRFs of TLS 1.3.         *)
 (*                                                                           *)
-(* As s2n_extract_secret_spec.ml does for s2n_hkdf_extract, this file takes  *)
-(* as a hypothesis (an assumed theorem, S2N_DERIVE_SECRET_HKDF_GCC13_O2) the *)
-(* statement of s2n_hkdf_expand_label_spec.ml with the postcondition, for    *)
-(* non-NULL pointers, that the four hash states of the HMAC state still have *)
-(* the implementation s2n_evp_hash and their contexts, each still a context  *)
-(* of AWS-LC, and that only those contexts changed, which s2n_hmac_free      *)
-(* needs on the failure paths: it holds of the code, but the committed       *)
-(* statements of the HMAC functions do not keep it when they fail.           *)
+(* s2n_hmac_free needs the hash states of the HMAC state on every path: as   *)
+(* for s2n_hkdf_extract in s2n_extract_secret_spec.ml, the statement of      *)
+(* s2n_hkdf_expand_label_spec.ml has them for its failure cases too (for     *)
+(* non-NULL pointers the four hash states still have the implementation      *)
+(* s2n_evp_hash and their contexts, each still a context of AWS-LC, and only *)
+(* those contexts changed).                                                  *)
 (*                                                                           *)
 (* The statement assumes that the blobs are not NULL (the callers' are in    *)
 (* their frames, the connection or the image) and the memory read apart from *)
@@ -63,32 +61,6 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_hkdf_expand_label"; "s2n_hmac_free"; "got_memset";
    "got_EVP_MD_CTX_new"; "got_EVP_MD_CTX_free";
    "data_s2n_fips_mode_enabled"; "s2n_hash__free"];;
-
-(* ------------------------------------------------------------------------- *)
-(* The statement of s2n_hkdf_expand_label with what the HMAC state keeps     *)
-(* (see the header), from that of s2n_hkdf_expand_label_spec.ml.             *)
-(* ------------------------------------------------------------------------- *)
-
-let S2N_DERIVE_SECRET_HKDF_GCC13_O2_STMT =
-  let vs,body = strip_forall
-    S2N_HKDF_EXPAND_LABEL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT in
-  let a,ens = dest_imp body in
-  let ensc,args = strip_comb ens in
-  let p = el 1 args and q = el 2 args and c = el 3 args in
-  let sv,qb = dest_abs q in
-  let extra =
-   `~(label:int64 = word 0) /\ ~(context:int64 = word 0) /\
-    ~(out:int64 = word 0) /\ ~(st:int64 = word 0) /\
-    ~(secret:int64 = word 0)
-    ==> ?m'. read (memory :> bytes(ka,kl)) s = m' /\
-             s2n_hmac_frame (mdr:num->int64->num->byte list->bool)
-               (ko:num->K) m [ictx; ikctx; octx; okctx] m' /\
-             s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx okctx s` in
-  list_mk_forall(vs,mk_imp(a,
-    list_mk_comb(ensc,[el 0 args; p; mk_abs(sv,mk_conj(qb,extra)); c])));;
-
-let S2N_DERIVE_SECRET_HKDF_GCC13_O2 =
-  assume_spec S2N_DERIVE_SECRET_HKDF_GCC13_O2_STMT;;
 
 (* ------------------------------------------------------------------------- *)
 (* The statement.                                                            *)

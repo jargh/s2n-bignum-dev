@@ -32,6 +32,14 @@
 (*    so s2n_hmac_reset is needed before the next message), with only the    *)
 (*    contexts ictx and octx of AWS-LC changed (s2n_hmac_frame).             *)
 (*                                                                           *)
+(* On failure, for a non-NULL st, the hash states still have their           *)
+(* implementations and contexts, each still a context of AWS-LC              *)
+(* (s2n_hmac_ctxs_gcc13_O2 of s2n_hmac_new_spec.ml), with only ictx and octx *)
+(* changed (s2n_hmac_frame), so that s2n_hmac_free can free them; the proof  *)
+(* uses for the copy into outer the statement of s2n_hash_copy of            *)
+(* s2n_hmac_reset_spec.ml (S2N_HMAC_RESET_HASH_COPY_GCC13_O2), by which a    *)
+(* failed copy keeps the implementation of outer.                            *)
+(*                                                                           *)
 (* The lengths HL alg of the digests of the AWS-LC functions are assumed to  *)
 (* be s2n's lengths (for alg other than 0, which has no digest). The         *)
 (* statement has the relocated slots of the digest, copy and update          *)
@@ -51,6 +59,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hmac_state_validate_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_digest_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_copy_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_update_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hmac_reset_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_hmac_digest"; "s2n_hmac_state_validate"; "s2n_hash_digest";
@@ -157,7 +166,11 @@ let S2N_HMAC_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                     word S2N_ERR_HASH_COPY_FAILED \/
                     read (memory :> bytes32
                            (word_add tlsb (word tls_s2n_errno))) s =
-                    word S2N_ERR_HASH_UPDATE_FAILED))
+                    word S2N_ERR_HASH_UPDATE_FAILED) /\
+                   ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                        s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                          okctx s /\
+                        s2n_hmac_frame mdr ko m [ictx; octx] m')
                 else
                   read X0 s = word 0xffffffff /\
                   (read (memory :> bytes32
@@ -172,7 +185,11 @@ let S2N_HMAC_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                     word S2N_ERR_HASH_COPY_FAILED \/
                     read (memory :> bytes32
                            (word_add tlsb (word tls_s2n_errno))) s =
-                    word S2N_ERR_HASH_UPDATE_FAILED))))
+                    word S2N_ERR_HASH_UPDATE_FAILED)) /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                         okctx s /\
+                       s2n_hmac_frame mdr ko m [ictx; octx] m'))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk + 160)),
                                       sk + 160);

@@ -24,6 +24,11 @@
 (* frames of the calls (TRANSFER_TAC) and the frames are chained at the end  *)
 (* (HFRAME_TAC). The helpers for the stack are copies of those of            *)
 (* s2n_hash_reset_proof.ml.                                                  *)
+(*                                                                           *)
+(* On a failure the hash states still have their implementations and         *)
+(* contexts (FAIL_TAC): the error exit of KEY keeps the implementation and   *)
+(* the context of outer, and the postcondition of s2n_hmac_reset is expanded *)
+(* on its failure too (EXPAND_STATE_TAC).                                    *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hmac_init_spec.ml";;
@@ -1107,7 +1112,13 @@ let S2N_HMAC_INIT_KEY_STMT =
                 (read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                       s = word S2N_ERR_HASH_UPDATE_FAILED \/
                  read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                      s = word S2N_ERR_HASH_DIGEST_FAILED)))
+                      s = word S2N_ERR_HASH_DIGEST_FAILED) /\
+                read (memory :> bytes64(word_add st (word 128))) s =
+                word(pc + data_s2n_evp_hash) /\
+                read (memory :> bytes64(word_add st (word 160))) s = octx /\
+                ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                     mdr m' octx 0 [] /\
+                     evp_md_ctx_frame mdr ko m octx m'))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
            MAYCHANGE [X18; X23; X30] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk + 96)),
@@ -1414,7 +1425,11 @@ let S2N_HMAC_INIT_KEY_OK_TAC algt kth rt =
       S2N_HMAC_INIT_EVP_CHAIN_TAC]);;
 
 let S2N_HMAC_INIT_KEY_ERR_TAC =
-  S2N_HMAC_INIT_FINAL_TAC (TRY DISJ2_TAC THEN ASM_REWRITE_TAC[] THEN NO_TAC);;
+  S2N_HMAC_INIT_FINAL_TAC
+   (TRY DISJ2_TAC THEN ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[LEFT_EXISTS_AND_THM; RIGHT_EXISTS_AND_THM; UNWIND_THM1;
+                UNWIND_THM2] THEN
+    ASM_REWRITE_TAC[] THEN S2N_HMAC_INIT_EVP_CHAIN_TAC);;
 
 let S2N_HMAC_INIT_KEY_BRANCH_THS =
   [WORD_ZX_ZX_32_64; S2N_WORD_HI_LEMMA; S2N_HMAC_INIT_BLOCK_ZX;
@@ -1854,7 +1869,8 @@ let S2N_HMAC_INIT_EXPAND_STATE_TAC =
     REWRITE_RULE[s2n_hmac_state_gcc13_O2; s2n_hmac_keyed_gcc13_O2;
                  s2n_hmac_ctxs_gcc13_O2; S2N_HMAC_INIT_HASH_STATE_ALT] o
     check (fun th -> match strip_comb(concl th) with
-             (Const("s2n_hmac_state_gcc13_O2",_),_) -> true
+             (Const(("s2n_hmac_state_gcc13_O2"|"s2n_hmac_ctxs_gcc13_O2"),_),
+              _) -> true
            | _ -> false)));;
 
 let S2N_HMAC_INIT_RS_TAC k =
@@ -1938,12 +1954,24 @@ let S2N_HMAC_INIT_OK_TAC =
     CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
     ASM_REWRITE_TAC[] THEN S2N_HMAC_INIT_READY_TAC];;
 
+(* A failure: the contexts of the hash states are still contexts, along     *)
+(* the frames of the calls                                                   *)
+
+let S2N_HMAC_INIT_FAIL_TAC =
+  S2N_HMAC_INIT_TRANSFER_TAC THEN ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[LEFT_EXISTS_AND_THM; RIGHT_EXISTS_AND_THM; UNWIND_THM1;
+              UNWIND_THM2] THEN
+  REWRITE_TAC[s2n_hmac_ctxs_gcc13_O2] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  ASM_REWRITE_TAC[] THEN S2N_HMAC_INIT_HFRAME_TAC;;
+
 let S2N_HMAC_INIT_END_TAC =
   S2N_HMAC_INIT_FINAL_TAC
    (ASM_REWRITE_TAC[] THEN
     FIRST [S2N_HMAC_INIT_OK_TAC THEN NO_TAC;
-           DISJ2_TAC THEN ASM_REWRITE_TAC[] THEN NO_TAC;
-           CONV_TAC WORD_REDUCE_CONV THEN ASM_REWRITE_TAC[] THEN NO_TAC]);;
+           DISJ2_TAC THEN S2N_HMAC_INIT_FAIL_TAC THEN NO_TAC;
+           CONV_TAC WORD_REDUCE_CONV THEN S2N_HMAC_INIT_FAIL_TAC THEN NO_TAC;
+           S2N_HMAC_INIT_FAIL_TAC THEN NO_TAC]);;
 
 (* ------------------------------------------------------------------------- *)
 (* The proof.                                                                *)
@@ -1997,7 +2025,7 @@ let S2N_HMAC_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
   (* An algorithm above 8 *)
   ASM_CASES_TAC `8 < val(alg:int32)` THENL
    [ASM_REWRITE_TAC[] THEN S2N_HMAC_INIT_PREP_TAC THEN run [cs; bs] THEN
-    S2N_HMAC_INIT_FINAL_TAC (ASM_REWRITE_TAC[] THEN NO_TAC);
+    S2N_HMAC_INIT_FINAL_TAC S2N_HMAC_INIT_FAIL_TAC;
     ALL_TAC] THEN
   (* The algorithms up to 6, with or without an AWS-LC object *)
   S2N_HMAC_INIT_MAIN_FACTS_TAC THEN

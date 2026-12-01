@@ -37,6 +37,11 @@
 (*    of pb under alg with no message (s2n_hmac_state_gcc13_O2), with only   *)
 (*    the four contexts of AWS-LC's objects changed (s2n_hmac_frame).        *)
 (*                                                                           *)
+(* On failure the hash states of the HMAC state still have their             *)
+(* implementations and contexts, each still a context of AWS-LC              *)
+(* (s2n_hmac_ctxs_gcc13_O2), with only those four contexts changed           *)
+(* (s2n_hmac_frame), so that s2n_hmac_free can free them.                    *)
+(*                                                                           *)
 (* As for s2n_hmac_init, the SSLv3 algorithms 7 and 8 are excluded and the   *)
 (* lengths HL of the digests of AWS-LC are assumed to be s2n's; the          *)
 (* statement also has the relocated slots of data_s2n_evp_hash, the table    *)
@@ -182,17 +187,29 @@ let S2N_CUSTOM_HKDF_EXPAND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                (if 8 < val alg then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_HMAC_INVALID_ALGORITHM
+                       s = word S2N_ERR_HMAC_INVALID_ALGORITHM /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                         okctx s /\
+                       s2n_hmac_frame mdr ko m [ictx; ikctx; octx; okctx] m'
                 else if val alg = 0 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_SAFETY
+                       s = word S2N_ERR_SAFETY /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                         okctx s /\
+                       s2n_hmac_frame mdr ko m [ictx; ikctx; octx; okctx] m'
                 else if val osize = 0 \/
                         255 * EL (val alg) s2n_hmac_digest_sizes_gcc13_O2 <
                         val osize then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_HKDF_OUTPUT_SIZE
+                       s = word S2N_ERR_HKDF_OUTPUT_SIZE /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                         okctx s /\
+                       s2n_hmac_frame mdr ko m [ictx; ikctx; octx; okctx] m'
                 else
                   (read X0 s = word 0 /\
                    read (memory :> bytelist(odata,val osize)) s =
@@ -205,7 +222,12 @@ let S2N_CUSTOM_HKDF_EXPAND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                           octx okctx (val alg) pb [] s /\
                         s2n_hmac_frame mdr ko m [ictx; ikctx; octx; okctx]
                           m') \/
-                  read X0 s = word 0xffffffff))
+                  (read X0 s = word 0xffffffff /\
+                   ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                        s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                          okctx s /\
+                        s2n_hmac_frame mdr ko m [ictx; ikctx; octx; okctx]
+                          m')))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk + 400)),
                                       sk + 400);

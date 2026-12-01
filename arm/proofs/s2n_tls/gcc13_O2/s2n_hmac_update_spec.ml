@@ -30,6 +30,11 @@
 (*    with the message APPEND msg d, with only the context ictx of AWS-LC    *)
 (*    changed (s2n_hmac_frame).                                              *)
 (*                                                                           *)
+(* On failure, for a non-NULL st, the hash states still have their           *)
+(* implementations and contexts, each still a context of AWS-LC              *)
+(* (s2n_hmac_ctxs_gcc13_O2 of s2n_hmac_new_spec.ml), with only ictx changed  *)
+(* (s2n_hmac_frame), so that s2n_hmac_free can free them.                    *)
+(*                                                                           *)
 (* The statement has the relocated slot of the update function in the table  *)
 (* data_s2n_evp_hash and the contracts of EVP_MD_CTX_md and EVP_DigestUpdate *)
 (* as preconditions. The function uses 48 bytes of stack for its frame, and  *)
@@ -115,11 +120,19 @@ let S2N_HMAC_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                 else if 17535 < val size then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_INTEGER_OVERFLOW
+                       s = word S2N_ERR_INTEGER_OVERFLOW /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                         okctx s /\
+                       s2n_hmac_frame mdr ko m [ictx] m'
                 else if ~(size = word 0) /\ data = word 0 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_PRECONDITION_VIOLATION
+                       s = word S2N_ERR_PRECONDITION_VIOLATION /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                         okctx s /\
+                       s2n_hmac_frame mdr ko m [ictx] m'
                 else if 2 EXP 64 <= s2n_hmac_block_gcc13_O2 alg +
                                     LENGTH msg + val size then
                   read X0 s = word 0xffffffff /\
@@ -129,7 +142,11 @@ let S2N_HMAC_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                    ~(alg = 0) /\
                    read (memory :> bytes32
                           (word_add tlsb (word tls_s2n_errno))) s =
-                   word S2N_ERR_HASH_UPDATE_FAILED)
+                   word S2N_ERR_HASH_UPDATE_FAILED) /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                         okctx s /\
+                       s2n_hmac_frame mdr ko m [ictx] m'
                 else
                   (read X0 s = word 0 /\
                    ?m'. read (memory :> bytes(ka,kl)) s = m' /\
@@ -140,7 +157,11 @@ let S2N_HMAC_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                    read X0 s = word 0xffffffff /\
                    read (memory :> bytes32
                           (word_add tlsb (word tls_s2n_errno))) s =
-                   word S2N_ERR_HASH_UPDATE_FAILED)))
+                   word S2N_ERR_HASH_UPDATE_FAILED /\
+                   ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                        s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                          okctx s /\
+                        s2n_hmac_frame mdr ko m [ictx] m')))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk + 96)),
                                       sk + 96);

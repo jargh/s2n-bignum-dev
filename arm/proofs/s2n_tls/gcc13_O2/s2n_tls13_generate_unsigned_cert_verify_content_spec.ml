@@ -40,14 +40,18 @@
 (* s2n_tls13_keys_from_conn and s2n_tls13_keys_free are not verified here:   *)
 (* their behaviour is the contract hypotheses                                *)
 (* s2n_tls13_keys_from_conn_contract_gcc13_O2 and                            *)
-(* s2n_tls13_keys_free_contract_gcc13_O2 below (they wrap s2n_tls13_keys_    *)
-(* init, s2n_hmac_new and s2n_hmac_free), to be discharged when the key      *)
-(* schedule is verified. From zeroed keys, s2n_tls13_keys_from_conn makes    *)
-(* new AWS-LC contexts for the four hash states of the HMAC state of the     *)
-(* keys (or leaves NULL, or the implementation NULL), keeps the relations of *)
-(* every other context, and on success sets the hash algorithm ha and s2n's  *)
-(* digest length of ha; s2n_tls13_keys_free destroys only the contexts of    *)
-(* those four states. Their preconditions are the slots of the image that    *)
+(* s2n_tls13_keys_free_contract_gcc13_O2 below (they wrap                    *)
+(* s2n_tls13_keys_init, s2n_hmac_new and s2n_hmac_free), to be discharged    *)
+(* when the key schedule is verified. From zeroed keys,                      *)
+(* s2n_tls13_keys_from_conn makes new AWS-LC contexts for the four hash      *)
+(* states of the HMAC state of the keys (or leaves NULL, or the              *)
+(* implementation NULL), different where they are not NULL                   *)
+(* (s2n_tls13_keys_distinct_gcc13_O2 of s2n_tls13_keys_init_spec.ml), keeps  *)
+(* the relations of every other context, and on success sets the hash        *)
+(* algorithm ha and s2n's digest length of ha; s2n_tls13_keys_free, for      *)
+(* contexts that are different where they are not NULL (two hash states with *)
+(* the same context would have it freed twice), destroys only the contexts   *)
+(* of those four states. Their preconditions are the slots of the image that *)
 (* their callees read.                                                       *)
 (*                                                                           *)
 (* The statement assumes that conn, hs and us are not NULL, that the 40      *)
@@ -81,6 +85,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_hashes_new_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_copy_hash_state_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_alloc_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_write_bytes_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_keys_init_spec.ml";;
 
 install_layout [
   "s2n_tls13_keys_size",592;
@@ -238,6 +243,7 @@ let s2n_tls13_keys_from_conn_contract_gcc13_O2 = new_definition
                   s2n_tls13_keys_impls_gcc13_O2 pc [i0; i1; i2; i3] /\
                   s2n_tls13_keys_ctxs_gcc13_O2 mdr m' [c0; c1; c2; c3] /\
                   s2n_tls13_keys_fresh_gcc13_O2 mdr m [c0; c1; c2; c3] /\
+                  s2n_tls13_keys_distinct_gcc13_O2 [c0; c1; c2; c3] /\
                   (read X0 s = word 0 /\
                    read (memory :> bytes32(word_add keys
                           (word s2n_tls13_keys__hash_algorithm))) s =
@@ -255,7 +261,9 @@ let s2n_tls13_keys_from_conn_contract_gcc13_O2 = new_definition
 
 (* ------------------------------------------------------------------------- *)
 (* The contract of s2n_tls13_keys_free(keys), for keys whose four hash       *)
-(* states can be freed, with the contexts c0, c1, c2 and c3.                 *)
+(* states can be freed, with the contexts c0, c1, c2 and c3, different where *)
+(* they are not NULL (s2n_tls13_keys_distinct_gcc13_O2 of                    *)
+(* s2n_tls13_keys_init_spec.ml).                                             *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_tls13_keys_free_contract_gcc13_O2 = new_definition
@@ -266,6 +274,7 @@ let s2n_tls13_keys_free_contract_gcc13_O2 = new_definition
       aligned 16 stackpointer /\ ~(keys = word 0) /\
       s2n_tls13_keys_impls_gcc13_O2 pc [i0; i1; i2; i3] /\
       s2n_tls13_keys_ctxs_gcc13_O2 mdr m [c0; c1; c2; c3] /\
+      s2n_tls13_keys_distinct_gcc13_O2 [c0; c1; c2; c3] /\
       ALL (nonoverlapping (word_sub stackpointer (word(sk + 128)),
                            sk + 128))
           [word 0,1; word pc,libs2n_size;

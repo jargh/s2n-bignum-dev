@@ -22,6 +22,12 @@
 (* frames of the calls (TRANSFER_TAC), the frames are combined (FRAME_CHAIN) *)
 (* and the digest is the HMAC of RFC 2104 (TLS_HMAC). The stack is handled   *)
 (* as in s2n_hash_reset_proof.ml (the helpers are copies of those there).    *)
+(*                                                                           *)
+(* On a failure the hash states still have their implementations and         *)
+(* contexts (FAIL_TAC, FAILS_TAC), with the frames of the calls up to it     *)
+(* (FAIL_FRAME_TAC); the copy into outer uses the statement of s2n_hash_copy *)
+(* of s2n_hmac_reset_spec.ml, by which a failed copy keeps the               *)
+(* implementation of outer.                                                  *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hmac_digest_spec.ml";;
@@ -585,6 +591,46 @@ let S2N_HMAC_DIGEST_POST_TAC =
          EXISTS_TAC `F` THEN ASM_REWRITE_TAC[LENGTH] THEN NO_TAC;
          ALL_TAC];;
 
+(* A failure: the contexts of the hash states are still contexts, with only *)
+(* the contexts of inner and outer changed, along the frames of the calls    *)
+(* (FAIL_FRAME_TAC); before the tail call the size is not split on           *)
+(* (FAILS_TAC)                                                               *)
+
+let S2N_HMAC_DIGEST_FRAME_STEP = prove
+ (`!(mdr:num->int64->num->byte list->bool) (ko:num->K) m m1 m2 p ps.
+     s2n_hmac_frame mdr ko m ps m1 /\ evp_md_ctx_frame mdr ko m1 p m2 /\
+     MEM p ps
+     ==> s2n_hmac_frame mdr ko m ps m2`,
+  REWRITE_TAC[evp_md_ctx_frame; s2n_hmac_frame] THEN MESON_TAC[]);;
+
+let rec S2N_HMAC_DIGEST_FAIL_FRAME_TAC (asl,w as g) =
+  let args = snd(strip_comb w) in
+  let m0 = el 2 args and mn = el 4 args in
+  if mn = m0 then MATCH_ACCEPT_TAC S2N_HMAC_FRAME_REFL g else
+  let fth = snd(find (fun (_,th) -> match strip_comb(concl th) with
+      (Const("evp_md_ctx_frame",_),[_;_;_;_;b]) -> b = mn
+    | _ -> false) asl) in
+  let fargs = snd(strip_comb(concl fth)) in
+  (MATCH_MP_TAC S2N_HMAC_DIGEST_FRAME_STEP THEN
+   MAP_EVERY EXISTS_TAC [el 2 fargs; el 3 fargs] THEN
+   REPEAT CONJ_TAC THENL
+    [S2N_HMAC_DIGEST_FAIL_FRAME_TAC; ACCEPT_TAC fth; REWRITE_TAC[MEM]]) g;;
+
+let S2N_HMAC_DIGEST_FAIL_TAC =
+  ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[RIGHT_EXISTS_AND_THM; LEFT_EXISTS_AND_THM] THEN
+  REWRITE_TAC[UNWIND_THM1; UNWIND_THM2] THEN
+  REWRITE_TAC[s2n_hmac_ctxs_gcc13_O2] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  ASM_REWRITE_TAC[] THEN S2N_HMAC_DIGEST_FAIL_FRAME_TAC;;
+
+let S2N_HMAC_DIGEST_FAILS_TAC =
+  FIRST [S2N_HMAC_DIGEST_FAIL_TAC THEN NO_TAC;
+         DISJ2_TAC THEN S2N_HMAC_DIGEST_FAIL_TAC THEN NO_TAC;
+         COND_CASES_TAC THEN ASM_REWRITE_TAC[] THEN
+         FIRST [S2N_HMAC_DIGEST_FAIL_TAC THEN NO_TAC;
+                DISJ2_TAC THEN S2N_HMAC_DIGEST_FAIL_TAC THEN NO_TAC]];;
+
 let S2N_HMAC_DIGEST_END_TAC =
   S2N_HMAC_DIGEST_TRANSFER_TAC THEN
   ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
@@ -596,7 +642,8 @@ let S2N_HMAC_DIGEST_END_TAC =
          CONV_TAC WORD_RULE;
          S2N_HMAC_DIGEST_POST_TAC THEN NO_TAC;
          DISJ1_TAC THEN S2N_HMAC_DIGEST_POST_TAC THEN NO_TAC;
-         COND_CASES_TAC THEN ASM_REWRITE_TAC[] THEN NO_TAC];;
+         COND_CASES_TAC THEN ASM_REWRITE_TAC[] THEN NO_TAC;
+         S2N_HMAC_DIGEST_FAILS_TAC];;
 
 (* ------------------------------------------------------------------------- *)
 (* The proof.                                                                *)
@@ -619,7 +666,7 @@ let S2N_HMAC_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
       (alt S2N_HASH_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT))
   and hc = S2N_SUBROUTINE_SIM_TAC (len, ex,
     S2N_HMAC_DIGEST_REBASE2 48 48
-      (alt S2N_HASH_COPY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT))
+      (alt S2N_HMAC_RESET_HASH_COPY_GCC13_O2))
   and hu = S2N_SUBROUTINE_SIM_TAC (len, ex,
     S2N_HMAC_DIGEST_REBASE2 16 80
       (alt S2N_HASH_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT)) in
@@ -665,7 +712,8 @@ let S2N_HMAC_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
   (* s2n_hash_copy of outer_just_key into outer *)
   let hcopy algt k =
     S2N_HMAC_DIGEST_TRANSFER_TAC THEN
-    hc [`read X0 s`; `read X1 s`; `octx:int64`; `okctx:int64`; algt; `T`;
+    hc [`read X0 s`; `read X1 s`; `word(pc + data_s2n_evp_hash):int64`;
+        `octx:int64`; `okctx:int64`; algt; `T`;
         S2N_HMAC_DIGEST_OPADT algt; `mds:num->int64`;
         `read (memory :> bytes(ka,kl)) s`; `pc:num`; `read X30 s`;
         `stackpointer:int64`; `tga:int64`; `cpf:int64`; `sk:num`;

@@ -51,6 +51,14 @@
 (* contain the address 0 (a blob invariant: no NULL data with a size). The   *)
 (* function uses 672 bytes of stack for its frame, and its callees 400 + sk  *)
 (* below it.                                                                 *)
+(*                                                                           *)
+(* On failure, for non-NULL pointers, the hash states of the HMAC state      *)
+(* still have their implementations and contexts, each still a context of    *)
+(* AWS-LC (s2n_hmac_ctxs_gcc13_O2 of s2n_hmac_new_spec.ml), with only those  *)
+(* four contexts changed (s2n_hmac_frame), so that s2n_hmac_free can free    *)
+(* them (as s2n_derive_secret does); for the errors of the length of the     *)
+(* label and of the room for the HkdfLabel, which come before the tests of   *)
+(* st and secret, this is stated when st and secret are not NULL.            *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -222,11 +230,23 @@ let S2N_HKDF_EXPAND_LABEL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                 else if 249 < val lsize then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_SAFETY
+                       s = word S2N_ERR_SAFETY /\
+                  (~(st = word 0) /\ ~(secret = word 0)
+                   ==> ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                            s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx
+                              octx okctx s /\
+                            s2n_hmac_frame mdr ko m
+                              [ictx; ikctx; octx; okctx] m')
                 else if 504 < val lsize + val csize then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_STUFFER_IS_FULL
+                       s = word S2N_ERR_STUFFER_IS_FULL /\
+                  (~(st = word 0) /\ ~(secret = word 0)
+                   ==> ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                            s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx
+                              octx okctx s /\
+                            s2n_hmac_frame mdr ko m
+                              [ictx; ikctx; octx; okctx] m')
                 else if st = word 0 \/ secret = word 0 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
@@ -234,17 +254,29 @@ let S2N_HKDF_EXPAND_LABEL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                 else if 8 < val alg then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_HMAC_INVALID_ALGORITHM
+                       s = word S2N_ERR_HMAC_INVALID_ALGORITHM /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                         okctx s /\
+                       s2n_hmac_frame mdr ko m [ictx; ikctx; octx; okctx] m'
                 else if val alg = 0 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_SAFETY
+                       s = word S2N_ERR_SAFETY /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                         okctx s /\
+                       s2n_hmac_frame mdr ko m [ictx; ikctx; octx; okctx] m'
                 else if val osize = 0 \/
                         255 * EL (val alg) s2n_hmac_digest_sizes_gcc13_O2 <
                         val osize then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_HKDF_OUTPUT_SIZE
+                       s = word S2N_ERR_HKDF_OUTPUT_SIZE /\
+                  ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                       s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                         okctx s /\
+                       s2n_hmac_frame mdr ko m [ictx; ikctx; octx; okctx] m'
                 else
                   (read X0 s = word 0 /\
                    read (memory :> bytelist(odata,val osize)) s =
@@ -257,7 +289,12 @@ let S2N_HKDF_EXPAND_LABEL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                           octx okctx (val alg) sb [] s /\
                         s2n_hmac_frame mdr ko m [ictx; ikctx; octx; okctx]
                           m') \/
-                  read X0 s = word 0xffffffff))
+                  (read X0 s = word 0xffffffff /\
+                   ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                        s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx octx
+                          okctx s /\
+                        s2n_hmac_frame mdr ko m [ictx; ikctx; octx; okctx]
+                          m')))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk + 1072)),
                                       sk + 1072);

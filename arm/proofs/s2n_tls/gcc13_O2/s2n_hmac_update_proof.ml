@@ -19,6 +19,9 @@
 (* absorbed). At the end the relations of the other contexts are carried     *)
 (* over the frame of s2n_hash_update (TRANSFER_TAC). The stack is handled as *)
 (* in s2n_hash_reset_proof.ml (the helpers are copies of those there).       *)
+(*                                                                           *)
+(* On a failure the hash states still have their implementations and         *)
+(* contexts (FAIL_TAC).                                                      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hmac_update_spec.ml";;
@@ -544,6 +547,17 @@ let S2N_HMAC_UPDATE_POST_TAC =
          AP_TERM_TAC THEN ARITH_TAC;
          ALL_TAC];;
 
+(* A failure: the contexts of the hash states are still contexts, with only *)
+(* the context of inner changed                                              *)
+
+let S2N_HMAC_UPDATE_FAIL_TAC =
+  ASM_REWRITE_TAC[] THEN REWRITE_TAC[UNWIND_THM1; UNWIND_THM2] THEN
+  REWRITE_TAC[s2n_hmac_ctxs_gcc13_O2] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  ASM_REWRITE_TAC[S2N_HMAC_FRAME_REFL] THEN
+  MATCH_MP_TAC S2N_HMAC_FRAME_EVP THEN EXISTS_TAC `ictx:int64` THEN
+  ASM_REWRITE_TAC[MEM];;
+
 let S2N_HMAC_UPDATE_END_TAC =
   TRY S2N_HMAC_UPDATE_OVF_TAC THEN S2N_HMAC_UPDATE_TRANSFER_TAC THEN
   TRY S2N_HMAC_UPDATE_CIHB_TAC THEN
@@ -556,7 +570,9 @@ let S2N_HMAC_UPDATE_END_TAC =
          CONV_TAC NUM_REDUCE_CONV THEN ASM_REWRITE_TAC[] THEN NO_TAC;
          CONV_TAC WORD_RULE;
          S2N_HMAC_UPDATE_POST_TAC THEN NO_TAC;
-         DISJ1_TAC THEN S2N_HMAC_UPDATE_POST_TAC THEN NO_TAC];;
+         DISJ1_TAC THEN S2N_HMAC_UPDATE_POST_TAC THEN NO_TAC;
+         S2N_HMAC_UPDATE_FAIL_TAC THEN NO_TAC;
+         DISJ2_TAC THEN S2N_HMAC_UPDATE_FAIL_TAC THEN NO_TAC];;
 
 (* ------------------------------------------------------------------------- *)
 (* The proof.                                                                *)

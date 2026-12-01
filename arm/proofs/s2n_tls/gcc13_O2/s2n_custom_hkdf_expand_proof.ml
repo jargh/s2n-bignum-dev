@@ -24,6 +24,11 @@
 (* the division and the remainder computed by the code (udiv and msub,       *)
 (* S2N_CHE_DIVMOD and S2N_CHE_NBLOCKS), the error for L = 0 or more than     *)
 (* 255 blocks, and the loop lemma, whose result is tls_hkdf_expand.          *)
+(*                                                                           *)
+(* The merged failures of the corollaries keep the abstract fact             *)
+(* s2n_che_ctxs about the HMAC state, and the failure of the loop lemma the  *)
+(* representation s2n_hmac_ctxs_gcc13_O2, as the failure cases of the        *)
+(* statement have it.                                                        *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_custom_hkdf_expand_spec.ml";;
@@ -246,9 +251,10 @@ let S2N_CHE_COROLLARY_TAC th =
     MESON_TAC[];
     REPEAT(COND_CASES_TAC THEN ASM_REWRITE_TAC[]) THEN
     STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
-    DISJ1_TAC THEN REWRITE_TAC[RIGHT_EXISTS_AND_THM] THEN
-    REWRITE_TAC[UNWIND_THM1; UNWIND_THM2] THEN
-    ASM_SIMP_TAC[S2N_CHE_INTRO]];;
+    (fun tac -> FIRST [DISJ1_TAC THEN tac; DISJ2_TAC THEN tac])
+     (ASM_REWRITE_TAC[] THEN REWRITE_TAC[RIGHT_EXISTS_AND_THM] THEN
+      REWRITE_TAC[UNWIND_THM1; UNWIND_THM2] THEN
+      ASM_SIMP_TAC[S2N_CHE_INTRO] THEN NO_TAC)];;
 
 let S2N_CHE_INIT = prove
  (S2N_CHE_COROLLARY_STMT
@@ -261,7 +267,12 @@ let S2N_CHE_INIT = prove
                      (val(alg:int32)) kb [] hb' /\
                    s2n_hmac_frame mdr (ko:num->K) m
                      [ictx; ikctx; octx; okctx] m') \/
-         read X0 s = word 0xffffffff)`,
+         (read X0 s = word 0xffffffff /\
+          ?m' hb'. read (memory :> bytes(ka,kl)) s = m' /\
+                   read (memory :> bytes(st,432)) s = hb' /\
+                   s2n_che_ctxs pc mdr m' st ictx ikctx octx okctx hb' /\
+                   s2n_hmac_frame mdr (ko:num->K) m
+                     [ictx; ikctx; octx; okctx] m'))`,
   S2N_CHE_COROLLARY_TAC S2N_HMAC_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT);;
 
 let S2N_CHE_UPDATE = prove
@@ -274,7 +285,11 @@ let S2N_CHE_UPDATE = prove
                    s2n_che_state pc mds mdr H m' st ictx ikctx octx okctx
                      alg key (APPEND msg d) hb' /\
                    s2n_hmac_frame mdr (ko:num->K) m [ictx] m') \/
-         read X0 s = word 0xffffffff)`,
+         (read X0 s = word 0xffffffff /\
+          ?m' hb'. read (memory :> bytes(ka,kl)) s = m' /\
+                   read (memory :> bytes(st,432)) s = hb' /\
+                   s2n_che_ctxs pc mdr m' st ictx ikctx octx okctx hb' /\
+                   s2n_hmac_frame mdr (ko:num->K) m [ictx] m'))`,
   S2N_CHE_COROLLARY_TAC S2N_HMAC_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT);;
 
 let S2N_CHE_DIGEST = prove
@@ -292,7 +307,11 @@ let S2N_CHE_DIGEST = prove
                    s2n_che_keyed pc mds mdr H m' st ictx ikctx octx okctx
                      alg key hb' /\
                    s2n_hmac_frame mdr (ko:num->K) m [ictx; octx] m') \/
-         read X0 s = word 0xffffffff)`,
+         (read X0 s = word 0xffffffff /\
+          ?m' hb'. read (memory :> bytes(ka,kl)) s = m' /\
+                   read (memory :> bytes(st,432)) s = hb' /\
+                   s2n_che_ctxs pc mdr m' st ictx ikctx octx okctx hb' /\
+                   s2n_hmac_frame mdr (ko:num->K) m [ictx; octx] m'))`,
   S2N_CHE_COROLLARY_TAC S2N_HMAC_DIGEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT);;
 
 let S2N_CHE_RESET = prove
@@ -305,7 +324,11 @@ let S2N_CHE_RESET = prove
                    s2n_che_state pc mds mdr H m' st ictx ikctx octx okctx
                      alg key [] hb' /\
                    s2n_hmac_frame mdr (ko:num->K) m [ictx] m') \/
-         read X0 s = word 0xffffffff)`,
+         (read X0 s = word 0xffffffff /\
+          ?m' hb'. read (memory :> bytes(ka,kl)) s = m' /\
+                   read (memory :> bytes(st,432)) s = hb' /\
+                   s2n_che_ctxs pc mdr m' st ictx ikctx octx okctx hb' /\
+                   s2n_hmac_frame mdr (ko:num->K) m [ictx] m'))`,
   S2N_CHE_COROLLARY_TAC S2N_HMAC_RESET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT);;
 
 (* ------------------------------------------------------------------------- *)
@@ -770,7 +793,12 @@ let S2N_CHE_LOOP_STMT =
                               ikctx octx okctx (val alg) pb [] s /\
                             s2n_hmac_frame mdr ko m0
                               [ictx; ikctx; octx; okctx] m') \/
-                      read X0 s = word 0xffffffff))
+                      (read X0 s = word 0xffffffff /\
+                       ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                            s2n_hmac_ctxs_gcc13_O2 pc mdr m' st ictx ikctx
+                              octx okctx s /\
+                            s2n_hmac_frame mdr ko m0
+                              [ictx; ikctx; octx; okctx] m')))
                 (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
                  MAYCHANGE [X18; X19; X20; X21; X22; X23; X24; X25; X26; X27;
                             X28; X29; X30; SP] ,,

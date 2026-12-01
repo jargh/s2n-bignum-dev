@@ -47,12 +47,13 @@
 (* the contract hypotheses below. The first two are those of                 *)
 (* s2n_tls13_generate_unsigned_cert_verify_content_spec.ml (copied: from     *)
 (* zeroed keys, new AWS-LC contexts for the four hash states of the HMAC     *)
-(* state of the keys, and on success the hash algorithm ha and s2n's digest  *)
-(* length of ha; freeing destroys only those four contexts). The third       *)
-(* resets the state of an algorithm alg from 1 to 7 in the handshake hashes  *)
-(* (with s2n_handshake_get_hash_state_ptr and s2n_hash_reset): the result 0  *)
-(* and the state consistent with (alg, no bytes, ready), or -1 with its      *)
-(* context still a context; only that context's relations change.            *)
+(* state of the keys, different where they are not NULL, and on success the  *)
+(* hash algorithm ha and s2n's digest length of ha; freeing, for such        *)
+(* contexts, destroys only those four contexts). The third resets the state  *)
+(* of an algorithm alg from 1 to 7 in the handshake hashes (with             *)
+(* s2n_handshake_get_hash_state_ptr and s2n_hash_reset): the result 0 and    *)
+(* the state consistent with (alg, no bytes, ready), or -1 with its context  *)
+(* still a context; only that context's relations change.                    *)
 (*                                                                           *)
 (* The statement assumes that conn, hs and the stack are apart from the      *)
 (* memory written, that the hash states do not wrap around the end of        *)
@@ -81,6 +82,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_init_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_hashes_new_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_copy_hash_state_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_update_handshake_hashes_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_keys_init_spec.ml";;
 
 install_layout [
   "s2n_tls13_keys_size",592;
@@ -235,6 +237,7 @@ let s2n_shrrt_keys_from_conn_contract_gcc13_O2 = new_definition
                     (s2n_shrrt_keys_state_gcc13_O2 keys 3) c3 s /\
                   ALL (\c. c = word 0 \/ !a bs. ~mdr m c a bs)
                       [c0; c1; c2; c3] /\
+                  s2n_tls13_keys_distinct_gcc13_O2 [c0; c1; c2; c3] /\
                   (read X0 s = word 0 /\
                    read (memory :> bytes32(word_add keys
                           (word s2n_tls13_keys__hash_algorithm))) s =
@@ -252,7 +255,9 @@ let s2n_shrrt_keys_from_conn_contract_gcc13_O2 = new_definition
 
 (* ------------------------------------------------------------------------- *)
 (* The contract of s2n_tls13_keys_free(keys), for keys whose four hash       *)
-(* states can be freed, with the contexts c0, c1, c2 and c3.                 *)
+(* states can be freed, with the contexts c0, c1, c2 and c3, different where *)
+(* they are not NULL (s2n_tls13_keys_distinct_gcc13_O2 of                    *)
+(* s2n_tls13_keys_init_spec.ml).                                             *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_shrrt_keys_free_contract_gcc13_O2 = new_definition
@@ -261,6 +266,7 @@ let s2n_shrrt_keys_free_contract_gcc13_O2 = new_definition
     (ko:num->K) (tlsb:int64) (ea:int64) (el:num) (ev:num) <=>
     !keys c0 c1 c2 c3 m returnaddress stackpointer.
       aligned 16 stackpointer /\ ~(keys = word 0) /\
+      s2n_tls13_keys_distinct_gcc13_O2 [c0; c1; c2; c3] /\
       ALL (nonoverlapping (word_sub stackpointer (word(sk + 128)),
                            sk + 128))
           [word 0,1; word pc,libs2n_size;

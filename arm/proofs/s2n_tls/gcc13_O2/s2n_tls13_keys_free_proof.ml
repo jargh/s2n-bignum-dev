@@ -559,25 +559,18 @@ let S2N_TLS13_KEYS_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
 (* ------------------------------------------------------------------------- *)
 (* The contract hypotheses for s2n_tls13_keys_free of                        *)
 (* s2n_tls13_generate_unsigned_cert_verify_content_spec.ml and               *)
-(* s2n_server_hello_retry_recreate_transcript_spec.ml do not follow from the *)
-(* theorem: they allow two of the four hash states to have the same context, *)
-(* which s2n_hmac_free would then free twice, and the contract of            *)
-(* EVP_MD_CTX_free (crypto_contracts.ml) does not allow freeing a context    *)
-(* that is already freed. The lemmas below show the contracts with the       *)
-(* contexts that are not NULL different (s2n_tls13_keys_distinct_gcc13_O2 of *)
-(* the contexts, which the theorem of s2n_tls13_keys_from_conn gives), under *)
-(* the standing assumptions of their callers: DISTINCT_VARIANT is the body   *)
-(* of the contract with that fact added to its antecedent.                   *)
+(* s2n_server_hello_retry_recreate_transcript_spec.ml follow from the        *)
+(* theorem, under the standing assumptions of their callers (CONTRACT_STMT). *)
+(* The contracts ask for the contexts that are not NULL to be different      *)
+(* (s2n_tls13_keys_distinct_gcc13_O2, which the theorem of                   *)
+(* s2n_tls13_keys_from_conn gives): two hash states with the same context    *)
+(* would make s2n_hmac_free free it twice, which the contract of             *)
+(* EVP_MD_CTX_free (crypto_contracts.ml) does not allow.                     *)
 (* ------------------------------------------------------------------------- *)
 
-let S2N_TKF_DISTINCT_VARIANT hyps defth =
+let S2N_TKF_CONTRACT_STMT hyps defth =
   let vs,eq = strip_forall(concl defth) in
-  let ivs,body = strip_forall(rand eq) in
-  let a,e = dest_imp body in
-  let cs = map (fun n -> find (fun v -> fst(dest_var v) = n) ivs)
-               ["c0"; "c1"; "c2"; "c3"] in
-  let d = mk_comb(`s2n_tls13_keys_distinct_gcc13_O2`,mk_list(cs,`:int64`)) in
-  list_mk_forall(vs,mk_imp(hyps,list_mk_forall(ivs,mk_imp(mk_conj(d,a),e))));;
+  list_mk_forall(vs,mk_imp(hyps,lhs eq));;
 
 let S2N_TKF_CONTRACT_HYPS =
  `aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
@@ -663,16 +656,18 @@ let S2N_TKF_CONTRACT_TAC defth hdefs ivs iws =
     DISCH_TAC THEN S2N_TKF_FRAME_TAC];;
 
 let S2N_TLS13_KEYS_FREE_CV_CONTRACT_GCC13_O2 = prove
- (S2N_TKF_DISTINCT_VARIANT S2N_TKF_CONTRACT_HYPS
+ (S2N_TKF_CONTRACT_STMT S2N_TKF_CONTRACT_HYPS
     s2n_tls13_keys_free_contract_gcc13_O2,
+  REWRITE_TAC[s2n_tls13_keys_free_contract_gcc13_O2] THEN
   S2N_TKF_CONTRACT_TAC s2n_tls13_keys_free_contract_gcc13_O2
    [s2n_tls13_keys_hash_gcc13_O2; s2n_tls13_keys_state_gcc13_O2]
    [`i0:int64`; `i1:int64`; `i2:int64`; `i3:int64`]
    [`i0:int64`; `i1:int64`; `i2:int64`; `i3:int64`]);;
 
 let S2N_TLS13_KEYS_FREE_SHRRT_CONTRACT_GCC13_O2 = prove
- (S2N_TKF_DISTINCT_VARIANT S2N_TKF_CONTRACT_HYPS
+ (S2N_TKF_CONTRACT_STMT S2N_TKF_CONTRACT_HYPS
     s2n_shrrt_keys_free_contract_gcc13_O2,
+  REWRITE_TAC[s2n_shrrt_keys_free_contract_gcc13_O2] THEN
   S2N_TKF_CONTRACT_TAC s2n_shrrt_keys_free_contract_gcc13_O2
    [s2n_shrrt_keys_hash_gcc13_O2; s2n_shrrt_keys_state_gcc13_O2] []
    (map (fun k -> mk_comb(S2N_TKF_BYTES64 (mk_comb(mk_comb(
