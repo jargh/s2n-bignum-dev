@@ -165,11 +165,23 @@ let arm_adv_simd_expand_imm = new_definition
       SOME(word_duplicate (word_join (word 0:byte) abcdefgh:int16))
     else if cmode = word 0b1010 \/ cmode = word 0b1011 then
        SOME(word_duplicate (word_join abcdefgh (word 0:byte):int16))
-    else if cmode = word 0b0100 then
+    // 32-bit elements, the byte shifted left by 0, 8, 16 or 24 bits
+    else if cmode = word 0b0000 \/ cmode = word 0b0001 then
+      SOME(word_duplicate (word_zx abcdefgh:int32))
+    else if cmode = word 0b0010 \/ cmode = word 0b0011 then
+      SOME(word_duplicate
+        (word_join (word_zx abcdefgh:(24)word) (word 0:byte):int32))
+    else if cmode = word 0b0100 \/ cmode = word 0b0101 then
       SOME(word_duplicate (word_join (word_zx abcdefgh:int16) (word 0:int16):int32))
+    else if cmode = word 0b0110 \/ cmode = word 0b0111 then
+      SOME(word_duplicate (word_join abcdefgh (word 0:(24)word):int32))
+    // 32-bit elements, the byte shifted left by 8 or 16 bits, shifting ones
+    else if cmode = word 0b1100 then
+      SOME(word_duplicate
+        (word_join (word_zx abcdefgh:(24)word) (word 255:byte):int32))
     else if cmode = word 0b1101 then
       SOME(word_duplicate (word_join (word_zx abcdefgh:int16) (word 65535:int16):int32))
-    else // Other cases are uncovered.
+    else // Other cases (cmode 1110 with op 0, and 1111) are uncovered.
       NONE`;;
 
 let decode_bitmask = new_definition `!N immr imms.
@@ -777,6 +789,13 @@ let decode = new_definition `!w:int32. decode w =
     let datasize = if q then 128 else 64 in
     SOME (arm_CMGE_VEC (QREG' Rd) (QREG' Rn) (QREG' Rm) esize datasize)
 
+  | [0:1; q; 0b001110:6; size:2; 1:1; Rm:5; 0b100011:6; Rn:5; Rd:5] ->
+    // CMTST (vector)
+    if size = word 0b11 /\ ~q then NONE else
+    let esize = 8 * 2 EXP val size in
+    let datasize = if q then 128 else 64 in
+    SOME (arm_CMTST_VEC (QREG' Rd) (QREG' Rn) (QREG' Rm) esize datasize)
+
   | [0:1; q; 0b101110:6; size:2; 1:1; Rm:5; 0b011011:6; Rn:5; Rd:5] ->
     // UMIN (vector)
     if size = word 0b11 then NONE else
@@ -856,7 +875,8 @@ let decode = new_definition `!w:int32. decode w =
       SOME (arm_EXT (DREG' Rd) (DREG' Rn) (DREG' Rm) pos)
 
   | [0:1; q; 1:1; 0b011110:6; immh:4; abc:3; cmode:4; 0b01:2; defgh:5; Rd:5] ->
-    // MOVI (op=1), USHR (Vector), USRA (Vector), SLI (Vector), SRI (vector)
+    // MOVI (op=1), BIC (vector, immediate, 16-bit), MVNI, USHR (Vector),
+    // USRA (Vector), SLI (Vector), SRI (vector), USHLL, SQSHRUN
     if val immh = 0 then
       // MOVI, 128-bit only
       if cmode = word 0b1110 /\ q then
@@ -874,6 +894,17 @@ let decode = new_definition `!w:int32. decode w =
             let imm2 = if q then word_duplicate imm else word_zx imm in
             SOME (arm_BIC_VEC (QREG' Rd) (QREG' Rd) (rvalue imm2) datasize)
          | NONE -> NONE
+      // MVNI: MOVI of the inverted expanded immediate, for 32-bit elements
+      // shifted (cmode 0xx0) or shifting ones (110x) and for 16-bit
+      // elements shifted (10x0). Q = 0 writes the D register (64 bits).
+      else if (~bit 0 cmode /\ ~(cmode = word 0b1110)) \/
+              cmode = word 0b1101 then
+        let abcdefgh:(8)word = word_join abc defgh in
+        match arm_adv_simd_expand_imm abcdefgh (word 1:(1)word) cmode with
+          SOME imm ->
+            if q then SOME (arm_MOVI (QREG' Rd) (word_not imm))
+            else SOME (arm_MOVI (DREG' Rd) (word_not imm))
+        | NONE -> NONE
       else NONE
     else if cmode = (word 0b0000:(4)word) then
       // USHR
@@ -939,8 +970,8 @@ let decode = new_definition `!w:int32. decode w =
       // decode discrimination tree (it would share a leaf and shadow the
       // immh=0 modified-immediate encodings).  We therefore decode SQSHRUN
       // here, inside the asimdimm clause that owns this region.  immh=0 was
-      // already handled above (cmode=1000 / immh=0 is MVNI, currently
-      // unsupported -> NONE); here immh<>0.  esize is Rd's (narrow) element
+      // already handled above (cmode=1000 / immh=0 is MVNI, 16-bit
+      // elements); here immh<>0.  esize is Rd's (narrow) element
       // size; the source lanes are 2*esize wide.  immh top bit set
       // (2*esize = 128) is reserved/UNDEFINED.
       let immb = abc in

@@ -209,6 +209,9 @@ let iclasses =
   (*** CMLE, vector, zero ***)
   "0x101110xx100000100110xxxxxxxxxx";
 
+  (*** CMTST, vector ***)
+  "0x001110xx1xxxxx100011xxxxxxxxxx";
+
   (*** CNT, bias to defined size = 0 ***)
   "0x00111000100000010110xxxxxxxxxx";
   "0x001110xx100000010110xxxxxxxxxx";
@@ -285,6 +288,12 @@ let iclasses =
 
   (*** MOVI (op=0, cmode=1010, 16-bit shifted, q=1 only) -- shares opcode with SSHLL ***)
   "0100111100000xxx101001xxxxxxxxxx";
+
+  (*** MVNI: 32-bit elements shifted (cmode 0xx0) or shifting ones (110x),
+   *** 16-bit elements shifted (10x0) ***)
+  "0x10111100000xxx0xx001xxxxxxxxxx";
+  "0x10111100000xxx10x001xxxxxxxxxx";
+  "0x10111100000xxx110x01xxxxxxxxxx";
 
   (*** ORR (vector, immediate, 32-bit) ***)
   "0x00111100000xxx000101xxxxxxxxxx"; (* 32-bit ORR imm, immh=0 *)
