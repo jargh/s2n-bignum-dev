@@ -410,6 +410,13 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecc_evp_parse_params_point_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_kem_recv_public_key_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_get_public_random_data_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_callees_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_always_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hmac_update_u16_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_ems_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_early_data_io_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_get_max_early_data_size_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_record_bytes_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_validate_recv_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1391,5 +1398,22 @@ let S2N_KEM_RECV_PUBLIC_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_KEM_RECV_PUBLIC_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_GET_PUBLIC_RANDOM_DATA_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_GET_PUBLIC_RANDOM_DATA_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_ALWAYS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EXTENSION_ALWAYS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HMAC_UPDATE_U16_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_HMAC_UPDATE_U16_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CLIENT_EMS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CLIENT_EMS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_IS_EARLY_DATA_IO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_IS_EARLY_DATA_IO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_GET_MAX_EARLY_DATA_SIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_GET_MAX_EARLY_DATA_SIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EARLY_DATA_RECORD_BYTES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EARLY_DATA_RECORD_BYTES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EARLY_DATA_VALIDATE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EARLY_DATA_VALIDATE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
