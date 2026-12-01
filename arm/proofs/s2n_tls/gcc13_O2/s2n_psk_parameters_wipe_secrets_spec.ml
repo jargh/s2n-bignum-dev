@@ -4,30 +4,31 @@
  *)
 
 (* ========================================================================= *)
-(* s2n_psk_parameters_wipe_secrets(params) in the image (an assumed          *)
-(* contract, not proved): for a NULL params the error S2N_ERR_NULL is        *)
-(* reported and the result is -1. Otherwise, for each of the len pre-shared  *)
-(* keys of the array psk_list of the struct s2n_psk_parameters at params     *)
-(* (its memory the blob of data ad, size asz, allocated size aal and         *)
-(* growable flag in the byte ag, with the element size es), whose struct     *)
-(* s2n_psk with index i is at ad + es * i (as s2n_array_get gives it), the   *)
-(* blobs of its early secret and of its secret are released with s2n_free:   *)
-(* their memory is zeroed and their blocks freed, and their 24 bytes become  *)
-(* 0. The result is 0.                                                       *)
+(* s2n_psk_parameters_wipe_secrets(params) in the image: for a NULL params   *)
+(* the error S2N_ERR_NULL is reported and the result is -1. Otherwise, for   *)
+(* each of the len pre-shared keys of the array psk_list of the struct       *)
+(* s2n_psk_parameters at params (its memory the blob of data ad, size asz,   *)
+(* allocated size aal and growable flag in the byte ag, with the element     *)
+(* size es), whose struct s2n_psk with index i is at ad + es * i (as         *)
+(* s2n_array_get gives it), the blobs of its early secret and of its secret  *)
+(* are released with s2n_free: their memory is zeroed and their blocks       *)
+(* freed, and their 24 bytes become 0. The result is 0.                      *)
 (*                                                                           *)
 (* The statement covers the arrays and blobs as s2n-tls makes them (the      *)
 (* conditions that s2n_array_validate checks, and the blobs of the keys as   *)
-(* in s2n_connection_wipe_all_keyshares_spec.ml, s2n_blob_freeable and       *)
-(* s2n_blobs_distinct, none of them owning the array's memory). The blobs    *)
-(* are numbers of the contents ac of the array's block (s2n_pw_blobs), and   *)
-(* after the call that block has the contents s2n_pw_wiped ac es len (the 24 *)
-(* bytes of each of those blobs 0); the allocator ends with the live blocks  *)
-(* of h other than those of the blobs, which keep their contents. The name   *)
-(* s2n_psk_size is installed by s2n_early_data_validate_spec.ml; the offsets *)
-(* of the two blobs in a struct s2n_psk (s2n_psk__early_secret and           *)
-(* s2n_psk__secret) come from a probe of the build. The function uses 64     *)
-(* bytes of stack for its frame and, below it, the stack of s2n_array_get    *)
-(* (112 bytes) or of s2n_free (sk + 80 bytes).                               *)
+(* in s2n_kem_free_spec.ml, s2n_blob_freeable and s2n_blobs_distinct, none   *)
+(* of them owning the array's memory). The blobs are numbers of the contents *)
+(* ac of the array's block (s2n_pw_blobs), and after the call that block has *)
+(* the contents s2n_pw_wiped ac es len (the 24 bytes of each of those blobs  *)
+(* 0); the allocator ends with the live blocks of h other than those of the  *)
+(* blobs, which keep their contents. The struct is apart from the address 0  *)
+(* (the array at params + 8 is passed to s2n_array_get, which reports a NULL *)
+(* array as an error). The name s2n_psk_size is installed by                 *)
+(* s2n_early_data_validate_spec.ml; the offsets of the two blobs in a struct *)
+(* s2n_psk (s2n_psk__early_secret and s2n_psk__secret) come from a probe of  *)
+(* the build. The function uses 64 bytes of stack for its frame and, below   *)
+(* it, the stack of s2n_array_get (112 bytes) or of s2n_free (sk + 80        *)
+(* bytes).                                                                   *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -39,6 +40,10 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_calculate_stacktrace_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_free_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_validate_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_wipe_all_keyshares_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_array_get_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_validate_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_zero_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_mem_free_no_mlock_impl_spec.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* The fields of the struct s2n_psk that the function uses (from a probe of  *)
@@ -72,7 +77,7 @@ let () = assert
 (* ------------------------------------------------------------------------- *)
 (* The PSKs of the list: the struct s2n_psk with index i is at es * i in the *)
 (* memory of the array, whose bytes are ac; the blobs of its early secret    *)
-(* and its secret, in the order in which the function frees them           *)
+(* and its secret, in the order in which the function frees them             *)
 (* (s2n_pw_blobs), and the bytes of the array after they are zeroed          *)
 (* (s2n_pw_wiped, with s2n_bytes_clear x a n the number x with its n bytes   *)
 (* from a zeroed).                                                           *)
@@ -123,8 +128,9 @@ let S2N_PSK_PARAMETERS_WIPE_SECRETS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(params = word 0)
       ==> ALL (nonoverlapping (params,s2n_psk_parameters_size)) regions /\
           ALL (nonoverlapping (params,s2n_psk_parameters_size))
-           [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-            ea,el; tlsb,libs2n_tls_size;
+           [word 0,1; word pc,libs2n_size;
+            word(pc + libs2n_data),libs2n_data_size; ea,el;
+            tlsb,libs2n_tls_size;
             word_sub stackpointer (word(sk + 176)),sk + 176] /\
           (~(len = word 0)
            ==> ~(es = word 0) /\ s2n_psk_size <= val es /\

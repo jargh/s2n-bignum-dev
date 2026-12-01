@@ -4,18 +4,19 @@
  *)
 
 (* ========================================================================= *)
-(* s2n_connection_wipe_all_keyshares(conn) in the image (an assumed          *)
-(* contract, not proved): for a NULL conn the error S2N_ERR_NULL is reported *)
-(* and the result is -1. Otherwise it frees the key shares of the            *)
-(* connection's key exchange parameters: with s2n_ecc_evp_params_free, the   *)
-(* keys (EVP_PKEY) of the server's and the client's ECDHE parameters (k1 and *)
-(* k2, at s2n_wak_sekey and s2n_wak_cekey), and with s2n_kem_group_free, for *)
-(* the server's and then the client's KEM group parameters, the private key, *)
-(* the public key and the shared secret of the KEM (the blobs b2, b1, b3 and *)
-(* b5, b4, b6, with s2n_free_or_wipe) and the key of the group's curve (k3   *)
-(* and k4). Each key that is not NULL is freed with EVP_PKEY_free and its    *)
-(* field becomes NULL; each blob that owns memory is zeroed and its block    *)
-(* freed, and its 24 bytes become 0; the result is 0.                        *)
+(* s2n_connection_wipe_all_keyshares(conn) in the image: for a NULL conn the *)
+(* error S2N_ERR_NULL is reported and the result is -1. Otherwise it frees   *)
+(* the key shares of the connection's key exchange parameters: with          *)
+(* s2n_ecc_evp_params_free, the keys (EVP_PKEY) of the server's and the      *)
+(* client's ECDHE parameters (k1 and k2, at s2n_wak_sekey and                *)
+(* s2n_wak_cekey), and with s2n_kem_group_free, for the server's and then    *)
+(* the client's KEM group parameters, the private key, the public key and    *)
+(* the shared secret of the KEM (the blobs b2, b1, b3 and b5, b4, b6, with   *)
+(* s2n_free_or_wipe) and the key of the group's curve (k3 and k4). Each key  *)
+(* that is not NULL is freed with EVP_PKEY_free and its field becomes NULL;  *)
+(* each blob that owns memory is zeroed and its block freed, and its 24      *)
+(* bytes become 0; the result is 0 (-1 if a callee fails, which the          *)
+(* statement excludes).                                                      *)
 (*                                                                           *)
 (* The statement covers the keys and blobs as s2n-tls makes them: each key   *)
 (* NULL or a key of AWS-LC's region (ka,kl), the keys different              *)
@@ -23,13 +24,14 @@
 (* sizes 0) or a growable blob whose memory is the live block                *)
 (* (data,allocated) of the allocator, with a size at most the allocated size *)
 (* (s2n_blob_freeable), the blocks of different blobs different              *)
-(* (s2n_blobs_distinct). The other keys of (ka,kl) keep their values         *)
-(* (s2n_evp_keys_frame), the allocator ends with the live blocks of h other  *)
-(* than those of the blobs, which keep their contents, and the fields of the *)
-(* parameters that are not written keep their values. The function uses 32   *)
-(* bytes of stack for its frame and, below it, the stack of its callees (at  *)
-(* most sk + 112 bytes: that of s2n_free_or_wipe below the 32 bytes of       *)
-(* s2n_kem_group_free, and the window of EVP_PKEY_free).                     *)
+(* (s2n_blobs_distinct; both are defined in s2n_kem_free_spec.ml). The other *)
+(* keys of (ka,kl) keep their values (s2n_evp_keys_frame), the allocator     *)
+(* ends with the live blocks of h other than those of the blobs, which keep  *)
+(* their contents, and the fields of the parameters that are not written     *)
+(* keep their values. The function uses 32 bytes of stack for its frame and, *)
+(* below it, the stack of its callees (at most sk + 112 bytes: that of       *)
+(* s2n_free_or_wipe below the 32 bytes of s2n_kem_group_free, and the window *)
+(* of EVP_PKEY_free).                                                        *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -40,6 +42,9 @@ needs "arm/proofs/utils/alloc_contract.ml";;
 needs "arm/proofs/s2n_tls/crypto_kex_contracts.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_calculate_stacktrace_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_free_or_wipe_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_kem_free_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecc_evp_params_free_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_kem_group_free_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_connection_wipe_all_keyshares"; "s2n_ecc_evp_params_free";
@@ -48,42 +53,12 @@ let () = List.iter (fun n -> ignore(layout n))
    "libs2n_data"; "libs2n_data_size"; "S2N_ERR_NULL"];;
 
 (* ------------------------------------------------------------------------- *)
-(* The fields of a struct s2n_blob from the number v of its 24 bytes (as in  *)
-(* s2n_alloc_spec.ml: data at 0, size at 8, allocated at 12, the flags byte  *)
-(* at 16), and the blobs that s2n_free and s2n_free_or_wipe release without  *)
-(* failing: a NULL data pointer with size and allocated size 0 (an empty     *)
-(* blob), or a growable blob whose memory is a live block (data,allocated)   *)
-(* of nonzero size of the allocator, with the size at most the allocated     *)
-(* size.                                                                     *)
+(* The fields of a struct s2n_blob from the number v of its 24 bytes         *)
+(* (s2n_blobv_data, s2n_blobv_size, s2n_blobv_alloc, s2n_blobv_flags), the   *)
+(* blobs that s2n_free and s2n_free_or_wipe release without failing          *)
+(* (s2n_blob_freeable) and different blobs owning different blocks           *)
+(* (s2n_blobs_distinct) are defined in s2n_kem_free_spec.ml.                 *)
 (* ------------------------------------------------------------------------- *)
-
-let s2n_blobv_data = new_definition
- `s2n_blobv_data (v:num) = word(v MOD 2 EXP 64):int64`;;
-
-let s2n_blobv_size = new_definition
- `s2n_blobv_size (v:num) = word(v DIV 2 EXP 64 MOD 2 EXP 32):int32`;;
-
-let s2n_blobv_alloc = new_definition
- `s2n_blobv_alloc (v:num) = word(v DIV 2 EXP 96 MOD 2 EXP 32):int32`;;
-
-let s2n_blobv_flags = new_definition
- `s2n_blobv_flags (v:num) = word(v DIV 2 EXP 128 MOD 2 EXP 8):byte`;;
-
-let s2n_blob_freeable = new_definition
- `s2n_blob_freeable (live:(int64#num)list) (v:num) <=>
-    (s2n_blobv_data v = word 0
-     ==> s2n_blobv_size v = word 0 /\ s2n_blobv_alloc v = word 0) /\
-    (~(s2n_blobv_data v = word 0)
-     ==> bit 0 (s2n_blobv_flags v) /\ ~(s2n_blobv_alloc v = word 0) /\
-         MEM (s2n_blobv_data v,val(s2n_blobv_alloc v)) live /\
-         val(s2n_blobv_size v) <= val(s2n_blobv_alloc v))`;;
-
-(* Different blobs own different blocks                                      *)
-
-let s2n_blobs_distinct = new_definition
- `s2n_blobs_distinct (vs:num list) <=>
-    PAIRWISE (\v w. s2n_blobv_data v = word 0 \/
-                    ~(s2n_blobv_data v = s2n_blobv_data w)) vs`;;
 
 (* The keys of AWS-LC (EVP_PKEY) that EVP_PKEY_free can free one after the   *)
 (* other (each NULL or a key, the keys different), and the change of the     *)
