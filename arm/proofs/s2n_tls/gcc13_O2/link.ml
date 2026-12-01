@@ -390,6 +390,21 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_mac_verify_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_key_schedule_get_keying_material_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_server_finished_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_client_finished_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_secret_without_context_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_secret_with_context_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_client_application_traffic_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_server_application_traffic_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_client_early_traffic_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_client_handshake_traffic_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_server_handshake_traffic_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_exporter_master_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_resumption_master_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extract_master_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extract_early_secret_for_schedule_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_extract_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_derive_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_secrets_get_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_secrets_clean_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1321,5 +1336,45 @@ let S2N_TLS13_SERVER_FINISHED_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_TLS13_CLIENT_FINISHED_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_TLS13_CLIENT_FINISHED_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_DERIVE_SECRET_WITHOUT_CONTEXT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_DERIVE_SECRET_WITHOUT_CONTEXT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_DERIVE_SECRET_WITH_CONTEXT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_DERIVE_SECRET_WITH_CONTEXT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_DERIVE_CLIENT_APPLICATION_TRAFFIC_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_DERIVE_CLIENT_APPLICATION_TRAFFIC_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_DERIVE_SERVER_APPLICATION_TRAFFIC_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_DERIVE_SERVER_APPLICATION_TRAFFIC_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_DERIVE_CLIENT_EARLY_TRAFFIC_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_DERIVE_CLIENT_EARLY_TRAFFIC_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_DERIVE_CLIENT_HANDSHAKE_TRAFFIC_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_DERIVE_CLIENT_HANDSHAKE_TRAFFIC_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_DERIVE_SERVER_HANDSHAKE_TRAFFIC_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_DERIVE_SERVER_HANDSHAKE_TRAFFIC_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_DERIVE_EXPORTER_MASTER_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_DERIVE_EXPORTER_MASTER_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_DERIVE_RESUMPTION_MASTER_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_DERIVE_RESUMPTION_MASTER_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTRACT_MASTER_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EXTRACT_MASTER_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTRACT_EARLY_SECRET_FOR_SCHEDULE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EXTRACT_EARLY_SECRET_FOR_SCHEDULE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_EXTRACT_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_TLS13_EXTRACT_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_SECRETS_GET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_TLS13_SECRETS_GET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_SECRETS_CLEAN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_TLS13_SECRETS_CLEAN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
