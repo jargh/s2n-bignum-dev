@@ -417,6 +417,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_early_data_io_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_get_max_early_data_size_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_record_bytes_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_validate_recv_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_1.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_2.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
