@@ -429,6 +429,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_prf_wipe_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_prf_free_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_dh_params_free_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_async_offload_op_free_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_3.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_4.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
