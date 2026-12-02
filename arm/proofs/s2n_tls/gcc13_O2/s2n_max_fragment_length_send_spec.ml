@@ -63,3 +63,27 @@ let S2N_MAX_FRAGMENT_LENGTH_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
 let S2N_MAX_FRAGMENT_LENGTH_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   assume_spec
    S2N_MAX_FRAGMENT_LENGTH_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
+
+(* ------------------------------------------------------------------------- *)
+(* The extended contracts of s2n_extension_send_spec.ml, for a stuffer       *)
+(* anywhere (ins: also handshake.io, as the lists pass it) and the second    *)
+(* region (xa,xl), with the same data and error.                             *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_MAX_FRAGMENT_LENGTH_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
+ `!pc tga mmf msf tlsb ea el ev xa xl xv ins conn cc.
+     s2n_extension_send_send_xcontract_gcc13_O2
+      (word(pc + s2n_max_fragment_length_send)) 256 pc
+      tga mmf msf tlsb ea el ev xa xl xv ins conn cc
+      (s2n_mfls_tls_max_fragment_length
+        (word(cc DIV 2 EXP (8 * s2n_connection__negotiated_mfl_code)))) /\
+     s2n_extension_send_send_error_xcontract_gcc13_O2
+      (word(pc + s2n_max_fragment_length_send)) 256 pc
+      tga mmf msf tlsb ea el ev xa xl xv ins conn cc
+      (s2n_mfls_tls_max_fragment_length
+        (word(cc DIV 2 EXP (8 * s2n_connection__negotiated_mfl_code))))
+      S2N_ERR_STUFFER_IS_FULL`;;
+
+let S2N_MAX_FRAGMENT_LENGTH_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  assume_spec
+   S2N_MAX_FRAGMENT_LENGTH_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;

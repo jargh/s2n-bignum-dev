@@ -87,3 +87,34 @@ let S2N_QUIC_TRANSPORT_PARAMS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
 let S2N_QUIC_TRANSPORT_PARAMS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   assume_spec
    S2N_QUIC_TRANSPORT_PARAMS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
+
+(* ------------------------------------------------------------------------- *)
+(* The extended contracts of s2n_extension_send_spec.ml, for a stuffer       *)
+(* anywhere (ins: also handshake.io, as the lists pass it) and the second    *)
+(* region (xa,xl), with the same data and error.                             *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_QUIC_TRANSPORT_PARAMS_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
+ `!pc tga mmf msf tlsb ea el ev xa xl xv ins conn cc qv.
+     val conn + s2n_connection_size <= 2 EXP 64 /\
+     LENGTH qv = val(s2n_qtps_size_gcc13_O2 cc) /\
+     (~(val(s2n_qtps_size_gcc13_O2 cc) = 0)
+      ==> ~(s2n_qtps_data_gcc13_O2 cc = word 0) /\
+          contained
+           (s2n_qtps_data_gcc13_O2 cc,val(s2n_qtps_size_gcc13_O2 cc))
+           (ea,el) /\
+          (!s. read (memory :> bytes(ea,el)) s = ev
+               ==> read (memory :> bytelist(s2n_qtps_data_gcc13_O2 cc,
+                                            val(s2n_qtps_size_gcc13_O2 cc)))
+                        s = qv))
+     ==> s2n_extension_send_send_xcontract_gcc13_O2
+          (word(pc + s2n_quic_transport_params_send)) 256 pc
+          tga mmf msf tlsb ea el ev xa xl xv ins conn cc qv /\
+         s2n_extension_send_send_error_xcontract_gcc13_O2
+          (word(pc + s2n_quic_transport_params_send)) 256 pc
+          tga mmf msf tlsb ea el ev xa xl xv ins conn cc qv
+          S2N_ERR_STUFFER_IS_FULL`;;
+
+let S2N_QUIC_TRANSPORT_PARAMS_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  assume_spec
+   S2N_QUIC_TRANSPORT_PARAMS_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;

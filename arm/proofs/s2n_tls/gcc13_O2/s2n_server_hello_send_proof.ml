@@ -7,21 +7,29 @@
 (* Proof of the theorem of s2n_server_hello_send_spec.ml: the error report   *)
 (* for a NULL connection; otherwise two parts, joined at 0x8763c (the call   *)
 (* of s2n_server_hello_write_message): the random (the blob and the stuffer  *)
-(* in the frame, s2n_stuffer_raw_write, the random contract, and the 8 bytes *)
-(* of the downgrade protection copied in the two cases of a lower actual     *)
-(* protocol version), and the messages (the fields with                      *)
+(* in the frame, s2n_stuffer_raw_write, the theorem of                       *)
+(* s2n_get_public_random_data with its failure, and the 8 bytes of the       *)
+(* downgrade protection copied in the two cases of a lower actual protocol   *)
+(* version), and the messages (the fields with                               *)
 (* s2n_server_hello_write_message, the extensions with the theorem of        *)
 (* s2n_server_extensions_send for the stuffer handshake.io, and the flag of  *)
-(* the version established). For the extensions, the bytes of the            *)
-(* connection at the call are joined from its parts that the code leaves,    *)
-(* the random and the cursors (S2N_SHS_CONN_JOIN), and the constant data of  *)
-(* the list (quantified facts, which the simulation drops) are carried as    *)
-(* the predicate s2n_shs_data_gcc13_O2 of the state, which the frame of the  *)
-(* function preserves (S2N_SHS_DATA_PRESERVED).                              *)
+(* the version established). The first part ends at 0x8763c or, when the    *)
+(* random generator fails, at the return, and the two are joined by          *)
+(* S2N_SHS_SPLIT. For the extensions, the bytes of the connection at the     *)
+(* call are joined from its parts that the code leaves, the random and the   *)
+(* cursors (S2N_SHS_CONN_JOIN), and the constant data of the list            *)
+(* (quantified facts, which the simulation drops) are carried as the         *)
+(* predicate s2n_shs_data_gcc13_O2 of the state, which the frame of the      *)
+(* function before the call preserves (S2N_SHS_DATA_PRESERVED). The call of  *)
+(* s2n_server_extensions_send has the owned regions of the allocator in its  *)
+(* frame: it uses the tactics of utils/alloc_call.ml (copied from            *)
+(* s2n_server_extensions_send_proof.ml with the prefix S2N_SHSA_), with the  *)
+(* snapshot of the allocator taken at the start of each part.               *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_send_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/common.ml";;
+needs "arm/proofs/utils/alloc_call.ml";;
 
 let S2N_SHS_EXEC =
   S2N_TLS_GCC13_O2_EXEC ["s2n_server_hello_send"; "plt_tls_get_addr"];;
@@ -217,7 +225,7 @@ let S2N_SHS_SPNZ k =
   SUBGOAL_THEN t ASSUME_TAC THENL
    [REWRITE_TAC[WORD_RULE e] THEN
     MATCH_MP_TAC S2N_SHS_STACK_NONZERO_BOUND THEN
-    UNDISCH_TAC `1168 <= val(stackpointer:int64)` THEN ARITH_TAC;
+    UNDISCH_TAC `65888 <= val(stackpointer:int64)` THEN ARITH_TAC;
     ALL_TAC];;
 
 (* The 24 bytes of the blob copied into the stuffer, as fields             *)
@@ -423,6 +431,37 @@ let S2N_SHS_FIELDS_BOUND = prove
   REWRITE_TAC[DIMINDEX_32; DIMINDEX_8] THEN CONV_TAC NUM_REDUCE_CONV THEN
   ARITH_TAC);;
 
+(* The kex_params put back into the bytes of the connection (as             *)
+(* s2n_esg_conn_gcc13_O2 does) change nothing                                *)
+
+let S2N_SHS_PUT_SAME = prove
+ (`!x k l. s2n_extension_send_put_gcc13_O2 x k l
+             (s2n_extension_send_bytes_gcc13_O2 x k l) = x`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_extension_send_put_gcc13_O2;
+              s2n_extension_send_bytes_gcc13_O2; MOD_MOD_REFL] THEN
+  REWRITE_TAC[LEFT_ADD_DISTRIB; EXP_ADD; GSYM DIV_DIV] THEN
+  REWRITE_TAC[GSYM MULT_ASSOC; GSYM ADD_ASSOC; GSYM LEFT_ADD_DISTRIB] THEN
+  REWRITE_TAC[ONCE_REWRITE_RULE[ADD_SYM] (CONJUNCT2 DIVISION_SIMP)] THEN
+  ONCE_REWRITE_TAC[ADD_SYM] THEN REWRITE_TAC[DIVISION_SIMP]);;
+
+let S2N_SHS_ESG_CONN = prove
+ (`!cc r (w:int32) (h:int32) (f:byte).
+     s2n_esg_conn_gcc13_O2 T (s2n_server_hello_send_conn_gcc13_O2 cc r)
+      (s2n_extension_send_bytes_gcc13_O2 cc 592 440) w h f =
+     s2n_extension_send_io_gcc13_O2 T
+      (s2n_server_hello_send_conn_gcc13_O2 cc r) w h f`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_esg_conn_gcc13_O2] THEN
+  SUBGOAL_THEN
+   `s2n_extension_send_bytes_gcc13_O2 cc 592 440 =
+    s2n_extension_send_bytes_gcc13_O2
+     (s2n_server_hello_send_conn_gcc13_O2 cc r) 592 440`
+  SUBST1_TAC THENL
+   [REWRITE_TAC[s2n_server_hello_send_conn_gcc13_O2] THEN
+    CONV_TAC SYM_CONV THEN
+    MATCH_MP_TAC(CONJUNCT1 S2N_EXTENSION_SEND_PUT_BYTES) THEN ARITH_TAC;
+    REWRITE_TAC[S2N_SHS_PUT_SAME]]);;
+
 (* ------------------------------------------------------------------------- *)
 (* The constant data of the list of extension types as a predicate of the    *)
 (* state (a1 and a2 are the addresses of the pointer to the array and of the *)
@@ -456,18 +495,18 @@ let s2n_shs_data_gcc13_O2 = new_definition
 
 let s2n_shs_frame_gcc13_O2 = new_definition
  `s2n_shs_frame_gcc13_O2 (stackpointer:int64) (conn:int64) (bdata:int64)
-                         (bsize:int32) (wc:int32) (ra:int64) (rl:num)
+                         (bsize:int32) (wc:int32) (ka:int64) (kl:num)
                          (tlsb:int64) =
    MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
    MAYCHANGE [X18; X19; X20; X21; X29; X30; SP] ,,
-   MAYCHANGE [memory :> bytes(word_sub stackpointer (word 1168),1168);
+   MAYCHANGE [memory :> bytes(word_sub stackpointer (word 65888),65888);
               memory :> bytes(word_add conn (word 1506),32);
               memory :> bytes(word_add conn (word 165),1);
               memory :> bytes(word_add bdata (word(val wc)),
                               val bsize - val wc);
               memory :> bytes(word_add conn (word 1896),13);
               memory :> bytes(word_add conn (word 80),3);
-              memory :> bytes(ra,rl);
+              memory :> bytes(ka,kl);
               memory :> bytes(tlsb,libs2n_tls_size)]`;;
 
 let S2N_SHS_READ_FRAME_TAC =
@@ -478,29 +517,29 @@ let S2N_SHS_READ_FRAME_TAC =
 
 let S2N_SHS_DATA_PRESERVED = prove
  (`!pc a1 a2 arr n tys iana resp minv sendf shouldf stackpointer conn bdata
-    bsize wc ra rl tlsb.
+    bsize wc ka kl tlsb.
      val wc <= val bsize /\ val bdata + val bsize <= 2 EXP 64 /\
      ALL (nonoverlapping (a1,8))
-         [word_sub stackpointer (word 1168),1168; conn,s2n_connection_size;
-          bdata,val bsize; ra,rl; tlsb,libs2n_tls_size] /\
+         [word_sub stackpointer (word 65888),65888; conn,s2n_connection_size;
+          bdata,val bsize; ka,kl; tlsb,libs2n_tls_size] /\
      ALL (nonoverlapping (a2,1))
-         [word_sub stackpointer (word 1168),1168; conn,s2n_connection_size;
-          bdata,val bsize; ra,rl; tlsb,libs2n_tls_size] /\
+         [word_sub stackpointer (word 65888),65888; conn,s2n_connection_size;
+          bdata,val bsize; ka,kl; tlsb,libs2n_tls_size] /\
      ALL (nonoverlapping (word(pc + data_s2n_extension_ianas_to_ids),60))
-         [word_sub stackpointer (word 1168),1168; conn,s2n_connection_size;
-          bdata,val bsize; ra,rl; tlsb,libs2n_tls_size] /\
+         [word_sub stackpointer (word 65888),65888; conn,s2n_connection_size;
+          bdata,val bsize; ka,kl; tlsb,libs2n_tls_size] /\
      ALL (nonoverlapping (arr,8 * n))
-         [word_sub stackpointer (word 1168),1168; conn,s2n_connection_size;
-          bdata,val bsize; ra,rl; tlsb,libs2n_tls_size] /\
+         [word_sub stackpointer (word 65888),65888; conn,s2n_connection_size;
+          bdata,val bsize; ka,kl; tlsb,libs2n_tls_size] /\
      (!j. j < n
           ==> ALL (nonoverlapping (tys j,40))
-               [word_sub stackpointer (word 1168),1168;
-                conn,s2n_connection_size; bdata,val bsize; ra,rl;
+               [word_sub stackpointer (word 65888),65888;
+                conn,s2n_connection_size; bdata,val bsize; ka,kl;
                 tlsb,libs2n_tls_size])
      ==> !s s'.
            s2n_shs_data_gcc13_O2 pc a1 a2 arr n tys iana resp minv sendf
             shouldf s /\
-           s2n_shs_frame_gcc13_O2 stackpointer conn bdata bsize wc ra rl tlsb
+           s2n_shs_frame_gcc13_O2 stackpointer conn bdata bsize wc ka kl tlsb
             s s'
            ==> s2n_shs_data_gcc13_O2 pc a1 a2 arr n tys iana resp minv sendf
                 shouldf s'`,
@@ -530,6 +569,480 @@ let S2N_SHS_DATA_PRESERVED = prove
     ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
     ABBREV_TAC `t = (tys:num->int64) j` THEN
     S2N_SHS_READ_FRAME_TAC THEN EXPAND_TAC "t" THEN ASM_SIMP_TAC[]]);;
+(* ------------------------------------------------------------------------- *)
+(* The tactics of utils/alloc_call.ml for the call of                        *)
+(* s2n_server_extensions_send and the frame of the function (copies of those *)
+(* of s2n_server_extensions_send_proof.ml).                                  *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_SHSA_CONTAINED_SUB = prove
+ (`!(sp:int64) k1 m k2 n.
+     k1 <= k2 /\ (k2 - k1) + m <= n /\ k2 < 2 EXP 64
+     ==> contained (word_sub sp (word k1),m) (word_sub sp (word k2),n)`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC CONTAINED_VAL_SUB THEN
+  SUBGOAL_THEN `word_sub (word_sub sp (word k1)) (word_sub sp (word k2)) =
+                (word(k2 - k1):int64)` SUBST1_TAC THENL
+   [REWRITE_TAC[WORD_RULE
+     `word_sub (word_sub sp (word k1)) (word_sub sp (word k2)):int64 =
+      word_sub (word k2) (word k1)`] THEN
+    ASM_SIMP_TAC[WORD_SUB];
+    ALL_TAC] THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
+  SUBGOAL_THEN `(k2 - k1) MOD 2 EXP 64 = k2 - k1` SUBST1_TAC THENL
+   [MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC; ASM_ARITH_TAC]);;
+
+let S2N_SHSA_CONTAINED_TAC =
+  W(fun (asl,w) ->
+    match w with
+      Comb(Comb(Const("contained",_),Comb(Comb(Const(",",_),a),m)),
+           Comb(Comb(Const(",",_),b),n)) ->
+        (match a,b with
+           Comb(Comb(Const("word_sub",_),sp),Comb(Const("word",_),k1)),
+           Comb(Comb(Const("word_sub",_),sp'),Comb(Const("word",_),k2))
+             when sp = sp' && not(is_numeral k1 && is_numeral k2) ->
+             MATCH_MP_TAC S2N_SHSA_CONTAINED_SUB THEN
+             REPEAT(FIRST_X_ASSUM(MP_TAC o check (fun th ->
+               let c = concl th in
+               (is_binary "<" c || is_binary "<=" c) &&
+               type_of(lhand c) = `:num` &&
+               not(can (find_term (fun t -> is_const t &&
+                   fst(dest_const t) = "val")) c)))) THEN
+             ARITH_TAC
+         | _ ->
+        let t = list_mk_icomb "word_sub" [a;b] in
+        let fvs = filter (fun v -> type_of v = `:int64` || type_of v = `:num`)
+                    (frees t) in
+        let t0 = subst (map (fun v -> (if type_of v = `:num` then `0`
+                                       else `word 0:int64`),v) fvs) t in
+        let dth = DEPTH_CONV(NUM_RED_CONV ORELSEC WORD_RED_CONV) t0 in
+        let d = rand(rhs(concl dth)) in
+        let eth = prove(mk_eq(t,mk_comb(`word:num->int64`,d)),
+                        REWRITE_TAC[WORD_ADD] THEN CONV_TAC WORD_RULE) in
+        MATCH_MP_TAC CONTAINED_VAL_SUB THEN REWRITE_TAC[eth] THEN
+        REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
+        ARITH_TAC)
+    | _ -> failwith "S2N_SHSA_CONTAINED_TAC");;
+
+(* Regions after the write cursor inside the region of the stuffer's data    *)
+(* that the frame allows to change                                           *)
+
+let S2N_SHSA_CONTAINED_DATA = prove
+ (`!(a:int64) w k n b.
+     w + k + n <= b
+     ==> contained (word_add a (word(w + k)),n) (word_add a (word w),b - w)`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC CONTAINED_VAL_SUB THEN
+  REWRITE_TAC[WORD_RULE
+   `word_sub (word_add a (word(w + k))) (word_add a (word w)):int64 =
+    word k`] THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
+  MP_TAC(SPECL [`k:num`; `2 EXP 64`] MOD_LE) THEN ASM_ARITH_TAC);;
+
+let S2N_SHSA_CONTAINED_DATA_TAC =
+  MATCH_MP_TAC S2N_SHSA_CONTAINED_DATA THEN
+  W(fun (asl,w) ->
+    let fs = filter (fun (_,th) ->
+      let c = concl th in
+      is_binary "<=" c && rand c = `val(bsize:int32)` &&
+      not(can (find_term (fun t -> match t with
+                 Const("MAX",_) -> true | _ -> false)) c)) asl in
+    MAP_EVERY (MP_TAC o snd) fs THEN ARITH_TAC);;
+
+(* A region at an offset from a base inside one at a smaller offset from the *)
+(* same base, by the arithmetic of the numeric facts (as for the regions of  *)
+(* the stuffer's data after the write cursors)                               *)
+
+let S2N_SHSA_CONTAINED_ADD = prove
+ (`!(a:int64) x y n m.
+     y <= x /\ (x - y) + n <= m
+     ==> contained (word_add a (word x),n) (word_add a (word y),m)`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC CONTAINED_VAL_SUB THEN
+  SUBGOAL_THEN `word_sub (word_add a (word x)) (word_add a (word y)):int64 =
+                word(x - y)` SUBST1_TAC THENL
+   [ASM_SIMP_TAC[WORD_SUB] THEN CONV_TAC WORD_RULE; ALL_TAC] THEN
+  MP_TAC(ISPECL [`x - y:num`; `x - y:num`]
+    (INST_TYPE [`:64`,`:N`] VAL_WORD_LE)) THEN
+  REWRITE_TAC[LE_REFL] THEN ASM_ARITH_TAC);;
+
+let S2N_SHSA_CONTAINED_ADD_TAC =
+  MATCH_MP_TAC S2N_SHSA_CONTAINED_ADD THEN
+  W(fun (asl,w) ->
+    let fs = filter (fun (_,th) ->
+      let c = concl th in
+      let c' = if is_neg c then dest_neg c else c in
+      (is_binary "<=" c' || is_binary "<" c') &&
+      type_of(lhand c') = `:num` &&
+      not(can (find_term (fun t -> match t with
+                 Const("MAX",_) -> true | _ -> false)) c)) asl in
+    MAP_EVERY (MP_TAC o snd) fs THEN ARITH_TAC);;
+
+let S2N_SHSA_SUBSUMED_LEAF_TAC =
+  let mem_tac =
+    MATCH_MP_TAC SUBSUMED_ASSIGNS_SUBCOMPONENTS THEN
+    GEN_REWRITE_TAC (LAND_CONV o TRY_CONV)
+     [ASSIGNS_BYTES8; ASSIGNS_BYTES16; ASSIGNS_BYTES32; ASSIGNS_BYTES64;
+      ASSIGNS_BYTES128; ASSIGNS_BYTES256; ASSIGNS_BYTES512] THEN
+    MATCH_MP_TAC SUBSUMED_ASSIGNS_BYTES THEN
+    REWRITE_TAC[GSYM contained] THEN
+    (ALLOC_CONTAINED_TAC ORELSE S2N_SHSA_CONTAINED_TAC ORELSE
+     S2N_SHSA_CONTAINED_DATA_TAC ORELSE S2N_SHSA_CONTAINED_ADD_TAC) in
+  let base_tac =
+    MATCH_ACCEPT_TAC SUBSUMED_REFL ORELSE
+    (MATCH_MP_TAC MAYCHANGE_REGIONS_SUBSUMED THEN
+     ASM_REWRITE_TAC[] THEN NO_TAC) ORELSE
+    (SUBSUMED_ASSIGNS_TAC THEN NO_TAC) ORELSE
+    (mem_tac THEN NO_TAC) in
+  let rec tac g =
+   ((MATCH_MP_TAC SUBSUMED_SEQ_LEFT THEN CONJ_TAC THENL
+      [tac; ALLOC_SUBSUMED_ID_TAC]) ORELSE
+    (MATCH_MP_TAC SUBSUMED_SEQ_RIGHT THEN CONJ_TAC THENL
+      [ALLOC_SUBSUMED_ID_TAC; tac]) ORELSE
+    base_tac) g in
+  tac;;
+
+let S2N_SHSA_ALLOC_SUBSUMED_TAC idem_th =
+  W(fun (asl,w) ->
+    let cth = ALLOC_FRAME_CANON_CONV (rand w) in
+    let idem' = SUBS[cth] idem_th in
+    let rec tac (asl,w as g) =
+      match lhand w with
+        Comb(Comb(Const(",,",_),_),_) ->
+          (MATCH_MP_TAC SUBSUMED_FOR_SEQ THEN
+           CONJ_TAC THENL [ACCEPT_TAC idem'; CONJ_TAC THEN tac]) g
+      | _ -> S2N_SHSA_SUBSUMED_LEAF_TAC g in
+    CONV_TAC(RAND_CONV(K cth)) THEN
+    CONV_TAC(LAND_CONV ALLOC_FRAME_CANON_CONV) THEN tac);;
+
+let S2N_SHSA_ALLOC_REBASE_TAC sv sv' =
+  fun (asl,w as gl) ->
+    let step,sp,q,f,sb = goal_frame_of w in
+    let idem_th = ALLOC_FRAME_IDEMPOT_RULE f in
+    let tr_th = snd(find (is_frame_between sb sv o snd) asl)
+    and c_th = snd(find (is_frame_between sv sv' o snd) asl) in
+    let t = rator(rator(concl tr_th)) and c = rator(rator(concl c_th)) in
+    let sub tm = TAC_PROOF((asl,list_mk_icomb "subsumed" [tm; f]),
+                           S2N_SHSA_ALLOC_SUBSUMED_TAC idem_th) in
+    let tc_th = MATCH_MP SUBSUMED_FOR_SEQ
+                  (CONJ idem_th (CONJ (sub t) (sub c))) in
+    let seq_th = MATCH_MP SEQ_INTRO (CONJ tr_th c_th) in
+    let fth = MP (SPECL [sb; sv'] (REWRITE_RULE[subsumed] tc_th)) seq_th in
+    let lth = BETA_RULE(ISPECL [step; mk_abs(sp,q); f; sb; sv']
+                               EVENTUALLY_REBASE) in
+    (MATCH_MP_TAC lth THEN
+     CONJ_TAC THENL [ACCEPT_TAC fth; ALL_TAC] THEN
+     CONJ_TAC THENL [ACCEPT_TAC idem_th; ALL_TAC] THEN
+     REPEAT(FIRST_X_ASSUM(K ALL_TAC o check
+       (fun th -> concl th = concl tr_th)))) gl;;
+
+let S2N_SHSA_ALLOC_FINAL_STATE_TAC sv =
+  ALLOC_SNAPSHOT_UPDATE_TAC sv THEN
+  GEN_REWRITE_TAC I [eventually_CASES] THEN DISJ1_TAC THEN BETA_TAC THEN
+  W(fun (asl,w) ->
+    let fsv = rand w in
+    let f = rator(rator fsv) and sb = rand(rator fsv) in
+    let idem_th = ALLOC_FRAME_IDEMPOT_RULE f in
+    let tr_th = snd(find (is_frame_between sb sv o snd) asl) in
+    let t = rator(rator(concl tr_th)) in
+    let sth = TAC_PROOF((asl,list_mk_icomb "subsumed" [t; f]),
+                        S2N_SHSA_ALLOC_SUBSUMED_TAC idem_th) in
+    CONJ_TAC THENL
+     [ALL_TAC;
+      ACCEPT_TAC(MP (SPECL [sb; sv] (REWRITE_RULE[subsumed] sth)) tr_th)]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The windows of the callees inside the stack region (as in                 *)
+(* s2n_ecc_evp_generate_ephemeral_key_proof.ml).                             *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_SHSA_SUB_NONOV = prove
+ (`(!a n b m c k.
+      contained (b,m) (a:int64,n) /\ nonoverlapping (a,n) (c:int64,k)
+      ==> nonoverlapping (b,m) (c,k)) /\
+   (!a n b m l:(int64#num)list.
+      contained (b,m) (a:int64,n) /\ ALL (nonoverlapping (a,n)) l
+      ==> ALL (nonoverlapping (b,m)) l)`,
+  MATCH_MP_TAC(TAUT `p /\ (p ==> q) ==> p /\ q`) THEN CONJ_TAC THENL
+   [REPEAT STRIP_TAC THEN MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
+    EXISTS_TAC `(a:int64,n:num)` THEN ASM_REWRITE_TAC[] THEN
+    ONCE_REWRITE_TAC[NONOVERLAPPING_SYM] THEN ASM_REWRITE_TAC[];
+    DISCH_TAC THEN REPEAT GEN_TAC THEN
+    REWRITE_TAC[GSYM ALL_MEM; FORALL_PAIR_THM] THEN ASM_MESON_TAC[]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* Calls through the heap, with the tactics of utils/alloc_call.ml, adapted  *)
+(* as in s2n_stuffer_alloc_proof.ml (copies of its helpers).                 *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_SHSA_FRAME_SPLIT_CONV =
+  let mem_tm = `memory:(armstate,int64->byte)component` in
+  let rec leaves tm =
+    match tm with
+      Comb(Comb(Const(",,",_),a),b) -> a::leaves b
+    | _ -> [tm] in
+  let rec spine k tm =
+    if k = 1 then REFL tm else
+    let l,t = dest_binop seq_armstate tm in
+    let th = spine (k - 1) t in
+    let r,s = dest_binop seq_armstate (rhs(concl th)) in
+    TRANS (AP_TERM (mk_comb(seq_armstate,l)) th)
+          (ISPECL [l;r;s] SEQ_ASSOC) in
+  let canon = REWRITE_CONV[MAP; MAYCHANGE; SEQ_ID; GSYM SEQ_ASSOC] in
+  fun tm ->
+    let rec split n l =
+      match l with
+        h::t -> if free_in mem_tm h then n,l else split (n + 1) t
+      | [] -> failwith "FRAME_SPLIT_CONV: no memory in the frame" in
+    let n,suf = split 0 (leaves tm) in
+    if n = 0 then failwith "FRAME_SPLIT_CONV: no registers" else
+    let th_split = spine n tm in
+    let s = rand(rhs(concl th_split)) in
+    let m = match suf with
+        [d] -> d
+      | [Comb(Const("MAYCHANGE",_),l1);
+         Comb(Const("MAYCHANGE",_) as mc,
+              Comb(Comb(Const("MAP",_),_) as mf,rl))] ->
+          let bs = map (fun c -> rand(rand c)) (dest_list l1) in
+          mk_comb(mc,mk_comb(mf,itlist mk_cons bs rl))
+      | _ -> failwith "FRAME_SPLIT_CONV: unexpected memory part" in
+    let th_m = if m = s then REFL s else TRANS (canon s) (SYM(canon m)) in
+    TRANS th_split (AP_TERM (rator(rhs(concl th_split))) th_m);;
+
+let S2N_SHSA_FRAME_IDEMPOT_RULE tm =
+  try assoc tm !alloc_frame_idempot_cache with Failure _ ->
+  let sth = S2N_SHSA_FRAME_SPLIT_CONV tm in
+  let r,m = dest_binop seq_armstate (rhs(concl sth)) in
+  let uth = REWRITE_CONV[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] r in
+  let r' = rhs(concl uth) in
+  let rr' =
+    prove(mk_eq(mk_binop seq_armstate r' r',r'),MAYCHANGE_IDEMPOT_TAC) in
+  let rr = SUBS[SYM uth] rr' in
+  let mm = ISPEC (rand(rand m)) MAYCHANGE_REGIONS_IDEMPOT in
+  let sw = SYM(SUBS[SYM uth] (REGIONS_SWAP_RULE r' m)) in
+  let th = SUBS[SYM sth]
+    (MATCH_MP SEQ_IDEMPOT_SPLIT (CONJ rr (CONJ mm sw))) in
+  alloc_frame_idempot_cache := (tm,th)::(!alloc_frame_idempot_cache); th;;
+
+let S2N_SHSA_IDEMPOT_TAC =
+  W(fun (asl,w) ->
+    let _,_,_,f,_ = goal_frame_of w in
+    let _ = S2N_SHSA_FRAME_IDEMPOT_RULE f in
+    ALL_TAC);;
+
+let S2N_SHSA_FINAL_TAC sv =
+  S2N_SHSA_IDEMPOT_TAC THEN S2N_SHSA_ALLOC_FINAL_STATE_TAC sv;;
+
+let S2N_SHSA_STACK_BOUND = prove
+ (`!(sp:int64) sk k a n.
+     nonoverlapping (word_sub sp (word sk),sk + k) (a,n) /\ ~(n = 0)
+     ==> sk + k <= 2 EXP 64`,
+  REPEAT STRIP_TAC THEN ASM_CASES_TAC `sk + k = 0` THEN
+  ASM_REWRITE_TAC[LE_0] THEN
+  MP_TAC(ISPECL [`2 EXP 64`; `val(word_sub sp (word sk):int64)`;
+                 `sk + k:num`; `val(a:int64)`; `n:num`]
+                NONOVERLAPPING_IMP_SMALL_2) THEN
+  ASM_REWRITE_TAC[GSYM DIMINDEX_64; GSYM nonoverlapping] THEN
+  REWRITE_TAC[DIMINDEX_64] THEN ASM_ARITH_TAC);;
+
+(* word_sub (word_add x (word c)) (word(y + k)) for numerals c >= k, as      *)
+(* word_sub (word_add x (word(c - k))) (word y) or word_sub x (word y)       *)
+
+let S2N_SHSA_STACK_NORM_CONV =
+  let lemma = prove
+   (`!x:int64 a b y. word_sub (word_add x (word(a + b))) (word(y + b)) =
+                     word_sub (word_add x (word a)) (word y)`,
+    REWRITE_TAC[WORD_ADD] THEN CONV_TAC WORD_RULE) in
+  fun tm ->
+    match tm with
+      Comb(Comb(Const("word_sub",_),
+                Comb(Comb(Const("word_add",_),x),Comb(Const("word",_),c))),
+           Comb(Const("word",_),Comb(Comb(Const("+",_),y),k)))
+        when is_numeral c && is_numeral k && type_of x = `:int64` ->
+        let cn = dest_numeral c and kn = dest_numeral k in
+        if cn </ kn then failwith "STACK_NORM_CONV" else
+        if cn =/ kn then ISPECL [x; k; y] ALLOC_STACK_OFFSET else
+        let th = ISPECL [x; mk_numeral(cn -/ kn); k; y] lemma in
+        CONV_RULE(LAND_CONV(LAND_CONV(RAND_CONV(RAND_CONV NUM_ADD_CONV)))) th
+    | _ -> failwith "STACK_NORM_CONV";;
+
+(* The snapshot alloc_snapshot heap_repr H L C sv from the assumptions       *)
+(* heap_repr H sv and ALL (\b. read (memory :> bytes b) sv = C b) L, in      *)
+(* place of any other snapshot, with ALL (\b. EX (contained b) regions) L    *)
+(* when L is live H.                                                         *)
+
+let S2N_SHSA_SNAPSHOT_TAC sv =
+  fun (asl,w as gl) ->
+    let ath = snd(find (fun (_,th) -> match concl th with
+        Comb(Comb(Const("ALL",_),
+                  Abs(b,Comb(Comb(Const("=",_),
+                    Comb(Comb(Const("read",_),_),s)),Comb(_,b')))),_) ->
+          s = sv && b' = b
+      | _ -> false) asl) in
+    let model_th = snd(find (fun (_,th) ->
+      match strip_comb(concl th) with
+        Const("allocator_model",_),[_;_;_;_;_;_] -> true
+      | _ -> false) asl) in
+    let hr = el 2 (snd(strip_comb(concl model_th)))
+    and lv = el 3 (snd(strip_comb(concl model_th))) in
+    let hth = snd(find (fun (_,th) -> match concl th with
+        Comb(Comb(hr',_),s) -> hr' = hr && s = sv
+      | _ -> false) asl) in
+    let blocks = rand(concl ath) in
+    let lth =
+      if is_comb blocks && rator blocks = lv &&
+         rand blocks = rand(rator(concl hth))
+      then [CONJUNCT1(MATCH_MP ALLOCATOR_MODEL_LIVE (CONJ model_th hth))]
+      else [] in
+    let sth = PURE_ONCE_REWRITE_RULE[GSYM alloc_snapshot] (CONJ hth ath) in
+    (REPEAT(FIRST_X_ASSUM(K ALL_TAC o check (is_alloc_snapshot o concl))) THEN
+     ASSUME_TAC sth THEN MAP_EVERY ASSUME_TAC lth) gl;;
+
+(* The conditions of the theorem of a callee                                 *)
+
+let S2N_SHSA_HSIDE_TAC =
+  let is_all_nonov tm =
+    match tm with
+      Comb(Comb(Const("ALL",_),Comb(Const("nonoverlapping",_),_)),_) -> true
+    | _ -> false in
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  ALIGNED_WORD_TAC THEN REPEAT CONJ_TAC THEN
+  TRY(CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN NO_TAC) THEN
+  (FIRST_ASSUM ACCEPT_TAC ORELSE
+   (ASM_REWRITE_TAC[] THEN NO_TAC) ORELSE
+   (ASM_REWRITE_TAC[MEM; LE_REFL] THEN NO_TAC) ORELSE
+   W(fun (asl,w) ->
+     if is_all_nonov w then ALL_NONOVERLAPPING_TAC else NO_TAC) ORELSE
+   NONOVERLAPPING_TAC ORELSE
+   (DISJ1_TAC THEN NONOVERLAPPING_TAC) ORELSE
+   (DISJ2_TAC THEN NONOVERLAPPING_TAC) ORELSE
+   (X_GEN_TAC `j:num` THEN DISCH_TAC THEN
+    FIRST_ASSUM(MP_TAC o SPEC `j:num` o check (fun th ->
+      is_forall(concl th) &&
+      can (find_term ((=) `tys:num->int64`)) (concl th) &&
+      can (find_term (fun t -> is_const t &&
+            fst(dest_const t) = "nonoverlapping")) (concl th))) THEN
+    ASM_REWRITE_TAC[] THEN ABBREV_TAC `t = (tys:num->int64) j` THEN
+    STRIP_TAC THEN REPEAT CONJ_TAC THEN
+    FIRST [FIRST_ASSUM ACCEPT_TAC; NONOVERLAPPING_TAC]) ORELSE
+   (PRINT_GOAL_TAC THEN FAIL_TAC "SIDE_TAC"));;
+
+(* SUB_TAC (execth,subth) ilist n: the call of the function of subth after   *)
+(* the bl (or blr) at step n - 1, with the arguments ilist of subth (in      *)
+(* which s is the state before the call)                                     *)
+
+let S2N_SHSA_SUB_TAC (execth,subth) =
+  let subth = REWRITE_RULE[LENGTH_S2N_TLS_LIBS2N_GCC13_O2_MC] subth in
+  let is_contract th =
+    let bod = snd(strip_forall(concl th)) in
+    is_imp bod &&
+    (match fst(strip_comb(rand bod)) with
+       Const("ensures",_) -> true
+     | _ -> false) in
+  fun ilist0 n ->
+    let sv = mk_var("s"^string_of_int(n-1),`:armstate`)
+    and sv' = mk_var("s"^string_of_int n,`:armstate`) in
+    let tv = mk_var(fst(dest_var sv')^"_call",`:armstate`) in
+    let ilist = map (vsubst[sv,`s:armstate`]) ilist0 in
+    let th0 = SPECL ilist subth in
+    S2N_SHSA_IDEMPOT_TAC THEN
+    ALLOC_SNAPSHOT_UPDATE_TAC sv THEN
+    W(fun (asl,w) ->
+      let th1 = REWRITE_RULE
+                 (filter (not o is_contract) (map snd asl) @
+                  [C_ARGUMENTS; C_RETURN; SOME_FLAGS; ALLPAIRS; ALL;
+                   MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI;
+                   MODIFIABLE_SIMD_REGS; MODIFIABLE_GPRS;
+                   MODIFIABLE_UPPER_SIMD_REGS; fst execth]) th0 in
+      MP_TAC(CONV_RULE(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)
+        (CONV_RULE(ONCE_DEPTH_CONV S2N_SHSA_STACK_NORM_CONV) th1))) THEN
+    REWRITE_TAC[NONOVERLAPPING_CLAUSES] THEN
+    W(fun (asl,w) ->
+      if is_imp(lhand w)
+      then ANTS_TAC THENL [S2N_SHSA_HSIDE_TAC; ALL_TAC]
+      else ALL_TAC) THEN
+    MATCH_MP_TAC ALLOC_BIGSTEP THEN CONJ_TAC THENL
+     [BETA_TAC THEN ASM_REWRITE_TAC[] THEN
+      (PRINT_GOAL_TAC THEN FAIL_TAC "SUB_TAC: precondition");
+      ALL_TAC] THEN
+    X_GEN_TAC sv' THEN BETA_TAC THEN
+    DISCH_THEN(CONJUNCTS_THEN2 STRIP_ASSUME_TAC ASSUME_TAC) THEN
+    S2N_SHSA_ALLOC_REBASE_TAC sv sv' THEN
+    ALLOC_CALL_UPDATE_TAC execth sv sv' THEN
+    REPEAT(FIRST_X_ASSUM(K ALL_TAC o check (is_alloc_snapshot o concl))) THEN
+    TRY(S2N_SHSA_SNAPSHOT_TAC sv') THEN
+    ASSUME_TAC(ISPEC sv' MAYCHANGE_STARTER) THEN
+    DISCARD_OLDSTATE_TAC (fst(dest_var sv')) THEN
+    REPEAT(FIRST_X_ASSUM(K ALL_TAC o check (fun th ->
+      vfree_in sv (concl th) || vfree_in tv (concl th))));;
+
+let S2N_SHSA_PLAIN_SUBSUMED_TAC =
+  W(fun (asl,w) ->
+    let d = rand w in
+    let cth = ALLOC_FRAME_CANON_CONV d in
+    let d' = rhs(concl cth) in
+    let idem = prove(mk_eq(mk_binop seq_armstate d' d',d'),
+                     MAYCHANGE_IDEMPOT_TAC) in
+    let rec tac (asl,w as g) =
+      match lhand w with
+        Comb(Comb(Const(",,",_),_),_) ->
+          (MATCH_MP_TAC SUBSUMED_FOR_SEQ THEN
+           CONJ_TAC THENL [ACCEPT_TAC idem; CONJ_TAC THEN tac]) g
+      | _ -> S2N_SHSA_SUBSUMED_LEAF_TAC g in
+    CONV_TAC(RAND_CONV(K cth)) THEN
+    CONV_TAC(LAND_CONV ALLOC_FRAME_CANON_CONV) THEN tac);;
+
+let S2N_SHSA_PLAIN_FRAME_TAC =
+  let pth = prove
+   (`R s s' ==> R subsumed R' ==> R' s s'`,
+    REWRITE_TAC[subsumed] THEN MESON_TAC[]) in
+  FIRST_ASSUM
+   (MATCH_MP_TAC o MATCH_MP pth o check (maychange_term o concl)) THEN
+  REWRITE_TAC[ETA_AX] THEN S2N_SHSA_PLAIN_SUBSUMED_TAC;;
+
+
+(* The blocks whose contents are carried are in the owned regions, and the  *)
+(* snapshot of the allocator at s0 with them                                 *)
+
+let S2N_SHS_BLOCKS_CONTAINED = prove
+ (`!regions align heap_repr live alloc free (h:H) s blocks.
+     allocator_model regions align heap_repr live alloc free /\
+     heap_repr h s /\ (!b. MEM b blocks ==> MEM b (live h))
+     ==> ALL (\b. EX (contained b) regions) blocks`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPEC_ALL ALLOCATOR_MODEL_LIVE) THEN ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[GSYM ALL_MEM] THEN ASM_MESON_TAC[]);;
+
+let S2N_SHS_SNAP0_TAC =
+  S2N_SHSA_SNAPSHOT_TAC `s0:armstate` THEN
+  MP_TAC(ISPECL [`regions:(int64#num)list`; `align:num`;
+                 `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
+                 `alloc:H->num->int64#H`; `free:H->int64->H`; `h:H`;
+                 `s0:armstate`; `blocks:(int64#num)list`]
+                S2N_SHS_BLOCKS_CONTAINED) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC;;
+
+(* The ghosts of the end                                                     *)
+
+let S2N_SHS_HEAP_POST_TAC =
+  W(fun (asl,w) ->
+    let s = rand(lhand(snd(dest_exists w))) in
+    let hth = snd(find (fun (_,th) -> match concl th with
+        Comb(Comb(Var("heap_repr",_),_),s') -> s' = s | _ -> false) asl) in
+    let hv = rand(rator(concl hth)) in
+    EXISTS_TAC hv THEN CONJ_TAC THENL
+     [ACCEPT_TAC hth;
+      FIRST [REWRITE_TAC[] THEN NO_TAC; FIRST_ASSUM ACCEPT_TAC]]);;
+
+let S2N_SHS_KEX_POST_TAC =
+  W(fun (asl,w) ->
+    let s = rand(lhand(lhand(snd(dest_exists w)))) in
+    let kr = mk_comb(`read (memory :> bytes(word_add (conn:int64)
+                        (word 592),440))`,s) in
+    let kth = snd(find (fun (_,th) -> is_eq(concl th) &&
+                         lhand(concl th) = kr) asl) in
+    let kv = rand(concl kth) in
+    EXISTS_TAC kv THEN CONJ_TAC THENL
+     [ACCEPT_TAC kth; FIRST_ASSUM ACCEPT_TAC]);;
+
+
 (* ------------------------------------------------------------------------- *)
 (* The state at 0x8763c, where the two parts meet: the frame and the saved  *)
 (* registers, the fields of the connection that the rest reads, and the     *)
@@ -619,7 +1132,11 @@ let S2N_SHS_MID =
                   s2n_server_extensions_list_gcc13_O2 sm hs12 htype mn av +
                   s2n_extension_type_list__count))
             arr n tys iana resp minv sendf shouldf s) /\
-      read (memory :> bytes(xa,xl)) s = xv`;;
+      read (memory :> bytes(xa,xl)) s = xv /\
+      read (memory :> bytes(word(pc + libs2n_data),libs2n_data_size)) s =
+      dv /\
+      heap_repr (h:H) s /\
+      ALL (\blk. read (memory :> bytes blk) s = cont blk) blocks`;;
 
 let S2N_SHS_ABBREV_VALS_TAC =
   W(fun (asl,w) ->
@@ -683,7 +1200,7 @@ let S2N_SHS_PRESERVE_DATA_TAC =
     `arr:int64`; `n:num`; `tys:num->int64`; `iana:num->int16`;
     `resp:num->byte`; `minv:num->int16`; `sendf:num->int64`;
     `shouldf:num->int64`; `stackpointer:int64`; `conn:int64`;
-    `bdata:int64`; `bsize:int32`; `wc:int32`; `ra:int64`; `rl:num`;
+    `bdata:int64`; `bsize:int32`; `wc:int32`; `ka:int64`; `kl:num`;
     `tlsb:int64`] S2N_SHS_DATA_PRESERVED) THEN
   ANTS_TAC THENL
    [REWRITE_TAC[ALL] THEN REPEAT CONJ_TAC THEN
@@ -763,14 +1280,110 @@ let S2N_SHS_WREG_TAC reg k v =
     ASM_REWRITE_TAC[] THEN CONV_TAC WORD_REDUCE_CONV;
     ALL_TAC];;
 
-let S2N_SHS_PART1_TAC nonnull =
+(* The window of the stack of s2n_get_public_random_data (sk + 16 bytes     *)
+(* below the frame) inside the stack region of the function                  *)
+
+let S2N_SHS_RANDOM_STACK = prove
+ (`!(sp:int64) sk.
+     sk + 16 <= 65744
+     ==> contained (word_sub (word_sub sp (word 144)) (word(sk + 16)),sk + 16)
+                   (word_sub sp (word 65888),65888)`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC CONTAINED_VAL_SUB THEN
+  SUBGOAL_THEN
+   `word_sub (word_sub (word_sub sp (word 144)) (word(sk + 16)))
+             (word_sub sp (word 65888)):int64 =
+    word(65744 - (sk + 16))`
+  SUBST1_TAC THENL
+   [ASM_SIMP_TAC[WORD_SUB] THEN CONV_TAC WORD_RULE; ALL_TAC] THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
+  SUBGOAL_THEN `(65744 - (sk + 16)) MOD 2 EXP 64 = 65744 - (sk + 16)`
+  SUBST1_TAC THENL [MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC; ASM_ARITH_TAC]);;
+
+(* The facts about the window that the theorem of the random needs          *)
+
+let S2N_SHS_RANDOM_STACK_TAC =
+  let w = `word_sub (word_sub stackpointer (word 144)) (word(sk + 16)):int64,
+           sk + 16` in
+  MP_TAC(SPECL [`stackpointer:int64`; `sk:num`] S2N_SHS_RANDOM_STACK) THEN
+  ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; DISCH_TAC] THEN
+  MAP_EVERY (fun r ->
+    SUBGOAL_THEN (list_mk_icomb "nonoverlapping" [w; r]) ASSUME_TAC THENL
+     [MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
+      EXISTS_TAC `word_sub stackpointer (word 65888):int64,65888` THEN
+      CONJ_TAC THENL
+       [FIRST_ASSUM ACCEPT_TAC;
+        ONCE_REWRITE_TAC[NONOVERLAPPING_SYM] THEN NONOVERLAPPING_TAC];
+      ALL_TAC])
+   [`word pc:int64,846976`; `word(pc + 1016080):int64,205832`;
+    `tlsb:int64,36`; `ea:int64,el:num`; `ka:int64,kl:num`;
+    `word_add conn (word 1506):int64,32`] THEN
+  SUBGOAL_THEN
+   (list_mk_icomb "nonoverlapping"
+     [`word_add (word_sub stackpointer (word 144)) (word 80):int64,12`; w])
+  ASSUME_TAC THENL
+   [MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
+    EXISTS_TAC `word_add (word_sub stackpointer (word 144)) (word 80):int64,
+                12` THEN
+    CONJ_TAC THENL
+     [REWRITE_TAC[CONTAINED_REFL];
+      MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
+      EXISTS_TAC `word_sub stackpointer (word 65888):int64,65744` THEN
+      CONJ_TAC THENL
+       [MATCH_MP_TAC CONTAINED_VAL_SUB THEN
+        SUBGOAL_THEN
+         `word_sub (word_sub (word_sub stackpointer (word 144))
+                     (word(sk + 16)))
+                   (word_sub stackpointer (word 65888)):int64 =
+          word(65744 - (sk + 16))`
+        SUBST1_TAC THENL
+         [ASM_SIMP_TAC[WORD_SUB] THEN CONV_TAC WORD_RULE; ALL_TAC] THEN
+        REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
+        SUBGOAL_THEN `(65744 - (sk + 16)) MOD 2 EXP 64 = 65744 - (sk + 16)`
+        SUBST1_TAC THENL
+         [MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC; ASM_ARITH_TAC];
+        NONOVERLAPPING_TAC]];
+    ALL_TAC];;
+
+(* The call of s2n_get_public_random_data at the step 42: its theorem for   *)
+(* the blob of the random, with its hypotheses shown from the facts about    *)
+(* the window of its stack                                                   *)
+
+let S2N_SHS_RAND_CALL_TAC =
+  let th0 = SPECL
+   [`word_add (word_sub stackpointer (word 144)) (word 80):int64`;
+    `word_add conn (word 1506):int64`; `word 32:int32`;
+    `read (memory :> bytes(ka,kl)) s41`; `pc:num`; `read X30 s41`;
+    `read SP s41`; `tga:int64`; `rpf:int64`; `sk:num`; `ka:int64`;
+    `kl:num`; `ko:num->K`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`]
+   S2N_GET_PUBLIC_RANDOM_DATA_GCC13_O2_IMAGE_SUBROUTINE_CORRECT in
+  let ant = lhand(concl th0) in
+  SUBGOAL_THEN ant ASSUME_TAC THENL
+   [REWRITE_TAC[ALL] THEN ASM_REWRITE_TAC[] THEN
+    CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN
+    REPEAT CONJ_TAC THEN
+    FIRST [FIRST_ASSUM ACCEPT_TAC;
+           ALIGNED_WORD_TAC THEN NO_TAC;
+           ONCE_REWRITE_TAC[NONOVERLAPPING_SYM] THEN
+           FIRST_ASSUM ACCEPT_TAC;
+           NONOVERLAPPING_TAC];
+    ALL_TAC] THEN
+  FIRST_ASSUM(fun th ->
+    if concl th = ant then
+      S2N_SUBROUTINE_SIM_TAC
+       (LENGTH_S2N_TLS_LIBS2N_GCC13_O2_MC, S2N_SHS_EXEC,
+        CONV_RULE(DEPTH_CONV WORD_NUM_RED_CONV) (MP th0 th)) [] 42
+    else NO_TAC);;
+
+let S2N_SHS_PART1A_TAC nonnull =
   let ex = S2N_SHS_EXEC in
   let sim th = S2N_SUBROUTINE_SIM_TAC
                 (LENGTH_S2N_TLS_LIBS2N_GCC13_O2_MC, ex, th) in
   let binit = sim S2N_BLOB_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
   and sinit = sim S2N_STUFFER_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
   and rawt = sim S2N_SHS_RAW_WRITE32
-  and mm8 = sim S2N_SHS_MEMMOVE8 in
+  and mm8 = sim S2N_SHS_MEMMOVE8
+  and rsim =
+    sim S2N_GET_PUBLIC_RANDOM_DATA_GCC13_O2_IMAGE_SUBROUTINE_CORRECT in
   let spk k = subst [mk_small_numeral k,`k:num`]
     `word_add (word_sub stackpointer (word 144)) (word k):int64` in
   let rest = [`pc:num`; `read X30 s`; `read SP s`; `tga:int64`;
@@ -781,15 +1394,10 @@ let S2N_SHS_PART1_TAC nonnull =
   (* The end of a path at 0x8763c *)
   let final =
     (if nonnull then S2N_SHS_DATA_NOW_TAC else ALL_TAC) THEN
-    ENSURES_FINAL_STATE_TAC THEN
-    W(fun (asl,w) ->
-      let mcjs,ocjs = partition maychange_term (conjuncts w) in
-      if mcjs = [] then ALL_TAC
-      else if ocjs = [] then S2N_MONOTONE_MAYCHANGE_TAC
-      else
-        let w' = mk_conj(list_mk_conj ocjs,list_mk_conj mcjs) in
-        GEN_REWRITE_TAC I [CONJ_ACI_RULE(mk_eq(w,w'))] THEN
-        CONJ_TAC THENL [ALL_TAC; S2N_MONOTONE_MAYCHANGE_TAC]) THEN
+    W(fun (asl,w) -> S2N_SHSA_FINAL_TAC (rand w)) THEN
+    DISJ1_TAC THEN CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+    CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+    EXISTS_TAC `rnd:byte list` THEN
     RULE_ASSUM_TAC(REWRITE_RULE[READ_BYTELIST_EQ_BYTES]) THEN
     REWRITE_TAC[READ_BYTELIST_EQ_BYTES] THEN
     ASM_REWRITE_TAC[s2n_server_hello_random_gcc13_O2] THEN
@@ -818,7 +1426,7 @@ let S2N_SHS_PART1_TAC nonnull =
   let pcths = [WORD_ZX_ZX_32_64; S2N_SHS_ZX8; S2N_SHS_HI33; S2N_SHS_HI32]
   and eqths = [WORD_ZX_ZX_32_64; S2N_SHS_ZX8; S2N_SHS_EQ33] in
   ENSURES_INIT_TAC "s0" THEN S2N_PCREL_MEMORY_TAC THEN
-  S2N_SHS_S0_TAC nonnull THEN
+  S2N_SHS_S0_TAC nonnull THEN S2N_SHS_SNAP0_TAC THEN
   (* The session id as bytes, with its bound, and addresses not NULL *)
   FIRST_X_ASSUM(STRIP_ASSUME_TAC o REWRITE_RULE[READ_BYTELIST_EQ_BYTES] o
     check (fun th -> is_eq(concl th) && rand(concl th) = `sid:byte list`)) THEN
@@ -853,39 +1461,122 @@ let S2N_SHS_PART1_TAC nonnull =
   ARM_STEPS_TAC ex (32--35) THEN S2N_SHS_WREG_TAC `W2` 35 `word 32:int32` THEN
   binit ([spk 80; `word_add conn (word 1506):int64`; `word 32:int32`] @
          rest) 36 THEN
-  ARM_STEPS_TAC ex (37--41) THEN
-  USE_THEN "rand" (fun th ->
-    sim th [spk 80; `word_add conn (word 1506):int64`; `read X30 s`;
-            `read SP s`] 42) THEN
-  FIRST_X_ASSUM(ASSUME_TAC o REWRITE_RULE[WREG_EXPAND_CLAUSES;
-    READ_COMPONENT_COMPOSE; READ_ZEROTOP_32] o
-    check (fun th -> concl th = `read W0 s42 = word 0`)) THEN
-  ARM_STEPS_TAC ex (43--47) THEN
-  ASM_CASES_TAC `33 < val(sv:byte)` THENL
-   [S2N_PC_TAC pcths THEN ARM_STEPS_TAC ex (48--51) THEN
-    ASM_CASES_TAC `val(av:byte) = 33` THENL
-     [(* TLS 1.2: the bytes ending with 01 *)
-      S2N_PC_TAC eqths THEN
-      ARM_STEPS_TAC ex [52] THEN S2N_ADRP_TAC THEN
-      ARM_STEPS_TAC ex (53--55) THEN
-      downgrade 55 `word_add (word pc) (word 846680):int64`
-       S2N_SHS_DOWNGRADE12 `s2n_server_hello_downgrade_tls12_gcc13_O2`;
-      S2N_PC_TAC eqths THEN ARM_STEPS_TAC ex (52--53) THEN
-      ASM_CASES_TAC `32 < val(av:byte)` THENL
-       [(* TLS 1.3: the random as it is *)
-        SUBGOAL_THEN `~(val(av:byte) < 33)` ASSUME_TAC THENL
-         [UNDISCH_TAC `32 < val(av:byte)` THEN ARITH_TAC; ALL_TAC] THEN
-        S2N_PC_TAC pcths THEN final;
-        (* TLS 1.1 or below: the bytes ending with 00 *)
-        SUBGOAL_THEN `val(av:byte) < 33` ASSUME_TAC THENL
-         [UNDISCH_TAC `~(32 < val(av:byte))` THEN ARITH_TAC; ALL_TAC] THEN
-        S2N_PC_TAC pcths THEN
-        ARM_STEPS_TAC ex [54] THEN S2N_ADRP_TAC THEN
-        ARM_STEPS_TAC ex (55--58) THEN
-        downgrade 58 `word_add (word pc) (word 846688):int64`
-         S2N_SHS_DOWNGRADE11 `s2n_server_hello_downgrade_tls11_gcc13_O2`]];
-    (* A server of TLS 1.2 or below: the random as it is *)
-    S2N_PC_TAC pcths THEN final];;
+  ARM_STEPS_TAC ex (37--41);;
+
+(* The window of the stack of the random generator at an offset from the     *)
+(* stack region of the function, so that the frame tactics see its           *)
+(* containment as arithmetic on the offsets                                  *)
+
+let S2N_SHS_RSTACK_EQ = prove
+ (`!(sp:int64) sk.
+     sk + 16 <= 65744
+     ==> word_sub (word_sub sp (word 144)) (word(sk + 16)) =
+         word_add (word_sub sp (word 65888)) (word(65744 - (sk + 16)))`,
+  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[WORD_SUB] THEN CONV_TAC WORD_RULE);;
+
+let S2N_SHS_RSTACK_TAC =
+  FIRST_ASSUM(fun th ->
+    if concl th = `sk + 16 <= 65744` then
+      RULE_ASSUM_TAC(REWRITE_RULE[MATCH_MP S2N_SHS_RSTACK_EQ th])
+    else NO_TAC);;
+
+let S2N_SHS_PART1C_TAC nonnull =
+  let ex = S2N_SHS_EXEC in
+  let sim th = S2N_SUBROUTINE_SIM_TAC
+                (LENGTH_S2N_TLS_LIBS2N_GCC13_O2_MC, ex, th) in
+  let binit = sim S2N_BLOB_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+  and sinit = sim S2N_STUFFER_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+  and rawt = sim S2N_SHS_RAW_WRITE32
+  and mm8 = sim S2N_SHS_MEMMOVE8
+  and rsim =
+    sim S2N_GET_PUBLIC_RANDOM_DATA_GCC13_O2_IMAGE_SUBROUTINE_CORRECT in
+  let spk k = subst [mk_small_numeral k,`k:num`]
+    `word_add (word_sub stackpointer (word 144)) (word k):int64` in
+  let rest = [`pc:num`; `read X30 s`; `read SP s`; `tga:int64`;
+              `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] in
+  let state k = mk_var("s"^string_of_int k,`:armstate`) in
+  let randfact =
+    `read (memory :> bytelist(word_add conn (word 1506),32))` in
+  (* The end of a path at 0x8763c *)
+  let final =
+    (if nonnull then S2N_SHS_DATA_NOW_TAC else ALL_TAC) THEN
+    W(fun (asl,w) -> S2N_SHSA_FINAL_TAC (rand w)) THEN
+    DISJ1_TAC THEN CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+    CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+    EXISTS_TAC `rnd:byte list` THEN
+    RULE_ASSUM_TAC(REWRITE_RULE[READ_BYTELIST_EQ_BYTES]) THEN
+    REWRITE_TAC[READ_BYTELIST_EQ_BYTES] THEN
+    ASM_REWRITE_TAC[s2n_server_hello_random_gcc13_O2] THEN
+    REPEAT CONJ_TAC THEN TRY(CONV_TAC WORD_RULE) in
+  (* The copy of the 8 bytes of a downgrade protection at the step k + 1, *)
+  (* from the address src, with dth its theorem, and the path to the end   *)
+  let downgrade k src dth def =
+    FIRST_ASSUM(ASSUME_TAC o MATCH_MP S2N_SHS_SPLIT24 o check (fun th ->
+      is_eq(concl th) && lhand(concl th) = mk_comb(randfact,state k))) THEN
+    MP_TAC(REWRITE_RULE[WORD_ADD] (SPECL [`pc:num`; state k] dth)) THEN
+    ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+    SUBGOAL_THEN (mk_neg(mk_eq(src,`word 0:int64`))) ASSUME_TAC THENL
+     [REWRITE_TAC[GSYM WORD_ADD] THEN MATCH_MP_TAC S2N_SHS_PC_NONZERO THEN
+      ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV;
+      ALL_TAC] THEN
+    mm8 ([`word_add conn (word 1530):int64`; src;
+          mk_comb(`num_of_bytelist`,def); `pc:num`; `read X30 s`;
+          `read SP s`; `tga:int64`; `mmf:int64`; `tlsb:int64`; `ea:int64`;
+          `el:num`; `ev:num`]) (k + 1) THEN
+    ARM_STEPS_TAC ex [k + 2] THEN
+    MP_TAC(SPECL [`word_add conn (word 1506):int64`; state(k + 2);
+                  `SUB_LIST(0,24) (rnd:byte list)`; def] S2N_SHS_JOIN32) THEN
+    REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD; S2N_SHS_DOWNGRADE_LENGTH]
+    THEN CONV_TAC(DEPTH_CONV NUM_ADD_CONV) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_TAC THEN final in
+  let pcths = [WORD_ZX_ZX_32_64; S2N_SHS_ZX8; S2N_SHS_HI33; S2N_SHS_HI32]
+  and eqths = [WORD_ZX_ZX_32_64; S2N_SHS_ZX8; S2N_SHS_EQ33] in
+  S2N_SHS_RSTACK_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o check (is_cond o concl)) THEN
+  ASM_CASES_TAC `read X0 s42 = word 0` THEN ASM_REWRITE_TAC[] THENL
+   [CONV_TAC(ONCE_DEPTH_CONV WORD_NUM_RED_CONV) THEN
+    DISCH_THEN(X_CHOOSE_THEN `rnd:byte list` STRIP_ASSUME_TAC) THEN
+    ARM_STEPS_TAC ex (43--47) THEN
+    ASM_CASES_TAC `33 < val(sv:byte)` THENL
+     [S2N_PC_TAC pcths THEN ARM_STEPS_TAC ex (48--51) THEN
+      ASM_CASES_TAC `val(av:byte) = 33` THENL
+       [(* TLS 1.2: the bytes ending with 01 *)
+        S2N_PC_TAC eqths THEN
+        ARM_STEPS_TAC ex [52] THEN S2N_ADRP_TAC THEN
+        ARM_STEPS_TAC ex (53--55) THEN
+        downgrade 55 `word_add (word pc) (word 846680):int64`
+         S2N_SHS_DOWNGRADE12 `s2n_server_hello_downgrade_tls12_gcc13_O2`;
+        S2N_PC_TAC eqths THEN ARM_STEPS_TAC ex (52--53) THEN
+        ASM_CASES_TAC `32 < val(av:byte)` THENL
+         [(* TLS 1.3: the random as it is *)
+          SUBGOAL_THEN `~(val(av:byte) < 33)` ASSUME_TAC THENL
+           [UNDISCH_TAC `32 < val(av:byte)` THEN ARITH_TAC; ALL_TAC] THEN
+          S2N_PC_TAC pcths THEN final;
+          (* TLS 1.1 or below: the bytes ending with 00 *)
+          SUBGOAL_THEN `val(av:byte) < 33` ASSUME_TAC THENL
+           [UNDISCH_TAC `~(32 < val(av:byte))` THEN ARITH_TAC; ALL_TAC] THEN
+          S2N_PC_TAC pcths THEN
+          ARM_STEPS_TAC ex [54] THEN S2N_ADRP_TAC THEN
+          ARM_STEPS_TAC ex (55--58) THEN
+          downgrade 58 `word_add (word pc) (word 846688):int64`
+           S2N_SHS_DOWNGRADE11 `s2n_server_hello_downgrade_tls11_gcc13_O2`]];
+      (* A server of TLS 1.2 or below: the random as it is *)
+      S2N_PC_TAC pcths THEN final];
+    (* The generator failed: the exit with -1 *)
+    STRIP_TAC THEN ARM_STEPS_TAC ex (43--51) THEN
+    W(fun (asl,w) -> S2N_SHSA_FINAL_TAC (rand w)) THEN
+    DISJ2_TAC THEN ASM_REWRITE_TAC[] THEN
+    REPEAT CONJ_TAC THEN
+    FIRST [S2N_SHS_HEAP_POST_TAC; ASM_REWRITE_TAC[] THEN NO_TAC;
+           CONV_TAC WORD_RULE THEN NO_TAC; ALL_TAC]];;
+
+let S2N_SHS_PART1B_TAC nonnull =
+  (* The random data: some bytes rnd, or the failure of the generator      *)
+  S2N_SHS_RANDOM_STACK_TAC THEN S2N_SHS_RAND_CALL_TAC THEN
+  S2N_SHS_PART1C_TAC nonnull;;
+
+let S2N_SHS_PART1_TAC nonnull =
+  S2N_SHS_PART1A_TAC nonnull THEN S2N_SHS_PART1B_TAC nonnull;;
 
 (* ------------------------------------------------------------------------- *)
 (* The second part, from 0x8763c: the fields with                            *)
@@ -1043,17 +1734,14 @@ let S2N_SHS_JOIN_TAC s =
       part];
     ALL_TAC];;
 
-let S2N_SHS_FINAL_TAC =
-  ENSURES_FINAL_STATE_TAC THEN S2N_SHS_ABBREV_VALS_TAC THEN
-  W(fun (asl,w) ->
-    let mcjs,ocjs = partition maychange_term (conjuncts w) in
-    if mcjs = [] then ALL_TAC
-    else if ocjs = [] then S2N_MONOTONE_MAYCHANGE_TAC
-    else
-      let w' = mk_conj(list_mk_conj ocjs,list_mk_conj mcjs) in
-      GEN_REWRITE_TAC I [CONJ_ACI_RULE(mk_eq(w,w'))] THEN
-      CONJ_TAC THENL [ALL_TAC; S2N_MONOTONE_MAYCHANGE_TAC]) THEN
-  ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN TRY(CONV_TAC WORD_RULE);;
+(* The end of a path: the frame from the snapshot of the start of the part, *)
+(* the heap and the kex_params, and the facts of the postcondition          *)
+
+let S2N_SHS_GFINAL_TAC =
+  W(fun (asl,w) -> S2N_SHSA_FINAL_TAC (rand w)) THEN
+  ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN
+  FIRST [S2N_SHS_HEAP_POST_TAC; ASM_REWRITE_TAC[] THEN NO_TAC;
+         CONV_TAC WORD_RULE THEN NO_TAC; ALL_TAC];;
 
 (* The call of s2n_server_hello_write_message (at the step 3) and the exit  *)
 (* after an error of the call before the step k                             *)
@@ -1069,12 +1757,16 @@ let S2N_SHS_WCALL secure cs c =
     `ea:int64`; `el:num`; `ev:num`] 3;;
 
 let S2N_SHS_ERREXIT k =
-  ARM_STEPS_TAC S2N_SHS_EXEC ((k + 1)--(k + 8)) THEN S2N_SHS_FINAL_TAC;;
+  ARM_STEPS_TAC S2N_SHS_EXEC ((k + 1)--(k + 8)) THEN S2N_SHS_GFINAL_TAC;;
 
-(* The start: the bound of the session id and the lengths of the lists      *)
+(* The start: the random of the first part, the bound of the session id and *)
+(* the lengths of the lists, and the snapshot of the allocator               *)
 
 let S2N_SHS_START2_TAC =
-  ENSURES_INIT_TAC "s0" THEN S2N_PCREL_MEMORY_TAC THEN
+  ENSURES_INIT_TAC "s0" THEN
+  FIRST_X_ASSUM(X_CHOOSE_THEN `rnd:byte list`
+    (REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) o check (is_exists o concl)) THEN
+  S2N_PCREL_MEMORY_TAC THEN
   SUBGOAL_THEN `val(sidlen:byte) < 256` ASSUME_TAC THENL
    [MP_TAC(ISPEC `sidlen:byte` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_8] THEN
     ARITH_TAC;
@@ -1090,7 +1782,8 @@ let S2N_SHS_START2_TAC =
       then MP_TAC th THEN REWRITE_TAC[READ_BYTELIST_EQ_BYTES] THEN
            SIMP_TAC[] THEN NO_TAC
       else NO_TAC);
-    ALL_TAC];;
+    ALL_TAC] THEN
+  S2N_SHS_SNAP0_TAC;;
 
 (* A NULL secure: the error of s2n_server_hello_write_message, with the     *)
 (* cipher suite as a ghost (it is not read)                                 *)
@@ -1115,20 +1808,48 @@ let S2N_SHS_PART2_NULL_TAC =
    `c0:int16` THEN
   S2N_SHS_ERREXIT 3;;
 
+(* The callbacks for the random of the connection: the hypotheses about     *)
+(* them for this j, combined                                                 *)
+
+let S2N_SHS_CBS_SUB_TAC =
+  FIRST_ASSUM(fun th -> if is_forall(concl th) &&
+      can (find_term (fun t -> is_const t && fst(dest_const t) =
+        "s2n_extension_send_send_gcontract_gcc13_O2")) (concl th)
+    then MP_TAC(SPECL
+      [`j:num`; `s2n_server_hello_random_gcc13_O2 sv av rnd`] th)
+    else NO_TAC) THEN
+  FIRST_ASSUM(fun th -> if is_forall(concl th) &&
+      can (find_term (fun t -> is_const t && fst(dest_const t) =
+        "s2n_supported_extensions_gcc13_O2")) (concl th) &&
+      not(can (find_term (fun t -> is_const t && fst(dest_const t) =
+        "s2n_extension_send_send_gcontract_gcc13_O2")) (concl th))
+    then MP_TAC(SPEC `j:num` th) else NO_TAC) THEN
+  FIRST_ASSUM(fun th -> if concl th = `j < n` then REWRITE_TAC[th]
+                        else NO_TAC) THEN
+  FIRST_ASSUM(fun th -> if concl th =
+      `LENGTH(s2n_server_hello_random_gcc13_O2 sv av rnd) = 32`
+    then REWRITE_TAC[th] else NO_TAC) THEN
+  SIMP_TAC[];;
+
 (* The facts at the call of s2n_server_extensions_send (the step 8): the    *)
 (* data of the list, the bytes of the connection, the stack, the stuffer    *)
-(* not NULL, the types separate from the frames, and the room               *)
+(* not NULL, the types separate from the frames, and the callbacks for the  *)
+(* random of the connection                                                  *)
 
 let S2N_SHS_CALL_SETUP_TAC =
   S2N_SHS_DATA_AT_TAC `s7:armstate` THEN
   FIRST_X_ASSUM(STRIP_ASSUME_TAC o REWRITE_RULE[s2n_shs_data_gcc13_O2] o
     check (fun th -> concl th = mk_comb(S2N_SHS_DATA_TM,`s7:armstate`))) THEN
   S2N_SHS_JOIN_TAC `s7:armstate` THEN
-  SUBGOAL_THEN `464 <= val(word_sub stackpointer (word 144):int64)`
+  FIRST_X_ASSUM(ASSUME_TAC o
+    ONCE_REWRITE_RULE[GSYM S2N_SHS_ESG_CONN] o check (fun th ->
+      is_eq(concl th) &&
+      lhand(concl th) = `read (memory :> bytes(conn:int64,4280)) s7`)) THEN
+  SUBGOAL_THEN `65744 <= val(word_sub stackpointer (word 144):int64)`
   ASSUME_TAC THENL
    [REWRITE_TAC[VAL_WORD_SUB_CASES; VAL_WORD; DIMINDEX_64] THEN
     CONV_TAC NUM_REDUCE_CONV THEN
-    UNDISCH_TAC `1168 <= val(stackpointer:int64)` THEN ARITH_TAC;
+    UNDISCH_TAC `65888 <= val(stackpointer:int64)` THEN ARITH_TAC;
     ALL_TAC] THEN
   SUBGOAL_THEN `~(word_add conn (word 1872):int64 = word 0)` ASSUME_TAC
   THENL
@@ -1136,11 +1857,22 @@ let S2N_SHS_CALL_SETUP_TAC =
     ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV;
     ALL_TAC] THEN
   SUBGOAL_THEN
+   `s2n_extension_send_bytes_gcc13_O2 cc 592 440 < 2 EXP (8 * 440)`
+  ASSUME_TAC THENL
+   [REWRITE_TAC[s2n_extension_send_bytes_gcc13_O2; MOD_LT_EQ] THEN
+    REWRITE_TAC[EXP_EQ_0; ARITH_EQ];
+    ALL_TAC] THEN
+  SUBGOAL_THEN
    `!j. j < n
-        ==> ALL (nonoverlapping ((tys:num->int64) j,40))
-             [word_sub (word_sub stackpointer (word 144)) (word 464),464;
-              tlsb,libs2n_tls_size; conn,s2n_connection_size;
-              word_add conn (word 1872),40; bdata:int64,val(bsize:int32)]`
+        ==> ALL (nonoverlapping ((tys:num->int64) j,40)) regions /\
+            nonoverlapping (tys j,40)
+             (word_sub (word_sub stackpointer (word 144)) (word 65744),
+              65744) /\
+            nonoverlapping (tys j,40) (tlsb,36) /\
+            nonoverlapping (tys j,40) (ka,kl) /\
+            nonoverlapping (tys j,40) (conn,4280) /\
+            nonoverlapping (tys j,40) (word_add conn (word 1872),40) /\
+            nonoverlapping (tys j,40) (bdata,val(bsize:int32))`
   ASSUME_TAC THENL
    [X_GEN_TAC `j:num` THEN DISCH_TAC THEN
     REPEAT(FIRST_X_ASSUM(MP_TAC o SPEC `j:num` o check (fun th ->
@@ -1149,19 +1881,36 @@ let S2N_SHS_CALL_SETUP_TAC =
                         fst(dest_const t) = "nonoverlapping")) (concl th) &&
       can (find_term ((=) `tys:num->int64`)) (concl th)))) THEN
     ASM_REWRITE_TAC[ALL] THEN ABBREV_TAC `t = (tys:num->int64) j` THEN
-    REPEAT STRIP_TAC THEN NONOVERLAPPING_TAC;
+    REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[WORD_RULE `word_sub (word_sub (x:int64) (word 144))
+                                     (word 65744) =
+                           word_sub x (word 65888)`] THEN
+    NONOVERLAPPING_TAC;
     ALL_TAC] THEN
   SUBGOAL_THEN
-   `val(bsize:int32) <
-    (val(wc:int32) + 38 + val(sidlen:byte)) + 2 + s2n_els_room_gcc13_O2 d n
-    ==> ~bit 1 (fl:byte)`
+   `!j. j < n
+        ==> s2n_extension_send_should_send_gcontract_gcc13_O2 (shouldf j)
+             pc tga mmf msf tlsb ea el ev xa xl xv T conn
+             (s2n_extension_send_put_gcc13_O2
+               (s2n_server_hello_send_conn_gcc13_O2 cc
+                 (s2n_server_hello_random_gcc13_O2 sv av rnd))
+               80 3 (s2n_els_snt_gcc13_O2 iana resp minv b av rcv snt j))
+             ((PS:num->num->bool) j) ((b:num->bool) j) /\
+            s2n_extension_send_send_gcontract_gcc13_O2 (sendf j) 65536 pc
+             tga mmf msf tlsb ea el ev xa xl xv dv ka kl regions
+             (heap_repr:H->armstate->bool) live T conn
+             (s2n_extension_send_put_gcc13_O2
+               (s2n_server_hello_send_conn_gcc13_O2 cc
+                 (s2n_server_hello_random_gcc13_O2 sv av rnd))
+               80 3 (s2n_els_snt_gcc13_O2 iana resp minv b av rcv snt j))
+             (PS j) (PS (SUC j)) ((l:num->num) j)
+             ((D:num->byte list->bool) j) /\
+            (!x. PS j x ==> PS (SUC j) x) /\
+            MEM ((iana:num->int16) j) s2n_supported_extensions_gcc13_O2 /\
+            ~((tys:num->int64) j = word 0) /\ ~(shouldf j = word 0) /\
+            ~(sendf j = word 0)`
   ASSUME_TAC THENL
-   [DISCH_TAC THEN
-    FIRST_X_ASSUM(MATCH_MP_TAC o check (fun th -> is_imp(concl th) &&
-      can (find_term (fun t -> is_const t &&
-            fst(dest_const t) = "s2n_els_room_gcc13_O2")) (lhand(concl th)) &&
-      rand(concl th) = `~bit 1 (fl:byte)`)) THEN
-    POP_ASSUM MP_TAC THEN ARITH_TAC;
+   [X_GEN_TAC `j:num` THEN DISCH_TAC THEN S2N_SHS_CBS_SUB_TAC;
     ALL_TAC];;
 
 let S2N_SHS_VALFACT_TAC tm =
@@ -1169,77 +1918,105 @@ let S2N_SHS_VALFACT_TAC tm =
     if concl th = tm then RULE_ASSUM_TAC(REWRITE_RULE[th]) THEN ASSUME_TAC th
     else NO_TAC);;
 
+let S2N_SHS_ROOM_BOUND = prove
+ (`!iana resp minv b d av rcv l i.
+     (!j. j < i /\ s2n_els_sent_gcc13_O2 (iana j) (resp j) (minv j) (b j)
+                    av rcv ==> LENGTH(d j) = l j)
+     ==> LENGTH(tls_list tls_extension
+                 (s2n_els_exts_gcc13_O2 iana resp minv b d av rcv i)) <=
+         s2n_elsg_room_gcc13_O2 l i`,
+  GEN_TAC THEN GEN_TAC THEN GEN_TAC THEN GEN_TAC THEN GEN_TAC THEN
+  GEN_TAC THEN GEN_TAC THEN GEN_TAC THEN INDUCT_TAC THEN
+  REWRITE_TAC[s2n_els_exts_gcc13_O2; s2n_elsg_room_gcc13_O2;
+              TLS_LIST_CLAUSES; LENGTH; LE_REFL] THEN
+  DISCH_TAC THEN
+  REWRITE_TAC[GSYM s2n_els_exts_gcc13_O2; S2N_SHS_BYTES_SUC;
+              LENGTH_APPEND] THEN
+  FIRST_X_ASSUM(MP_TAC o check (is_imp o concl)) THEN
+  ANTS_TAC THENL
+   [REPEAT STRIP_TAC THEN FIRST_X_ASSUM MATCH_MP_TAC THEN
+    ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC;
+    DISCH_TAC] THEN
+  COND_CASES_TAC THEN
+  REWRITE_TAC[S2N_SHS_LENGTH_EXTENSION; LENGTH] THENL
+   [FIRST_X_ASSUM(MP_TAC o SPEC `i:num`) THEN ASM_REWRITE_TAC[LT] THEN
+    ASM_ARITH_TAC;
+    ASM_ARITH_TAC]);;
+
+(* After the call of s2n_server_extensions_send: the extensions written fit  *)
+(* in the stuffer (so that their bytes are kept by the later store)          *)
+
+let S2N_SHS_FIT_TAC =
+  let a = `val(wc:int32) + 38 + val(sidlen:byte)` in
+  let es = `s2n_els_exts_gcc13_O2 iana resp minv b d av rcv n` in
+  SUBGOAL_THEN
+   (subst [a,`a:num`; es,`es:tls_exts`]
+     `a + LENGTH(tls_option tls_extensions
+                  (s2n_server_extensions_gcc13_O2 es)) <= val(bsize:int32)`)
+  ASSUME_TAC THENL
+   [MP_TAC(SPEC es S2N_SHS_OPT_LE) THEN
+    MP_TAC(SPECL [`iana:num->int16`; `resp:num->byte`; `minv:num->int16`;
+                  `b:num->bool`; `d:num->byte list`; `av:byte`; `rcv:num`;
+                  `l:num->num`; `n:num`] S2N_SHS_ROOM_BOUND) THEN
+    ANTS_TAC THENL
+     [REPEAT STRIP_TAC THEN
+      FIRST_X_ASSUM(MP_TAC o SPEC `j:num` o check (fun th ->
+        is_forall(concl th) &&
+        can (find_term ((=) `D:num->byte list->bool`)) (concl th) &&
+        not(can (find_term (fun t -> is_const t && fst(dest_const t) =
+          "s2n_extension_send_send_gcontract_gcc13_O2")) (concl th)))) THEN
+      ASM_SIMP_TAC[];
+      UNDISCH_TAC
+       `(val(wc:int32) + 38 + val(sidlen:byte)) + 2 +
+        s2n_elsg_room_gcc13_O2 l n <= val(bsize:int32)` THEN
+      ARITH_TAC];
+    ALL_TAC];;
+
+let S2N_SHS_KEX2_TAC =
+  W(fun (asl,w) ->
+    let v = lhand(lhand(snd(dest_exists w))) in
+    EXISTS_TAC v THEN ASM_REWRITE_TAC[]);;
+
 let S2N_SHS_PART2_TAC =
   let ex = S2N_SHS_EXEC in
   let a = `val(wc:int32) + 38 + val(sidlen:byte)` in
   let es = `s2n_els_exts_gcc13_O2 iana resp minv b d av rcv n` in
-  let ext = S2N_SUBROUTINE_SIM_TAC
-   (LENGTH_S2N_TLS_LIBS2N_GCC13_O2_MC, ex,
-    S2N_SERVER_EXTENSIONS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT)
+  let ext = S2N_SHSA_SUB_TAC
+   (ex, S2N_SERVER_EXTENSIONS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT)
    [`conn:int64`; `word_add conn (word 1872):int64`; `T`; `sm:int32`;
     `htype:int32`; `mn:int32`; `hs12:num`; `n:num`; `arr:int64`;
     `tys:num->int64`; `iana:num->int16`; `resp:num->byte`;
     `minv:num->int16`; `sendf:num->int64`; `shouldf:num->int64`;
-    `b:num->bool`; `d:num->byte list`; `err:num->num`;
+    `b:num->bool`; `PS:num->num->bool`; `l:num->num`;
+    `D:num->byte list->bool`;
     `s2n_server_hello_send_conn_gcc13_O2 cc
       (s2n_server_hello_random_gcc13_O2 sv av rnd)`;
+    `s2n_extension_send_bytes_gcc13_O2 cc 592 440`;
     `av:byte`; `rcv:num`; `snt:num`; `bdata:int64`; `bsize:int32`;
     `rc:int32`; `word(val(wc:int32) + 38 + val(sidlen:byte)):int32`;
     `word(MAX (val(hwm:int32))
                (val(wc:int32) + 38 + val(sidlen:byte))):int32`;
-    `fl:byte`; `pc:num`; `read X30 s`; `read SP s`; `tga:int64`;
-    `mmf:int64`; `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`;
-    `ev:num`; `xa:int64`; `xl:num`; `xv:num`] 8 in
+    `fl:byte`; `h:H`; `blocks:(int64#num)list`; `cont:int64#num->num`;
+    `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `mmf:int64`;
+    `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`;
+    `xa:int64`; `xl:num`; `xv:num`; `dv:num`; `ka:int64`; `kl:num`;
+    `regions:(int64#num)list`; `align:num`; `heap_repr:H->armstate->bool`;
+    `live:H->(int64#num)list`; `alloc:H->num->int64#H`;
+    `free:H->int64->H`] 8 in
   let vfact = subst [a,`a:num`] `val(word a:int32) = a`
   and mfact = subst [a,`a:num`]
     `val(word(MAX (val(hwm:int32)) a):int32) = MAX (val hwm) a` in
-  let exterr =
-    ext THEN ARM_STEPS_TAC ex (9--16) THEN S2N_SHS_VALFACT_TAC vfact THEN
-    S2N_SHS_FINAL_TAC in
-  REWRITE_TAC[S2N_SHS_ASSOC2] THEN S2N_SHS_START2_TAC THEN
-  S2N_SHS_SECURE_TAC THEN
-  SUBGOAL_THEN `val(wc:int32) <= val(bsize:int32) /\
-                (val bsize < val wc + 38 + val(sidlen:byte)
-                 ==> ~bit 1 (fl:byte))`
+  S2N_SHS_START2_TAC THEN S2N_SHS_SECURE_TAC THEN
+  SUBGOAL_THEN
+   `val(wc:int32) <= val(bsize:int32) /\
+    ~(val bsize < val wc + 2) /\
+    ~(val bsize < val wc + 38 + val(sidlen:byte)) /\
+    (val wc + 38 + val sidlen) + 2 + s2n_elsg_room_gcc13_O2 l n <= val bsize`
   STRIP_ASSUME_TAC THENL
-   [CONJ_TAC THENL
-     [UNDISCH_TAC `val(wc:int32) <= val(hwm:int32)` THEN
-      UNDISCH_TAC `val(hwm:int32) <= val(bsize:int32)` THEN ARITH_TAC;
-      DISCH_TAC THEN
-      FIRST_X_ASSUM(MATCH_MP_TAC o check (fun th -> is_imp(concl th) &&
-        rand(concl th) = `~bit 1 (fl:byte)`)) THEN
-      UNDISCH_TAC `val(bsize:int32) < val(wc:int32) + 38 + val(sidlen:byte)`
-      THEN ARITH_TAC];
-    ALL_TAC] THEN
-  ARM_STEPS_TAC ex (1--2) THEN
-  ASM_CASES_TAC `val(bsize:int32) < val(wc:int32) + 2` THENL
-   [(* The 2 bytes of the version do not fit *)
-    SUBGOAL_THEN `val(bsize:int32) < val(wc:int32) + 38 + val(sidlen:byte) /\
-                  val bsize < (val wc + 38 + val sidlen) + 2`
-    STRIP_ASSUME_TAC THENL
-     [UNDISCH_TAC `val(bsize:int32) < val(wc:int32) + 2` THEN ARITH_TAC;
-      ALL_TAC] THEN
-    S2N_SHS_WCALL `secure:int64` `cs:int64` `c:int16` THEN
-    S2N_SHS_ERREXIT 3;
-    ALL_TAC] THEN
-  SUBGOAL_THEN `~(bdata:int64 = word 0)` ASSUME_TAC THENL
-   [DISCH_TAC THEN FIRST_X_ASSUM(MP_TAC o check (fun th ->
-      is_imp(concl th) && lhand(concl th) = `bdata:int64 = word 0`)) THEN
-    ASM_REWRITE_TAC[] THEN
-    UNDISCH_TAC `~(val(bsize:int32) < val(wc:int32) + 2)` THEN ARITH_TAC;
-    ALL_TAC] THEN
-  ASM_CASES_TAC `val(bsize:int32) < val(wc:int32) + 38 + val(sidlen:byte)`
-  THENL
-   [(* The fields do not fit *)
-    SUBGOAL_THEN
-     `val(bsize:int32) < (val(wc:int32) + 38 + val(sidlen:byte)) + 2`
-    ASSUME_TAC THENL
-     [UNDISCH_TAC
-       `val(bsize:int32) < val(wc:int32) + 38 + val(sidlen:byte)` THEN
-      ARITH_TAC;
-      ALL_TAC] THEN
-    S2N_SHS_WCALL `secure:int64` `cs:int64` `c:int16` THEN
-    S2N_SHS_ERREXIT 3;
+   [UNDISCH_TAC
+     `val(wc:int32) + 38 + val(sidlen:byte) + 2 + s2n_elsg_room_gcc13_O2 l n
+      <= val(bsize:int32)` THEN
+    ARITH_TAC;
     ALL_TAC] THEN
   (* The fields are written: the cursors for the extensions *)
   MP_TAC(ISPEC `bsize:int32` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_32] THEN
@@ -1258,57 +2035,76 @@ let S2N_SHS_PART2_TAC =
   fact `val(word(MAX (val(hwm:int32)) a):int32) = MAX (val hwm) a`
    [nfit; hb; bb] THEN
   fact `MAX (val(hwm:int32)) a <= val(bsize:int32)` [nfit; hb] THEN
+  ARM_STEPS_TAC ex (1--2) THEN
   S2N_SHS_WCALL `secure:int64` `cs:int64` `c:int16` THEN
   ARM_STEPS_TAC ex (4--7) THEN
   S2N_SHS_CALL_SETUP_TAC THEN
-  (* The cases of the theorem of s2n_server_extensions_send *)
-  ASM_CASES_TAC
-   `val(bsize:int32) < (val(wc:int32) + 38 + val(sidlen:byte)) + 2` THENL
-   [exterr; ALL_TAC] THEN
-  ASM_CASES_TAC
-   `s2n_els_error_gcc13_O2 iana resp minv b d err av rcv (val(bsize:int32))
-     ((val(wc:int32) + 38 + val(sidlen:byte)) + 2) n = NONE` THENL
-   [ALL_TAC; exterr] THEN
-  ASM_CASES_TAC
-   `2 EXP 16 <= LENGTH(tls_list tls_extension
-                        (s2n_els_exts_gcc13_O2 iana resp minv b d av rcv n))`
-  THENL [exterr; ALL_TAC] THEN
-  (* The extensions are written: the bytes of the ServerHello, the flag    *)
-  (* and the return                                                        *)
-  SUBGOAL_THEN
-   (subst [a,`a:num`; es,`es:tls_exts`]
-     `a + LENGTH(tls_option tls_extensions
-                  (s2n_server_extensions_gcc13_O2 es)) <= val(bsize:int32)`)
-  ASSUME_TAC THENL
-   [MP_TAC(SPEC es S2N_SHS_OPT_LE) THEN
-    MP_TAC(SPECL [`iana:num->int16`; `resp:num->byte`; `minv:num->int16`;
-                  `b:num->bool`; `d:num->byte list`; `err:num->num`;
-                  `av:byte`; `rcv:num`; `val(bsize:int32)`;
-                  `(val(wc:int32) + 38 + val(sidlen:byte)) + 2`; `n:num`]
-                 S2N_SHS_ERROR_FITS) THEN
-    ANTS_TAC THENL
-     [CONJ_TAC THENL
-       [UNDISCH_TAC
-         `~(val(bsize:int32) < (val(wc:int32) + 38 + val(sidlen:byte)) + 2)`
-        THEN ARITH_TAC;
-        FIRST_ASSUM ACCEPT_TAC];
-      ARITH_TAC];
-    ALL_TAC] THEN
-  ext THEN ARM_STEPS_TAC ex (9--16) THEN
-  S2N_SHS_VALFACT_TAC vfact THEN S2N_SHS_VALFACT_TAC mfact THEN
-  MP_TAC(SPECL [`38 + val(sidlen:byte)`;
-                `word_add bdata (word(val(wc:int32))):int64`;
-                mk_comb(`LENGTH:byte list->num`,
-                  mk_comb(`tls_option tls_extensions`,
-                    mk_comb(`s2n_server_extensions_gcc13_O2`,es)));
-                `s16:armstate`] S2N_SHS_APPEND) THEN
-  REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THEN
-  ASM_REWRITE_TAC[GSYM S2N_SERVER_HELLO_WRITE_MESSAGE_TLS_SERVER_HELLO] THEN
-  DISCH_TAC THEN
-  RULE_ASSUM_TAC(REWRITE_RULE[GSYM WORD_ADD; S2N_SHS_MAX2;
-                              GSYM ADD_ASSOC]) THEN
-  ASM_SIMP_TAC[S2N_SHS_LENGTH_SH] THEN REWRITE_TAC[GSYM ADD_ASSOC] THEN
-  S2N_SHS_FINAL_TAC;;
+  ext THENL
+   [(* The extensions are written: the bytes of the ServerHello, the flag  *)
+    (* and the return                                                      *)
+    S2N_SHS_FIT_TAC THEN ARM_STEPS_TAC ex (9--16) THEN
+    S2N_SHS_VALFACT_TAC vfact THEN S2N_SHS_VALFACT_TAC mfact THEN
+    MP_TAC(SPECL [`38 + val(sidlen:byte)`;
+                  `word_add bdata (word(val(wc:int32))):int64`;
+                  mk_comb(`LENGTH:byte list->num`,
+                    mk_comb(`tls_option tls_extensions`,
+                      mk_comb(`s2n_server_extensions_gcc13_O2`,es)));
+                  `s16:armstate`] S2N_SHS_APPEND) THEN
+    REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THEN
+    ASM_REWRITE_TAC[GSYM S2N_SERVER_HELLO_WRITE_MESSAGE_TLS_SERVER_HELLO] THEN
+    DISCH_TAC THEN
+    RULE_ASSUM_TAC(REWRITE_RULE[GSYM WORD_ADD; S2N_SHS_MAX2;
+                                GSYM ADD_ASSOC]) THEN
+    W(fun (asl,w) -> S2N_SHSA_FINAL_TAC (rand w)) THEN
+    ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN
+    FIRST [S2N_SHS_HEAP_POST_TAC; ASM_REWRITE_TAC[] THEN NO_TAC;
+           CONV_TAC WORD_RULE THEN NO_TAC;
+           DISJ1_TAC THEN
+           MAP_EVERY EXISTS_TAC [`rnd:byte list`; `d:num->byte list`] THEN
+           ASM_SIMP_TAC[S2N_SHS_LENGTH_SH] THEN
+           REWRITE_TAC[GSYM ADD_ASSOC] THEN ASM_REWRITE_TAC[] THEN
+           REPEAT CONJ_TAC THEN
+           FIRST [S2N_SHS_KEX_POST_TAC; S2N_SHS_KEX2_TAC;
+                  ASM_REWRITE_TAC[] THEN NO_TAC;
+                  CONV_TAC WORD_RULE THEN NO_TAC]];
+    (* A callback failed *)
+    ARM_STEPS_TAC ex (9--16) THEN S2N_SHS_GFINAL_TAC];;
+
+(* ------------------------------------------------------------------------- *)
+(* The two parts joined: the first ends at 0x8763c or at the return.         *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_SHS_SPLIT = prove
+ (`!(step:A->A->bool) P Q R C.
+     C ,, C = C /\ (=) subsumed C /\
+     ensures step P (\s. Q s \/ R s) C /\ ensures step Q R C
+     ==> ensures step P R C`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC ENSURES_TRANS_SIMPLE THEN
+  EXISTS_TAC `\s:A. Q s \/ R s` THEN ASM_REWRITE_TAC[] THEN
+  UNDISCH_TAC `ensures (step:A->A->bool) Q R C` THEN
+  UNDISCH_TAC `((=):A->A->bool) subsumed C` THEN
+  REWRITE_TAC[ensures; subsumed] THEN REPEAT STRIP_TAC THENL
+   [ASM_MESON_TAC[];
+    ONCE_REWRITE_TAC[eventually_CASES] THEN DISJ1_TAC THEN
+    BETA_TAC THEN ASM_MESON_TAC[]]);;
+
+let S2N_SHS_MIDQ =
+  let s = `s:armstate` and rnd = `rnd:byte list` in
+  mk_abs(s,
+    mk_conj(`aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc`,
+      mk_conj(`read PC s = word(pc + 0x8763c)`,
+        mk_exists(rnd,
+          mk_conj(`LENGTH(rnd:byte list) = 32`,
+                  rand(concl(BETA_CONV(mk_comb(S2N_SHS_MID,s)))))))));;
+
+let S2N_SHS_SPLIT_TAC =
+  MATCH_MP_TAC S2N_SHS_SPLIT THEN EXISTS_TAC S2N_SHS_MIDQ THEN
+  REPEAT CONJ_TAC THENL
+   [W(fun (asl,w) ->
+      ACCEPT_TAC(S2N_SHSA_FRAME_IDEMPOT_RULE(rand(lhand w))));
+    CONV_TAC(RAND_CONV ALLOC_FRAME_CANON_CONV) THEN ALLOC_SUBSUMED_ID_TAC;
+    ALL_TAC;
+    ALL_TAC];;
 
 (* ------------------------------------------------------------------------- *)
 (* The proof: the error report for a NULL connection, then the two parts,    *)
@@ -1319,68 +2115,35 @@ let S2N_SERVER_HELLO_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
  (S2N_SERVER_HELLO_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
   let ex = S2N_SHS_EXEC in
   let cs = S2N_CALCULATE_STACKTRACE_TAC ex in
-  MAP_EVERY X_GEN_TAC [`conn:int64`; `secure:int64`; `cs:int64`; `sv:byte`;
-    `av:byte`; `sidlen:byte`; `sid:byte list`; `c:int16`; `bdata:int64`;
-    `bsize:int32`; `rc:int32`; `wc:int32`; `hwm:int32`; `fl:byte`;
-    `cc:num`; `rnd:byte list`; `sm:int32`; `htype:int32`; `mn:int32`;
-    `hs12:num`; `n:num`; `arr:int64`; `tys:num->int64`;
-    `iana:num->int16`; `resp:num->byte`; `minv:num->int16`;
-    `sendf:num->int64`; `shouldf:num->int64`; `b:num->bool`;
-    `d:num->byte list`; `err:num->num`; `rcv:num`; `snt:num`; `pc:num`;
-    `returnaddress:int64`; `stackpointer:int64`; `tga:int64`; `mmf:int64`;
-    `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `ra:int64`;
-    `rl:num`; `xa:int64`; `xl:num`; `xv:num`] THEN
-  REWRITE_TAC[ALL; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
-  DISCH_THEN(fun th ->
-    let aligned,rest = CONJ_PAIR th in
-    let size,rest = CONJ_PAIR rest in
-    let spal,rest = CONJ_PAIR rest in
-    let spbig,rest = CONJ_PAIR rest in
-    let nlt,rest = CONJ_PAIR rest in
-    let contract,rest = CONJ_PAIR rest in
-    let mmc,rest = CONJ_PAIR rest in
-    let msc,rest = CONJ_PAIR rest in
-    let lrnd,rest = CONJ_PAIR rest in
-    let rndc,rest = CONJ_PAIR rest in
-    let cbs,rest = CONJ_PAIR rest in
-    ASSUME_TAC aligned THEN ASSUME_TAC size THEN ASSUME_TAC spal THEN
-    ASSUME_TAC spbig THEN ASSUME_TAC nlt THEN ASSUME_TAC contract THEN
-    S2N_TLS_CONTRACTS_TAC contract THEN ASSUME_TAC mmc THEN
-    ASSUME_TAC msc THEN ASSUME_TAC lrnd THEN
-    LABEL_TAC "rand"
-     (REWRITE_RULE[s2n_server_hello_send_random_contract_gcc13_O2; lrnd]
-       rndc) THEN
-    ASSUME_TAC cbs THEN STRIP_ASSUME_TAC rest) THEN
-  ASM_CASES_TAC `conn:int64 = word 0` THEN ASM_REWRITE_TAC[] THENL
+  REPEAT GEN_TAC THEN REWRITE_TAC[ALL; ALLPAIRS] THEN STRIP_TAC THEN
+  FIRST_ASSUM(fun th ->
+    if can (term_match [] `tls_get_addr_contract a b c d e`) (concl th)
+    then S2N_TLS_CONTRACTS_TAC th else NO_TAC) THEN
+  ALLOC_EXISTING_PRESERVED_TAC `SP` THEN
+  ALLOC_EXISTING_PRESERVED_TAC `X30` THEN
+  ALLOC_PRESERVED_TAC "x29_init" `X29` THEN
+  ALLOC_PRESERVED_TAC "x19_init" `X19` THEN
+  ALLOC_PRESERVED_TAC "x20_init" `X20` THEN
+  ALLOC_PRESERVED_TAC "x21_init" `X21` THEN
+  ASM_CASES_TAC `conn:int64 = word 0` THENL
    [(* A NULL connection: the error report *)
-    ENSURES_EXISTING_PRESERVED_TAC `SP` THEN
-    ENSURES_EXISTING_PRESERVED_TAC `X30` THEN
-    ENSURES_PRESERVED_TAC "x29_init" `X29` THEN
-    ENSURES_PRESERVED_TAC "x19_init" `X19` THEN
-    ENSURES_PRESERVED_TAC "x20_init" `X20` THEN
-    ENSURES_INIT_TAC "s0" THEN S2N_PCREL_MEMORY_TAC THEN
+    ASM_REWRITE_TAC[] THEN
+    ENSURES_INIT_TAC "s0" THEN S2N_PCREL_MEMORY_TAC THEN S2N_SHS_SNAP0_TAC THEN
     ARM_STEPS_TAC ex (1--4) THEN S2N_SHS_ERROR_TAC (ex,cs) 1 0 5 THEN
-    ARM_STEPS_TAC ex (34--38) THEN S2N_FINAL_TAC THEN
-    REPEAT CONJ_TAC THEN TRY(CONV_TAC WORD_RULE);
+    ARM_STEPS_TAC ex (34--38) THEN S2N_SHS_GFINAL_TAC;
     ALL_TAC] THEN
   SUBGOAL_THEN `~(val(conn:int64) = 0)` ASSUME_TAC THENL
    [ASM_REWRITE_TAC[VAL_EQ_0]; ALL_TAC] THEN
   FIRST_X_ASSUM(MP_TAC o check (fun th -> is_imp(concl th) &&
     lhand(concl th) = `~(conn:int64 = word 0)`)) THEN
   ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
-  ENSURES_EXISTING_PRESERVED_TAC `SP` THEN
-  ENSURES_EXISTING_PRESERVED_TAC `X30` THEN
-  ENSURES_PRESERVED_TAC "x29_init" `X29` THEN
-  ENSURES_PRESERVED_TAC "x19_init" `X19` THEN
-  ENSURES_PRESERVED_TAC "x20_init" `X20` THEN
-  ENSURES_PRESERVED_TAC "x21_init" `X21` THEN
   ASM_CASES_TAC `secure:int64 = word 0` THENL
-   [ENSURES_SEQUENCE_TAC `pc + 0x8763c` S2N_SHS_MID THEN CONJ_TAC THENL
+   [S2N_SHS_SPLIT_TAC THENL
      [ASM_REWRITE_TAC[] THEN S2N_SHS_PART1_TAC false;
       S2N_SHS_PART2_NULL_TAC];
     FIRST_X_ASSUM(MP_TAC o check (fun th -> is_imp(concl th) &&
       lhand(concl th) = `~(secure:int64 = word 0)`)) THEN
     ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
     S2N_SHS_PRESERVE_DATA_TAC THEN
-    ENSURES_SEQUENCE_TAC `pc + 0x8763c` S2N_SHS_MID THEN CONJ_TAC THENL
+    S2N_SHS_SPLIT_TAC THENL
      [S2N_SHS_PART1_TAC true; S2N_SHS_PART2_TAC]]);;

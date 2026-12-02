@@ -436,6 +436,10 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_key_schedule_set_key_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_key_material_init_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_key_schedule_generate_key_material_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_set_key_cb_instances.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_send_gen_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_send_gen_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_gen_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_send_callbacks_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1467,5 +1471,10 @@ let S2N_KEY_MATERIAL_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_TLS13_KEY_SCHEDULE_GENERATE_KEY_MATERIAL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
  = relative_close
    S2N_TLS13_KEY_SCHEDULE_GENERATE_KEY_MATERIAL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_SEND_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EXTENSION_SEND_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTENSION_LIST_SEND_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EXTENSION_LIST_SEND_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;

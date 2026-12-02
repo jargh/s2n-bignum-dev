@@ -134,3 +134,33 @@ let S2N_ALPN_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
 
 let S2N_ALPN_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   assume_spec S2N_ALPN_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
+
+(* ------------------------------------------------------------------------- *)
+(* The extended contracts of s2n_extension_send_spec.ml, for a stuffer       *)
+(* anywhere (ins: also handshake.io, as the lists pass it) and the second    *)
+(* region (xa,xl), with the same data and error.                             *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_ALPN_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
+ `!pc tga mmf msf tlsb ea el ev xa xl xv ins conn cc slf.
+     s2n_alpns_strlen_contract slf ea el ev /\
+     (!s. read (memory :> bytes(ea,el)) s = ev
+          ==> read (memory :> bytes64(word(pc + got_strlen))) s = slf) /\
+     val conn + s2n_connection_size <= 2 EXP 64 /\
+     (?i. i < s2n_connection__application_protocol_size /\
+          (cc DIV 2 EXP (8 * (s2n_connection__application_protocol + i)))
+          MOD 256 = 0)
+     ==> s2n_extension_send_send_xcontract_gcc13_O2
+          (word(pc + s2n_alpn_send)) 256 pc
+          tga mmf msf tlsb ea el ev xa xl xv ins conn cc
+          (s2n_alpns_tls_protocol_name_list
+            [s2n_alpns_protocol_gcc13_O2 cc]) /\
+         s2n_extension_send_send_error_xcontract_gcc13_O2
+          (word(pc + s2n_alpn_send)) 256 pc
+          tga mmf msf tlsb ea el ev xa xl xv ins conn cc
+          (s2n_alpns_tls_protocol_name_list
+            [s2n_alpns_protocol_gcc13_O2 cc])
+          S2N_ERR_STUFFER_IS_FULL`;;
+
+let S2N_ALPN_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  assume_spec S2N_ALPN_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;

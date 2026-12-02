@@ -222,3 +222,57 @@ let S2N_QUIC_TRANSPORT_PARAMS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     ASM_CASES_TAC `val(qs:int32) = 0` THENL
      [MATCH_MP_TAC(TAUT `F ==> p`) THEN S2N_VAL_ARITH_TAC; ALL_TAC] THEN
     S2N_QTPS_CALL_TAC THEN S2N_QTPS_END_TAC]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The extended contracts, for any location of the stuffer: the same proof   *)
+(* (the blob of the parameters is read from the region of the environment,   *)
+(* which is apart from the stuffer).                                         *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_QUIC_TRANSPORT_PARAMS_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
+ (S2N_QUIC_TRANSPORT_PARAMS_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_qtps_data_gcc13_O2; s2n_qtps_size_gcc13_O2] THEN
+  ABBREV_TAC
+   `qd:int64 =
+    word(cc DIV 2 EXP
+         (8 * s2n_connection__our_quic_transport_parameters__data))` THEN
+  ABBREV_TAC
+   `qs:int32 =
+    word(cc DIV 2 EXP
+         (8 * s2n_connection__our_quic_transport_parameters__size))` THEN
+  STRIP_TAC THEN
+  REWRITE_TAC[s2n_extension_send_send_xcontract_gcc13_O2;
+              s2n_extension_send_send_error_xcontract_gcc13_O2;
+              MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI; ALL] THEN
+  FIRST_ASSUM(fun th ->
+    if concl th = `LENGTH(qv:byte list) = val(qs:int32)`
+    then REWRITE_TAC[th; WORD_VAL] else NO_TAC) THEN
+  CONJ_TAC THEN REPEAT GEN_TAC THEN STRIP_TAC THENL
+   [(* The contract of success *)
+    ASM_CASES_TAC `val(qs:int32) = 0` THENL
+     [SUBGOAL_THEN `qv:byte list = []` SUBST_ALL_TAC THENL
+       [ASM_REWRITE_TAC[GSYM LENGTH_EQ_NIL]; ALL_TAC] THEN
+      S2N_QTPS_START_TAC THEN
+      ARM_STEPS_TAC S2N_QUIC_TRANSPORT_PARAMS_SEND_GCC13_O2_EXEC (1--9) THEN
+      S2N_PC_TAC[WORD_ZX_ZX_32_64] THEN
+      ARM_STEPS_TAC S2N_QUIC_TRANSPORT_PARAMS_SEND_GCC13_O2_EXEC (10--11) THEN
+      S2N_FINAL_TAC THEN
+      REWRITE_TAC[WREG_EXPAND_CLAUSES; READ_COMPONENT_COMPOSE;
+                  READ_ZEROTOP_32; bytelist_clauses] THEN
+      ASM_REWRITE_TAC[ADD_CLAUSES] THEN
+      ASM_SIMP_TAC[ARITH_RULE `a <= b ==> MAX b a = b`; WORD_VAL] THEN
+      FIRST_X_ASSUM(MP_TAC o check (fun th ->
+        concl th = `val(qs:int32) = 0`)) THEN
+      REWRITE_TAC[VAL_EQ_0] THEN DISCH_THEN SUBST1_TAC THEN
+      REPEAT CONJ_TAC THEN TRY(CONV_TAC WORD_REDUCE_CONV THEN NO_TAC) THEN
+      CONV_TAC WORD_RULE;
+      SUBGOAL_THEN `~(val(bsize:int32) < val(wc:int32) + val(qs:int32))`
+      ASSUME_TAC THENL [S2N_VAL_ARITH_TAC; ALL_TAC] THEN
+      S2N_QTPS_CALL_TAC THEN S2N_QTPS_END_TAC THEN
+      REWRITE_TAC[GSYM READ_COMPONENT_COMPOSE; READ_BYTELIST_EQ_BYTES] THEN
+      ASM_REWRITE_TAC[]];
+    (* The contract of the error: the blob is not empty *)
+    ASM_CASES_TAC `val(qs:int32) = 0` THENL
+     [MATCH_MP_TAC(TAUT `F ==> p`) THEN S2N_VAL_ARITH_TAC; ALL_TAC] THEN
+    S2N_QTPS_CALL_TAC THEN S2N_QTPS_END_TAC]);;

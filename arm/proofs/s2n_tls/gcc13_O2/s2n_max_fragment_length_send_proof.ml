@@ -118,3 +118,58 @@ let S2N_MAX_FRAGMENT_LENGTH_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
   ASM_CASES_TAC `val(bsize:int32) < val(wc:int32) + 1` THEN
   TRY(MATCH_MP_TAC(TAUT `F ==> p`) THEN S2N_VAL_ARITH_TAC THEN NO_TAC) THEN
   body);;
+
+(* ------------------------------------------------------------------------- *)
+(* The extended contracts, for any location of the stuffer: the same proof   *)
+(* (the byte of the code is read before the stuffer is written).             *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_MAX_FRAGMENT_LENGTH_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
+ (S2N_MAX_FRAGMENT_LENGTH_SEND_X_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
+  let ex = S2N_MAX_FRAGMENT_LENGTH_SEND_GCC13_O2_EXEC in
+  let w8 = S2N_SUBROUTINE_SIM_TAC
+    (LENGTH_S2N_TLS_LIBS2N_GCC13_O2_MC, ex,
+     S2N_STUFFER_WRITE_UINT8_GCC13_O2_IMAGE_SUBROUTINE_CORRECT) in
+  let body =
+    SUBGOAL_THEN
+     `~(val(conn:int64) = 0) /\ val(wc:int32) <= val(bsize:int32)`
+    STRIP_ASSUME_TAC THENL
+     [ASM_REWRITE_TAC[VAL_EQ_0] THEN S2N_VAL_ARITH_TAC; ALL_TAC] THEN
+    ENSURES_EXISTING_PRESERVED_TAC `SP` THEN
+    ENSURES_PRESERVED_TAC "x29_init" `X29` THEN
+    ENSURES_INIT_TAC "s0" THEN S2N_PCREL_MEMORY_TAC THEN
+    MP_TAC(SPECL [`conn:int64`; `s2n_connection_size:num`; `cc:num`;
+                  `s2n_connection__negotiated_mfl_code:num`; `s0:armstate`]
+           S2N_MFLS_READ_BYTES8) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ARITH_TAC; ASM_REWRITE_TAC[]] THEN
+    DISCH_TAC THEN ARM_STEPS_TAC ex (1--7) THEN
+    SUBGOAL_THEN `read (W1 :> bottom_16 :> bottom_8) s7 = m` ASSUME_TAC THENL
+     [REWRITE_TAC[WREG_EXPAND_CLAUSES; READ_COMPONENT_COMPOSE;
+                  READ_ZEROTOP_32; bottom_16; bottom_8; bottomhalf;
+                  READ_SUBWORD; DIMINDEX_16; DIMINDEX_8] THEN
+      ASM_REWRITE_TAC[] THEN CONV_TAC S2N_MFLS_ZX_CONV THEN
+      REWRITE_TAC[S2N_MFLS_SUB8];
+      ALL_TAC] THEN
+    w8 [`out:int64`; `m:byte`; `bdata:int64`; `bsize:int32`; `wc:int32`;
+        `hwm:int32`; `fl:byte`; `pc:num`; `read X30 s`; `read SP s`;
+        `tga:int64`; `mmf:int64`; `tlsb:int64`; `ea:int64`; `el:num`;
+        `ev:num`] 8 THEN
+    ARM_STEPS_TAC ex (9--11) THEN
+    S2N_FINAL_TAC THEN REWRITE_TAC[S2N_MFLS_BYTELIST1] THEN
+    ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[WREG_EXPAND_CLAUSES; READ_COMPONENT_COMPOSE;
+                READ_ZEROTOP_32] THEN
+    ASM_REWRITE_TAC[] THEN CONV_TAC WORD_REDUCE_CONV THEN
+    REPEAT CONJ_TAC THEN TRY(CONV_TAC WORD_RULE) in
+  REPEAT GEN_TAC THEN
+  ABBREV_TAC
+   `m:byte = word(cc DIV 2 EXP (8 * s2n_connection__negotiated_mfl_code))`
+  THEN
+  REWRITE_TAC[s2n_extension_send_send_xcontract_gcc13_O2;
+              s2n_extension_send_send_error_xcontract_gcc13_O2;
+              s2n_mfls_tls_max_fragment_length; LENGTH; GSYM ONE;
+              MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI; ALL] THEN
+  CONJ_TAC THEN REPEAT GEN_TAC THEN STRIP_TAC THEN
+  ASM_CASES_TAC `val(bsize:int32) < val(wc:int32) + 1` THEN
+  TRY(MATCH_MP_TAC(TAUT `F ==> p`) THEN S2N_VAL_ARITH_TAC THEN NO_TAC) THEN
+  body);;
