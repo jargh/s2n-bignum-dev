@@ -28,12 +28,14 @@
 (* NULL), the early data are accepted: the state becomes                     *)
 (* S2N_EARLY_DATA_ACCEPTED (3). Otherwise conn is stored as the connection   *)
 (* of the struct s2n_offered_early_data in the connection and the callback   *)
-(* is called with conn and the address of that struct; its result is the     *)
-(* 32-bit r and the state it leaves e (given by the contract below, as for   *)
-(* a callback that decides with s2n_offered_early_data_accept or _reject,    *)
-(* which set the state to 3 or 4, or decides later). If r is negative the    *)
-(* error S2N_ERR_CANCELLED is reported; if the state is still 1 (no          *)
-(* decision yet), S2N_ERR_ASYNC_BLOCKED; otherwise the result is 0.          *)
+(* is called with conn and the address of that struct; it returns some       *)
+(* 32-bit r and leaves the state some e (as a callback does that decides     *)
+(* with s2n_offered_early_data_accept or _reject, which set the state to 3   *)
+(* or 4, or decides later), which the contract below does not specify: they  *)
+(* may differ from call to call, and the postcondition says that there are   *)
+(* such r and e. If r is negative the error S2N_ERR_CANCELLED is reported;   *)
+(* if the state is still 1 (no decision yet), S2N_ERR_ASYNC_BLOCKED;         *)
+(* otherwise the result is 0.                                                *)
 (*                                                                           *)
 (* s2n_early_data_aor_state_gcc13_O2 below is the final state. So the        *)
 (* function itself moves the state to 3 only after a successful validation   *)
@@ -69,20 +71,22 @@ let () =
   then failwith "s2n_early_data_accept_or_reject: the bit of the flag";;
 
 (* ------------------------------------------------------------------------- *)
-(* The contract of an early data callback at f that returns r (in w0) and    *)
-(* leaves the state of early data e, for the struct s2n_connection at conn:  *)
-(* called with conn in x0 and the address of its struct                      *)
-(* s2n_offered_early_data (whose connection field is conn) in x1, in the     *)
-(* state 1, it may use n bytes of stack and change no other memory than the  *)
-(* state of early data and s2n-tls's thread-local variables (as the API      *)
-(* functions s2n_offered_early_data_accept and _reject do); it may rely on   *)
-(* the environment of the error reports.                                     *)
+(* The contract of an early data callback at f, for the struct               *)
+(* s2n_connection at conn: called with conn in x0 and the address of its     *)
+(* struct s2n_offered_early_data (whose connection field is conn) in x1, in  *)
+(* the state 1, it returns, having used at most n bytes of stack and changed *)
+(* no other memory than the state of early data and s2n-tls's thread-local   *)
+(* variables (as the API functions s2n_offered_early_data_accept and _reject *)
+(* do); it may rely on the environment of the error reports. Its int result  *)
+(* in w0 and the state of early data it leaves are not specified (they may   *)
+(* depend on anything, e.g. on the application's own state, and differ from  *)
+(* call to call).                                                            *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_early_data_cb_contract_gcc13_O2 = new_definition
  `s2n_early_data_cb_contract_gcc13_O2
     (f:int64) (n:num) (pc:num) (tga:int64) (tlsb:int64) (ea:int64) (el:num)
-    (ev:num) (conn:int64) (r:int32) (e:int32) <=>
+    (ev:num) (conn:int64) <=>
   !returnaddress stackpointer.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
@@ -115,9 +119,7 @@ let s2n_early_data_cb_contract_gcc13_O2 = new_definition
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\
                read (memory :> bytes(ea,el)) s = ev)
-          (\s. read PC s = returnaddress /\ read W0 s = r /\
-               read (memory :> bytes32(word_add conn
-                      (word s2n_connection__early_data_state))) s = e)
+          (\s. read PC s = returnaddress)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18; X30] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word n),n)] ,,
            MAYCHANGE [memory :> bytes(word_add conn
@@ -163,14 +165,14 @@ let s2n_early_data_invariant_gcc13_O2 = new_definition
 
 let S2N_EARLY_DATA_ACCEPT_OR_REJECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
  `!conn eds async secure psk widx actual mode cv sv ap scs maxed pv cs pdata
-   psz pal fl cfg cb r e pc returnaddress stackpointer tga slf tlsb ea el ev.
+   psz pal fl cfg cb pc returnaddress stackpointer tga slf tlsb ea el ev.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      s2n_alpns_strlen_contract slf ea el ev /\
      (~(conn = word 0) /\ ~(cfg = word 0) /\ ~(cb = word 0)
       ==> s2n_early_data_cb_contract_gcc13_O2 cb 256 pc tga tlsb ea el ev
-           conn r e) /\
+           conn) /\
      ALL (nonoverlapping (word_sub stackpointer (word 288),288))
          [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
           word(pc + got_strlen),8;
@@ -276,6 +278,7 @@ let S2N_EARLY_DATA_ACCEPT_OR_REJECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s = word S2N_ERR_NULL
                 else
+                  ?(r:int32) e.
                   read (memory :> bytes32(word_add conn
                          (word s2n_connection__early_data_state))) s =
                   s2n_early_data_aor_state_gcc13_O2 eds async

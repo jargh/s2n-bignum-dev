@@ -620,7 +620,7 @@ let S2N_AM_INTRO_TAC =
     `mode:int32`; `fl:int32`; `sendf:int64`; `sctx:int64`; `rctx:int64`;
     `qb:byte`; `hs12:num`; `sm12:num`; `pc:num`;
     `returnaddress:int64`; `stackpointer:int64`; `tga:int64`; `sof:int64`;
-    `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] THEN
+    `eloc:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] THEN
   REWRITE_TAC[ALL; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
   DISCH_THEN(fun th ->
     let aligned,rest = CONJ_PAIR th in
@@ -767,8 +767,8 @@ let S2N_AM_QUICKACK_TAC =
   fun k ->
     split THEN
     qa [`conn:int64`; `fl:int32`; `rctx:int64`; `qb:byte`; `pc:num`;
-        `read X30 s`; `read SP s`; `tga:int64`; `sof:int64`; `tlsb:int64`;
-        `ea:int64`; `el:num`; `ev:num`] k;;
+        `read X30 s`; `read SP s`; `tga:int64`; `sof:int64`; `eloc:int64`;
+        `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] k;;
 
 let S2N_AM_WAS_CORKED_TAC =
   let wc = S2N_SUBROUTINE_SIM_TAC (LENGTH_S2N_TLS_LIBS2N_GCC13_O2_MC,
@@ -807,8 +807,8 @@ let S2N_AM_CORK_TAC th =
   fun k ->
     S2N_AM_SPLIT_IF_UNKNOWN `sctx:int64 = word 0` THEN
     ck [`conn:int64`; `sctx:int64`; `pc:num`; `read X30 s`; `read SP s`;
-        `tga:int64`; `sof:int64`; `tlsb:int64`; `ea:int64`; `el:num`;
-        `ev:num`] k;;
+        `tga:int64`; `sof:int64`; `eloc:int64`; `tlsb:int64`; `ea:int64`;
+        `el:num`; `ev:num`] k;;
 
 let S2N_AM_SUBS =
   [layout "s2n_socket_quickack", S2N_AM_QUICKACK_TAC;

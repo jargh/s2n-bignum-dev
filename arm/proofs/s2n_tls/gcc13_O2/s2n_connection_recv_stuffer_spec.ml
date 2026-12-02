@@ -40,7 +40,9 @@
 (* when interrupted, and so on), receiving nothing; k = 0 means the end of   *)
 (* the stream. The callback is interrupted only finitely often: a failure    *)
 (* with errno EINTR decreases the measure intr of its state, so the retries  *)
-(* end.                                                                      *)
+(* end. errno is 0 when the callback is called (the function clears it       *)
+(* before each call), so that a callback that fails without setting errno    *)
+(* (as s2n_socket_read does for a NULL buffer) does not appear interrupted.  *)
 (*                                                                           *)
 (* The code reads the fields of the connection without testing conn, so the  *)
 (* statement assumes that conn is not NULL. It covers only the cases where   *)
@@ -87,15 +89,16 @@ let s2n_connection_recv_stuffer_errno_location_contract = new_definition
 (* The contract of a receive callback at f, with the context ctx, using at   *)
 (* most n bytes of stack: called with ctx in x0, a buffer buf in x1 and a    *)
 (* 32-bit length len in w2, in a state where its region (io,iol) has the     *)
-(* bytes st, it either returns (in w0) a number k of at most len and at most *)
+(* bytes st and errno (the 32-bit word at eloc) is 0, which the caller       *)
+(* ensures, it either returns (in w0) a number k of at most len and at most  *)
 (* the length of the input inp st, below 2^31, having written the first k    *)
 (* bytes of inp st at buf and changed its region so that the rest of the     *)
 (* input is the rest of inp st, or returns a negative value, with the input  *)
-(* unchanged, and then if errno (the 32-bit word at eloc) is EINTR (4) the   *)
-(* measure intr of its region has decreased. It may change the bytes of      *)
-(* buf, its region, errno, s2n-tls's thread-local variables and n bytes of   *)
-(* stack, and may rely on the environment of the error reports, as the       *)
-(* functions of the image do (e.g. s2n_socket_read).                         *)
+(* unchanged, and then if errno is EINTR (4) the measure intr of its region  *)
+(* has decreased. It may change the bytes of buf, its region, errno,         *)
+(* s2n-tls's thread-local variables and n bytes of stack, and may rely on    *)
+(* the environment of the error reports, as the functions of the image do    *)
+(* (s2n_socket_read_proof.ml shows that s2n_socket_read meets the contract). *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_connection_recv_stuffer_recv_contract_gcc13_O2 = new_definition
@@ -132,6 +135,7 @@ let s2n_connection_recv_stuffer_recv_contract_gcc13_O2 = new_definition
                read X30 s = returnaddress /\
                read SP s = stackpointer /\
                read X0 s = ctx /\ read X1 s = buf /\ read W2 s = len /\
+               read (memory :> bytes32 eloc) s = word 0 /\
                read (memory :> bytes(io,iol)) s = st /\
                read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
                read (memory :> bytes8

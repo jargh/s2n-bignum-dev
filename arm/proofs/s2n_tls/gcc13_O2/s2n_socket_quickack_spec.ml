@@ -22,8 +22,9 @@
 (* an error s2n_errno and the debug information are set,                     *)
 (* s2n_calculate_stacktrace is called and the result is -1; s2n-tls's        *)
 (* thread-local variables are written only then, so the frame of the         *)
-(* statement is conditional. The function uses 48 bytes of stack for its     *)
-(* frame.                                                                    *)
+(* statement is conditional. setsockopt may set errno (the 32-bit word at    *)
+(* eloc), which is in the frame with the byte of the context. The function   *)
+(* uses 48 bytes of stack for its frame.                                     *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -42,25 +43,27 @@ let () =
   then failwith "s2n_socket_quickack: the bit of managed_recv_io";;
 
 let S2N_SOCKET_QUICKACK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
- `!conn fl rctx qb pc returnaddress stackpointer tga sof tlsb ea el ev.
+ `!conn fl rctx qb pc returnaddress stackpointer tga sof eloc tlsb ea el ev.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
-     s2n_socket_write_cork_setsockopt_contract sof ea el ev /\
+     s2n_socket_write_cork_setsockopt_contract sof eloc ea el ev /\
      ALL (nonoverlapping (word_sub stackpointer (word 48),48))
          [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
           word(pc + got_setsockopt),8;
           word(pc + data_s_s2n_stack_traces_enabled),1;
-          tlsb,libs2n_tls_size; ea,el] /\
+          tlsb,libs2n_tls_size; ea,el; eloc,4] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
           word(pc + data_s_s2n_stack_traces_enabled),1; ea,el] /\
+     ALL (nonoverlapping (eloc,4)) [word pc,libs2n_size; ea,el] /\
      (~(conn = word 0)
       ==> nonoverlapping (conn,s2n_connection_size)
                          (word_sub stackpointer (word 48),48)) /\
      (~(conn = word 0) /\ bit 8 fl /\ ~(rctx = word 0)
       ==> ALL (nonoverlapping (word_add rctx (word 4),1))
-           [word pc,libs2n_size; word_sub stackpointer (word 48),48])
+           [word pc,libs2n_size; word_sub stackpointer (word 48),48;
+            eloc,4])
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_socket_quickack) /\
@@ -99,7 +102,8 @@ let S2N_SOCKET_QUICKACK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
            (if conn = word 0 \/ (bit 8 fl /\ rctx = word 0)
             then MAYCHANGE [memory :> bytes(tlsb,libs2n_tls_size)]
             else if bit 8 fl
-            then MAYCHANGE [memory :> bytes(word_add rctx (word 4),1)]
+            then MAYCHANGE [memory :> bytes(word_add rctx (word 4),1);
+                            memory :> bytes(eloc,4)]
             else MAYCHANGE [memory :> bytes(word_sub stackpointer (word 48),
                                             48)]))`;;
 

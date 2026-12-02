@@ -43,7 +43,10 @@
 (* it sends at least one byte when asked for some (a callback that returned  *)
 (* 0 would make s2n_flush loop for ever), and it is interrupted only         *)
 (* finitely often: a failure with errno EINTR decreases the measure intr of  *)
-(* its state, so the retries end.                                            *)
+(* its state, so the retries end. errno is 0 when the callback is called     *)
+(* (the function clears it before each call), so that a callback that fails  *)
+(* without setting errno (as s2n_socket_write does for a NULL buffer) does   *)
+(* not appear interrupted.                                                   *)
 (*                                                                           *)
 (* The code reads the cursors of the stuffer without testing it, so the      *)
 (* statement assumes that stuffer is not NULL, and it assumes that the read  *)
@@ -69,14 +72,16 @@ let () = List.iter (fun n -> ignore(layout n))
 (* The contract of a send callback at f, with the context ctx, using at most *)
 (* n bytes of stack: called with ctx in x0, a buffer buf in x1 holding the   *)
 (* bytes data and a 32-bit length len (the length of data) in w2, in a state *)
-(* where its region (io,iol) has the bytes st, it either returns (in w0) a   *)
-(* number k of at most len, below 2^31 and not 0 if len is not 0, having     *)
-(* appended the first k bytes of data to its output, or returns a negative   *)
-(* value, with the output unchanged, and then if errno (the 32-bit word at   *)
-(* eloc) is EINTR (4) the measure intr of its region has decreased. It may   *)
-(* change its region, errno, s2n-tls's thread-local variables and n bytes of *)
-(* stack, and may rely on the environment of the error reports, as the       *)
-(* functions of the image do (e.g. s2n_socket_write).                        *)
+(* where its region (io,iol) has the bytes st and errno (the 32-bit word at  *)
+(* eloc) is 0, which the caller ensures, it either returns (in w0) a number  *)
+(* k of at most len, below 2^31 and not 0 if len is not 0, having appended   *)
+(* the first k bytes of data to its output, or returns a negative value,     *)
+(* with the output unchanged, and then if errno is EINTR (4) the measure     *)
+(* intr of its region has decreased. It may change its region, errno,        *)
+(* s2n-tls's thread-local variables and n bytes of stack, and may rely on    *)
+(* the environment of the error reports, as the functions of the image do    *)
+(* (s2n_socket_write_proof.ml shows that s2n_socket_write meets the          *)
+(* contract).                                                                *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_connection_send_stuffer_send_contract_gcc13_O2 = new_definition
@@ -112,6 +117,7 @@ let s2n_connection_send_stuffer_send_contract_gcc13_O2 = new_definition
                read SP s = stackpointer /\
                read X0 s = ctx /\ read X1 s = buf /\ read W2 s = len /\
                read (memory :> bytelist(buf,val len)) s = data /\
+               read (memory :> bytes32 eloc) s = word 0 /\
                read (memory :> bytes(io,iol)) s = st /\
                read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
                read (memory :> bytes8

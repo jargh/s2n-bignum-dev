@@ -53,7 +53,8 @@
 (* which has no other effect, so the statement does not name it. s2n-tls's   *)
 (* thread-local variables are written only for the errors, and that byte     *)
 (* only for bit 8 of fl and a rctx that is not NULL, so the frame of the     *)
-(* statement is conditional. The statement assumes mn < 30 and               *)
+(* statement is conditional; errno (the 32-bit word at eloc), which          *)
+(* setsockopt may set, is in the frame. The statement assumes mn < 30 and    *)
 (* htype < 256, so that the entries read are in the row, and for the TLS 1.2 *)
 (* machine that the entries at mn and mn + 1 are message types (at most      *)
 (* APPLICATION_DATA, 20). The function uses 96 bytes of stack: 48 for its    *)
@@ -132,7 +133,7 @@ let s2n_advance_message_cork_call_gcc13_O2 = new_definition
 
 let S2N_ADVANCE_MESSAGE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
  `!conn sm htype mn mode fl sendf sctx rctx qb hs12 sm12 pc returnaddress
-   stackpointer tga sof tlsb ea el ev.
+   stackpointer tga sof eloc tlsb ea el ev.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\ ~(conn = word 0) /\
      val htype < 256 /\ val mn < 30 /\
@@ -142,21 +143,25 @@ let S2N_ADVANCE_MESSAGE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           s2n_conn_tls12_handshake_entry_gcc13_O2 hs12 (val htype)
             (val mn + 1) <= APPLICATION_DATA) /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
-     s2n_socket_write_cork_setsockopt_contract sof ea el ev /\
+     s2n_socket_write_cork_setsockopt_contract sof eloc ea el ev /\
      ALL (nonoverlapping (word_sub stackpointer (word 96),96))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          tlsb,libs2n_tls_size; ea,el] /\
+          tlsb,libs2n_tls_size; ea,el; eloc,4] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el] /\
+     ALL (nonoverlapping (eloc,4))
+         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+          tlsb,libs2n_tls_size; ea,el] /\
      ALL (nonoverlapping (conn,s2n_connection_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 96),96; tlsb,libs2n_tls_size; ea,el] /\
+          word_sub stackpointer (word 96),96; tlsb,libs2n_tls_size; ea,el;
+          eloc,4] /\
      (bit 8 fl /\ ~(rctx = word 0)
       ==> ALL (nonoverlapping (word_add rctx (word 4),1))
            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
             conn,s2n_connection_size; word_sub stackpointer (word 96),96;
-            tlsb,libs2n_tls_size; ea,el]) /\
+            tlsb,libs2n_tls_size; ea,el; eloc,4]) /\
      (bit 0 fl /\ bit 7 fl /\ ~(sendf = word 0) /\ ~(sctx = word 0)
       ==> nonoverlapping (word_add sctx (word 8),4)
                          (word_sub stackpointer (word 96),96))
@@ -228,7 +233,8 @@ let S2N_ADVANCE_MESSAGE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_add conn
                         (word s2n_connection__handshake__message_number),4);
-                      memory :> bytes(word_sub stackpointer (word 96),96)] ,,
+                      memory :> bytes(word_sub stackpointer (word 96),96);
+                      memory :> bytes(eloc,4)] ,,
            (if bit 8 fl /\ ~(rctx = word 0)
             then MAYCHANGE [memory :> bytes(word_add rctx (word 4),1)]
             else MAYCHANGE [memory :> bytes(word_sub stackpointer (word 96),

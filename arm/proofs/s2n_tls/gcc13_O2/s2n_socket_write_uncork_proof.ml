@@ -45,7 +45,7 @@ let S2N_SOCKET_WRITE_UNCORK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     S2N_FINAL_TAC THEN TRY(CONV_TAC WORD_RULE) in
   MAP_EVERY X_GEN_TAC [`conn:int64`; `sctx:int64`; `pc:num`;
     `returnaddress:int64`; `stackpointer:int64`; `tga:int64`; `sof:int64`;
-    `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] THEN
+    `eloc:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] THEN
   REWRITE_TAC[ALL; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
   DISCH_THEN(fun th ->
     let aligned,rest = CONJ_PAIR th in

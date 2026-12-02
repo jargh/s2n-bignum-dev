@@ -454,6 +454,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_write_hex_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_key_log_tls13_secret_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_call_secret_callbacks_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extract_handshake_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_socket_read_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_socket_write_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1517,5 +1519,9 @@ let S2N_CALL_SECRET_CALLBACKS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_EXTRACT_HANDSHAKE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_EXTRACT_HANDSHAKE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SOCKET_READ_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SOCKET_READ_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SOCKET_WRITE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SOCKET_WRITE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;

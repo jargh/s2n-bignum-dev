@@ -12,13 +12,16 @@
 (* pending decision, the validation (NULL secure or PSK, or the rest of      *)
 (* s2n_early_data_ok_gcc13_O2, whose definition is expanded in the goal and  *)
 (* in the theorem of s2n_early_data_validate, S2N_EDAOR_VALIDATE), a client, *)
-(* the flag early_data_expected, a NULL configuration, no callback, and for  *)
-(* the callback the sign of its result and the state it leaves. Each path    *)
-(* is simulated from the start by S2N_EDAOR_GO_TAC (S2N_RUN_TAC with the     *)
-(* callees, s2n_connection_set_early_data_state for the state nx (4 or 3),   *)
-(* whose changes from 1 are allowed, S2N_EDAOR_TRANSITIONS, resolving the    *)
-(* branches it stops at); the callback is called through its contract, as    *)
-(* in s2n_extension_send_proof.ml (S2N_EDAOR_CALLBACK_TAC).                  *)
+(* the flag early_data_expected, a NULL configuration and no callback. Each  *)
+(* path is simulated from the start by S2N_EDAOR_GO_TAC (S2N_RUN_TAC with    *)
+(* the callees, s2n_connection_set_early_data_state for the state nx (4 or   *)
+(* 3), whose changes from 1 are allowed, S2N_EDAOR_TRANSITIONS, resolving    *)
+(* the branches it stops at); the callback is called through its contract,   *)
+(* as in s2n_extension_send_proof.ml (S2N_EDAOR_CALLBACK_TAC). The contract  *)
+(* does not give the result of the callback or the state it leaves, so these *)
+(* are named after the call (the low half of x0r and e1), the path splits on *)
+(* the sign of the result and on the state, and they are the witnesses of    *)
+(* the existential of the postcondition.                                     *)
 (*                                                                           *)
 (* The lemmas (about the definitions):                                       *)
 (*                                                                           *)
@@ -186,7 +189,14 @@ let S2N_EDAOR_CB_PATH_TAC =
   DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN S2N_EDAOR_VALS_TAC THEN
   S2N_EDAOR_INIT_TAC THEN S2N_EDAOR_GO_TAC `word 3:int32` THEN
   S2N_EDAOR_CALLBACK_TAC "cb" [`read X30 s`; `read SP s`] 27 THEN
-  S2N_EDAOR_GO_TAC `word 3:int32` THEN S2N_FINAL_TAC;;
+  ABBREV_TAC `x0r = read X0 s27` THEN
+  ABBREV_TAC `e1 = read (memory :> bytes32(word_add conn
+                     (word s2n_connection__early_data_state))) s27` THEN
+  ASM_CASES_TAC `bit 31 (word_zx (x0r:int64):int32)` THENL
+   [ALL_TAC; ASM_CASES_TAC `e1:int32 = word 1`] THEN
+  S2N_EDAOR_GO_TAC `word 3:int32` THEN S2N_FINAL_TAC THEN
+  MAP_EVERY EXISTS_TAC [`word_zx (x0r:int64):int32`; `e1:int32`] THEN
+  ASM_REWRITE_TAC[];;
 
 let S2N_EDAOR_OK_TM =
   `widx:int16 = word 0 /\ ~(maxed:int32 = word 0) /\
@@ -205,8 +215,7 @@ let S2N_EARLY_DATA_ACCEPT_OR_REJECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     `secure:int64`; `psk:int64`; `widx:int16`; `actual:byte`; `mode:int32`;
     `cv:byte`; `sv:byte`; `ap:num`; `scs:int64`; `maxed:int32`; `pv:byte`;
     `cs:int64`; `pdata:int64`; `psz:int32`; `pal:byte list`; `fl:int32`;
-    `cfg:int64`; `cb:int64`; `r:int32`; `e:int32`; `pc:num`;
-    `returnaddress:int64`] THEN
+    `cfg:int64`; `cb:int64`; `pc:num`; `returnaddress:int64`] THEN
   WORD_FORALL_OFFSET_TAC 288 THEN
   MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `tga:int64`; `slf:int64`;
     `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] THEN
@@ -258,9 +267,6 @@ let S2N_EARLY_DATA_ACCEPT_OR_REJECT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
                          (ASSUME `~(cb:int64 = word 0)`))))) THEN
   REWRITE_TAC[s2n_early_data_cb_contract_gcc13_O2] THEN
   DISCH_THEN(LABEL_TAC "cb") THEN
-  ASM_CASES_TAC `bit 31 (r:int32)` THEN ASM_REWRITE_TAC[] THENL
-   [S2N_EDAOR_CB_PATH_TAC; ALL_TAC] THEN
-  ASM_CASES_TAC `e:int32 = word 1` THEN ASM_REWRITE_TAC[] THEN
   S2N_EDAOR_CB_PATH_TAC);;
 
 (* ------------------------------------------------------------------------- *)

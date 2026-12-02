@@ -15,7 +15,8 @@
 (* is -1; s2n-tls's thread-local variables are written only then, so the     *)
 (* frame of the statement is conditional. The function uses 32 bytes of      *)
 (* stack for its frame. The contract of setsockopt is that of                *)
-(* s2n_socket_write_cork_spec.ml.                                            *)
+(* s2n_socket_write_cork_spec.ml; setsockopt may set errno (the 32-bit word  *)
+(* at eloc), which is then in the frame too.                                 *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -29,19 +30,20 @@ let () = List.iter (fun n -> ignore(layout n))
   ["s2n_connection__send_io_context"; "got_setsockopt"];;
 
 let S2N_SOCKET_WRITE_UNCORK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
- `!conn sctx pc returnaddress stackpointer tga sof tlsb ea el ev.
+ `!conn sctx pc returnaddress stackpointer tga sof eloc tlsb ea el ev.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
-     s2n_socket_write_cork_setsockopt_contract sof ea el ev /\
+     s2n_socket_write_cork_setsockopt_contract sof eloc ea el ev /\
      ALL (nonoverlapping (word_sub stackpointer (word 32),32))
          [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
           word(pc + got_setsockopt),8;
           word(pc + data_s_s2n_stack_traces_enabled),1;
-          tlsb,libs2n_tls_size; ea,el] /\
+          tlsb,libs2n_tls_size; ea,el; eloc,4] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
           word(pc + data_s_s2n_stack_traces_enabled),1; ea,el] /\
+     ALL (nonoverlapping (eloc,4)) [word pc,libs2n_size; ea,el] /\
      (~(conn = word 0)
       ==> nonoverlapping (conn,s2n_connection_size)
                          (word_sub stackpointer (word 32),32))
@@ -71,8 +73,7 @@ let S2N_SOCKET_WRITE_UNCORK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word 32),32)] ,,
            (if conn = word 0 \/ sctx = word 0
             then MAYCHANGE [memory :> bytes(tlsb,libs2n_tls_size)]
-            else MAYCHANGE [memory :> bytes(word_sub stackpointer (word 32),
-                                            32)]))`;;
+            else MAYCHANGE [memory :> bytes(eloc,4)]))`;;
 
 let S2N_SOCKET_WRITE_UNCORK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   assume_spec S2N_SOCKET_WRITE_UNCORK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
