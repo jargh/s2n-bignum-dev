@@ -6,14 +6,17 @@
 (* ========================================================================= *)
 (* Proof of the theorem of s2n_client_key_share_parse_ecc_spec.ml: the error *)
 (* report for a NULL curve, and otherwise the calls of the three contracts   *)
-(* (the reading of the point, its parsing and, if the library rejects the    *)
-(* point, the freeing of the key), with a case split on the verdict pv curve *)
-(* b before the simulation. The stack pointer is rebased so that the frames  *)
-(* of the function and of its callees are at offsets from one variable.      *)
+(* (the reading of the point, its parsing and, if the parse fails, the       *)
+(* freeing of the key), with a case split on the result of the parse after  *)
+(* its call. The stack pointer is rebased so that the frames of the function *)
+(* and of its callees are at offsets from one variable. Then the version on  *)
+(* the theorems of the callees, from the lemmas of                           *)
+(* s2n_client_key_share_callees_proof.ml.                                    *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_parse_ecc_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/common.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_callees_proof.ml";;
 
 let S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_EXEC =
   S2N_TLS_GCC13_O2_EXEC
@@ -84,6 +87,27 @@ let S2N_CKS_PARSE_ECC_W1_TAC sname =
     ALL_TAC];;
 
 (* ------------------------------------------------------------------------- *)
+(* AWS-LC's region after a parse that failed and the free of the key that   *)
+(* it left: no object has changed.                                           *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_CKS_PARSE_ECC_FRAME_FREED = prove
+ (`!(kv:num->int64->kex_obj option) (ko:num->K) m m' m'' pk.
+     evp_kex_frame kv ko m pk m' /\ evp_kex_frame kv ko m' pk m'' /\
+     (~(pk = word 0) ==> kv m pk = NONE /\ kv m'' pk = NONE) /\
+     (pk = word 0 ==> m'' = m')
+     ==> evp_kex_frame kv ko m (word 0) m''`,
+  REWRITE_TAC[evp_kex_frame] THEN MESON_TAC[]);;
+
+(* The precondition of the free from the postcondition of the parse         *)
+
+let S2N_CKS_PARSE_ECC_FREEABLE = prove
+ (`!(kv:num->int64->kex_obj option) m m' pk.
+     (~(pk = word 0) ==> kv m pk = NONE /\ ?v. kv m' pk = SOME(Kex_pkey v))
+     ==> pk = word 0 \/ ?v. kv m' pk = SOME(Kex_pkey v)`,
+  MESON_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
 (* The theorem.                                                              *)
 (* ------------------------------------------------------------------------- *)
 
@@ -94,34 +118,25 @@ let S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   let cs = S2N_CALCULATE_STACKTRACE_TAC ex in
   let sim th =
     S2N_SUBROUTINE_SIM_TAC (LENGTH_S2N_TLS_LIBS2N_GCC13_O2_MC, ex, th) in
-  let c1th = REWRITE_RULE[s2n_client_key_share_read_point_contract_gcc13_O2]
-   (ASSUME `s2n_client_key_share_read_point_contract_gcc13_O2
-              pc tga tlsb ea el ev`)
-  and c2th = REWRITE_RULE[s2n_client_key_share_parse_point_contract_gcc13_O2]
-   (ASSUME `s2n_client_key_share_parse_point_contract_gcc13_O2
-              pc 2048 tga tlsb ea el ev lr ll pv`)
-  and c3th = REWRITE_RULE[s2n_client_key_share_params_free_contract_gcc13_O2]
-   (ASSUME `s2n_client_key_share_params_free_contract_gcc13_O2
-              pc 2048 tga tlsb ea el ev lr ll`) in
-  (* Up to the return of s2n_ecc_evp_parse_params_point, at step 20 *)
-  let to_parse =
-    ENSURES_INIT_TAC "s0" THEN S2N_PCREL_MEMORY_TAC THEN
-    ARM_STEPS_TAC ex (1--13) THEN
-    S2N_CKS_PARSE_ECC_W1_TAC "s13" THEN
-    sim c1th [`key_share:int64`; `word_zx(cs:byte):int32`;
-              `word_add stackpointer (word 2104):int64`; `data:int64`;
-              `rc:int32`; `wc:int32`; `read X30 s`; `read SP s`] 14 THEN
-    ARM_STEPS_TAC ex (15--19) THEN
-    sim c2th [`word_add stackpointer (word 2104):int64`; `ecc_params:int64`;
-              `word_add data (word(val(rc:int32))):int64`;
-              `word_zx(cs:byte):int32`; `curve:int64`; `b:byte list`;
-              `read X30 s`; `read SP s`] 20 in
+  let c1th = REWRITE_RULE[s2n_ks_read_point_contract_gcc13_O2]
+   (ASSUME `s2n_ks_read_point_contract_gcc13_O2 pc tga tlsb ea el ev`)
+  and c2th = REWRITE_RULE[s2n_ks_parse_point_contract_gcc13_O2]
+   (ASSUME `s2n_ks_parse_point_contract_gcc13_O2 pc 2048 tga pnf stf s1f cnf
+              pif scf pgf cff tlsb ea el ev ka kl
+              (kv:num->int64->kex_obj option) (ko:num->K) pt`)
+  and c3th = REWRITE_RULE[s2n_ks_params_free_contract_gcc13_O2]
+   (ASSUME `s2n_ks_params_free_contract_gcc13_O2 pc 2032 pff ea el ev ka kl
+              (kv:num->int64->kex_obj option) (ko:num->K)`) in
   MAP_EVERY X_GEN_TAC [`key_share:int64`; `curve:int64`; `ecc_params:int64`;
-    `data:int64`; `rc:int32`; `wc:int32`; `cs:byte`; `b:byte list`;
-    `pv:int64->byte list->bool`; `pc:num`; `returnaddress:int64`] THEN
+    `data:int64`; `rc:int32`; `wc:int32`; `cs:byte`; `nid:int32`;
+    `b:byte list`; `m:num`; `pc:num`; `returnaddress:int64`] THEN
   WORD_FORALL_OFFSET_TAC 2128 THEN
-  MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `tga:int64`; `tlsb:int64`;
-    `ea:int64`; `el:num`; `ev:num`; `lr:int64`; `ll:num`] THEN
+  MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `tga:int64`; `pnf:int64`;
+    `stf:int64`; `s1f:int64`; `cnf:int64`; `pif:int64`; `scf:int64`;
+    `pgf:int64`; `cff:int64`; `pff:int64`; `tlsb:int64`; `ea:int64`;
+    `el:num`; `ev:num`; `ka:int64`; `kl:num`;
+    `kv:num->int64->kex_obj option`; `ko:num->K`;
+    `pt:num->byte list->byte list`] THEN
   REWRITE_TAC[ALL; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
   DISCH_THEN(fun th ->
     let aligned,rest = CONJ_PAIR th in
@@ -168,13 +183,71 @@ let S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   ENSURES_PRESERVED_TAC "x19_init" `X19` THEN
   ENSURES_PRESERVED_TAC "x20_init" `X20` THEN
   ENSURES_PRESERVED_TAC "x21_init" `X21` THEN
-  ASM_CASES_TAC `(pv:int64->byte list->bool) curve b` THEN
-  ASM_REWRITE_TAC[] THENL
-   [(* The point is accepted: the result of the parse, 0 *)
-    to_parse THEN ARM_STEPS_TAC ex (21--25) THEN S2N_FINAL_TAC THEN
-    REWRITE_TAC[S2N_CKS_PARSE_ECC_RC];
-    (* It is rejected: NULL curve, the key freed, the result 0 *)
-    to_parse THEN ARM_STEPS_TAC ex (21--24) THEN
-    sim c3th [`ecc_params:int64`; `read X30 s`; `read SP s`] 25 THEN
+  (* Up to the return of s2n_ecc_evp_parse_params_point, at step 20 *)
+  ENSURES_INIT_TAC "s0" THEN S2N_PCREL_MEMORY_TAC THEN
+  ARM_STEPS_TAC ex (1--13) THEN
+  S2N_CKS_PARSE_ECC_W1_TAC "s13" THEN
+  sim c1th [`key_share:int64`; `word_zx(cs:byte):int32`;
+            `word_add stackpointer (word 2104):int64`; `data:int64`;
+            `rc:int32`; `wc:int32`; `read X30 s`; `read SP s`] 14 THEN
+  ARM_STEPS_TAC ex (15--19) THEN
+  sim c2th [`word_add stackpointer (word 2104):int64`; `ecc_params:int64`;
+            `word_add data (word(val(rc:int32))):int64`;
+            `word_zx(cs:byte):int32`; `b:byte list`; `curve:int64`;
+            `nid:int32`; `cs:byte`; `m:num`; `read X30 s`; `read SP s`]
+   20 THEN
+  ASM_CASES_TAC `read X0 s20 = word 0` THENL
+   [(* The parse succeeds: the result 0 *)
+    FIRST_X_ASSUM(MP_TAC o check (is_cond o concl)) THEN
+    ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+    ARM_STEPS_TAC ex (21--25) THEN S2N_FINAL_TAC THEN
+    REWRITE_TAC[S2N_CKS_PARSE_ECC_RC] THEN
+    MAP_EVERY EXISTS_TAC [`pk:int64`; `m':num`] THEN ASM_REWRITE_TAC[] THEN
+    FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      free_in `pk:int64` (concl th) && is_imp(concl th))) THEN
+    ASM_REWRITE_TAC[] THEN MESON_TAC[];
+    (* It fails: NULL curve, the key freed, the result 0 *)
+    FIRST_X_ASSUM(MP_TAC o check (is_cond o concl)) THEN
+    ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+    FIRST_ASSUM(ASSUME_TAC o MATCH_MP S2N_CKS_PARSE_ECC_FREEABLE o
+      check (fun th -> is_imp(concl th) && is_neg(lhand(concl th)) &&
+                       free_in `pk:int64` (concl th))) THEN
+    ARM_STEPS_TAC ex (21--24) THEN
+    sim c3th [`ecc_params:int64`; `pk:int64`; `m':num`; `read X30 s`;
+              `read SP s`] 25 THEN
     ARM_STEPS_TAC ex (26--30) THEN S2N_FINAL_TAC THEN
-    REWRITE_TAC[S2N_CKS_PARSE_ECC_RC]]);;
+    REWRITE_TAC[S2N_CKS_PARSE_ECC_RC] THEN
+    MAP_EVERY EXISTS_TAC [`word 0:int64`; `m'':num`] THEN
+    ASM_REWRITE_TAC[] THEN
+    MATCH_MP_TAC S2N_CKS_PARSE_ECC_FRAME_FREED THEN
+    MAP_EVERY EXISTS_TAC [`m':num`; `pk:int64`] THEN
+    REPEAT(FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      free_in `pk:int64` (concl th) &&
+      (is_imp(concl th) ||
+       name_of(fst(strip_comb(concl th))) = "evp_kex_frame")))) THEN
+    MESON_TAC[]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The version on the theorems of the callees. S2N_CKS_STACK_TAC n k lemma   *)
+(* proves a contract with the stack n from the lemma that gives it with the  *)
+(* stack sk + k, for sk = n - k (2000).                                      *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_CKS_STACK_TAC n k lemma =
+  GEN_REWRITE_TAC ONCE_DEPTH_CONV
+   [ARITH_RULE(mk_eq(mk_small_numeral n,
+                     mk_binop `(+):num->num->num` (mk_small_numeral(n - k))
+                       (mk_small_numeral k)))] THEN
+  MATCH_MP_TAC lemma THEN ASM_REWRITE_TAC[];;
+
+let S2N_CLIENT_KEY_SHARE_PARSE_ECC_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  prove
+  (S2N_CLIENT_KEY_SHARE_PARSE_ECC_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MATCH_MP_TAC
+   S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT THEN
+  ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN
+  FIRST [MATCH_MP_TAC S2N_KS_READ_POINT_CONTRACT_GCC13_O2 THEN
+         ASM_REWRITE_TAC[];
+         S2N_CKS_STACK_TAC 2048 48 S2N_KS_PARSE_POINT_CONTRACT_GCC13_O2;
+         S2N_CKS_STACK_TAC 2032 32 S2N_KS_PARAMS_FREE_CONTRACT_GCC13_O2]);;

@@ -30,41 +30,47 @@
 (* on the length of a key_exchange (the lemmas after it), with nothing after *)
 (* it; s2n_key_shares_out_of_data_gcc13_O2 says which error a malformed      *)
 (* vector gives. As s2n_client_supported_groups_recv, the function finds the *)
-(* server's ECC preferences (the nc curves cp j, with the codes cid j and    *)
-(* the share sizes csz j) and KEM preferences (the nk hybrid groups kg k,    *)
-(* with the codes kid k, curves kcv k, KEMs kkm k, the KEMs' identifiers     *)
-(* knid k and public key lengths kpk k, the share sizes kcs k of the curves  *)
-(* and the flags kfirst k, whose bit 0 says that the KEM's share comes       *)
-(* first), for each entry, through the security policy of the connection;    *)
-(* these lookups fail (at the first entry) with S2N_ERR_NULL for a NULL      *)
-(* configuration or ECC preferences and S2N_ERR_INVALID_ECC_PREFERENCES if   *)
-(* neither policy is set.                                                    *)
+(* server's ECC preferences (the nc curves cp j, with the codes cid j, the   *)
+(* libcrypto nids cnid j and the share sizes csz j) and KEM preferences (the *)
+(* nk hybrid groups kg k, with the codes kid k, curves kcv k, KEMs kkm k,    *)
+(* the KEMs' identifiers knid k and public key lengths kpk k, the nids kcnid *)
+(* k and share sizes kcs k of the curves and the flags kfirst k, whose bit 0 *)
+(* says that the KEM's share comes first), for each entry, through the       *)
+(* security policy of the connection; these lookups fail (at the first       *)
+(* entry) with S2N_ERR_NULL for a NULL configuration or ECC preferences and  *)
+(* S2N_ERR_INVALID_ECC_PREFERENCES if neither policy is set.                 *)
 (*                                                                           *)
 (* For each entry (g,k), in order: the curves are searched in the server's   *)
 (* order, up to the curve cc already kept (from an earlier entry or before   *)
 (* the call: the negotiated_curve of the client's ECC parameters), for the   *)
 (* first one recorded as mutually supported (a slot cslot j not NULL) with   *)
 (* the code g; if it has the share size LENGTH k, its share is parsed with   *)
-(* s2n_client_key_share_parse_ecc into new parameters and, if the library    *)
-(* accepts the point (pv), the client's ECC parameters are freed and         *)
-(* replaced by the new ones (their key is not described). Then the hybrid    *)
-(* groups that are available (as for s2n_kem_group_is_available; post-       *)
-(* quantum key exchange is enabled in this build) are searched in the same   *)
-(* way, up to the group ck already kept, for the first recorded one (a slot  *)
-(* kslot j not NULL) with the code g; if LENGTH k is the sum of the share    *)
-(* sizes of its curve and KEM, the shares are parsed (with                   *)
-(* s2n_kem_recv_public_key and s2n_client_key_share_recv_hybrid_partial_ecc, *)
-(* in the order of kfirst, or the KEM's share only for the curve             *)
-(* s2n_ecc_curve_none) into new parameters, and if both are accepted (pv and *)
-(* kv) the client's KEM group parameters are freed and replaced by the new   *)
-(* ones: their group, KEM and curve (NULL for the curve none) are those of   *)
-(* the group. Shares that are not accepted, or for groups that are not       *)
-(* recorded, are ignored (no error). s2n_key_share_curve_gcc13_O2 and        *)
-(* s2n_key_share_kem_gcc13_O2 below give the result, and the lemmas after    *)
-(* them its relation with RFC 8446, 4.2.8, for a new connection: the curve   *)
-(* kept is the most preferred curve of the server that is recorded (and the  *)
-(* first recorded one with its code) for which the client sent a share that  *)
-(* is accepted; likewise for the available hybrid groups. The server's order *)
+(* s2n_client_key_share_parse_ecc into new parameters and, if AWS-LC accepts *)
+(* the point (at that call: the outcome is nondeterministic), the client's   *)
+(* ECC parameters are freed (s2n_ecc_evp_params_free) and replaced by the    *)
+(* new ones, whose key holds the client's public key. Then the hybrid groups *)
+(* that are available (as for s2n_kem_group_is_available; post-quantum key   *)
+(* exchange is enabled in this build) are searched in the same way, up to    *)
+(* the group ck already kept, for the first recorded one (a slot kslot j not *)
+(* NULL) with the code g; if LENGTH k is the sum of the share sizes of its   *)
+(* curve and KEM, the shares are parsed (with s2n_kem_recv_public_key, which *)
+(* copies the KEM's public key into a new block of the allocator, and        *)
+(* s2n_client_key_share_recv_hybrid_partial_ecc, in the order of kfirst, or  *)
+(* the KEM's share only for the curve s2n_ecc_curve_none) into new           *)
+(* parameters, and if both are accepted (the allocation succeeds and AWS-LC  *)
+(* accepts the point) the client's KEM group parameters are freed            *)
+(* (s2n_kem_group_free) and replaced by the new ones: their group, KEM and   *)
+(* curve (NULL for the curve none) are those of the group. New parameters    *)
+(* that are not kept are freed. Shares that are not accepted, or for groups  *)
+(* that are not recorded, are ignored (no error). The library's verdicts are *)
+(* the booleans vc (curves) and vk (hybrid groups) of the statement, one per *)
+(* entry, existentially: s2n_key_share_curve_gcc13_O2 and                    *)
+(* s2n_key_share_kem_gcc13_O2 below give the result for the entries with     *)
+(* their verdicts (s2n_key_share_zip_gcc13_O2), and the lemmas after them    *)
+(* its relation with RFC 8446, 4.2.8, for a new connection: the curve kept   *)
+(* is the most preferred curve of the server that is recorded (and the first *)
+(* recorded one with its code) for which the client sent a share that was    *)
+(* accepted; likewise for the available hybrid groups. The server's order    *)
 (* decides; the client's order of its shares does not matter.                *)
 (*                                                                           *)
 (* Then, if the handshake is a retried one (s2n_is_hello_retry_handshake)    *)
@@ -75,25 +81,38 @@
 (* s2n_set_hello_retry_required (see its statement), whose result (0 or -1)  *)
 (* is the result.                                                            *)
 (*                                                                           *)
-(* The callees that use the cryptographic library are not proved: their      *)
-(* behaviour is given by the contracts of s2n_client_key_share_parse_ecc_    *)
-(* spec.ml (the points, with the library's verdict pv) and the two below     *)
-(* (the KEM's public key, with the verdict kv, and the freeing of KEM group  *)
-(* parameters), with the region (lr,ll) of the library and 2048 bytes of     *)
-(* stack for it. The statement assumes that the policy's KEM preferences are *)
-(* set (without them, the function fails with S2N_ERR_NULL), that the counts *)
-(* nc and nk are at most 4 (the size of the arrays of mutually supported     *)
+(* In every outcome after the NULL tests the resources stay usable: the      *)
+(* allocator is in some state h' (heap_repr), the live blocks bl of the      *)
+(* caller keep their contents and stay live, the three blobs of the client's *)
+(* KEM parameters (at s2n_ks_client_kem_pub, _priv and _ss) can be freed     *)
+(* (s2n_ks_recv_heap_gcc13_O2, as s2n_kem_group_free requires), and the      *)
+(* client's two keys (of its ECC parameters, s2n_ks_client_key, and of the   *)
+(* ECC parameters of its KEM group parameters, s2n_ks_client_kem_key) are    *)
+(* NULL or distinct keys of AWS-LC, while the other objects of AWS-LC keep   *)
+(* their values (s2n_ks_recv_kex_gcc13_O2).                                  *)
+(*                                                                           *)
+(* The callees that use AWS-LC or the allocator are given by the contracts   *)
+(* of s2n_client_key_share_callees_spec.ml, hypotheses of the statement,     *)
+(* with the stacks that their theorems need for 2000 bytes of stack of       *)
+(* AWS-LC and of the allocator (2048, 2032, 2224 and 2112 bytes);            *)
+(* s2n_client_key_share_recv_proof.ml also derives the version               *)
+(* (..._RECV_CALLEES_...) whose hypotheses are those of the theorems of the  *)
+(* callees. The statement assumes that the policy's KEM preferences are set  *)
+(* (without them, the function fails with S2N_ERR_NULL), that the counts nc  *)
+(* and nk are at most 4 (the size of the arrays of mutually supported        *)
 (* groups) and the pointers of the preferences not NULL (the code reports    *)
 (* S2N_ERR_NULL for a NULL one), that the share sizes of a hybrid group add  *)
 (* up to less than 2 EXP 16, that no curve has the code of a hybrid group    *)
 (* (the IANA codes are distinct; the shares of both are read from the same   *)
 (* stuffer), the invariants of a valid stuffer, that the data of its blob    *)
 (* are not NULL, that the connection, the stuffer and the tables do not      *)
-(* overlap the stack, the TLS block, the library's region or what the        *)
-(* function writes, and that the stack and the connection do not wrap around *)
-(* the end of the address space, which the data of the stuffer end before    *)
-(* (so that the data of a share are not NULL, even for an empty one). It     *)
-(* uses 304 bytes of stack for its frame and 2160 more for its callees.      *)
+(* overlap the stack, the TLS block, AWS-LC's region, the allocator's        *)
+(* regions or what the function writes (s2n_ks_recv_apart_gcc13_O2), that    *)
+(* the client's keys and blobs are as above at the start, and that the stack *)
+(* and the connection do not wrap around the end of the address space, which *)
+(* the data of the stuffer end before (so that the data of a share are not   *)
+(* NULL, even for an empty one). It uses 304 bytes of stack for its frame    *)
+(* and 2224 more for its callees.                                            *)
 (* ========================================================================= *)
 
 needs "common/tls13.ml";;
@@ -113,41 +132,62 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_pq_is_enabled_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_kem_group_is_available_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_is_hello_retry_handshake_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_set_hello_retry_required_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_callees_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_parse_ecc_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_recv_hybrid_partial_ecc_spec.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* Shorter names for the fields of s2n_connection__kex_params that the       *)
 (* function reads or writes: the arrays of the mutually supported curves and *)
-(* hybrid groups, and the client's ECC parameters (curve and key) and KEM    *)
-(* group parameters (104 bytes: the group, the KEM at 8 and the curve at     *)
-(* 88).                                                                      *)
+(* hybrid groups, the client's ECC parameters (curve and key) and KEM group  *)
+(* parameters (104 bytes at s2n_ks_client_kem_group: the group, the KEM at 8 *)
+(* (and its three blobs), and the curve and key of the ECC parameters at 88  *)
+(* and 96).                                                                  *)
 (* ------------------------------------------------------------------------- *)
 
 install_layout
- ["s2n_ks_curves",
-  layout "s2n_connection__kex_params__mutually_supported_curves";
-  "s2n_ks_kem_groups",
-  layout "s2n_connection__kex_params__mutually_supported_kem_groups";
-  "s2n_ks_client_curve",
-  layout("s2n_connection__kex_params__client_ecc_evp_params__" ^
-         "negotiated_curve");
-  "s2n_ks_client_kem_group",
-  layout("s2n_connection__kex_params__client_kem_group_params__" ^
-         "kem_group");
-  "s2n_ks_client_kem",
-  layout("s2n_connection__kex_params__client_kem_group_params__" ^
-         "kem_params__kem");
-  "s2n_ks_client_kem_curve",
-  layout("s2n_connection__kex_params__client_kem_group_params__" ^
-         "ecc_params__negotiated_curve")];;
+ (let kgp = layout "s2n_connection__kex_params__client_kem_group_params" in
+  ["s2n_ks_curves",
+   layout "s2n_connection__kex_params__mutually_supported_curves";
+   "s2n_ks_kem_groups",
+   layout "s2n_connection__kex_params__mutually_supported_kem_groups";
+   "s2n_ks_client_curve",
+   layout("s2n_connection__kex_params__client_ecc_evp_params__" ^
+          "negotiated_curve");
+   "s2n_ks_client_key",
+   layout("s2n_connection__kex_params__client_ecc_evp_params__" ^
+          "evp_pkey");
+   "s2n_ks_client_kem_group",
+   layout("s2n_connection__kex_params__client_kem_group_params__" ^
+          "kem_group");
+   "s2n_ks_client_kem",
+   layout("s2n_connection__kex_params__client_kem_group_params__" ^
+          "kem_params__kem");
+   "s2n_ks_client_kem_pub", kgp + layout "s2n_kgp_pub";
+   "s2n_ks_client_kem_priv", kgp + layout "s2n_kgp_priv";
+   "s2n_ks_client_kem_ss", kgp + layout "s2n_kgp_ss";
+   "s2n_ks_client_kem_curve",
+   layout("s2n_connection__kex_params__client_kem_group_params__" ^
+          "ecc_params__negotiated_curve");
+   "s2n_ks_client_kem_key", kgp + layout "s2n_kgp_pkey"]);;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_client_key_share_recv"; "s2n_kem_recv_public_key";
    "s2n_kem_group_free"; "got_s2n_ecc_curve_none"; "data_s2n_ecc_curve_none";
    "got_s2n_ecc_curve_x25519"; "data_s2n_ecc_curve_x25519";
    "s2n_kem_group__send_kem_first"; "s2n_kem__public_key_length";
+   "got_malloc"; "got_free"; "got_memset"; "got_memmove";
+   "data_s2n_mem_malloc_cb"; "data_s2n_mem_free_cb"; "data_initialized";
+   "s2n_mem_malloc_no_mlock_impl"; "s2n_mem_free_no_mlock_impl";
    "S2N_ERR_STUFFER_OUT_OF_DATA"; "S2N_ERR_BAD_MESSAGE"];;
+
+let () = assert
+  (layout "s2n_ks_client_key" = layout "s2n_ks_client_curve" + 8 &&
+   layout "s2n_ks_client_kem_pub" = layout "s2n_ks_client_kem_group" + 16 &&
+   layout "s2n_ks_client_kem_priv" = layout "s2n_ks_client_kem_group" + 40 &&
+   layout "s2n_ks_client_kem_ss" = layout "s2n_ks_client_kem_group" + 64 &&
+   layout "s2n_ks_client_kem_key" = layout "s2n_ks_client_kem_group" + 96 &&
+   layout "s2n_ks_client_kem_curve" = layout "s2n_ks_client_kem_group" + 88);;
 
 (* ------------------------------------------------------------------------- *)
 (* What the function accepts, as decoders in the style of common/tls13.ml:   *)
@@ -183,6 +223,16 @@ let s2n_key_shares_out_of_data_gcc13_O2 = new_definition
     ?ks t. SUB_LIST(2,LENGTH l - 2) l =
            APPEND (tls_list tls_key_share_entry ks) t /\
            ALL s2n_key_share_wf_gcc13_O2 ks /\ ~(t = []) /\ LENGTH t < 4`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The relation with the decoder of RFC 8446. DECODES: the decoders are the  *)
+(* inverses of the RFC's encodings tls_key_share_entry and                   *)
+(* tls_key_share_client, for all key_exchange values and vectors that fit.   *)
+(* RFC: what the RFC's decoder accepts, the function accepts. NONEMPTY: the  *)
+(* RFC's decoder accepts the function's vectors whose key_exchange values    *)
+(* are not empty. REJECTED: what the function rejects, the RFC's decoder     *)
+(* rejects.                                                                  *)
+(* ------------------------------------------------------------------------- *)
 
 (* ------------------------------------------------------------------------- *)
 (* The relation with the decoder of RFC 8446. DECODES: the decoders are the  *)
@@ -257,20 +307,30 @@ let S2N_GET_KEY_SHARES_GCC13_O2_REJECTED = prove
   ASM_REWRITE_TAC[option_DISTINCT]);;
 
 (* ------------------------------------------------------------------------- *)
-(* The shares kept. s2n_key_share_first_gcc13_O2 n P: the first index below  *)
-(* n with P, or n if there is none. For the curves (j < nc: pointers cp j,   *)
-(* codes cid j, share sizes csz j, slots cslot j of the mutually supported   *)
-(* curves) and the curve cc kept so far, the step for an entry (g,k): the    *)
-(* search stops at the first j that is cc or a recorded curve with the code  *)
-(* g, and the curve is kept if it is not cc, has the share size LENGTH k and *)
-(* the library accepts the share (pv). For the hybrid groups (k < nk, with   *)
-(* ka k their availability) the same, among the available groups, for the    *)
-(* triple (group, KEM, curve) kept: a group is kept if LENGTH k is the sum   *)
-(* kcs + kpk of the share sizes of its curve and its KEM and the library     *)
-(* accepts the KEM's share (kv) and the curve's (pv), which come in the      *)
-(* order of kfirst (the KEM's alone for the curve none). The results are the *)
-(* steps over the entries in order.                                          *)
+(* The shares kept. The library's verdict on each share is a boolean of its *)
+(* own (AWS-LC may reject a point or fail, and an allocation may fail, at    *)
+(* each call, nondeterministically): s2n_key_share_zip_gcc13_O2 ks vs pairs  *)
+(* the entries ks with the verdicts vs, as triples (g,k,b).                  *)
+(* s2n_key_share_first_gcc13_O2 n P: the first index below n with P, or n if *)
+(* there is none. For the curves (j < nc: pointers cp j, codes cid j, share  *)
+(* sizes csz j, slots cslot j of the mutually supported curves) and the      *)
+(* curve cc kept so far, the step for an entry (g,k,b): the search stops at  *)
+(* the first j that is cc or a recorded curve with the code g, and the curve *)
+(* is kept if it is not cc, has the share size LENGTH k and the share was    *)
+(* accepted (b). For the hybrid groups (k < nk, with kav k their             *)
+(* availability) the same, among the available groups, for the triple       *)
+(* (group, KEM, curve) kept: a group is kept if LENGTH k is the sum kcs +    *)
+(* kpk of the share sizes of its curve and its KEM and its shares were       *)
+(* accepted (b: the copy of the KEM's public key into a new block of the     *)
+(* allocator and, unless the curve is s2n_ecc_curve_none, the parse of the   *)
+(* curve's point, in the order of kfirst). The results are the steps over    *)
+(* the entries in order.                                                     *)
 (* ------------------------------------------------------------------------- *)
+
+let s2n_key_share_zip_gcc13_O2 = define
+ `(s2n_key_share_zip_gcc13_O2 [] (vs:bool list) = []) /\
+  (s2n_key_share_zip_gcc13_O2 (CONS (e:int16#byte list) es) vs =
+     CONS (FST e,SND e,HD vs) (s2n_key_share_zip_gcc13_O2 es (TL vs)))`;;
 
 let s2n_key_share_first_gcc13_O2 = new_definition
  `s2n_key_share_first_gcc13_O2 n (P:num->bool) =
@@ -278,50 +338,38 @@ let s2n_key_share_first_gcc13_O2 = new_definition
 
 let s2n_key_share_curve_step_gcc13_O2 = define
  `s2n_key_share_curve_step_gcc13_O2 nc (cp:num->int64) (cid:num->int16)
-     (csz:num->byte) (cslot:num->int64) (pv:int64->byte list->bool)
-     (cc:int64) (g:int16,k:byte list) =
+     (csz:num->byte) (cslot:num->int64) (cc:int64)
+     (g:int16,k:byte list,b:bool) =
     let j = s2n_key_share_first_gcc13_O2 nc
               (\j. cp j = cc \/ ~(cslot j = word 0) /\ cid j = g) in
-    if j < nc /\ ~(cp j = cc) /\ LENGTH k = val(csz j) /\ pv (cp j) k
+    if j < nc /\ ~(cp j = cc) /\ LENGTH k = val(csz j) /\ b
     then cp j else cc`;;
 
 let s2n_key_share_curve_gcc13_O2 = define
- `(s2n_key_share_curve_gcc13_O2 nc cp cid csz cslot pv cc [] = cc) /\
-  (s2n_key_share_curve_gcc13_O2 nc cp cid csz cslot pv cc (CONS e es) =
-     s2n_key_share_curve_gcc13_O2 nc cp cid csz cslot pv
-      (s2n_key_share_curve_step_gcc13_O2 nc cp cid csz cslot pv cc e) es)`;;
-
-let s2n_key_share_kem_accept_gcc13_O2 = new_definition
- `s2n_key_share_kem_accept_gcc13_O2 (none:int64) (curve:int64) (kem:int64)
-     (first:bool) cs pk (pv:int64->byte list->bool)
-     (kv:int64->byte list->bool) (k:byte list) <=>
-    if curve = none then kv kem (SUB_LIST(0,pk) k)
-    else if first
-    then kv kem (SUB_LIST(0,pk) k) /\ pv curve (SUB_LIST(pk,cs) k)
-    else pv curve (SUB_LIST(0,cs) k) /\ kv kem (SUB_LIST(cs,pk) k)`;;
+ `(s2n_key_share_curve_gcc13_O2 nc cp cid csz cslot cc [] = cc) /\
+  (s2n_key_share_curve_gcc13_O2 nc cp cid csz cslot cc (CONS e es) =
+     s2n_key_share_curve_gcc13_O2 nc cp cid csz cslot
+      (s2n_key_share_curve_step_gcc13_O2 nc cp cid csz cslot cc e) es)`;;
 
 let s2n_key_share_kem_step_gcc13_O2 = define
- `s2n_key_share_kem_step_gcc13_O2 none nk (kg:num->int64) (ka:num->bool)
-     (kid:num->int16) (kcv:num->int64) (kkm:num->int64) (kfirst:num->byte)
-     (kcs:num->byte) (kpk:num->int16) (kslot:num->int64) pv kv
-     (ck:int64,ckm:int64,ckc:int64) (g:int16,k:byte list) =
+ `s2n_key_share_kem_step_gcc13_O2 none nk (kg:num->int64) (kav:num->bool)
+     (kid:num->int16) (kcv:num->int64) (kkm:num->int64) (kcs:num->byte)
+     (kpk:num->int16) (kslot:num->int64) (ck:int64,ckm:int64,ckc:int64)
+     (g:int16,k:byte list,b:bool) =
     let j = s2n_key_share_first_gcc13_O2 nk
-              (\j. ka j /\ (kg j = ck \/ ~(kslot j = word 0) /\ kid j = g)) in
-    if j < nk /\ ~(kg j = ck) /\ LENGTH k = val(kcs j) + val(kpk j) /\
-       s2n_key_share_kem_accept_gcc13_O2 none (kcv j) (kkm j)
-        (bit 0 (kfirst j)) (val(kcs j)) (val(kpk j)) pv kv k
+              (\j. kav j /\ (kg j = ck \/ ~(kslot j = word 0) /\ kid j = g)) in
+    if j < nk /\ ~(kg j = ck) /\ LENGTH k = val(kcs j) + val(kpk j) /\ b
     then kg j,kkm j,(if kcv j = none then word 0 else kcv j)
     else ck,ckm,ckc`;;
 
 let s2n_key_share_kem_gcc13_O2 = define
- `(s2n_key_share_kem_gcc13_O2 none nk kg ka kid kcv kkm kfirst kcs kpk kslot
-     pv kv st [] = st) /\
-  (s2n_key_share_kem_gcc13_O2 none nk kg ka kid kcv kkm kfirst kcs kpk kslot
-     pv kv st (CONS e es) =
-     s2n_key_share_kem_gcc13_O2 none nk kg ka kid kcv kkm kfirst kcs kpk
-      kslot pv kv
-      (s2n_key_share_kem_step_gcc13_O2 none nk kg ka kid kcv kkm kfirst kcs
-        kpk kslot pv kv st e) es)`;;
+ `(s2n_key_share_kem_gcc13_O2 none nk kg kav kid kcv kkm kcs kpk kslot st [] =
+   st) /\
+  (s2n_key_share_kem_gcc13_O2 none nk kg kav kid kcv kkm kcs kpk kslot st
+     (CONS e es) =
+     s2n_key_share_kem_gcc13_O2 none nk kg kav kid kcv kkm kcs kpk kslot
+      (s2n_key_share_kem_step_gcc13_O2 none nk kg kav kid kcv kkm kcs kpk
+        kslot st e) es)`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The relation with RFC 8446, 4.2.8. Both folds are instances of one        *)
@@ -330,41 +378,41 @@ let s2n_key_share_kem_gcc13_O2 = define
 (* (keyeq) or is recorded (recd) with the code of the entry, and keeps it if *)
 (* it is not the one kept and the share is accepted. For a connection that   *)
 (* has kept nothing yet, with the candidates distinct and not NULL, the one  *)
-(* kept after the client's entries ks is given by                            *)
-(* s2n_key_share_chosen_gcc13_O2: the most preferred candidate of the server *)
-(* (the least index) that is available and recorded as mutually supported,   *)
-(* is the first such one with its code, and for which the client sent a      *)
-(* share that is accepted (of the right size, and accepted by the library).  *)
-(* The client's order of the shares, repeated shares and shares for other    *)
-(* groups do not matter (S2N_KEY_SHARE_CURVE_GCC13_O2_RFC and                *)
-(* S2N_KEY_SHARE_KEM_GCC13_O2_RFC).                                          *)
+(* kept after the client's entries ks (with the library's verdicts) is given *)
+(* by s2n_key_share_chosen_gcc13_O2: the most preferred candidate of the     *)
+(* server (the least index) that is available and recorded as mutually       *)
+(* supported, is the first such one with its code, and for which the client  *)
+(* sent a share that is accepted (of the right size, and accepted by the     *)
+(* library at its call). The client's order of the shares, repeated shares   *)
+(* and shares for other groups do not matter (S2N_KEY_SHARE_CURVE_GCC13_O2_  *)
+(* RFC and S2N_KEY_SHARE_KEM_GCC13_O2_RFC).                                  *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_key_share_chosen_gcc13_O2 = new_definition
  `s2n_key_share_chosen_gcc13_O2 n (recd:num->bool) (code:num->int16)
-    (acc:num->byte list->bool) (ks:(int16#byte list)list) =
+    (acc:num->B->bool) (ks:(int16#B)list) =
     s2n_key_share_first_gcc13_O2 n
      (\j. recd j /\ (!j'. j' < j /\ recd j' ==> ~(code j' = code j)) /\
           ?e. MEM e ks /\ FST e = code j /\ acc j (SND e))`;;
 
 let s2n_key_share_gstep_gcc13_O2 = define
  `s2n_key_share_gstep_gcc13_O2 n (av:num->bool) (keyeq:num->A->bool)
-     (recd:num->bool) (code:num->int16) (acc:num->byte list->bool)
-     (key:num->A) (st:A) (g:int16,k:byte list) =
+     (recd:num->bool) (code:num->int16) (acc:num->B->bool)
+     (key:num->A) (st:A) (g:int16,k:B) =
     let j = s2n_key_share_first_gcc13_O2 n
               (\j. av j /\ (keyeq j st \/ recd j /\ code j = g)) in
     if j < n /\ ~keyeq j st /\ acc j k then key j else st`;;
 
 let s2n_key_share_gfold_gcc13_O2 = define
- `(s2n_key_share_gfold_gcc13_O2 n av keyeq recd code acc key (st:A) [] =
-   st) /\
+ `(s2n_key_share_gfold_gcc13_O2 n av keyeq recd code acc key (st:A)
+     ([]:(int16#B)list) = st) /\
   (s2n_key_share_gfold_gcc13_O2 n av keyeq recd code acc key st (CONS e es) =
      s2n_key_share_gfold_gcc13_O2 n av keyeq recd code acc key
       (s2n_key_share_gstep_gcc13_O2 n av keyeq recd code acc key st e) es)`;;
 
 let s2n_key_share_gval_gcc13_O2 = new_definition
- `s2n_key_share_gval_gcc13_O2 n (av:num->bool) (recd:num->bool) code acc
-     (key:num->A) (none:A) ks =
+ `s2n_key_share_gval_gcc13_O2 n (av:num->bool) (recd:num->bool) code
+     (acc:num->B->bool) (key:num->A) (none:A) ks =
     let j = s2n_key_share_chosen_gcc13_O2 n (\j. av j /\ recd j) code acc ks
     in if j < n then key j else none`;;
 
@@ -425,8 +473,8 @@ let S2N_KEY_SHARE_GSEARCH_GCC13_O2 = prove
       ASM_SIMP_TAC[];
       ASM_SIMP_TAC[]]]);;
 let S2N_KEY_SHARE_GCHOSEN_APPEND_GCC13_O2 = prove
- (`!n recd (code:num->int16) (acc:num->byte list->bool)
-    (pre:(int16#byte list)list) (g:int16) (k:byte list).
+ (`!n recd (code:num->int16) (acc:num->B->bool)
+    (pre:(int16#B)list) (g:int16) (k:B).
      s2n_key_share_chosen_gcc13_O2 n recd code acc (APPEND pre [g,k]) =
      (let i = s2n_key_share_chosen_gcc13_O2 n recd code acc pre
       and jg = s2n_key_share_first_gcc13_O2 n (\j. recd j /\ code j = g) in
@@ -436,15 +484,15 @@ let S2N_KEY_SHARE_GCHOSEN_APPEND_GCC13_O2 = prove
   ABBREV_TAC `i = s2n_key_share_first_gcc13_O2 n
     (\j. (recd:num->bool) j /\
          (!j'. j' < j /\ recd j' ==> ~((code:num->int16) j' = code j)) /\
-         (?e. MEM e (pre:(int16#byte list)list) /\ FST e = code j /\
-              (acc:num->byte list->bool) j (SND e)))` THEN
+         (?e. MEM e (pre:(int16#B)list) /\ FST e = code j /\
+              (acc:num->B->bool) j (SND e)))` THEN
   ABBREV_TAC `jg = s2n_key_share_first_gcc13_O2 n
     (\j. (recd:num->bool) j /\ (code:num->int16) j = g)` THEN
   MP_TAC(ISPECL [`n:num`;
     `\j. (recd:num->bool) j /\
          (!j'. j' < j /\ recd j' ==> ~((code:num->int16) j' = code j)) /\
-         (?e. MEM e (pre:(int16#byte list)list) /\ FST e = code j /\
-              (acc:num->byte list->bool) j (SND e))`]
+         (?e. MEM e (pre:(int16#B)list) /\ FST e = code j /\
+              (acc:num->B->bool) j (SND e))`]
     S2N_KEY_SHARE_FIRST_GCC13_O2_PROPS) THEN
   MP_TAC(ISPECL [`n:num`; `\j. (recd:num->bool) j /\ (code:num->int16) j = g`]
     S2N_KEY_SHARE_FIRST_GCC13_O2_PROPS) THEN
@@ -465,9 +513,9 @@ let S2N_KEY_SHARE_GCHOSEN_APPEND_GCC13_O2 = prove
         (ASSUME `j < i`))) THEN
       REWRITE_TAC[] THEN TRY(MATCH_MP_TAC(TAUT `p ==> ~p ==> F`)) THEN
       REPEAT CONJ_TAC THEN TRY(FIRST_ASSUM ACCEPT_TAC) THEN
-      EXISTS_TAC `e:int16#byte list` THEN ASM_REWRITE_TAC[];
+      EXISTS_TAC `e:int16#B` THEN ASM_REWRITE_TAC[];
       FIRST_X_ASSUM(SUBST_ALL_TAC o check (fun th -> is_eq(concl th) &&
-        lhs(concl th) = `e:int16#byte list`)) THEN
+        lhs(concl th) = `e:int16#B`)) THEN
       RULE_ASSUM_TAC(REWRITE_RULE[FST; SND]) THEN
       SUBGOAL_THEN `j:num = jg` SUBST_ALL_TAC THENL
        [REWRITE_TAC[GSYM LE_ANTISYM; GSYM NOT_LT] THEN CONJ_TAC THEN
@@ -482,9 +530,9 @@ let S2N_KEY_SHARE_GCHOSEN_APPEND_GCC13_O2 = prove
           ASM_REWRITE_TAC[];
           FIRST_X_ASSUM(MP_TAC o SPEC `j:num` o check (fun th ->
             is_forall(concl th) && free_in `jg:num` (concl th) &&
-            not(free_in `pre:(int16#byte list)list` (concl th)))) THEN
+            not(free_in `pre:(int16#B)list` (concl th)))) THEN
           ASM_REWRITE_TAC[]];
-        UNDISCH_TAC `jg < (if jg < i /\ (acc:num->byte list->bool) jg k
+        UNDISCH_TAC `jg < (if jg < i /\ (acc:num->B->bool) jg k
                            then jg else i)` THEN
         COND_CASES_TAC THEN ASM_REWRITE_TAC[LT_REFL] THEN
         FIRST_X_ASSUM(MP_TAC o check (fun th -> is_neg(concl th) &&
@@ -500,16 +548,16 @@ let S2N_KEY_SHARE_GCHOSEN_APPEND_GCC13_O2 = prove
        [X_GEN_TAC `j':num` THEN STRIP_TAC THEN
         FIRST_X_ASSUM(MP_TAC o SPEC `j':num` o check (fun th ->
           is_forall(concl th) && free_in `jg:num` (concl th) &&
-          not(free_in `pre:(int16#byte list)list` (concl th)))) THEN
+          not(free_in `pre:(int16#B)list` (concl th)))) THEN
         ASM_REWRITE_TAC[];
-        EXISTS_TAC `(g:int16,k:byte list)` THEN REWRITE_TAC[FST; SND] THEN
+        EXISTS_TAC `(g:int16,k:B)` THEN REWRITE_TAC[FST; SND] THEN
         ASM_REWRITE_TAC[]];
       FIRST_X_ASSUM(MP_TAC o check (fun th -> is_imp(concl th) &&
         lhand(concl th) = `i < n`)) THEN
       ASM_REWRITE_TAC[] THEN MESON_TAC[]]]);;
 let S2N_KEY_SHARE_GSTEP_GCC13_O2_RFC = prove
- (`!n av keyeq recd (code:num->int16) (acc:num->byte list->bool) (key:num->A)
-    none (pre:(int16#byte list)list) (g:int16) (k:byte list).
+ (`!n av keyeq recd (code:num->int16) (acc:num->B->bool) (key:num->A)
+    none (pre:(int16#B)list) (g:int16) (k:B).
      (!i j. i < n /\ j < n /\ av i /\ av j ==> (keyeq j (key i) <=> j = i)) /\
      (!j. j < n /\ av j ==> ~keyeq j none)
      ==> s2n_key_share_gstep_gcc13_O2 n av keyeq recd code acc key
@@ -522,7 +570,8 @@ let S2N_KEY_SHARE_GSTEP_GCC13_O2_RFC = prove
               S2N_KEY_SHARE_GCHOSEN_APPEND_GCC13_O2] THEN
   CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN BETA_TAC THEN
   ABBREV_TAC `i = s2n_key_share_chosen_gcc13_O2 n
-    (\j. (av:num->bool) j /\ recd j) code acc pre` THEN
+    (\j. (av:num->bool) j /\ recd j) code (acc:num->B->bool)
+    (pre:(int16#B)list)` THEN
   ABBREV_TAC `jg = s2n_key_share_first_gcc13_O2 n
     (\j. ((av:num->bool) j /\ recd j) /\ (code:num->int16) j = g)` THEN
   SUBGOAL_THEN `i <= n /\ (i < n ==> (av:num->bool) i)` STRIP_ASSUME_TAC THENL
@@ -531,8 +580,8 @@ let S2N_KEY_SHARE_GSTEP_GCC13_O2_RFC = prove
       `\j. ((av:num->bool) j /\ recd j) /\
            (!j'. j' < j /\ av j' /\ recd j'
                  ==> ~((code:num->int16) j' = code j)) /\
-           (?e. MEM e (pre:(int16#byte list)list) /\ FST e = code j /\
-                (acc:num->byte list->bool) j (SND e))`]
+           (?e. MEM e (pre:(int16#B)list) /\ FST e = code j /\
+                (acc:num->B->bool) j (SND e))`]
       S2N_KEY_SHARE_FIRST_GCC13_O2_PROPS) THEN
     BETA_TAC THEN MESON_TAC[];
     ALL_TAC] THEN
@@ -571,7 +620,7 @@ let S2N_KEY_SHARE_GSTEP_GCC13_O2_RFC = prove
       is_forall(concl th) && free_in `key:num->A` (concl th))) THEN
     ASM_SIMP_TAC[]]);;
 let S2N_KEY_SHARE_GFOLD_GCC13_O2_RFC = prove
- (`!n av keyeq recd (code:num->int16) (acc:num->byte list->bool) (key:num->A)
+ (`!n av keyeq recd (code:num->int16) (acc:num->B->bool) (key:num->A)
     none ks.
      (!i j. i < n /\ j < n /\ av i /\ av j ==> (keyeq j (key i) <=> j = i)) /\
      (!j. j < n /\ av j ==> ~keyeq j none)
@@ -579,22 +628,23 @@ let S2N_KEY_SHARE_GFOLD_GCC13_O2_RFC = prove
          s2n_key_share_gval_gcc13_O2 n av recd code acc key none ks`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   SUBGOAL_THEN
-   `!ks pre. s2n_key_share_gfold_gcc13_O2 n av keyeq recd code acc key
+   `!ks pre. s2n_key_share_gfold_gcc13_O2 n av keyeq recd code
+               (acc:num->B->bool) key
                (s2n_key_share_gval_gcc13_O2 n av recd code acc key none pre)
-               ks =
+               (ks:(int16#B)list) =
              s2n_key_share_gval_gcc13_O2 n av recd code acc (key:num->A) none
                (APPEND pre ks)`
-  (MP_TAC o SPECL [`ks:(int16#byte list)list`; `[]:(int16#byte list)list`])
+  (MP_TAC o SPECL [`ks:(int16#B)list`; `[]:(int16#B)list`])
   THENL
    [LIST_INDUCT_TAC THEN
     REWRITE_TAC[s2n_key_share_gfold_gcc13_O2; APPEND_NIL] THEN
-    X_GEN_TAC `pre:(int16#byte list)list` THEN
-    SUBST1_TAC(ISPEC `h:int16#byte list` (GSYM PAIR)) THEN
+    X_GEN_TAC `pre:(int16#B)list` THEN
+    SUBST1_TAC(ISPEC `h:int16#B` (GSYM PAIR)) THEN
     MP_TAC(ISPECL [`n:num`; `av:num->bool`; `keyeq:num->A->bool`;
                    `recd:num->bool`; `code:num->int16`;
-                   `acc:num->byte list->bool`; `key:num->A`; `none:A`;
-                   `pre:(int16#byte list)list`; `FST(h:int16#byte list)`;
-                   `SND(h:int16#byte list)`]
+                   `acc:num->B->bool`; `key:num->A`; `none:A`;
+                   `pre:(int16#B)list`; `FST(h:int16#B)`;
+                   `SND(h:int16#B)`]
       S2N_KEY_SHARE_GSTEP_GCC13_O2_RFC) THEN
     ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST1_TAC THEN
     ASM_REWRITE_TAC[GSYM APPEND_ASSOC; APPEND];
@@ -609,61 +659,61 @@ let S2N_KEY_SHARE_GFOLD_GCC13_O2_RFC = prove
       REWRITE_TAC[LE_REFL; LT_REFL];
       ASM_REWRITE_TAC[LT_REFL]]]);;
 
+
 let S2N_KEY_SHARE_KEM_STEP_GCC13_O2_EQ = prove
- (`!none nk kg ka kid kcv kkm kfirst kcs kpk kslot pv kv
-    (st:int64#int64#int64) g k.
-     s2n_key_share_kem_step_gcc13_O2 none nk kg ka kid kcv kkm kfirst kcs kpk
-       kslot pv kv st (g,k) =
+ (`!none nk kg kav kid kcv kkm kcs kpk kslot (st:int64#int64#int64) g k b.
+     s2n_key_share_kem_step_gcc13_O2 none nk kg kav kid kcv kkm kcs kpk kslot
+       st (g,k,b) =
      (let j = s2n_key_share_first_gcc13_O2 nk
-                (\j. ka j /\ (kg j = FST st \/ ~(kslot j = word 0) /\
+                (\j. kav j /\ (kg j = FST st \/ ~(kslot j = word 0) /\
                               kid j = g)) in
-      if j < nk /\ ~(kg j = FST st) /\ LENGTH k = val(kcs j) + val(kpk j) /\
-         s2n_key_share_kem_accept_gcc13_O2 none (kcv j) (kkm j)
-          (bit 0 (kfirst j)) (val(kcs j)) (val(kpk j)) pv kv k
+      if j < nk /\ ~(kg j = FST st) /\ LENGTH k = val(kcs j) + val(kpk j) /\ b
       then kg j,kkm j,(if kcv j = none then word 0 else kcv j)
       else st)`,
-  REPLICATE_TAC 13 GEN_TAC THEN REWRITE_TAC[FORALL_PAIR_THM] THEN
+  REPLICATE_TAC 10 GEN_TAC THEN REWRITE_TAC[FORALL_PAIR_THM] THEN
   REWRITE_TAC[s2n_key_share_kem_step_gcc13_O2; FST; SND]);;
 
 let S2N_KEY_SHARE_CURVE_GCC13_O2_GFOLD = prove
- (`!nc cp cid csz cslot pv cc ks.
-     s2n_key_share_curve_gcc13_O2 nc cp cid csz cslot pv cc ks =
+ (`!nc cp cid csz cslot cc (ks:(int16#byte list#bool)list).
+     s2n_key_share_curve_gcc13_O2 nc cp cid csz cslot cc ks =
      s2n_key_share_gfold_gcc13_O2 nc (\j. T) (\j st. cp j = st)
        (\j. ~(cslot j = word 0)) cid
-       (\j k. LENGTH k = val(csz j) /\ pv (cp j) k) cp cc ks`,
-  GEN_TAC THEN GEN_TAC THEN GEN_TAC THEN GEN_TAC THEN GEN_TAC THEN
-  GEN_TAC THEN ONCE_REWRITE_TAC[SWAP_FORALL_THM] THEN LIST_INDUCT_TAC THEN
+       (\j x. LENGTH(FST x) = val(csz j) /\ SND x) cp cc ks`,
+  REPLICATE_TAC 5 GEN_TAC THEN ONCE_REWRITE_TAC[SWAP_FORALL_THM] THEN
+  LIST_INDUCT_TAC THEN
   REWRITE_TAC[s2n_key_share_curve_gcc13_O2; s2n_key_share_gfold_gcc13_O2] THEN
   GEN_TAC THEN ASM_REWRITE_TAC[] THEN AP_THM_TAC THEN AP_TERM_TAC THEN
-  SUBST1_TAC(ISPEC `h:int16#byte list` (GSYM PAIR)) THEN
+  SUBST1_TAC(ISPEC `h:int16#byte list#bool` (GSYM PAIR)) THEN
+  SUBST1_TAC(ISPEC `SND(h:int16#byte list#bool)` (GSYM PAIR)) THEN
   REWRITE_TAC[s2n_key_share_curve_step_gcc13_O2;
-              s2n_key_share_gstep_gcc13_O2]);;
+              s2n_key_share_gstep_gcc13_O2; FST; SND]);;
 
 let S2N_KEY_SHARE_KEM_GCC13_O2_GFOLD = prove
- (`!none nk kg ka kid kcv kkm kfirst kcs kpk kslot pv kv st ks.
-     s2n_key_share_kem_gcc13_O2 none nk kg ka kid kcv kkm kfirst kcs kpk
-       kslot pv kv st ks =
-     s2n_key_share_gfold_gcc13_O2 nk ka
+ (`!none nk kg kav kid kcv kkm kcs kpk kslot st
+    (ks:(int16#byte list#bool)list).
+     s2n_key_share_kem_gcc13_O2 none nk kg kav kid kcv kkm kcs kpk kslot st
+       ks =
+     s2n_key_share_gfold_gcc13_O2 nk kav
        (\j (st:int64#int64#int64). kg j = FST st)
        (\j. ~(kslot j = word 0)) kid
-       (\j k. LENGTH k = val(kcs j) + val(kpk j) /\
-              s2n_key_share_kem_accept_gcc13_O2 none (kcv j) (kkm j)
-               (bit 0 (kfirst j)) (val(kcs j)) (val(kpk j)) pv kv k)
+       (\j x. LENGTH(FST x) = val(kcs j) + val(kpk j) /\ SND x)
        (\j. kg j,kkm j,(if kcv j = none then word 0 else kcv j)) st ks`,
-  REPLICATE_TAC 13 GEN_TAC THEN ONCE_REWRITE_TAC[SWAP_FORALL_THM] THEN
+  REPLICATE_TAC 10 GEN_TAC THEN ONCE_REWRITE_TAC[SWAP_FORALL_THM] THEN
   LIST_INDUCT_TAC THEN
   REWRITE_TAC[s2n_key_share_kem_gcc13_O2; s2n_key_share_gfold_gcc13_O2] THEN
   GEN_TAC THEN ASM_REWRITE_TAC[] THEN AP_THM_TAC THEN AP_TERM_TAC THEN
-  SUBST1_TAC(ISPEC `h:int16#byte list` (GSYM PAIR)) THEN
+  SUBST1_TAC(ISPEC `h:int16#byte list#bool` (GSYM PAIR)) THEN
+  SUBST1_TAC(ISPEC `SND(h:int16#byte list#bool)` (GSYM PAIR)) THEN
   REWRITE_TAC[S2N_KEY_SHARE_KEM_STEP_GCC13_O2_EQ;
-              s2n_key_share_gstep_gcc13_O2]);;
+              s2n_key_share_gstep_gcc13_O2; FST; SND]);;
+
 let S2N_KEY_SHARE_CURVE_GCC13_O2_RFC = prove
- (`!nc cp cid csz cslot pv ks.
+ (`!nc cp cid csz cslot (ks:(int16#byte list#bool)list).
      (!j. j < nc ==> ~(cp j = word 0)) /\
      (!i j. i < nc /\ j < nc /\ cp i = cp j ==> i = j)
-     ==> s2n_key_share_curve_gcc13_O2 nc cp cid csz cslot pv (word 0) ks =
+     ==> s2n_key_share_curve_gcc13_O2 nc cp cid csz cslot (word 0) ks =
          (let j = s2n_key_share_chosen_gcc13_O2 nc (\j. ~(cslot j = word 0))
-                    cid (\j k. LENGTH k = val(csz j) /\ pv (cp j) k) ks in
+                    cid (\j x. LENGTH(FST x) = val(csz j) /\ SND x) ks in
           if j < nc then cp j else word 0)`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   REWRITE_TAC[S2N_KEY_SHARE_CURVE_GCC13_O2_GFOLD] THEN
@@ -684,17 +734,15 @@ let S2N_KEY_SHARE_CURVE_GCC13_O2_RFC = prove
   REWRITE_TAC[]);;
 
 let S2N_KEY_SHARE_KEM_GCC13_O2_RFC = prove
- (`!none nk kg ka kid kcv kkm kfirst kcs kpk kslot pv kv ks.
-     (!j. j < nk /\ ka j ==> ~(kg j = word 0)) /\
-     (!i j. i < nk /\ j < nk /\ ka i /\ ka j /\ kg i = kg j ==> i = j)
-     ==> s2n_key_share_kem_gcc13_O2 none nk kg ka kid kcv kkm kfirst kcs kpk
-           kslot pv kv (word 0,word 0,word 0) ks =
+ (`!none nk kg kav kid kcv kkm kcs kpk kslot (ks:(int16#byte list#bool)list).
+     (!j. j < nk /\ kav j ==> ~(kg j = word 0)) /\
+     (!i j. i < nk /\ j < nk /\ kav i /\ kav j /\ kg i = kg j ==> i = j)
+     ==> s2n_key_share_kem_gcc13_O2 none nk kg kav kid kcv kkm kcs kpk kslot
+           (word 0,word 0,word 0) ks =
          (let j = s2n_key_share_chosen_gcc13_O2 nk
-                    (\j. ka j /\ ~(kslot j = word 0)) kid
-                    (\j k. LENGTH k = val(kcs j) + val(kpk j) /\
-                           s2n_key_share_kem_accept_gcc13_O2 none (kcv j)
-                            (kkm j) (bit 0 (kfirst j)) (val(kcs j))
-                            (val(kpk j)) pv kv k) ks in
+                    (\j. kav j /\ ~(kslot j = word 0)) kid
+                    (\j x. LENGTH(FST x) = val(kcs j) + val(kpk j) /\ SND x)
+                    ks in
           if j < nk then kg j,kkm j,(if kcv j = none then word 0 else kcv j)
           else word 0,word 0,word 0)`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
@@ -714,222 +762,198 @@ let S2N_KEY_SHARE_KEM_GCC13_O2_RFC = prove
   REWRITE_TAC[s2n_key_share_gval_gcc13_O2]);;
 
 (* ------------------------------------------------------------------------- *)
-(* The contract of s2n_kem_recv_public_key(stuffer, kem_params): for the     *)
-(* struct s2n_kem_params at kem_params (80 bytes: the KEM kem at 0, its      *)
-(* public key, a struct s2n_blob, at 8) whose KEM has the 16-bit public key  *)
-(* length pklen (at s2n_kem__public_key_length), and a stuffer with pklen    *)
-(* bytes b left at its read cursor, the result is 0 if the library accepts   *)
-(* the key (kv kem b), with the read cursor advanced by pklen, and -1        *)
-(* otherwise. It may change the blob of the public key (which the library    *)
-(* allocates), the read cursor of the stuffer, the region (lr,ll) and        *)
-(* s2n-tls's thread-local variables, and use n bytes of stack.               *)
+(* The resources. s2n_ks_recv_heap_gcc13_O2 live h bl cb1 cb2 cb3: in the    *)
+(* state h of the allocator, the caller's blocks bl are live, the blobs cb1, *)
+(* cb2 and cb3 (the numbers of their 24 bytes) can be freed and own          *)
+(* different blocks (as s2n_kem_group_free requires), and the blocks of bl   *)
+(* are not theirs. s2n_ks_recv_kex_gcc13_O2 kv ko m ce0 kce0 m' ce kce: from *)
+(* AWS-LC's region m at the start, with the client's keys ce0 and kce0, to   *)
+(* m' with the keys ce and kce: these are NULL or distinct keys, a key that  *)
+(* is new was no object of AWS-LC at the start (unless at the address of an  *)
+(* old key), and all other objects keep their values (as evp_kex_frame of    *)
+(* crypto_kex_contracts.ml, for the four keys).                              *)
 (* ------------------------------------------------------------------------- *)
 
-let s2n_client_key_share_kem_recv_contract_gcc13_O2 = new_definition
- `s2n_client_key_share_kem_recv_contract_gcc13_O2
-    (pc:num) (n:num) (tga:int64) (tlsb:int64) (ea:int64) (el:num) (ev:num)
-    (lr:int64) (ll:num) (kv:int64->byte list->bool) <=>
-  !stuffer kem_params kem data rc wc pklen b returnaddress stackpointer.
-     aligned 16 stackpointer /\ ~(stuffer = word 0) /\
-     ~(kem_params = word 0) /\ ~(kem = word 0) /\ ~(data = word 0) /\
-     val rc + val pklen <= val wc /\
-     ALL (nonoverlapping (word_sub stackpointer (word n),n))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          tlsb,libs2n_tls_size; ea,el; lr,ll; stuffer,40; kem_params,32] /\
-     ALL (nonoverlapping (tlsb,libs2n_tls_size))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el; lr,ll; stuffer,40; kem_params,32] /\
-     ALL (nonoverlapping (lr,ll))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el; stuffer,40; kem_params,32] /\
-     nonoverlapping (stuffer,40) (kem_params,32)
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
-               read PC s = word(pc + s2n_kem_recv_public_key) /\
-               read X30 s = returnaddress /\
-               read SP s = stackpointer /\
-               read X0 s = stuffer /\ read X1 s = kem_params /\
-               read (memory :> bytes64 kem_params) s = kem /\
-               read (memory :> bytes16(word_add kem
-                      (word s2n_kem__public_key_length))) s = pklen /\
-               read (memory :> bytes64 stuffer) s = data /\
-               read (memory :> bytes32(word_add stuffer (word 24))) s = rc /\
-               read (memory :> bytes32(word_add stuffer (word 28))) s = wc /\
-               read (memory :> bytelist(word_add data (word(val rc)),
-                                        val pklen)) s = b /\
-               read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
-               read (memory :> bytes8
-                      (word(pc + data_s_s2n_stack_traces_enabled))) s =
-               word 0 /\
-               read (memory :> bytes(ea,el)) s = ev)
-          (\s. read PC s = returnaddress /\
-               (if kv kem b
-                then read X0 s = word 0 /\
-                     read (memory :> bytes32(word_add stuffer (word 24))) s =
-                     word(val rc + val pklen)
-                else read X0 s = word 0xffffffff))
-          (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word n),n);
-                      memory :> bytes(word_add kem_params (word 8),24);
-                      memory :> bytes(word_add stuffer (word 24),4);
-                      memory :> bytes(lr,ll);
-                      memory :> bytes(tlsb,libs2n_tls_size)])`;;
+let s2n_ks_recv_heap_gcc13_O2 = new_definition
+ `s2n_ks_recv_heap_gcc13_O2 (live:H->(int64#num)list) (h:H)
+    (bl:(int64#num)list) cb1 cb2 cb3 <=>
+    (!x. MEM x bl ==> MEM x (live h)) /\
+    ALL (s2n_blob_freeable (live h)) [cb1; cb2; cb3] /\
+    s2n_blobs_distinct [cb1; cb2; cb3] /\
+    ALL (\x. ~MEM (FST x) (MAP s2n_blobv_data [cb1; cb2; cb3])) bl`;;
+
+let s2n_ks_recv_kex_gcc13_O2 = new_definition
+ `s2n_ks_recv_kex_gcc13_O2 (kv:num->int64->kex_obj option) (ko:num->K)
+    m ce0 kce0 m' ce kce <=>
+    (ce = word 0 \/ ?v. kv m' ce = SOME(Kex_pkey v)) /\
+    (kce = word 0 \/ ?v. kv m' kce = SOME(Kex_pkey v)) /\
+    (~(ce = word 0) /\ ~(kce = word 0) ==> ~(ce = kce)) /\
+    (~(ce = word 0) /\ ~(ce = ce0) /\ ~(ce = kce0) ==> kv m ce = NONE) /\
+    (~(kce = word 0) /\ ~(kce = ce0) /\ ~(kce = kce0) ==> kv m kce = NONE) /\
+    (!q. ~(q = word 0) /\ ~(q = ce0) /\ ~(q = kce0) /\ ~(q = ce) /\
+         ~(q = kce) ==> kv m' q = kv m q) /\
+    ko m' = ko m`;;
 
 (* ------------------------------------------------------------------------- *)
-(* The contract of s2n_kem_group_free(params): the KEM keys (the three blobs *)
-(* of the KEM parameters) and the curve's key of the struct                  *)
-(* s2n_kem_group_params at params (not NULL) are freed, and the result is 0. *)
-(* It may change the 104 bytes of the parameters, the region (lr,ll) and     *)
-(* s2n-tls's thread-local variables, and use n bytes of stack. (The code     *)
-(* fails only for a blob that owns no memory but is not empty, which s2n's   *)
-(* allocation functions do not make.)                                        *)
+(* The memory that the tables (and the policy) must be apart from: the       *)
+(* connection, the stack, the TLS block, the stuffer, AWS-LC's region and    *)
+(* the allocator's regions; and the GOT slots and data of the library that   *)
+(* the function and its callees read, in a state.                            *)
 (* ------------------------------------------------------------------------- *)
 
-let s2n_client_key_share_kem_free_contract_gcc13_O2 = new_definition
- `s2n_client_key_share_kem_free_contract_gcc13_O2
-    (pc:num) (n:num) (tga:int64) (tlsb:int64) (ea:int64) (el:num) (ev:num)
-    (lr:int64) (ll:num) <=>
-  !params returnaddress stackpointer.
-     aligned 16 stackpointer /\ ~(params = word 0) /\
-     ALL (nonoverlapping (word_sub stackpointer (word n),n))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          tlsb,libs2n_tls_size; ea,el; lr,ll; params,104] /\
-     ALL (nonoverlapping (tlsb,libs2n_tls_size))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el; lr,ll; params,104] /\
-     ALL (nonoverlapping (lr,ll))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el; params,104]
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
-               read PC s = word(pc + s2n_kem_group_free) /\
-               read X30 s = returnaddress /\
-               read SP s = stackpointer /\
-               read X0 s = params /\
-               read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
-               read (memory :> bytes8
-                      (word(pc + data_s_s2n_stack_traces_enabled))) s =
-               word 0 /\
-               read (memory :> bytes(ea,el)) s = ev)
-          (\s. read PC s = returnaddress /\ read X0 s = word 0)
-          (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word n),n);
-                      memory :> bytes(params,104);
-                      memory :> bytes(lr,ll);
-                      memory :> bytes(tlsb,libs2n_tls_size)])`;;
+let s2n_ks_recv_apart_gcc13_O2 = new_definition
+ `s2n_ks_recv_apart_gcc13_O2 (conn:int64) (stackpointer:int64) (tlsb:int64)
+    (extension:int64) (ka:int64) (kl:num) (regions:(int64#num)list)
+    (r:int64#num) <=>
+    ALL (nonoverlapping r)
+     [conn,s2n_connection_size; word_sub stackpointer (word 2528),2528;
+      tlsb,libs2n_tls_size; extension,40; ka,kl] /\
+    ALL (nonoverlapping r) regions`;;
+
+let s2n_ks_recv_gots_gcc13_O2 = new_definition
+ `s2n_ks_recv_gots_gcc13_O2 pc (tga:int64) (mmf:int64) (msf:int64)
+    (fm:int64) (ff:int64) (pnf:int64) (stf:int64) (s1f:int64) (cnf:int64)
+    (pif:int64) (scf:int64) (pgf:int64) (cff:int64) (pff:int64)
+    (s:armstate) <=>
+    read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
+    read (memory :> bytes64(word(pc + got_memmove))) s = mmf /\
+    read (memory :> bytes64(word(pc + got_memset))) s = msf /\
+    read (memory :> bytes64(word(pc + got_malloc))) s = fm /\
+    read (memory :> bytes64(word(pc + got_free))) s = ff /\
+    read (memory :> bytes64(word(pc + got_EVP_PKEY_new))) s = pnf /\
+    read (memory :> bytes64(word(pc + got_EVP_PKEY_set_type))) s = stf /\
+    read (memory :> bytes64
+           (word(pc + got_EVP_PKEY_set1_tls_encodedpoint))) s = s1f /\
+    read (memory :> bytes64(word(pc + got_EVP_PKEY_CTX_new_id))) s = cnf /\
+    read (memory :> bytes64(word(pc + got_EVP_PKEY_paramgen_init))) s = pif /\
+    read (memory :> bytes64
+           (word(pc + got_EVP_PKEY_CTX_set_ec_paramgen_curve_nid))) s = scf /\
+    read (memory :> bytes64(word(pc + got_EVP_PKEY_paramgen))) s = pgf /\
+    read (memory :> bytes64(word(pc + got_EVP_PKEY_CTX_free))) s = cff /\
+    read (memory :> bytes64(word(pc + got_EVP_PKEY_free))) s = pff /\
+    read (memory :> bytes64(word(pc + got_s2n_ecc_curve_x25519))) s =
+    word(pc + data_s2n_ecc_curve_x25519) /\
+    read (memory :> bytes64(word(pc + got_s2n_ecc_curve_none))) s =
+    word(pc + data_s2n_ecc_curve_none) /\
+    read (memory :> bytes8(word(pc + data_s_s2n_stack_traces_enabled))) s =
+    word 0 /\
+    read (memory :> bytes64(word(pc + data_s2n_mem_malloc_cb))) s =
+    word(pc + s2n_mem_malloc_no_mlock_impl) /\
+    read (memory :> bytes64(word(pc + data_s2n_mem_free_cb))) s =
+    word(pc + s2n_mem_free_no_mlock_impl) /\
+    read (memory :> bytes8(word(pc + data_initialized))) s = word 1`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The statement. The regions that the function writes, which the tables     *)
 (* must not overlap, are those of the connection, the stack, the TLS block,  *)
-(* the stuffer and the library's region (lr,ll).                             *)
+(* the stuffer, AWS-LC's region (ka,kl) and the allocator's regions.         *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
- `!conn extension config override cpolicy ep kp nc carr cp cid csz cslot
-   nk garr kg kid kcv kkm knid kfirst kcs kpk kslot cc0 ck0 ckm0 ckc0
-   actual mode cv sv htype sm eds bdata bsize rc wc l pv kv
-   pc returnaddress stackpointer tga mmf tlsb ea el ev lr ll.
+ `!conn extension config override cpolicy ep kp nc carr cp cid csz cnid cslot
+   nk garr kg kid kcv kkm knid kfirst kcs kcnid kpk kslot cc0 ce0 ck0 ckm0
+   ckc0 kb1 kb2 kb3 kce0 actual mode cv sv htype sm eds bdata bsize rc wc l
+   m h bl cont pc returnaddress stackpointer tga mmf msf fm ff pnf stf s1f
+   cnf pif scf pgf cff pff tlsb ea el ev ka kl
+   (kv:num->int64->kex_obj option) (ko:num->K) pt regions align
+   (heap_repr:H->armstate->bool) live alloc free.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\ 2464 <= val stackpointer /\
+     aligned 16 stackpointer /\ 2528 <= val stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memmove_contract mmf ea el ev /\
-     s2n_client_key_share_read_point_contract_gcc13_O2 pc tga tlsb ea el ev /\
-     s2n_client_key_share_parse_point_contract_gcc13_O2 pc 2048 tga tlsb
-      ea el ev lr ll pv /\
-     s2n_client_key_share_params_free_contract_gcc13_O2 pc 2048 tga tlsb
-      ea el ev lr ll /\
-     s2n_client_key_share_kem_recv_contract_gcc13_O2 pc 2048 tga tlsb
-      ea el ev lr ll kv /\
-     s2n_client_key_share_kem_free_contract_gcc13_O2 pc 2048 tga tlsb
-      ea el ev lr ll /\
-     ALL (nonoverlapping (word_sub stackpointer (word 2464),2464))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          tlsb,libs2n_tls_size; ea,el; lr,ll] /\
+     s2n_ks_read_point_contract_gcc13_O2 pc tga tlsb ea el ev /\
+     s2n_ks_parse_point_contract_gcc13_O2 pc 2048 tga pnf stf s1f cnf pif
+      scf pgf cff tlsb ea el ev ka kl kv ko pt /\
+     s2n_ks_params_free_contract_gcc13_O2 pc 2032 pff ea el ev ka kl kv ko /\
+     s2n_ks_kem_recv_contract_gcc13_O2 pc 2224 regions heap_repr live alloc
+      fm ff tga msf mmf tlsb ea el ev /\
+     s2n_ks_kem_free_contract_gcc13_O2 pc 2112 regions heap_repr live ff tga
+      msf pff tlsb ea el ev ka kl kv ko /\
+     allocator_model regions align heap_repr live alloc free /\
+     ALL (nonoverlapping (word_sub stackpointer (word 2528),2528))
+         [word 0,1; word pc,libs2n_size;
+          word(pc + libs2n_data),libs2n_data_size; tlsb,libs2n_tls_size;
+          ea,el; ka,kl] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el; lr,ll] /\
-     ALL (nonoverlapping (lr,ll))
+          ea,el; ka,kl] /\
+     ALL (nonoverlapping (ka,kl))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el] /\
+     ALLPAIRS nonoverlapping
+      [word 0,1; word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+       ea,el; tlsb,libs2n_tls_size;
+       word_sub stackpointer (word 2528),2528; ka,kl]
+      regions /\
+     (!x. MEM x bl ==> MEM x (live h)) /\
      (~(conn = word 0) /\ ~(extension = word 0)
       ==> val conn + s2n_connection_size <= 2 EXP 64 /\
           ALL (nonoverlapping (conn,s2n_connection_size))
            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-            word_sub stackpointer (word 2464),2464; tlsb,libs2n_tls_size;
-            ea,el; lr,ll; extension,40; bdata,val bsize] /\
+            word_sub stackpointer (word 2528),2528; tlsb,libs2n_tls_size;
+            ea,el; ka,kl; extension,40; bdata,val bsize] /\
+          ALL (nonoverlapping (conn,s2n_connection_size)) regions /\
           ~(bdata = word 0) /\
           val rc <= val wc /\ val wc <= val bsize /\
           val bdata + val bsize < 2 EXP 64 /\
           ALL (nonoverlapping (extension,40))
            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-            word_sub stackpointer (word 2464),2464; tlsb,libs2n_tls_size;
-            ea,el; lr,ll; bdata,val bsize] /\
+            word_sub stackpointer (word 2528),2528; tlsb,libs2n_tls_size;
+            ea,el; ka,kl; bdata,val bsize] /\
+          ALL (nonoverlapping (extension,40)) regions /\
           ALL (nonoverlapping (bdata,val bsize))
-           [word_sub stackpointer (word 2464),2464; tlsb,libs2n_tls_size;
-            lr,ll] /\
+           [word_sub stackpointer (word 2528),2528; tlsb,libs2n_tls_size;
+            ka,kl] /\
+          ALL (nonoverlapping (bdata,val bsize)) regions /\
+          (ce0 = word 0 \/ ?v. kv m ce0 = SOME(Kex_pkey v)) /\
+          (kce0 = word 0 \/ ?v. kv m kce0 = SOME(Kex_pkey v)) /\
+          (~(ce0 = word 0) /\ ~(kce0 = word 0) ==> ~(ce0 = kce0)) /\
+          s2n_ks_recv_heap_gcc13_O2 live h bl kb1 kb2 kb3 /\
           (~(config = word 0)
            ==> ALL (nonoverlapping (config,s2n_config_size))
                 [conn,s2n_connection_size;
-                 word_sub stackpointer (word 2464),2464;
-                 tlsb,libs2n_tls_size; extension,40; lr,ll] /\
+                 word_sub stackpointer (word 2528),2528;
+                 tlsb,libs2n_tls_size; extension,40; ka,kl] /\
+               ALL (nonoverlapping (config,s2n_config_size)) regions /\
                (~(override = word 0 /\ cpolicy = word 0)
                 ==> ~(kp = word 0) /\
-                    ALL (nonoverlapping
-                          ((if override = word 0 then cpolicy else override),
-                           s2n_security_policy_size))
-                     [conn,s2n_connection_size;
-                      word_sub stackpointer (word 2464),2464;
-                      tlsb,libs2n_tls_size; extension,40; lr,ll] /\
-                    ALL (nonoverlapping (kp,s2n_kem_preferences_size))
-                     [conn,s2n_connection_size;
-                      word_sub stackpointer (word 2464),2464;
-                      tlsb,libs2n_tls_size; extension,40; lr,ll] /\
+                    s2n_ks_recv_apart_gcc13_O2 conn stackpointer tlsb
+                     extension ka kl regions
+                     ((if override = word 0 then cpolicy else override),
+                      s2n_security_policy_size) /\
+                    s2n_ks_recv_apart_gcc13_O2 conn stackpointer tlsb
+                     extension ka kl regions (kp,s2n_kem_preferences_size) /\
                     nk <= 4 /\
                     (!j. j < nk
                          ==> ~(kg j = word 0) /\
-                             ALL (nonoverlapping
-                                   (word_add garr (word(8 * j)),8))
-                              [conn,s2n_connection_size;
-                               word_sub stackpointer (word 2464),2464;
-                               tlsb,libs2n_tls_size; extension,40; lr,ll] /\
-                             ALL (nonoverlapping (kg j,s2n_kem_group_size))
-                              [conn,s2n_connection_size;
-                               word_sub stackpointer (word 2464),2464;
-                               tlsb,libs2n_tls_size; extension,40; lr,ll] /\
+                             s2n_ks_recv_apart_gcc13_O2 conn stackpointer tlsb
+                              extension ka kl regions
+                              (word_add garr (word(8 * j)),8) /\
+                             s2n_ks_recv_apart_gcc13_O2 conn stackpointer tlsb
+                              extension ka kl regions
+                              (kg j,s2n_kem_group_size) /\
                              (~(kcv j = word 0) /\ ~(kkm j = word 0)
                               ==> val(kcs j) + val(kpk j) < 2 EXP 16 /\
-                                  ALL (nonoverlapping
-                                        (word_add (kkm j)
-                                          (word s2n_kem__kem_nid),8))
-                                   [conn,s2n_connection_size;
-                                    word_sub stackpointer (word 2464),2464;
-                                    tlsb,libs2n_tls_size; extension,40;
-                                    lr,ll] /\
-                                  ALL (nonoverlapping
-                                        (word_add (kcv j) (word 16),1))
-                                   [conn,s2n_connection_size;
-                                    word_sub stackpointer (word 2464),2464;
-                                    tlsb,libs2n_tls_size; extension,40;
-                                    lr,ll])) /\
+                                  s2n_ks_recv_apart_gcc13_O2 conn stackpointer
+                                   tlsb extension ka kl regions
+                                   (word_add (kkm j)
+                                     (word s2n_kem__kem_nid),8) /\
+                                  s2n_ks_recv_apart_gcc13_O2 conn stackpointer
+                                   tlsb extension ka kl regions
+                                   (kcv j,32))) /\
                     (~(ep = word 0)
-                     ==> ALL (nonoverlapping (ep,s2n_ecc_preferences_size))
-                          [conn,s2n_connection_size;
-                           word_sub stackpointer (word 2464),2464;
-                           tlsb,libs2n_tls_size; extension,40; lr,ll] /\
+                     ==> s2n_ks_recv_apart_gcc13_O2 conn stackpointer tlsb
+                          extension ka kl regions
+                          (ep,s2n_ecc_preferences_size) /\
                          nc <= 4 /\
                          (!j. j < nc
                               ==> ~(cp j = word 0) /\
-                                  ALL (nonoverlapping
-                                        (word_add carr (word(8 * j)),8))
-                                   [conn,s2n_connection_size;
-                                    word_sub stackpointer (word 2464),2464;
-                                    tlsb,libs2n_tls_size; extension,40;
-                                    lr,ll] /\
-                                  ALL (nonoverlapping (cp j,17))
-                                   [conn,s2n_connection_size;
-                                    word_sub stackpointer (word 2464),2464;
-                                    tlsb,libs2n_tls_size; extension,40;
-                                    lr,ll]) /\
+                                  s2n_ks_recv_apart_gcc13_O2 conn stackpointer
+                                   tlsb extension ka kl regions
+                                   (word_add carr (word(8 * j)),8) /\
+                                  s2n_ks_recv_apart_gcc13_O2 conn stackpointer
+                                   tlsb extension ka kl regions
+                                   (cp j,32)) /\
                          (!j j'. j < nc /\ j' < nk ==> ~(cid j = kid j'))))))
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
@@ -965,11 +989,21 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                     read (memory :> bytes64(word_add conn
                            (word s2n_ks_client_curve))) s = cc0 /\
                     read (memory :> bytes64(word_add conn
+                           (word s2n_ks_client_key))) s = ce0 /\
+                    read (memory :> bytes64(word_add conn
                            (word s2n_ks_client_kem_group))) s = ck0 /\
                     read (memory :> bytes64(word_add conn
                            (word s2n_ks_client_kem))) s = ckm0 /\
+                    read (memory :> bytes(word_add conn
+                           (word s2n_ks_client_kem_pub),24)) s = kb1 /\
+                    read (memory :> bytes(word_add conn
+                           (word s2n_ks_client_kem_priv),24)) s = kb2 /\
+                    read (memory :> bytes(word_add conn
+                           (word s2n_ks_client_kem_ss),24)) s = kb3 /\
                     read (memory :> bytes64(word_add conn
                            (word s2n_ks_client_kem_curve))) s = ckc0 /\
+                    read (memory :> bytes64(word_add conn
+                           (word s2n_ks_client_kem_key))) s = kce0 /\
                     (!j. j < 4
                          ==> read (memory :> bytes64(word_add conn
                                     (word(s2n_ks_curves + 8 * j)))) s =
@@ -1002,6 +1036,8 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                          ==> read (memory :> bytes64
                                     (word_add carr (word(8 * j)))) s = cp j /\
                              read (memory :> bytes16(cp j)) s = cid j /\
+                             read (memory :> bytes32(word_add (cp j) (word 4)))
+                                  s = cnid j /\
                              read (memory :> bytes8(word_add (cp j) (word 16)))
                                   s = csz j)) /\
                (~(kp = word 0)
@@ -1031,6 +1067,8 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                   read (memory :> bytes16(word_add (kkm j)
                                          (word s2n_kem__public_key_length)))
                                        s = kpk j /\
+                                  read (memory :> bytes32(word_add (kcv j)
+                                         (word 4))) s = kcnid j /\
                                   read (memory :> bytes8(word_add (kcv j)
                                          (word 16))) s = kcs j))) /\
                read (memory :> bytes64 extension) s = bdata /\
@@ -1040,22 +1078,38 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes32(word_add extension (word 28))) s = wc /\
                read (memory :> bytelist(word_add bdata (word(val rc)),
                                         val wc - val rc)) s = l /\
-               read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
-               read (memory :> bytes64(word(pc + got_memmove))) s = mmf /\
-               read (memory :> bytes64(word(pc + got_s2n_ecc_curve_x25519)))
-                    s = word(pc + data_s2n_ecc_curve_x25519) /\
-               read (memory :> bytes64(word(pc + got_s2n_ecc_curve_none)))
-                    s = word(pc + data_s2n_ecc_curve_none) /\
-               read (memory :> bytes8
-                      (word(pc + data_s_s2n_stack_traces_enabled))) s =
-               word 0 /\
-               read (memory :> bytes(ea,el)) s = ev)
+               s2n_ks_recv_gots_gcc13_O2 pc tga mmf msf fm ff pnf stf s1f cnf
+                pif scf pgf cff pff s /\
+               read (memory :> bytes(ea,el)) s = ev /\
+               read (memory :> bytes(ka,kl)) s = m /\
+               heap_repr h s /\
+               ALL (\blk. read (memory :> bytes blk) s = cont blk) bl)
           (\s. read PC s = returnaddress /\
                (if conn = word 0 \/ extension = word 0 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_NULL
-                else if LENGTH l < 2 then
+                       s = word S2N_ERR_NULL /\
+                  read (memory :> bytes(ka,kl)) s = m /\
+                  heap_repr h s /\
+                  ALL (\blk. read (memory :> bytes blk) s = cont blk) bl
+                else
+                (?h' m' cb1 cb2 cb3 ce kce.
+                   heap_repr h' s /\
+                   ALL (\blk. read (memory :> bytes blk) s = cont blk) bl /\
+                   read (memory :> bytes(ka,kl)) s = m' /\
+                   read (memory :> bytes(word_add conn
+                          (word s2n_ks_client_kem_pub),24)) s = cb1 /\
+                   read (memory :> bytes(word_add conn
+                          (word s2n_ks_client_kem_priv),24)) s = cb2 /\
+                   read (memory :> bytes(word_add conn
+                          (word s2n_ks_client_kem_ss),24)) s = cb3 /\
+                   read (memory :> bytes64(word_add conn
+                          (word s2n_ks_client_key))) s = ce /\
+                   read (memory :> bytes64(word_add conn
+                          (word s2n_ks_client_kem_key))) s = kce /\
+                   s2n_ks_recv_heap_gcc13_O2 live h' bl cb1 cb2 cb3 /\
+                   s2n_ks_recv_kex_gcc13_O2 kv ko m ce0 kce0 m' ce kce) /\
+                (if LENGTH l < 2 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
                        s = word S2N_ERR_STUFFER_OUT_OF_DATA
@@ -1085,15 +1139,18 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                 else
                   !ks r.
                     s2n_get_key_shares_gcc13_O2 l = SOME(ks,r)
-                    ==> let ka = \j. ~(kg j = word 0) /\ ~(kcv j = word 0) /\
+                    ==> ?vc vk.
+                        LENGTH vc = LENGTH ks /\ LENGTH vk = LENGTH ks /\
+                        let kav = \j. ~(kg j = word 0) /\ ~(kcv j = word 0) /\
                                      ~(kkm j = word 0) /\ ~(knid j = word 0)
                         in
                         let cc = s2n_key_share_curve_gcc13_O2 nc cp cid csz
-                                   cslot pv cc0 ks
+                                   cslot cc0 (s2n_key_share_zip_gcc13_O2 ks vc)
                         and kst = s2n_key_share_kem_gcc13_O2
                                     (word(pc + data_s2n_ecc_curve_none)) nk kg
-                                    ka kid kcv kkm kfirst kcs kpk kslot pv kv
-                                    (ck0,ckm0,ckc0) ks in
+                                    kav kid kcv kkm kcs kpk kslot
+                                    (ck0,ckm0,ckc0)
+                                    (s2n_key_share_zip_gcc13_O2 ks vk) in
                         r = [] /\
                         read (memory :> bytes32(word_add extension (word 24)))
                              s = wc /\
@@ -1138,12 +1195,13 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                  s = word 2 /\
                             read (memory :> bytes32(word_add conn
                                    (word s2n_connection__early_data_state)))
-                                 s = (if eds = word 1 then word 4 else eds)))))
+                                 s =
+                            (if eds = word 1 then word 4 else eds))))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 2464),2464)]
-           ,,
            (if conn = word 0 \/ extension = word 0
-            then MAYCHANGE [memory :> bytes(tlsb,libs2n_tls_size)]
+            then MAYCHANGE [memory :> bytes(tlsb,libs2n_tls_size);
+                            memory :> bytes(word_sub stackpointer
+                                             (word 2528),2528)]
             else MAYCHANGE [memory :> bytes(word_add extension (word 24),4);
                             memory :> bytes(word_add extension (word 36),1);
                             memory :> bytes(word_add conn
@@ -1159,9 +1217,52 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                               4);
                             memory :> bytes(word_add conn
                               (word s2n_connection__early_data_state),4);
-                            memory :> bytes(lr,ll);
-                            memory :> bytes(tlsb,libs2n_tls_size)]))`;;
+                            memory :> bytes(ka,kl);
+                            memory :> bytes(tlsb,libs2n_tls_size);
+                            memory :> bytes(word_sub stackpointer
+                                             (word 2528),2528)]) ,,
+           MAYCHANGE (MAP (\r. memory :> bytes r) regions))`;;
 
 let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   assume_spec
    S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
+
+(* ------------------------------------------------------------------------- *)
+(* The version on the theorems of the callees: the five contracts replaced   *)
+(* by the hypotheses of the lemmas of s2n_client_key_share_callees_proof.ml  *)
+(* that give them (with s2n_cks_replace_hyps of                              *)
+(* s2n_client_key_share_parse_ecc_spec.ml): the contracts of the AWS-LC      *)
+(* functions, malloc and free with 2000 bytes of stack, and memset.          *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_cks_recv_alloc_hyps =
+  [`malloc_contract fm ea el ev 2000 regions (heap_repr:H->armstate->bool)
+     live alloc`;
+   `free_contract ff ea el ev 2000 regions (heap_repr:H->armstate->bool)
+     live free`;
+   `memset_contract msf ea el ev`];;
+
+let s2n_cks_recv_contracts =
+  s2n_cks_parse_ecc_contracts @
+  [`s2n_ks_kem_recv_contract_gcc13_O2 pc 2224 regions
+     (heap_repr:H->armstate->bool) live alloc fm ff tga msf mmf tlsb ea el
+     ev`,s2n_cks_recv_alloc_hyps;
+   `s2n_ks_kem_free_contract_gcc13_O2 pc 2112 regions
+     (heap_repr:H->armstate->bool) live ff tga msf pff tlsb ea el ev ka kl
+     (kv:num->int64->kex_obj option) (ko:num->K)`,
+   tl s2n_cks_recv_alloc_hyps @ s2n_cks_evp_free_hyps];;
+
+let S2N_CLIENT_KEY_SHARE_RECV_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
+  s2n_cks_replace_hyps
+   S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
+   s2n_cks_recv_contracts;;
+
+let () = assert
+  (s2n_cks_nhyps
+    S2N_CLIENT_KEY_SHARE_RECV_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
+   s2n_cks_nhyps
+    S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT + 7);;
+
+let S2N_CLIENT_KEY_SHARE_RECV_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  assume_spec
+   S2N_CLIENT_KEY_SHARE_RECV_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
