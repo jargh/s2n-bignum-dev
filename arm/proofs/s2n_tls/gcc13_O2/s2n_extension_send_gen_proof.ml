@@ -19,6 +19,13 @@
 (* succeeds with some data d of its relation D, or fails, which is split on  *)
 (* right after the call. The bytes of the connection are those of            *)
 (* s2n_extension_send_proof.ml with the kex_params put into the base cc.     *)
+(*                                                                           *)
+(* The proof is that of the statement with the keeping contract of the send *)
+(* callback (S2N_EXTENSION_SEND_KGEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT): the *)
+(* contents of AWS-LC's region, which the code of s2n_extension_send and the *)
+(* callees other than the send callback do not write, are carried to the    *)
+(* end, through the call of the send callback by its contract; the statement *)
+(* with the generalized contract follows from it for the decoder \m. T.      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_send_gen_spec.ml";;
@@ -1524,7 +1531,8 @@ let S2N_ESG_WRITE_SETUP_TAC =
     `pc:num`; `stackpointer:int64`;
     `tga:int64`; `mmf:int64`; `msf:int64`; `tlsb:int64`; `ea:int64`;
     `el:num`; `ev:num`; `xa:int64`; `xl:num`; `xv:num`; `dv:num`;
-    `ka:int64`; `kl:num`; `regions:(int64#num)list`; `align:num`;
+    `ka:int64`; `kl:num`; `ko:num->K`; `mka:num`;
+    `regions:(int64#num)list`; `align:num`;
     `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
     `alloc:H->num->int64#H`; `free:H->int64->H`;
     `ra:int64`; `x19:int64`; `x20:int64`; `x21:int64`; `x22:int64`;
@@ -1534,12 +1542,12 @@ let S2N_ESG_WRITE_SETUP_TAC =
   DISCH_THEN(fun th ->
     let ths = CONJUNCTS th in
     let isg t = can (find_term (fun x -> match x with
-        Const("s2n_extension_send_send_gcontract_gcc13_O2",_) -> true
+        Const("s2n_extension_send_send_kcontract_gcc13_O2",_) -> true
       | _ -> false)) (concl t) in
     let gs = filter isg ths and rest = filter (not o isg) ths in
     MAP_EVERY ASSUME_TAC rest THEN
     MAP_EVERY (fun t -> LABEL_TAC "send"
-      (REWRITE_RULE[s2n_extension_send_send_gcontract_gcc13_O2] t)) gs) THEN
+      (REWRITE_RULE[s2n_extension_send_send_kcontract_gcc13_O2] t)) gs) THEN
   FIRST_ASSUM(fun th ->
     if can (term_match [] `tls_get_addr_contract a b c d e`) (concl th)
     then S2N_TLS_CONTRACTS_TAC th else NO_TAC);;
@@ -1549,13 +1557,14 @@ let S2N_ESG_WRITE_SETUP_TAC =
 (* the main proof reaches it, with the id of the extension in x19, the       *)
 (* pointers in x20 to x22, the reservation at sp + 64 and the saved          *)
 (* registers in the frame) to the return of s2n_extension_send, for data     *)
-(* that fit.                                                                 *)
+(* that fit, with the keeping contract of the send callback: the contents    *)
+(* mka of AWS-LC's region at the start keep their value of ko.               *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_ESG_WRITE_STMT =
  `!ext conn out ins iana resp sendf cc0 kx snt P Q l D bdata bsize rc wc hwm
    fl h blocks cont pc stackpointer tga mmf msf tlsb ea el ev xa xl xv dv ka kl
-   regions align (heap_repr:H->armstate->bool) live alloc free
+   (ko:num->K) mka regions align (heap_repr:H->armstate->bool) live alloc free
    ra x19 x20 x21 x22 x23 x29.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\ 336 <= val stackpointer /\
@@ -1563,8 +1572,8 @@ let S2N_ESG_WRITE_STMT =
      (!b. MEM b blocks ==> MEM b (live h)) /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memmove_contract mmf ea el ev /\ memset_contract msf ea el ev /\
-     s2n_extension_send_send_gcontract_gcc13_O2 sendf 65536 pc
-      tga mmf msf tlsb ea el ev xa xl xv dv ka kl regions heap_repr live
+     s2n_extension_send_send_kcontract_gcc13_O2 sendf 65536 pc
+      tga mmf msf tlsb ea el ev xa xl xv dv ka kl ko regions heap_repr live
       ins conn cc0 P Q l D /\
      (!x. P x ==> Q x) /\ P kx /\ kx < 2 EXP (8 * 440) /\
      MEM iana s2n_supported_extensions_gcc13_O2 /\
@@ -1643,6 +1652,7 @@ let S2N_ESG_WRITE_STMT =
                     s = dv /\
                read (memory :> bytes(ea,el)) s = ev /\
                read (memory :> bytes(xa,xl)) s = xv /\
+               read (memory :> bytes(ka,kl)) s = mka /\
                heap_repr h s /\
                ALL (\blk. read (memory :> bytes blk) s = cont blk) blocks)
           (\s. read PC s = ra /\ read SP s = stackpointer /\
@@ -1654,6 +1664,8 @@ let S2N_ESG_WRITE_STMT =
                      (!b. MEM b (live h) ==> MEM b (live h'))) /\
                (?kx'. read (memory :> bytes(word_add conn (word 592),440)) s =
                       kx' /\ Q kx') /\
+               (?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                     ko m' = ko mka) /\
                (if 2 EXP 16 <= l then read X0 s = word 0xffffffff
                 else
                   read X0 s = word 0 /\
@@ -1685,7 +1697,8 @@ let S2N_ESG_WRITE_STMT =
 (* ------------------------------------------------------------------------- *)
 (* The end of a path of the writing lemma: the frame (with the owned regions *)
 (* of the allocator) and the snapshot at the final state, then the ghosts of *)
-(* the allocator and the kex_params, then the rest of the postcondition.     *)
+(* the allocator, the kex_params and AWS-LC's region, then the rest of the   *)
+(* postcondition.                                                            *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_ESG_GHOST_POST_TAC =
@@ -1696,6 +1709,9 @@ let S2N_ESG_GHOST_POST_TAC =
     let kths = filter (fun (_,th) -> is_eq(concl th) &&
         lhand(concl th) = mk_comb(`read (memory :> bytes(word_add conn
                                      (word 592),440)):armstate->num`,s)) asl in
+    let mths = filter (fun (_,th) -> is_eq(concl th) &&
+        lhand(concl th) = mk_comb(`read (memory :> bytes(ka:int64,kl:num)):
+                                     armstate->num`,s)) asl in
     (match hths with
        (_,hth)::_ ->
          let hv = rand(rator(concl hth)) in
@@ -1720,6 +1736,15 @@ let S2N_ESG_GHOST_POST_TAC =
            FIRST [FIRST_ASSUM MATCH_ACCEPT_TAC;
                   FIRST_ASSUM MATCH_MP_TAC THEN FIRST_ASSUM ACCEPT_TAC];
            ALL_TAC]
+     | [] -> ALL_TAC) THEN
+    (match mths with
+       (_,mth)::_ ->
+         let mv = rand(concl mth) in
+         SUBGOAL_THEN (subst [s,`s:armstate`]
+           `?m'. read (memory :> bytes(ka:int64,kl:num)) (s:armstate) = m' /\
+                 (ko:num->K) m' = ko mka`)
+         ASSUME_TAC THENL
+          [EXISTS_TAC mv THEN ASM_REWRITE_TAC[]; ALL_TAC]
      | [] -> ALL_TAC)) THEN
   ASM_REWRITE_TAC[];;
 
@@ -1887,8 +1912,8 @@ let S2N_ESG_GCONN17_TAC ins =
     ASM_REWRITE_TAC[];
     ALL_TAC];;
 
-(* The call of the send callback through its generalized contract, at step  *)
-(* 18, split on its outcome                                                  *)
+(* The call of the send callback through its keeping contract, at step 18,  *)
+(* split on its outcome                                                      *)
 
 let S2N_ESG_SEND_CALL_TAC ins =
   REMOVE_THEN "send" (fun th ->
@@ -1898,7 +1923,7 @@ let S2N_ESG_SEND_CALL_TAC ins =
     S2N_ESGA_SUB_TAC (S2N_ESG_GCC13_O2_EXEC, th')
      [`out:int64`; `bdata:int64`; `bsize:int32`; `rc:int32`; `wc4:int32`;
       `hwm4:int32`; `fl:byte`; `kx:num`; `h:H`; `blocks:(int64#num)list`;
-      `cont:int64#num->num`; `read X30 s`; `read SP s`] 18 THEN
+      `cont:int64#num->num`; `mka:num`; `read X30 s`; `read SP s`] 18 THEN
     LABEL_TAC "send" th);;
 
 let S2N_ESG_FAIL_TAC =
@@ -2118,7 +2143,7 @@ let S2N_ESG_WRITE_TAC =
       `fl:byte`; `h:H`; `blocks:(int64#num)list`; `cont:int64#num->num`;
       `pc:num`; `stackpointer:int64`; `tga:int64`; `mmf:int64`; `msf:int64`;
       `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `xa:int64`; `xl:num`;
-      `xv:num`; `dv:num`; `ka:int64`; `kl:num`;
+      `xv:num`; `dv:num`; `ka:int64`; `kl:num`; `ko:num->K`; `mka:num`;
       `regions:(int64#num)list`; `align:num`;
       `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
       `alloc:H->num->int64#H`; `free:H->int64->H`;
@@ -2269,12 +2294,13 @@ let S2N_ESG_MAIN_TAC ending =
 (* ------------------------------------------------------------------------- *)
 
 (* ------------------------------------------------------------------------- *)
-(* The proof: the generalized should_send contract for the stuffer at the    *)
-(* start, then the main path as in s2n_extension_send_proof.ml.              *)
+(* The proof of the keeping form: the generalized should_send contract for   *)
+(* the stuffer at the start, then the main path as in                        *)
+(* s2n_extension_send_proof.ml.                                              *)
 (* ------------------------------------------------------------------------- *)
 
-let S2N_EXTENSION_SEND_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
- (S2N_EXTENSION_SEND_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
+let S2N_EXTENSION_SEND_KGEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
+ (S2N_EXTENSION_SEND_KGEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
   let is_c name t = can (find_term (fun x -> match x with
       Const(n,_) -> n = name | _ -> false)) (concl t) in
   MAP_EVERY X_GEN_TAC [`ext:int64`; `conn:int64`; `out:int64`; `ins:bool`;
@@ -2286,8 +2312,8 @@ let S2N_EXTENSION_SEND_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     `pc:num`;
     `returnaddress:int64`; `stackpointer:int64`; `tga:int64`; `mmf:int64`;
     `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `xa:int64`;
-    `xl:num`; `xv:num`; `dv:num`; `ka:int64`; `kl:num`;
-    `regions:(int64#num)list`; `align:num`;
+    `xl:num`; `xv:num`; `dv:num`; `ka:int64`; `kl:num`; `ko:num->K`;
+    `mka:num`; `regions:(int64#num)list`; `align:num`;
     `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
     `alloc:H->num->int64#H`; `free:H->int64->H`] THEN
   REWRITE_TAC[ALL; ALLPAIRS; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI;
@@ -2317,6 +2343,38 @@ let S2N_EXTENSION_SEND_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     `out:int64`] THEN
   REWRITE_TAC[s2n_esg_conn_gcc13_O2] THEN
   S2N_ESG_MAIN_TAC S2N_ESG_WRITE_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* The statement with the generalized contract, from the keeping form for    *)
+(* the decoder \m. T and the contents of AWS-LC's region at the start.       *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_EXTENSION_SEND_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
+ (S2N_EXTENSION_SEND_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  GHOST_INTRO_TAC `mka:num` `read (memory :> bytes(ka:int64,kl:num))` THEN
+  MP_TAC(ISPECL
+   [`ext:int64`; `conn:int64`; `out:int64`; `ins:bool`; `iana:int16`;
+    `resp:byte`; `minv:int16`; `sendf:int64`; `shouldf:int64`; `cc:num`;
+    `kx:num`; `av:byte`; `rcv:num`; `snt:num`; `b:bool`; `P:num->bool`;
+    `Q:num->bool`; `l:num`; `D:byte list->bool`; `bdata:int64`;
+    `bsize:int32`; `rc:int32`; `wc:int32`; `hwm:int32`; `fl:byte`; `h:H`;
+    `blocks:(int64#num)list`; `cont:int64#num->num`; `pc:num`;
+    `returnaddress:int64`; `stackpointer:int64`; `tga:int64`; `mmf:int64`;
+    `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `xa:int64`;
+    `xl:num`; `xv:num`; `dv:num`; `ka:int64`; `kl:num`; `\m:num. T`;
+    `mka:num`; `regions:(int64#num)list`; `align:num`;
+    `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
+    `alloc:H->num->int64#H`; `free:H->int64->H`]
+   S2N_EXTENSION_SEND_KGEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT) THEN
+  ASM_SIMP_TAC[S2N_EXTENSION_SEND_SEND_KCONTRACT_TRIVIAL] THEN
+  DISCH_TAC THEN MATCH_MP_TAC ENSURES_PREPOSTCONDITION_THM THEN
+  FIRST_ASSUM(fun th ->
+    let args = snd(strip_comb(concl th)) in
+    MAP_EVERY EXISTS_TAC [el 1 args; el 2 args]) THEN
+  ASM_REWRITE_TAC[] THEN CONJ_TAC THEN GEN_TAC THEN BETA_TAC THENL
+   [STRIP_TAC THEN ASM_REWRITE_TAC[];
+    DISCH_TAC THEN ASM_REWRITE_TAC[]]);;
 
 (* ------------------------------------------------------------------------- *)
 (* The lifting lemma: the extended contract of a send callback, for the      *)
@@ -2383,6 +2441,58 @@ let S2N_EXTENSION_SEND_SEND_GLIFT = prove
   ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN
   FIRST [EXISTS_TAC `h:H` THEN ASM_REWRITE_TAC[] THEN NO_TAC;
          EXISTS_TAC `kx:num` THEN ASM_REWRITE_TAC[] THEN NO_TAC;
+         DISJ1_TAC THEN ASM_REWRITE_TAC[] THEN EXISTS_TAC `d:byte list` THEN
+         ASM_REWRITE_TAC[] THEN NO_TAC;
+         ALL_TAC]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The lifting lemma of the keeping contract: as the one above, with the     *)
+(* contents of AWS-LC's region, which the frame of the extended contract     *)
+(* does not have, carried across the call.                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_EXTENSION_SEND_SEND_KLIFT = prove
+ (S2N_EXTENSION_SEND_SEND_KLIFT_STMT,
+  MAP_EVERY X_GEN_TAC [`g:int64`; `pc:num`; `tga:int64`; `mmf:int64`;
+    `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `xa:int64`;
+    `xl:num`; `xv:num`; `dv:num`; `ka:int64`; `kl:num`; `ko:num->K`;
+    `regions:(int64#num)list`; `align:num`; `heap_repr:H->armstate->bool`;
+    `live:H->(int64#num)list`; `alloc:H->num->int64#H`;
+    `free:H->int64->H`; `ins:bool`; `conn:int64`; `cc:num`;
+    `P:num->bool`; `d:byte list`] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC (LABEL_TAC "x")) THEN
+  REWRITE_TAC[s2n_extension_send_send_kcontract_gcc13_O2] THEN
+  MAP_EVERY X_GEN_TAC [`out:int64`; `bdata:int64`; `bsize:int32`;
+    `rc:int32`; `wc:int32`; `hwm:int32`; `fl:byte`; `kx:num`; `h:H`;
+    `blocks:(int64#num)list`; `cont:int64#num->num`; `mka:num`;
+    `returnaddress:int64`; `stackpointer:int64`] THEN
+  REWRITE_TAC[ALL; ALLPAIRS; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
+  STRIP_TAC THEN
+  REMOVE_THEN "x" (MP_TAC o SPECL
+   [`kx:num`; `wc:int32`; `hwm:int32`; `fl:byte`]) THEN
+  ASM_REWRITE_TAC[s2n_extension_send_send_xcontract_gcc13_O2] THEN
+  DISCH_THEN(MP_TAC o SPECL [`out:int64`; `bdata:int64`; `bsize:int32`;
+    `rc:int32`; `wc:int32`; `hwm:int32`; `fl:byte`; `returnaddress:int64`;
+    `stackpointer:int64`]) THEN
+  ASM_REWRITE_TAC[ALL] THEN
+  ANTS_TAC THENL
+   [REPEAT CONJ_TAC THEN TRY(FIRST_ASSUM ACCEPT_TAC) THEN
+    TRY(ASM_ARITH_TAC THEN NO_TAC) THEN NONOVERLAPPING_TAC;
+    ALL_TAC] THEN
+  DISCH_THEN(fun xth ->
+    S2N_ESG_GLIFT_KEXSEP_TAC THEN
+    ENSURES_INIT_TAC "s0" THEN
+    S2N_ESG_SNAP0_TAC THEN
+    MP_TAC(SPECL [`conn:int64`; `ins:bool`; `cc:num`; `kx:num`; `wc:int32`;
+                  `hwm:int32`; `fl:byte`; `s0:armstate`] S2N_ESG_KEX_READ) THEN
+    ASM_REWRITE_TAC[GSYM s2n_esg_conn_gcc13_O2] THEN DISCH_TAC THEN
+    MP_TAC(REWRITE_RULE[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] xth) THEN
+    ARM_BIGSTEP_TAC S2N_ESG_GLIFT_EXEC "s1") THEN
+  S2N_ESGA_FINAL_TAC `s1:armstate` THEN
+  ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN
+  FIRST [EXISTS_TAC `h:H` THEN ASM_REWRITE_TAC[] THEN NO_TAC;
+         EXISTS_TAC `kx:num` THEN ASM_REWRITE_TAC[] THEN NO_TAC;
+         EXISTS_TAC `mka:num` THEN ASM_REWRITE_TAC[] THEN NO_TAC;
          DISJ1_TAC THEN ASM_REWRITE_TAC[] THEN EXISTS_TAC `d:byte list` THEN
          ASM_REWRITE_TAC[] THEN NO_TAC;
          ALL_TAC]);;
