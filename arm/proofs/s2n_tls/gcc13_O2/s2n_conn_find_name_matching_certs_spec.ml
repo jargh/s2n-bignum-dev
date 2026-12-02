@@ -46,15 +46,20 @@
 (* wildcard one.                                                             *)
 (*                                                                           *)
 (* The callees' behaviour comes from their statements; s2n_map_lookup is the *)
-(* contract of s2n_find_cert_matches_spec.ml for the map, strlen the         *)
+(* contract s2n_fcm_lookup_contract_gcc13_O2 of                              *)
+(* s2n_find_cert_matches_callees_spec.ml (the theorem of s2n_map_lookup with *)
+(* its hypotheses about the library taken out) for the map, given by its     *)
+(* representation s2n_map_gcc13_O2 of s2n_map_lookup_spec.ml, strlen the     *)
 (* contract of s2n_alpn_send_spec.ml and __ctype_tolower_loc that of         *)
-(* s2n_blob_char_to_lower_spec.ml (the "C" locale). The statement assumes a  *)
-(* NUL in the buffer of the name (so it has at most 255 bytes and the error  *)
-(* S2N_ERR_SAFETY for a longer one cannot happen), that the values of the    *)
-(* map have 32 bytes, apart from the two arrays, and that the frame and the  *)
-(* stack of the callees (4880 bytes, 4096 of them for the lookup) are apart  *)
-(* from the address 0 (the callees test the addresses of the frame for       *)
-(* NULL). It uses 720 bytes of stack for its frame.                          *)
+(* s2n_blob_char_to_lower_spec.ml (the "C" locale). The lookups may fail     *)
+(* (the AWS-LC functions of the hash of the key may fail), with the result   *)
+(* -1; the contexts of AWS-LC other than NULL keep their relations. The      *)
+(* statement assumes a NUL in the buffer of the name (so it has at most 255  *)
+(* bytes and the error S2N_ERR_SAFETY for a longer one cannot happen), that  *)
+(* the values of the map have 32 bytes, apart from the two arrays, and that  *)
+(* the frame and the stack of the callees (4880 bytes, 4096 of them for the  *)
+(* lookup) are apart from the address 0 (the callees test the addresses of   *)
+(* the frame for NULL). It uses 720 bytes of stack for its frame.            *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -109,15 +114,18 @@ let s2n_fnmc_key_gcc13_O2 = new_definition
 
 let S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
  `!conn sn w0 e0 wc0 config map pc returnaddress stackpointer tga mmf slf
-   tlf tl tt tlsb ea el ev ha hl ma ml mv mfound mdata mval.
+   tlf tl tt tlsb ea el ev ma ml mv mfound mdata mval mcf nwf dif mdf duf
+   szf fnf xff fcf mds (H:num->byte list->byte list) ka kl
+   (mdr:num->int64->num->byte list->bool) (ko:num->K) m.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memmove_contract mmf ea el ev /\
      s2n_alpns_strlen_contract slf ea el ev /\
      s2n_bctl_tolower_loc_contract tlf ea el ev tl tt /\
-     s2n_fcm_map_lookup_contract_gcc13_O2 (word(pc + s2n_map_lookup))
-       pc tga tlsb ea el ev 4096 ha hl map ma ml mv mfound mdata mval /\
+     s2n_fcm_lookup_contract_gcc13_O2 pc 4096 tga mcf nwf dif mdf duf szf
+       fnf xff fcf mds H ka kl mdr ko tlsb ea el ev /\
+     s2n_map_gcc13_O2 H map ma ml mv mfound mdata mval /\
      (!k. mfound k
           ==> LENGTH(mval k) = 32 /\
               nonoverlapping (mdata k,32)
@@ -126,26 +134,30 @@ let S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      val conn + s2n_connection_size <= 2 EXP 64 /\
      nonoverlapping (word 0,1) (word_sub stackpointer (word 4880),4880) /\
      ALL (nonoverlapping (word_sub stackpointer (word 4880),4880))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
+         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+          word(pc + got_tls_get_addr),8;
           word(pc + got_memmove),8; word(pc + got_strlen),8;
           word(pc + got_ctype_tolower_loc),8;
           word(pc + data_s_s2n_stack_traces_enabled),1;
-          tlsb,libs2n_tls_size; ea,el; ma,ml; ha,hl;
+          tlsb,libs2n_tls_size; ea,el; ma,ml; ka,kl;
           conn,s2n_connection_size; config,s2n_config_size] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
+         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+          word(pc + got_tls_get_addr),8;
           word(pc + got_memmove),8; word(pc + got_strlen),8;
           word(pc + got_ctype_tolower_loc),8;
           word(pc + data_s_s2n_stack_traces_enabled),1; ea,el; ma,ml;
-          ha,hl; conn,s2n_connection_size; config,s2n_config_size] /\
-     ALL (nonoverlapping (ha,hl))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
+          ka,kl; conn,s2n_connection_size; config,s2n_config_size] /\
+     ALL (nonoverlapping (ka,kl))
+         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+          word(pc + got_tls_get_addr),8;
           word(pc + got_memmove),8; word(pc + got_strlen),8;
           word(pc + got_ctype_tolower_loc),8;
           word(pc + data_s_s2n_stack_traces_enabled),1; ea,el; ma,ml;
           conn,s2n_connection_size; config,s2n_config_size] /\
      ALL (nonoverlapping (conn,s2n_connection_size))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
+         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+          word(pc + got_tls_get_addr),8;
           word(pc + got_memmove),8; word(pc + got_strlen),8;
           word(pc + got_ctype_tolower_loc),8;
           word(pc + data_s_s2n_stack_traces_enabled),1; ea,el; ma,ml]
@@ -172,10 +184,42 @@ let S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes64(word(pc + got_strlen))) s = slf /\
                read (memory :> bytes64(word(pc + got_ctype_tolower_loc))) s =
                tlf /\
+               read (memory :> bytes64
+                      (word(pc + data_s2n_evp_hash + s2n_hash__init))) s =
+               word(pc + s2n_evp_hash_init) /\
+               read (memory :> bytes64
+                      (word(pc + data_s2n_evp_hash + s2n_hash__update))) s =
+               word(pc + s2n_evp_hash_update) /\
+               read (memory :> bytes64
+                      (word(pc + data_s2n_evp_hash + s2n_hash__digest))) s =
+               word(pc + s2n_evp_hash_digest) /\
+               read (memory :> bytes64
+                      (word(pc + data_s2n_evp_hash + s2n_hash__free))) s =
+               word(pc + s2n_evp_hash_free) /\
+               read (memory :> bytes(word(pc + data_s2n_evp_mds),72)) s =
+               s2n_evp_mds_gcc13_O2 mds /\
+               read (memory :> bytes64(word(pc + got_memcmp))) s = mcf /\
+               read (memory :> bytes64(word(pc + got_EVP_MD_CTX_new))) s =
+               nwf /\
+               read (memory :> bytes64(word(pc + got_EVP_DigestInit_ex))) s =
+               dif /\
+               read (memory :> bytes64(word(pc + got_EVP_MD_CTX_md))) s =
+               mdf /\
+               read (memory :> bytes64(word(pc + got_EVP_DigestUpdate))) s =
+               duf /\
+               read (memory :> bytes64(word(pc + got_EVP_MD_CTX_size))) s =
+               szf /\
+               read (memory :> bytes64(word(pc + got_EVP_DigestFinal_ex))) s =
+               fnf /\
+               read (memory :> bytes64(word(pc + got_EVP_DigestFinalXOF))) s =
+               xff /\
+               read (memory :> bytes64(word(pc + got_EVP_MD_CTX_free))) s =
+               fcf /\
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\
-               read (memory :> bytes(ea,el)) s = ev)
+               read (memory :> bytes(ea,el)) s = ev /\
+               read (memory :> bytes(ka,kl)) s = m)
           (\s. read PC s = returnaddress /\
                (if HD sn = word 0 then read X0 s = word 0
                 else
@@ -205,7 +249,9 @@ let S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                      (if mfound(s2n_cwh_wildcard_gcc13_O2
                                   (s2n_fnmc_key_gcc13_O2 sn)) \/
                          ~(wc0 = word 0)
-                      then word_or w0 (word 32) else w0))))
+                      then word_or w0 (word 32) else w0))) /\
+               ?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                    evp_md_ctx_frame mdr ko m (word 0) m')
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word 4880),
                                       4880)] ,,
@@ -216,7 +262,7 @@ let S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                             memory :> bytes(word_add conn
                                              (word s2n_fnmc_exact),66);
                             memory :> bytes(tlsb,libs2n_tls_size);
-                            memory :> bytes(ha,hl)]))`;;
+                            memory :> bytes(ka,kl)]))`;;
 
 let S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   assume_spec

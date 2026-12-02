@@ -355,6 +355,28 @@ let S2N_FNMC_WILDCARD_LENGTH = prove
   ARITH_TAC);;
 
 (* ------------------------------------------------------------------------- *)
+(* AWS-LC's region at the end: the frame at NULL from those of the lookups   *)
+(* (CHAIN: evp_md_ctx_frame mdr ko m0 (word 0) mn from the frames that end   *)
+(* in mn), and the end of a path with it (END, with tac for the result).     *)
+(* ------------------------------------------------------------------------- *)
+
+let rec S2N_FNMC_CHAIN_TAC (asl,w as g) =
+  let args = snd(strip_comb w) in
+  let m0 = el 2 args and p = el 3 args and mn = el 4 args in
+  if mn = m0 then MATCH_ACCEPT_TAC EVP_MD_CTX_FRAME_REFL g else
+  let fth = snd(find (fun (_,th) -> match strip_comb(concl th) with
+      (Const("evp_md_ctx_frame",_),[_;_;_;q;b]) -> b = mn && q = p
+    | _ -> false) asl) in
+  let mk = el 2 (snd(strip_comb(concl fth))) in
+  (MATCH_MP_TAC EVP_MD_CTX_FRAME_TRANS THEN EXISTS_TAC mk THEN
+   CONJ_TAC THENL [S2N_FNMC_CHAIN_TAC; ACCEPT_TAC fth]) g;;
+
+let S2N_FNMC_END_TAC tac =
+  S2N_FINAL_TAC THEN REPEAT CONJ_TAC THEN
+  FIRST [REWRITE_TAC[UNWIND_THM1] THEN S2N_FNMC_CHAIN_TAC THEN NO_TAC;
+         tac; CONV_TAC WORD_RULE];;
+
+(* ------------------------------------------------------------------------- *)
 (* The proof.                                                                *)
 (* ------------------------------------------------------------------------- *)
 
@@ -398,26 +420,29 @@ let S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
     RULE_ASSUM_TAC(fun th ->
       if free_in `wl:num` (concl th) then REWRITE_RULE ths th else th) in
   (* The calls of s2n_find_cert_matches, for the key and the wildcard name *)
+  let fcm_rest =
+     [`ma:int64`; `ml:num`; `mv:num`; `mfound:byte list->bool`;
+      `mdata:byte list->int64`; `mval:byte list->byte list`;
+      `read (memory :> bytes(ka,kl)) s`; `pc:num`; `read X30 s`;
+      `read SP s`; `tga:int64`; `mcf:int64`; `nwf:int64`; `dif:int64`;
+      `mdf:int64`; `duf:int64`; `szf:int64`; `fnf:int64`; `xff:int64`;
+      `fcf:int64`; `mds:num->int64`; `H:num->byte list->byte list`;
+      `ka:int64`; `kl:num`; `mdr:num->int64->num->byte list->bool`;
+      `ko:num->K`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] in
   let fcm1 =
     sim S2N_FIND_CERT_MATCHES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-     [`map:int64`;
-      `word_add (word_sub stackpointer (word 720)) (word 80):int64`;
-      `word_add conn (word 1440):int64`; `word_add conn (word 1504):int64`;
-      `word_add (word_sub stackpointer (word 720)) (word 208):int64`;
-      `word n:int32`; `key:byte list`; `pc:num`; `read X30 s`; `read SP s`;
-      `tga:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `ha:int64`;
-      `hl:num`; `ma:int64`; `ml:num`; `mv:num`; `mfound:byte list->bool`;
-      `mdata:byte list->int64`; `mval:byte list->byte list`] 78
+     ([`map:int64`;
+       `word_add (word_sub stackpointer (word 720)) (word 80):int64`;
+       `word_add conn (word 1440):int64`; `word_add conn (word 1504):int64`;
+       `word_add (word_sub stackpointer (word 720)) (word 208):int64`;
+       `word n:int32`; `key:byte list`] @ fcm_rest) 78
   and fcm2 =
     sim S2N_FIND_CERT_MATCHES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-     [`map:int64`;
-      `word_add (word_sub stackpointer (word 720)) (word 104):int64`;
-      `word_add conn (word 1472):int64`; `word_add conn (word 1505):int64`;
-      `word_add (word_sub stackpointer (word 720)) (word 464):int64`;
-      `word wl:int32`; `wk:byte list`; `pc:num`; `read X30 s`; `read SP s`;
-      `tga:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `ha:int64`;
-      `hl:num`; `ma:int64`; `ml:num`; `mv:num`; `mfound:byte list->bool`;
-      `mdata:byte list->int64`; `mval:byte list->byte list`] 125 in
+     ([`map:int64`;
+       `word_add (word_sub stackpointer (word 720)) (word 104):int64`;
+       `word_add conn (word 1472):int64`; `word_add conn (word 1505):int64`;
+       `word_add (word_sub stackpointer (word 720)) (word 464):int64`;
+       `word wl:int32`; `wk:byte list`] @ fcm_rest) 125 in
   (* The callees with their constant arguments *)
   let skip_th = REWRITE_RULE[VAL_WORD_0; LE_0; ADD_CLAUSES; LT_REFL;
       WORD_ADD_0; ARITH_RULE `MAX 0 x = x`; WORD_VAL]
@@ -460,17 +485,20 @@ let S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
       W(fun (asl,w) ->
         MP_TAC(SPECL [`conn:int64`; rand w] S2N_FNMC_READ_BYTES16)) THEN
       ASM_REWRITE_TAC[] THEN DISCH_TAC] THEN
-    run THEN S2N_FINAL_TAC THEN
-    (CONJ_TAC THENL [DISJ2_TAC THEN word_fin_tac; CONV_TAC WORD_RULE])
+    run THEN S2N_FNMC_END_TAC (DISJ2_TAC THEN word_fin_tac)
   (* A lookup that failed: the result is -1 *)
-  and fail_tac = run THEN S2N_FINAL_TAC THEN TRY(CONV_TAC WORD_RULE) in
+  and fail_tac = run THEN S2N_FNMC_END_TAC NO_TAC in
   MAP_EVERY X_GEN_TAC [`conn:int64`; `sn:byte list`; `w0:int32`; `e0:byte`;
     `wc0:byte`; `config:int64`; `map:int64`; `pc:num`; `returnaddress:int64`;
     `stackpointer:int64`; `tga:int64`; `mmf:int64`; `slf:int64`;
     `tlf:int64`; `tl:int64`; `tt:int64`; `tlsb:int64`; `ea:int64`;
-    `el:num`; `ev:num`; `ha:int64`; `hl:num`; `ma:int64`; `ml:num`;
-    `mv:num`; `mfound:byte list->bool`; `mdata:byte list->int64`;
-    `mval:byte list->byte list`] THEN
+    `el:num`; `ev:num`; `ma:int64`; `ml:num`; `mv:num`;
+    `mfound:byte list->bool`; `mdata:byte list->int64`;
+    `mval:byte list->byte list`; `mcf:int64`; `nwf:int64`; `dif:int64`;
+    `mdf:int64`; `duf:int64`; `szf:int64`; `fnf:int64`; `xff:int64`;
+    `fcf:int64`; `mds:num->int64`; `H:num->byte list->byte list`;
+    `ka:int64`; `kl:num`; `mdr:num->int64->num->byte list->bool`;
+    `ko:num->K`; `m:num`] THEN
   REWRITE_TAC[ALL; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
   DISCH_THEN(fun th ->
     let aligned,rest = CONJ_PAIR th in
@@ -496,7 +524,7 @@ let S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
       REWRITE_RULE[ARITH_RULE `256 = SUC 255`] o check (fun th ->
         is_eq(concl th) && rand(concl th) = `sn:byte list`)) THEN
     ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
-    ARM_STEPS_TAC ex (1--12) THEN S2N_FINAL_TAC THEN TRY(CONV_TAC WORD_RULE);
+    ARM_STEPS_TAC ex (1--12) THEN S2N_FNMC_END_TAC NO_TAC;
     ALL_TAC] THEN
   ENSURES_EXISTING_PRESERVED_TAC `SP` THEN
   ENSURES_EXISTING_PRESERVED_TAC `X30` THEN
@@ -726,7 +754,7 @@ let S2N_CONN_FIND_NAME_MATCHING_CERTS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
     ALL_TAC] THEN
   ASM_CASES_TAC `s2n_stc_index (word 46) key = LENGTH(key:byte list)` THENL
    [(* No dot in the key: the result is 0 *)
-    cwh_sim THEN run THEN S2N_FINAL_TAC THEN CONV_TAC WORD_RULE;
+    cwh_sim THEN run THEN S2N_FNMC_END_TAC NO_TAC;
     ALL_TAC] THEN
   (* The lookup of the wildcard name, of wl bytes *)
   cwh_sim THEN ARM_STEPS_TAC ex (113--116) THEN
