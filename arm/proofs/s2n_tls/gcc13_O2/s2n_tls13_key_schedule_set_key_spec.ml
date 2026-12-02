@@ -39,10 +39,9 @@
 (* blob with the ksize bytes kb, ksize the length ksz of the keys of the     *)
 (* cipher (its key_material_size kms), the result is 0 with actx holding the *)
 (* algorithm calg and the key kb, or -1; only actx changes among the objects *)
-(* of AWS-LC. s2n_connection_get_sequence_number is not proved: it is stated *)
-(* as the assumed theorem S2N_TKSSK_GET_SEQUENCE_NUMBER_GCC13_O2 below (for  *)
-(* the modes 0 and 1 the blob over the 8 bytes of the sequence number of the *)
-(* mode in sec).                                                             *)
+(* of AWS-LC. s2n_tls13_set_key_cb_instances.ml proves the hypothesis for    *)
+(* the ciphers of the TLS 1.3 record algorithms (AES-128-GCM, AES-256-GCM    *)
+(* and ChaCha20-Poly1305) from the theorems of their functions.              *)
 (*                                                                           *)
 (* The objects of AWS-LC are described both by the digest decoders mdr and   *)
 (* ko of crypto_contracts.ml and by the AEAD decoders aeadv, blkv, cipv and  *)
@@ -76,6 +75,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_calculate_stacktrace_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_init_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_zero_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_get_secure_cipher_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_get_sequence_number_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_key_schedule_get_keying_material_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
@@ -161,81 +161,6 @@ let s2n_tls13_set_key_cb_contract_gcc13_O2 = new_definition
                                        sk + 32);
                        memory :> bytes(ka,kl);
                        memory :> bytes(tlsb,libs2n_tls_size)])`;;
-
-(* ------------------------------------------------------------------------- *)
-(* s2n_connection_get_sequence_number(conn, mode, seq) (assumed): for conn   *)
-(* and seq not NULL and the secure crypto parameters sec of conn not NULL,   *)
-(* the blob at seq is set up with s2n_blob_init over the 8 bytes of the      *)
-(* sequence number of the mode md in sec (s2n_crypto_parameters__server_     *)
-(* sequence_number for md 0, __client_sequence_number for md 1) and the      *)
-(* result is that of s2n_blob_init (0); for another mode the error           *)
-(* S2N_ERR_SAFETY is reported; for a NULL pointer S2N_ERR_NULL (result -1).  *)
-(* ------------------------------------------------------------------------- *)
-
-let S2N_TKSSK_GET_SEQUENCE_NUMBER_GCC13_O2_STMT =
- `!conn md seq sec pc returnaddress stackpointer tga tlsb ea el ev.
-     aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\
-     tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
-     ALL (nonoverlapping (word_sub stackpointer (word 32),32))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          tlsb,libs2n_tls_size; ea,el] /\
-     ALL (nonoverlapping (tlsb,libs2n_tls_size))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el] /\
-     (~(conn = word 0)
-      ==> nonoverlapping (word_add conn (word s2n_connection__secure),8)
-            (word_sub stackpointer (word 32),32)) /\
-     (~(seq = word 0)
-      ==> ALL (nonoverlapping (seq,24))
-            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-             word_sub stackpointer (word 32),32; tlsb,libs2n_tls_size;
-             ea,el])
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
-               read PC s = word(pc + s2n_connection_get_sequence_number) /\
-               read X30 s = returnaddress /\
-               read SP s = stackpointer /\
-               read X0 s = conn /\ read W1 s = md /\ read X2 s = seq /\
-               (~(conn = word 0)
-                ==> read (memory :> bytes64(word_add conn
-                           (word s2n_connection__secure))) s = sec) /\
-               read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
-               read (memory :> bytes8
-                      (word(pc + data_s_s2n_stack_traces_enabled))) s =
-               word 0 /\
-               read (memory :> bytes(ea,el)) s = ev)
-          (\s. read PC s = returnaddress /\
-               (if conn = word 0 \/ seq = word 0 \/ sec = word 0 then
-                  read X0 s = word 0xffffffff /\
-                  read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_NULL
-                else if val md = 0 \/ val md = 1 then
-                  read X0 s = word 0 /\
-                  read (memory :> bytes64 seq) s =
-                  (if val md = 1
-                   then word_add sec
-                         (word s2n_crypto_parameters__client_sequence_number)
-                   else word_add sec
-                         (word s2n_crypto_parameters__server_sequence_number))
-                  /\
-                  read (memory :> bytes32(word_add seq (word 8))) s = word 8 /\
-                  read (memory :> bytes32(word_add seq (word 12))) s =
-                  word 0 /\
-                  ~bit 0 (read (memory :> bytes8(word_add seq (word 16))) s)
-                else
-                  read X0 s = word 0xffffffff /\
-                  read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_SAFETY))
-          (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 32),32)] ,,
-           (if conn = word 0 \/ seq = word 0 \/ sec = word 0
-            then MAYCHANGE [memory :> bytes(tlsb,libs2n_tls_size)]
-            else MAYCHANGE [memory :> bytes(seq,24);
-                            memory :> bytes(tlsb,libs2n_tls_size)]))`;;
-
-let S2N_TKSSK_GET_SEQUENCE_NUMBER_GCC13_O2 =
-  assume_spec S2N_TKSSK_GET_SEQUENCE_NUMBER_GCC13_O2_STMT;;
 
 (* ------------------------------------------------------------------------- *)
 (* The statement.                                                            *)

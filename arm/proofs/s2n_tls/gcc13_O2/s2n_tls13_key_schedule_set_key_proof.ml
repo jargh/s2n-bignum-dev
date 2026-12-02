@@ -435,7 +435,8 @@ let S2N_TKSSK_GSC_TH =
 (* s2n_connection_get_sequence_number for the mode mdv (word 1 or word 0)    *)
 
 let S2N_TKSSK_SEQ_TH mdv =
-  let th = S2N_TKSSK_AT1664 S2N_TKSSK_GET_SEQUENCE_NUMBER_GCC13_O2 in
+  let th = S2N_TKSSK_AT1664
+   S2N_CONNECTION_GET_SEQUENCE_NUMBER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT in
   let vs = fst(strip_forall(concl th)) in
   let mv = find (fun v -> fst(dest_var v) = "md") vs in
   GENL (filter ((<>) mv) vs)

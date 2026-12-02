@@ -431,6 +431,11 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_dh_params_free_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_async_offload_op_free_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_3.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_4.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_get_sequence_number_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_key_schedule_set_key_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_key_material_init_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_key_schedule_generate_key_material_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_set_key_cb_instances.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1451,5 +1456,16 @@ let S2N_DH_PARAMS_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_DH_PARAMS_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_ASYNC_OFFLOAD_OP_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_ASYNC_OFFLOAD_OP_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CONNECTION_GET_SEQUENCE_NUMBER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CONNECTION_GET_SEQUENCE_NUMBER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_KEY_SCHEDULE_SET_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_TLS13_KEY_SCHEDULE_SET_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_KEY_MATERIAL_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_KEY_MATERIAL_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_KEY_SCHEDULE_GENERATE_KEY_MATERIAL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+ = relative_close
+   S2N_TLS13_KEY_SCHEDULE_GENERATE_KEY_MATERIAL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
