@@ -450,6 +450,10 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_cookie_should_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_cookie_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_hrr_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_retry_send_callbacks_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_write_hex_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_key_log_tls13_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_call_secret_callbacks_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extract_handshake_secret_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1504,5 +1508,14 @@ let S2N_COOKIE_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_SERVER_KEY_SHARE_SEND_HRR_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_SERVER_KEY_SHARE_SEND_HRR_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STUFFER_WRITE_HEX_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_STUFFER_WRITE_HEX_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_KEY_LOG_TLS13_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_KEY_LOG_TLS13_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CALL_SECRET_CALLBACKS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CALL_SECRET_CALLBACKS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EXTRACT_HANDSHAKE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_EXTRACT_HANDSHAKE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;

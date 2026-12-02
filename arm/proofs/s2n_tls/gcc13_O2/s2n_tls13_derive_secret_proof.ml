@@ -11,12 +11,13 @@
 (* type); the calls of s2n_tls13_extract_secret (REBASE, its case of a type  *)
 (* already extracted, COND), of the method through the relocated slot of the *)
 (* table (in a window of the stack region, REBASE2, split on its             *)
-(* postcondition) and of s2n_call_secret_callbacks with the contract         *)
-(* hypothesis (CB_TH, in its window, WINDOW; its result cbres split on); the *)
-(* frames of AWS-LC's region are chained (CHAIN). The generic helpers are    *)
-(* copies of those of s2n_derive_secret_without_context_proof.ml,            *)
-(* s2n_derive_secret_proof.ml and s2n_extract_master_secret_proof.ml, with   *)
-(* the prefix S2N_TDS_.                                                      *)
+(* postcondition) and of s2n_call_secret_callbacks through the heap by the   *)
+(* corrected contract of s2n_call_secret_callbacks_spec.ml (XC_TAC, in its   *)
+(* window, CSCWIN; its result cbres split on); the frames of AWS-LC's region *)
+(* are chained (CHAIN). The generic helpers are copies of those of           *)
+(* s2n_derive_secret_without_context_proof.ml, s2n_derive_secret_proof.ml   *)
+(* and s2n_extract_master_secret_proof.ml, with the prefix S2N_TDS_, and of  *)
+(* the heap tactics of s2n_call_secret_callbacks_proof.ml (S2N_TDSH_).       *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_derive_secret_spec.ml";;
@@ -26,6 +27,383 @@ needs "arm/proofs/utils/alloc_call.ml";;
 let S2N_TLS13_DERIVE_SECRET_GCC13_O2_EXEC =
   S2N_TLS_GCC13_O2_EXEC ["s2n_tls13_derive_secret"; "plt_tls_get_addr"];;
 
+(* ------------------------------------------------------------------------- *)
+(* Calls through the heap and the snapshot of the allocator.                 *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_TDSH_CONTAINED_TAC =
+  W(fun (asl,w) ->
+    match w with
+      Comb(Comb(Const("contained",_),Comb(Comb(Const(",",_),a),m)),
+           Comb(Comb(Const(",",_),b),n)) ->
+        let t = list_mk_icomb "word_sub" [a;b] in
+        let fvs = filter (fun v -> type_of v = `:int64` || type_of v = `:num`)
+                    (frees t) in
+        let t0 = subst (map (fun v -> (if type_of v = `:num` then `0`
+                                       else `word 0:int64`),v) fvs) t in
+        let dth = DEPTH_CONV(NUM_RED_CONV ORELSEC WORD_RED_CONV) t0 in
+        let d = rand(rhs(concl dth)) in
+        let eth = prove(mk_eq(t,mk_comb(`word:num->int64`,d)),
+                        REWRITE_TAC[WORD_ADD] THEN CONV_TAC WORD_RULE) in
+        MATCH_MP_TAC CONTAINED_VAL_SUB THEN REWRITE_TAC[eth] THEN
+        REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
+        ARITH_TAC
+    | _ -> failwith "S2N_TDSH_CONTAINED_TAC");;
+
+let S2N_TDSH_SUBSUMED_LEAF_TAC =
+  let mem_tac =
+    MATCH_MP_TAC SUBSUMED_ASSIGNS_SUBCOMPONENTS THEN
+    GEN_REWRITE_TAC (LAND_CONV o TRY_CONV)
+     [ASSIGNS_BYTES8; ASSIGNS_BYTES16; ASSIGNS_BYTES32; ASSIGNS_BYTES64;
+      ASSIGNS_BYTES128; ASSIGNS_BYTES256; ASSIGNS_BYTES512] THEN
+    MATCH_MP_TAC SUBSUMED_ASSIGNS_BYTES THEN
+    REWRITE_TAC[GSYM contained] THEN
+    (ALLOC_CONTAINED_TAC ORELSE S2N_TDSH_CONTAINED_TAC) in
+  let base_tac =
+    MATCH_ACCEPT_TAC SUBSUMED_REFL ORELSE
+    (MATCH_MP_TAC MAYCHANGE_REGIONS_SUBSUMED THEN
+     ASM_REWRITE_TAC[] THEN NO_TAC) ORELSE
+    (SUBSUMED_ASSIGNS_TAC THEN NO_TAC) ORELSE
+    (mem_tac THEN NO_TAC) in
+  let rec tac g =
+   ((MATCH_MP_TAC SUBSUMED_SEQ_LEFT THEN CONJ_TAC THENL
+      [tac; ALLOC_SUBSUMED_ID_TAC]) ORELSE
+    (MATCH_MP_TAC SUBSUMED_SEQ_RIGHT THEN CONJ_TAC THENL
+      [ALLOC_SUBSUMED_ID_TAC; tac]) ORELSE
+    base_tac) g in
+  tac;;
+
+let S2N_TDSH_ALLOC_SUBSUMED_TAC idem_th =
+  W(fun (asl,w) ->
+    let cth = ALLOC_FRAME_CANON_CONV (rand w) in
+    let idem' = SUBS[cth] idem_th in
+    let rec tac (asl,w as g) =
+      match lhand w with
+        Comb(Comb(Const(",,",_),_),_) ->
+          (MATCH_MP_TAC SUBSUMED_FOR_SEQ THEN
+           CONJ_TAC THENL [ACCEPT_TAC idem'; CONJ_TAC THEN tac]) g
+      | _ -> S2N_TDSH_SUBSUMED_LEAF_TAC g in
+    CONV_TAC(RAND_CONV(K cth)) THEN
+    CONV_TAC(LAND_CONV ALLOC_FRAME_CANON_CONV) THEN tac);;
+
+let S2N_TDSH_ALLOC_REBASE_TAC sv sv' =
+  fun (asl,w as gl) ->
+    let step,sp,q,f,sb = goal_frame_of w in
+    let idem_th = ALLOC_FRAME_IDEMPOT_RULE f in
+    let tr_th = snd(find (is_frame_between sb sv o snd) asl)
+    and c_th = snd(find (is_frame_between sv sv' o snd) asl) in
+    let t = rator(rator(concl tr_th)) and c = rator(rator(concl c_th)) in
+    let sub tm = TAC_PROOF((asl,list_mk_icomb "subsumed" [tm; f]),
+                           S2N_TDSH_ALLOC_SUBSUMED_TAC idem_th) in
+    let tc_th = MATCH_MP SUBSUMED_FOR_SEQ
+                  (CONJ idem_th (CONJ (sub t) (sub c))) in
+    let seq_th = MATCH_MP SEQ_INTRO (CONJ tr_th c_th) in
+    let fth = MP (SPECL [sb; sv'] (REWRITE_RULE[subsumed] tc_th)) seq_th in
+    let lth = BETA_RULE(ISPECL [step; mk_abs(sp,q); f; sb; sv']
+                               EVENTUALLY_REBASE) in
+    (MATCH_MP_TAC lth THEN
+     CONJ_TAC THENL [ACCEPT_TAC fth; ALL_TAC] THEN
+     CONJ_TAC THENL [ACCEPT_TAC idem_th; ALL_TAC] THEN
+     REPEAT(FIRST_X_ASSUM(K ALL_TAC o check
+       (fun th -> concl th = concl tr_th)))) gl;;
+
+(* ------------------------------------------------------------------------- *)
+(* Calls through the heap, with the tactics of utils/alloc_call.ml.          *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_TDSH_IS_STACK tm =
+  can (term_match [] `(word_sub sp (word sk):int64,sk + k)`) tm;;
+
+let S2N_TDSH_FRAME_SPLIT_CONV =
+  let mem_tm = `memory:(armstate,int64->byte)component` in
+  let rec leaves tm =
+    match tm with
+      Comb(Comb(Const(",,",_),a),b) -> a::leaves b
+    | _ -> [tm] in
+  let rec spine k tm =
+    if k = 1 then REFL tm else
+    let l,t = dest_binop seq_armstate tm in
+    let th = spine (k - 1) t in
+    let r,s = dest_binop seq_armstate (rhs(concl th)) in
+    TRANS (AP_TERM (mk_comb(seq_armstate,l)) th)
+          (ISPECL [l;r;s] SEQ_ASSOC) in
+  let canon = REWRITE_CONV[MAP; MAYCHANGE; SEQ_ID; GSYM SEQ_ASSOC] in
+  fun tm ->
+    let rec split n l =
+      match l with
+        h::t -> if free_in mem_tm h then n,l else split (n + 1) t
+      | [] -> failwith "FRAME_SPLIT_CONV: no memory in the frame" in
+    let n,suf = split 0 (leaves tm) in
+    if n = 0 then failwith "FRAME_SPLIT_CONV: no registers" else
+    let th_split = spine n tm in
+    let s = rand(rhs(concl th_split)) in
+    let m = match suf with
+        [d] -> d
+      | [Comb(Const("MAYCHANGE",_),l1);
+         Comb(Const("MAYCHANGE",_) as mc,
+              Comb(Comb(Const("MAP",_),_) as mf,rl))] ->
+          let bs = map (fun c -> rand(rand c)) (dest_list l1) in
+          mk_comb(mc,mk_comb(mf,itlist mk_cons bs rl))
+      | _ -> failwith "FRAME_SPLIT_CONV: unexpected memory part" in
+    let th_m = if m = s then REFL s else TRANS (canon s) (SYM(canon m)) in
+    TRANS th_split (AP_TERM (rator(rhs(concl th_split))) th_m);;
+
+let S2N_TDSH_FRAME_IDEMPOT_RULE tm =
+  try assoc tm !alloc_frame_idempot_cache with Failure _ ->
+  let sth = S2N_TDSH_FRAME_SPLIT_CONV tm in
+  let r,m = dest_binop seq_armstate (rhs(concl sth)) in
+  let uth = REWRITE_CONV[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] r in
+  let r' = rhs(concl uth) in
+  let rr' =
+    prove(mk_eq(mk_binop seq_armstate r' r',r'),MAYCHANGE_IDEMPOT_TAC) in
+  let rr = SUBS[SYM uth] rr' in
+  let mm = ISPEC (rand(rand m)) MAYCHANGE_REGIONS_IDEMPOT in
+  let sw = SYM(SUBS[SYM uth] (REGIONS_SWAP_RULE r' m)) in
+  let th = SUBS[SYM sth]
+    (MATCH_MP SEQ_IDEMPOT_SPLIT (CONJ rr (CONJ mm sw))) in
+  alloc_frame_idempot_cache := (tm,th)::(!alloc_frame_idempot_cache); th;;
+
+let S2N_TDSH_IDEMPOT_TAC =
+  W(fun (asl,w) ->
+    let _,_,_,f,_ = goal_frame_of w in
+    let _ = S2N_TDSH_FRAME_IDEMPOT_RULE f in
+    ALL_TAC);;
+
+let S2N_TDSH_STACK_NORM_CONV =
+  let lemma = prove
+   (`!x:int64 a b y. word_sub (word_add x (word(a + b))) (word(y + b)) =
+                     word_sub (word_add x (word a)) (word y)`,
+    REWRITE_TAC[WORD_ADD] THEN CONV_TAC WORD_RULE) in
+  fun tm ->
+    match tm with
+      Comb(Comb(Const("word_sub",_),
+                Comb(Comb(Const("word_add",_),x),Comb(Const("word",_),c))),
+           Comb(Const("word",_),Comb(Comb(Const("+",_),y),k)))
+        when is_numeral c && is_numeral k && type_of x = `:int64` ->
+        let cn = dest_numeral c and kn = dest_numeral k in
+        if cn </ kn then failwith "STACK_NORM_CONV" else
+        if cn =/ kn then ISPECL [x; k; y] ALLOC_STACK_OFFSET else
+        let th = ISPECL [x; mk_numeral(cn -/ kn); k; y] lemma in
+        CONV_RULE(LAND_CONV(LAND_CONV(RAND_CONV(RAND_CONV NUM_ADD_CONV)))) th
+    | _ -> failwith "STACK_NORM_CONV";;
+
+let S2N_TDSH_SNAPSHOT_TAC sv =
+  fun (asl,w as gl) ->
+    let ath = snd(find (fun (_,th) -> match concl th with
+        Comb(Comb(Const("ALL",_),
+                  Abs(b,Comb(Comb(Const("=",_),
+                    Comb(Comb(Const("read",_),_),s)),Comb(_,b')))),_) ->
+          s = sv && b' = b
+      | _ -> false) asl) in
+    let model_th = snd(find (fun (_,th) ->
+      match strip_comb(concl th) with
+        Const("allocator_model",_),[_;_;_;_;_;_] -> true
+      | _ -> false) asl) in
+    let hr = el 2 (snd(strip_comb(concl model_th)))
+    and lv = el 3 (snd(strip_comb(concl model_th))) in
+    let hth = snd(find (fun (_,th) -> match concl th with
+        Comb(Comb(hr',_),s) -> hr' = hr && s = sv
+      | _ -> false) asl) in
+    let blocks = rand(concl ath) in
+    let lth =
+      if is_comb blocks && rator blocks = lv &&
+         rand blocks = rand(rator(concl hth))
+      then [CONJUNCT1(MATCH_MP ALLOCATOR_MODEL_LIVE (CONJ model_th hth))]
+      else [] in
+    let sth = PURE_ONCE_REWRITE_RULE[GSYM alloc_snapshot] (CONJ hth ath) in
+    (REPEAT(FIRST_X_ASSUM(K ALL_TAC o check (is_alloc_snapshot o concl))) THEN
+     ASSUME_TAC sth THEN MAP_EVERY ASSUME_TAC lth) gl;;
+
+let S2N_TDSH_HSIDE_TAC =
+  let is_all_nonov tm =
+    match tm with
+      Comb(Comb(Const("ALL",_),Comb(Const("nonoverlapping",_),_)),_) -> true
+    | _ -> false in
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  ALIGNED_WORD_TAC THEN REPEAT CONJ_TAC THEN
+  TRY(CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN NO_TAC) THEN
+  (FIRST_ASSUM ACCEPT_TAC ORELSE
+   (ASM_REWRITE_TAC[] THEN NO_TAC) ORELSE
+   (ASM_REWRITE_TAC[MEM; LE_REFL] THEN NO_TAC) ORELSE
+   (CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN
+    ASM_REWRITE_TAC[MEM; LE_REFL] THEN NO_TAC) ORELSE
+   W(fun (asl,w) ->
+     if is_all_nonov w then ALL_NONOVERLAPPING_TAC else NO_TAC) ORELSE
+   NONOVERLAPPING_TAC ORELSE
+   (DISJ1_TAC THEN NONOVERLAPPING_TAC) ORELSE
+   (DISJ2_TAC THEN NONOVERLAPPING_TAC) ORELSE
+   (PRINT_GOAL_TAC THEN FAIL_TAC "SIDE_TAC"));;
+
+let S2N_TDSH_SUB_TAC (execth,subth) =
+  let subth = REWRITE_RULE[LENGTH_S2N_TLS_LIBS2N_GCC13_O2_MC] subth in
+  let is_contract th =
+    let bod = snd(strip_forall(concl th)) in
+    is_imp bod &&
+    (match fst(strip_comb(rand bod)) with
+       Const("ensures",_) -> true
+     | _ -> false) in
+  fun ilist0 n ->
+    let sv = mk_var("s"^string_of_int(n-1),`:armstate`)
+    and sv' = mk_var("s"^string_of_int n,`:armstate`) in
+    let tv = mk_var(fst(dest_var sv')^"_call",`:armstate`) in
+    let ilist = map (vsubst[sv,`s:armstate`]) ilist0 in
+    let th0 = SPECL ilist subth in
+    S2N_TDSH_IDEMPOT_TAC THEN
+    ALLOC_SNAPSHOT_UPDATE_TAC sv THEN
+    W(fun (asl,w) ->
+      let th1 = REWRITE_RULE
+                 (filter (not o is_contract) (map snd asl) @
+                  [C_ARGUMENTS; C_RETURN; SOME_FLAGS; ALLPAIRS; ALL;
+                   ALL_APPEND;
+                   MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI;
+                   MODIFIABLE_SIMD_REGS; MODIFIABLE_GPRS;
+                   MODIFIABLE_UPPER_SIMD_REGS; fst execth]) th0 in
+      MP_TAC(CONV_RULE(ONCE_DEPTH_CONV
+        S2N_TDSH_STACK_NORM_CONV) th1)) THEN
+    REWRITE_TAC[NONOVERLAPPING_CLAUSES] THEN
+    W(fun (asl,w) ->
+      if is_imp(lhand w)
+      then ANTS_TAC THENL [S2N_TDSH_HSIDE_TAC; ALL_TAC]
+      else ALL_TAC) THEN
+    MATCH_MP_TAC ALLOC_BIGSTEP THEN CONJ_TAC THENL
+     [BETA_TAC THEN ASM_REWRITE_TAC[] THEN
+      (PRINT_GOAL_TAC THEN FAIL_TAC "SUB_TAC: precondition");
+      ALL_TAC] THEN
+    X_GEN_TAC sv' THEN BETA_TAC THEN
+    DISCH_THEN(CONJUNCTS_THEN2 STRIP_ASSUME_TAC ASSUME_TAC) THEN
+    S2N_TDSH_ALLOC_REBASE_TAC sv sv' THEN
+    ALLOC_CALL_UPDATE_TAC execth sv sv' THEN
+    REPEAT(FIRST_X_ASSUM(K ALL_TAC o check (is_alloc_snapshot o concl))) THEN
+    TRY(S2N_TDSH_SNAPSHOT_TAC sv') THEN
+    ASSUME_TAC(ISPEC sv' MAYCHANGE_STARTER) THEN
+    DISCARD_OLDSTATE_TAC (fst(dest_var sv')) THEN
+    REPEAT(FIRST_X_ASSUM(K ALL_TAC o check (fun th ->
+      vfree_in sv (concl th) || vfree_in tv (concl th))));;
+
+(* ------------------------------------------------------------------------- *)
+(* The value v of a component c in the state s, from an assumption read c s  *)
+(* = v, and the snapshot through writes that the snapshot does not record.   *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_tdsh_value c s (asl,w) =
+  let l = mk_comb(c,s) in
+  try rhs(concl(snd(find (fun (_,th) -> is_eq(concl th) && lhs(concl th) = l)
+                         asl)))
+  with Failure _ -> failwith("s2n_tdsh_value: "^string_of_term l);;
+
+let S2N_TDSH_ASSIGNS_IN_BLOCK = prove
+ (`!regions align heap_repr live alloc free (h:H) blocks cont.
+     allocator_model regions align heap_repr live alloc free /\
+     ALL (\b. EX (contained b) regions) blocks
+     ==> !a k. EX (contained (a,k)) (live h) /\
+               ALL (nonoverlapping (a,k)) blocks
+               ==> !s s'. alloc_snapshot heap_repr h blocks cont s /\
+                          ASSIGNS (memory :> bytes(a,k)) s s'
+                          ==> alloc_snapshot heap_repr h blocks cont s'`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC MP_TAC) THEN
+  REWRITE_TAC[ASSIGNS_THM] THEN
+  DISCH_THEN(CHOOSE_THEN (SUBST1_TAC o SYM)) THEN
+  MATCH_MP_TAC ALLOC_SNAPSHOT_FRAME THEN
+  MAP_EVERY EXISTS_TAC
+   [`regions:(int64#num)list`; `align:num`; `live:H->(int64#num)list`;
+    `alloc:H->num->int64#H`; `free:H->int64->H`; `s:armstate`] THEN
+  ASM_REWRITE_TAC[] THEN X_GEN_TAC `x:int64` THEN STRIP_TAC THEN
+  MATCH_MP_TAC READ_WRITE_ORTHOGONAL_COMPONENTS THEN
+  REWRITE_TAC[bytes8] THEN MATCH_MP_TAC ORTHOGONAL_MEMORY_BYTES THEN
+  ASM_MESON_TAC[EX_CONTAINED_NONOVERLAPPING; NONOVERLAPPING_SYM]);;
+
+let S2N_TDSH_SNAPSHOT_FRAME_TAC =
+  let pat = `alloc_snapshot (heap_repr:H->armstate->bool) h blocks cont
+                            (s:armstate)`
+  and th0 = SPEC_ALL ALLOC_SNAPSHOT_ASSIGNS
+  and th0' = SPEC_ALL S2N_TDSH_ASSIGNS_IN_BLOCK
+  and bytes_comp rg =
+    mk_binop `(:>):(armstate,int64->byte)component->
+                   ((int64->byte),num)component->(armstate,num)component`
+             `memory:(armstate,int64->byte)component`
+             (mk_comb(`bytes:int64#num->((int64->byte),num)component`,rg)) in
+  W(fun (asl,w) ->
+    let s,bod = dest_forall w in
+    let s',bod' = dest_forall bod in
+    let snap = lhand(lhand bod') in
+    let inst = term_match [] pat snap in
+    let th1 = INSTANTIATE inst th0 and th1' = INSTANTIATE inst th0' in
+    let hr = rand(rator(rator(rator(rator snap)))) in
+    let model_th = snd(find (is_allocator_model hr o concl o snd) asl) in
+    let regions = rand(rator(rator(rator(rator(rator(concl model_th)))))) in
+    let ant2 = vsubst [regions,`regions:(int64#num)list`]
+                      (rand(lhand(concl th1))) in
+    let blocks_th = snd(find (fun (_,th) -> aconv (concl th) ant2) asl) in
+    let sth = MATCH_MP th1 (CONJ model_th blocks_th) in
+    let orth_th = CONJUNCT1 sth and mem_th = CONJUNCT2 sth in
+    let mem_th' = MATCH_MP th1' (CONJ model_th blocks_th) in
+    let mem_side_tac =
+      (DISJ2_TAC THEN ASM_REWRITE_TAC[MEM] THEN NO_TAC) ORELSE
+      (DISJ1_TAC THEN ALL_NONOVERLAPPING_TAC) in
+    let mem_side_tac' =
+      CONJ_TAC THEN
+      (FIRST_ASSUM ACCEPT_TAC ORELSE (ASM_REWRITE_TAC[EX] THEN NO_TAC) ORELSE
+       ALL_NONOVERLAPPING_TAC) in
+    let mem_tac =
+      (MATCH_MP_TAC mem_th THEN mem_side_tac) ORELSE
+      (MATCH_MP_TAC mem_th' THEN mem_side_tac') in
+    let leaf_tac (asl,w as g) =
+      match rator(rator(rand(lhand(snd(strip_forall w))))) with
+        Const("=",_) -> MATCH_ACCEPT_TAC FRAME_INVARIANT_ID g
+      | Comb(Const("ASSIGNS",_),c) ->
+          (match (try Some(memory_range_of c) with Failure _ -> None) with
+             Some rg ->
+               (if c = bytes_comp rg
+                then mem_tac
+                else MATCH_MP_TAC FRAME_INVARIANT_SUBSUMED THEN
+                     EXISTS_TAC
+                      (mk_icomb(`ASSIGNS:(armstate,num)component->
+                                         armstate->armstate->bool`,
+                                bytes_comp rg)) THEN
+                     REWRITE_TAC[ETA_AX] THEN
+                     CONJ_TAC THENL [SUBSUMED_ASSIGNS_TAC; mem_tac]) g
+           | None ->
+             (MATCH_MP_TAC orth_th THEN
+              CONV_TAC ORTHOGONAL_COMPONENTS_CONV) g)
+      | _ -> failwith "SNAPSHOT_FRAME_TAC: unexpected frame" in
+    let rec tac g =
+      ((MATCH_MP_TAC FRAME_INVARIANT_SEQ THEN CONJ_TAC THEN tac) ORELSE
+       leaf_tac) g in
+    CONV_TAC(funpow 2 BINDER_CONV (LAND_CONV(RAND_CONV
+      (RATOR_CONV(RATOR_CONV ALLOC_FRAME_CANON_CONV))))) THEN
+    tac);;
+
+let S2N_TDSH_SNAPSHOT_UPDATE_TAC sv =
+  fun (asl,w as gl) ->
+    let snap_th = snd(find (is_alloc_snapshot o concl o snd) asl) in
+    let sb = rand(concl snap_th) in
+    let tr_th = snd(find (is_frame_between sb sv o snd) asl) in
+    let p = rator(concl snap_th) and r = rator(rator(concl tr_th)) in
+    let s = mk_var("s",`:armstate`) and s' = mk_var("s'",`:armstate`) in
+    let fgoal = list_mk_forall([s;s'],
+       mk_imp(mk_conj(mk_comb(p,s),list_mk_comb(r,[s;s'])),mk_comb(p,s'))) in
+    let fth = TAC_PROOF((asl,fgoal),S2N_TDSH_SNAPSHOT_FRAME_TAC) in
+    let nth = MP (SPECL [sb; sv] fth) (CONJ snap_th tr_th) in
+    (ASSUME_TAC nth THEN
+     STRIP_ASSUME_TAC(REWRITE_RULE[alloc_snapshot] nth)) gl;;
+
+let S2N_TDSH_FINAL_STATE_TAC sv =
+  S2N_TDSH_IDEMPOT_TAC THEN
+  S2N_TDSH_SNAPSHOT_UPDATE_TAC sv THEN
+  GEN_REWRITE_TAC I [eventually_CASES] THEN DISJ1_TAC THEN BETA_TAC THEN
+  W(fun (asl,w) ->
+    let fsv = rand w in
+    let f = rator(rator fsv) and sb = rand(rator fsv) in
+    let idem_th = ALLOC_FRAME_IDEMPOT_RULE f in
+    let tr_th = snd(find (is_frame_between sb sv o snd) asl) in
+    let t = rator(rator(concl tr_th)) in
+    let sth = TAC_PROOF((asl,list_mk_icomb "subsumed" [t; f]),
+                        S2N_TDSH_ALLOC_SUBSUMED_TAC idem_th) in
+    CONJ_TAC THENL
+     [ALL_TAC;
+      ACCEPT_TAC(MP (SPECL [sb; sv] (REWRITE_RULE[subsumed] sth)) tr_th)]);;
 
 (* ------------------------------------------------------------------------- *)
 (* contained (a,m) (b,n) for addresses a and b that are sums and differences *)
@@ -219,7 +597,6 @@ let S2N_TDS_NONZERO = prove
   FIRST_X_ASSUM(MP_TAC o SPECL [`i:num`; `0`]) THEN
   ASM_REWRITE_TAC[ARITH; WORD_ADD_0]);;
 
-
 (* ------------------------------------------------------------------------- *)
 (* A callee whose stack region of sk + l bytes ends j + l bytes above the    *)
 (* bottom of the region of the statement: its theorem for the stack pointer  *)
@@ -290,7 +667,6 @@ let S2N_TDS_ABOVE2_TAC j l k =
     CONV_TAC(LAND_CONV(DEPTH_CONV NUM_ADD_CONV THENC
                        DEPTH_CONV NUM_SUB_CONV)) THEN
     DISCH_TAC];;
-
 
 (* ------------------------------------------------------------------------- *)
 (* A callee theorem specialized to numerals for some of its variables, with  *)
@@ -418,38 +794,6 @@ let S2N_TDS_HI3 =
     (ISPECL [`a:int32`; `word 3:int32`] S2N_WORD_HI_LEMMA));;
 
 (* ------------------------------------------------------------------------- *)
-(* The stack window of sk bytes of s2n_call_secret_callbacks, below the      *)
-(* stack pointer word_add stackpointer (word j), inside the stack region of  *)
-(* sk + k bytes.                                                             *)
-(* ------------------------------------------------------------------------- *)
-
-let S2N_TDS_WINDOW = prove
- (`!(sp:int64) sk j k b n.
-     j <= k /\ nonoverlapping (word_sub sp (word sk),sk + k) (b,n)
-     ==> nonoverlapping (word_sub (word_add sp (word j)) (word sk),sk) (b,n)`,
-  REPEAT STRIP_TAC THEN MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
-  EXISTS_TAC `(word_sub sp (word sk):int64,sk + k)` THEN CONJ_TAC THENL
-   [MATCH_MP_TAC CONTAINED_VAL_SUB THEN
-    REWRITE_TAC[WORD_RULE
-     `word_sub (word_sub (word_add sp (word j)) (word sk))
-               (word_sub sp (word sk)):int64 = word j`] THEN
-    MP_TAC(REWRITE_RULE[LE_REFL]
-     (ISPECL [`j:num`; `j:num`] (INST_TYPE [`:64`,`:N`] VAL_WORD_LE))) THEN
-    ASM_ARITH_TAC;
-    GEN_REWRITE_TAC I [NONOVERLAPPING_SYM] THEN FIRST_ASSUM ACCEPT_TAC]);;
-
-let S2N_TDS_WINDOW_TAC j k =
-  let th = REWRITE_RULE[ARITH_RULE(mk_binop `(<=):num->num->bool`
-             (mk_small_numeral j) (mk_small_numeral k))]
-    (SPECL [`stackpointer:int64`; `sk:num`; mk_small_numeral j;
-            mk_small_numeral k] S2N_TDS_WINDOW) in
-  ASSUM_LIST(fun ths ->
-    let one t = try MATCH_MP th t with Failure _ ->
-                S2N_TDS_FLIP (MATCH_MP th (S2N_TDS_FLIP t)) in
-    MAP_EVERY (fun t -> try ASSUME_TAC(one t) with Failure _ -> ALL_TAC)
-              ths);;
-
-(* ------------------------------------------------------------------------- *)
 (* The frames of AWS-LC's region composed (CHAIN), and the removal of the    *)
 (* facts about a callee's stack window after its call (DROP).                *)
 (* ------------------------------------------------------------------------- *)
@@ -489,14 +833,24 @@ let S2N_TDS_KA2_TAC =
      EXISTS_TAC v THEN ASM_REWRITE_TAC[] THEN S2N_TDS_CHAIN_TAC));;
 
 let S2N_TDS_END2_TAC =
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-  REWRITE_TAC[GSYM WORD_ADD] THEN REPEAT CONJ_TAC THEN
-  FIRST [S2N_TDS_FRAME_TAC;
-         CONV_TAC WORD_RULE;
-         S2N_TDS_KA2_TAC;
-         ASM_REWRITE_TAC[WREG_EXPAND_CLAUSES; READ_COMPONENT_COMPOSE;
-                         READ_ZEROTOP_32; GSYM VAL_EQ_0] THEN NO_TAC;
-         ASM_REWRITE_TAC[] THEN CONV_TAC WORD_REDUCE_CONV THEN NO_TAC];;
+  W(fun (asl,w) -> S2N_TDSH_FINAL_STATE_TAC (rand w)) THEN
+  W(fun (asl,w) ->
+    let hh = match concl(snd(find (is_alloc_snapshot o concl o snd) asl)) with
+        Comb(Comb(Comb(Comb(Comb(Const("alloc_snapshot",_),_),h),_),_),_)
+          -> h
+      | _ -> failwith "S2N_TDS_END2_TAC" in
+    ASM_REWRITE_TAC[] THEN REWRITE_TAC[GSYM WORD_ADD] THEN
+    REPEAT CONJ_TAC THEN
+    FIRST [FIRST_ASSUM ACCEPT_TAC;
+           EXISTS_TAC hh THEN ASM_REWRITE_TAC[] THEN NO_TAC;
+           CONV_TAC WORD_RULE;
+           S2N_TDS_KA2_TAC;
+           ASM_REWRITE_TAC[WREG_EXPAND_CLAUSES; READ_COMPONENT_COMPOSE;
+                           READ_ZEROTOP_32; GSYM VAL_EQ_0] THEN NO_TAC;
+           ASM_REWRITE_TAC[WREG_EXPAND_CLAUSES; READ_COMPONENT_COMPOSE;
+                           READ_ZEROTOP_32] THEN
+           CONV_TAC WORD_REDUCE_CONV THEN ASM_REWRITE_TAC[] THEN NO_TAC;
+           ASM_REWRITE_TAC[] THEN CONV_TAC WORD_REDUCE_CONV THEN NO_TAC]);;
 
 (* ------------------------------------------------------------------------- *)
 (* The entry addresses of functions of the image (offsets k with 0 < k <     *)
@@ -563,12 +917,26 @@ let S2N_TDS_EXPAND th =
                  WORD_ADD_0]
      th);;
 
+(* For the types 2 and 3 the steps through the Handshake Secret (est below *)
+(* 2) are excluded by an antecedent ~(val est < 2), which the calls here    *)
+(* (stype at most est) discharge; the variables of those steps then no     *)
+(* longer occur and are dropped.                                            *)
+
 let S2N_TDS_TES_TH k =
-  S2N_TDS_REBASE 1920
-   (S2N_TDS_SPECK_RULE
-     ["stype",mk_comb(`word:num->int32`,mk_small_numeral k)]
-     (S2N_TDS_EXPAND
-       S2N_TLS13_EXTRACT_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT));;
+  let th0 =
+    S2N_TDS_REBASE 1920
+     (S2N_TDS_SPECK_RULE
+       ["stype",mk_comb(`word:num->int32`,mk_small_numeral k)]
+       (S2N_TDS_EXPAND
+         S2N_TLS13_EXTRACT_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT)) in
+  let vs = fst(strip_forall(concl th0)) in
+  let th1 = SPEC_ALL th0 in
+  let c = `~(val(est:int32) < 2)` in
+  let th2 =
+    if k = 1 then REWRITE_RULE[MAP] th1
+    else REWRITE_RULE[IMP_IMP]
+          (DISCH c (REWRITE_RULE[ASSUME c; MAP] th1)) in
+  GENL (filter (fun v -> vfree_in v (concl th2)) vs) th2;;
 
 let S2N_TDS_TES_THS = map S2N_TDS_TES_TH [1;2;3];;
 
@@ -592,11 +960,6 @@ let S2N_TDS_DSHTS_TH =
   S2N_TDS_REBASE2 144 1776 (S2N_TDS_EXPAND
    S2N_DERIVE_SERVER_HANDSHAKE_TRAFFIC_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT);;
 
-let S2N_TDS_CB_TH =
-  REWRITE_RULE[s2n_call_secret_callbacks_contract_gcc13_O2]
-   (ASSUME `s2n_call_secret_callbacks_contract_gcc13_O2 pc sk (cbr:int64) cbl
-              (tlsb:int64)`);;
-
 let S2N_TDS_AWS =
   [`tga:int64`; `nwf:int64`; `fcf:int64`; `dif:int64`; `mdf:int64`;
    `duf:int64`; `szf:int64`; `fnf:int64`; `xff:int64`; `cpf:int64`;
@@ -613,6 +976,146 @@ let S2N_TDS_MARGS =
 let S2N_TDS_MTAIL mv =
   [`mds:num->int64`; `H:num->byte list->byte list`; `HL:num->num`;
    mv; `pc:num`; `read X30 s`];;
+
+(* ------------------------------------------------------------------------- *)
+(* The stack region of s2n_call_secret_callbacks (sk + 608 bytes below the   *)
+(* stack pointer of the frame, stackpointer + 1920) inside the stack region  *)
+(* of the statement: the facts about the latter carried to it, added before  *)
+(* the call and removed after it.                                            *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_TDS_ALL_SUB = prove
+ (`!(a:int64) m b n l.
+     contained (a,m) (b,n) /\ ALL (nonoverlapping (b,n)) l
+     ==> ALL (nonoverlapping (a,m)) l`,
+  REPEAT GEN_TAC THEN DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC MP_TAC) THEN
+  MATCH_MP_TAC MONO_ALL THEN REWRITE_TAC[FORALL_PAIR_THM] THEN
+  MAP_EVERY X_GEN_TAC [`c:int64`; `k:num`] THEN DISCH_TAC THEN
+  MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
+  EXISTS_TAC `(b:int64,n:num)` THEN CONJ_TAC THENL
+   [ASM_REWRITE_TAC[];
+    ONCE_REWRITE_TAC[NONOVERLAPPING_SYM] THEN ASM_REWRITE_TAC[]]);;
+
+let S2N_TDS_CSCWIN_CONTAINED = prove
+ (`!(sp:int64) sk.
+     contained (word_sub (word_add sp (word 1312)) (word sk),sk + 608)
+               (word_sub sp (word sk),sk + 1968)`,
+  REPEAT GEN_TAC THEN MATCH_MP_TAC CONTAINED_VAL_SUB THEN
+  REWRITE_TAC[WORD_RULE
+   `word_sub (word_sub (word_add sp (word 1312)) (word sk))
+             (word_sub sp (word sk)):int64 = word 1312`] THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  ARITH_TAC);;
+
+let s2n_tds_cscwin = `(word_sub (word_add stackpointer (word 1312))
+                                (word sk):int64,sk + 608)`;;
+
+let S2N_TDS_CSCWIN_TAC =
+  let c = SPECL [`stackpointer:int64`; `sk:num`] S2N_TDS_CSCWIN_CONTAINED in
+  let big = `(word_sub stackpointer (word sk):int64,sk + 1968)` in
+  ASSUM_LIST(fun ths ->
+    let one th =
+      match concl th with
+        Comb(Comb(Const("nonoverlapping",_),a),b) when a = big ->
+          MATCH_MP CONTAINED_NONOVERLAPPING
+           (CONJ c (S2N_TDS_FLIP th))
+      | Comb(Comb(Const("nonoverlapping",_),a),b) when b = big ->
+          S2N_TDS_FLIP (MATCH_MP CONTAINED_NONOVERLAPPING (CONJ c th))
+      | Comb(Comb(Const("ALL",_),Comb(Const("nonoverlapping",_),r)),_)
+          when r = big -> MATCH_MP S2N_TDS_ALL_SUB (CONJ c th)
+      | _ -> failwith "one" in
+    MAP_EVERY ASSUME_TAC (mapfilter one ths));;
+
+let S2N_TDS_CSCWIN_UNTAC =
+  REPEAT(FIRST_X_ASSUM(K ALL_TAC o check (fun th ->
+    match concl th with
+      Comb(Comb(Const("nonoverlapping",_),r),r') ->
+        r = s2n_tds_cscwin || r' = s2n_tds_cscwin
+    | Comb(Comb(Const("ALL",_),Comb(Const("nonoverlapping",_),r)),_) ->
+        r = s2n_tds_cscwin
+    | _ -> false)));;
+
+(* ------------------------------------------------------------------------- *)
+(* s2n_call_secret_callbacks(conn, out, t) through the heap, by the          *)
+(* corrected contract: its variables are the connection's and               *)
+(* configuration's fields of the statement, the type t in w2, the blob out   *)
+(* with its size and bytes from the state, the snapshot's heap, and the      *)
+(* allocation of the line named (pk,h1k); the callbacks' contracts for this  *)
+(* secret from those for any; the result named (cbres) and split on.         *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_tds_snapshot asl =
+  let sth = snd(find (is_alloc_snapshot o concl o snd) asl) in
+  match concl sth with
+    Comb(Comb(Comb(Comb(Comb(Const("alloc_snapshot",_),_),hh),_),cc),_) ->
+      hh,cc
+  | _ -> failwith "s2n_tds_snapshot";;
+
+let S2N_TDS_XC_TAC k =
+  let ex = S2N_TLS13_DERIVE_SECRET_GCC13_O2_EXEC in
+  let sv = mk_var("s"^string_of_int(k - 1),`:armstate`) in
+  let hl = `hl:num` in
+  SUBGOAL_THEN `val(word hl:int32) = hl /\ hl < 80` STRIP_ASSUME_TAC THENL
+   [REWRITE_TAC[VAL_WORD; DIMINDEX_32] THEN CONJ_TAC THENL
+     [MATCH_MP_TAC MOD_LT; ALL_TAC] THEN
+    UNDISCH_TAC `hl <= 48` THEN ARITH_TAC;
+    ALL_TAC] THEN
+  W(fun (asl,w as g) ->
+    let hh,cc = s2n_tds_snapshot asl in
+    let t = try s2n_tdsh_value `read W2` sv g
+            with Failure _ -> mk_comb(`read W2:armstate->int32`,sv) in
+    let sbv = s2n_tdsh_value
+      (subst [hl,`n:num`] `read (memory :> bytelist(odata:int64,n))`) sv g in
+    let line = list_mk_icomb "s2n_key_log_line_gcc13_O2"
+                 [mk_comb(`val:int32->num`,t); `cr:byte list`; sbv] in
+    let n = mk_comb(`LENGTH:byte list->num`,line) in
+    let at = list_mk_comb(`alloc:H->num->int64#H`,[hh; n]) in
+    let pk = `pk:int64` and h1k = `h1k:H` in
+    let ex_th = prove(list_mk_exists([pk;h1k],mk_eq(at,mk_pair(pk,h1k))),
+                      MAP_EVERY EXISTS_TAC [mk_comb(`FST:int64#H->int64`,at);
+                                            mk_comb(`SND:int64#H->H`,at)] THEN
+                      REWRITE_TAC[PAIR]) in
+    let inst_cb th =
+      match concl th with
+        Comb(Comb(Const("==>",_),a),b) when is_forall b ->
+          let vs,bod = strip_forall b in
+          (match strip_comb bod with
+             Const("s2n_secret_cb_contract_gcc13_O2",_),_ ->
+               [DISCH a (SPECL [t; sbv] (UNDISCH th))]
+           | Const("s2n_key_log_cb_contract_gcc13_O2",_),_ ->
+               [DISCH a (SPEC line (UNDISCH th))]
+           | _ -> [])
+      | _ -> [] in
+    X_CHOOSE_THEN pk (X_CHOOSE_TAC h1k) ex_th THEN
+    MAP_EVERY ASSUME_TAC (itlist (fun (_,th) l -> inst_cb th @ l) asl [])) THEN
+  S2N_TDS_CSCWIN_TAC THEN
+  W(fun (asl,w as g) ->
+    let hh,cc = s2n_tds_snapshot asl in
+    let t = try s2n_tdsh_value `read W2` sv g
+            with Failure _ -> mk_comb(`read W2:armstate->int32`,sv) in
+    let sbv = s2n_tdsh_value
+      (subst [hl,`n:num`] `read (memory :> bytelist(odata:int64,n))`) sv g in
+    let osz = s2n_tdsh_value
+      `read (memory :> bytes32(word_add (out:int64) (word 8)))` sv g in
+    let xth = snd(find (fun (_,th) -> match strip_comb(concl th) with
+        Const("s2n_call_secret_callbacks_xcontract_gcc13_O2",_),_ -> true
+      | _ -> false) asl) in
+    let xth' = REWRITE_RULE[s2n_call_secret_callbacks_xcontract_gcc13_O2]
+                 xth in
+    let ith = SPECL
+      [`conn:int64`; `out:int64`; t; `scb:int64`; `sctx:int64`;
+       `qflags:byte`; `config:int64`; `fflags:byte`; `u:byte`; `kcb:int64`;
+       `kctx:int64`; `cr:byte list`; `odata:int64`; osz; sbv; hh; cc;
+       `pk:int64`; `h1k:H`; mk_comb(`read X30:armstate->int64`,sv);
+       mk_comb(`read SP:armstate->int64`,sv)] xth' in
+    S2N_TDSH_SUB_TAC (ex,ith) [] k) THEN
+  S2N_TDS_CSCWIN_UNTAC THEN
+  FIRST_X_ASSUM(K ALL_TAC o check (fun th ->
+    concl th = `val(word hl:int32) = hl`)) THEN
+  W(fun (asl,w) ->
+    ABBREV_TAC (mk_eq(`cbres:int64`,
+                      mk_comb(`read X0:armstate->int64`,rand w)))) THEN
+  ASM_CASES_TAC `val(word_zx(cbres:int64):int32) = 0`;;
 
 (* The current contents of AWS-LC's region (the variable of the last        *)
 (* callee's postcondition), as the ghost of the next callee that changes it *)
@@ -659,15 +1162,21 @@ let S2N_TDS_RUN_TAC =
        let t = S2N_TDS_TYPE_OF asl in
        S2N_TDS_WREG_TAC `read W1`
          (mk_comb(`word:num->int32`,mk_small_numeral t)) THEN
-       S2N_SUBROUTINE_SIM_TAC (lth,ex,el (t - 1) S2N_TDS_TES_THS)
-               ([`conn:int64`; `sec:int64`; `cs:int64`;
-                 `alg:int32`; `est:int32`; `hs:int64`; `sb:byte list`;
-                 `word 0:int32`; `word 0:int32`; `word 0:int64`;
-                 `word 0:int32`; `word 0:int64`; `word 0:int32`;
-                 `[]:byte list`; `fips:byte`;
-                 `mds:num->int64`; `H:num->byte list->byte list`;
-                 `HL:num->num`; `m:num`; `pc:num`; `read X30 s`;
-                 `stackpointer:int64`] @ S2N_TDS_AWS) k THEN
+       let th = el (t - 1) S2N_TDS_TES_THS in
+       let alist =
+         ["conn",`conn:int64`; "sec",`sec:int64`; "cs",`cs:int64`;
+          "alg",`alg:int32`; "est",`est:int32`; "hs",`hs:int64`;
+          "sb",`sb:byte list`; "mode",`word 0:int32`; "eds",`word 0:int32`;
+          "psk",`word 0:int64`; "palg",`word 0:int32`;
+          "edata",`word 0:int64`; "esize",`word 0:int32`;
+          "eb",`[]:byte list`; "fips",`fips:byte`; "mds",`mds:num->int64`;
+          "H",`H:num->byte list->byte list`; "HL",`HL:num->num`;
+          "m",`m:num`; "pc",`pc:num`; "returnaddress",`read X30 s`;
+          "stackpointer",`stackpointer:int64`] @
+         map (fun v -> fst(dest_var v),v) S2N_TDS_AWS in
+       let ilist = map (fun v -> assoc (fst(dest_var v)) alist)
+                       (fst(strip_forall(concl th))) in
+       S2N_SUBROUTINE_SIM_TAC (lth,ex,th) ilist k THEN
        S2N_TDS_COND_TAC));
     layout "s2n_derive_client_early_traffic_secret", m3 S2N_TDS_DCETS_TH;
     layout "s2n_derive_client_application_traffic_secret",
@@ -676,19 +1185,7 @@ let S2N_TDS_RUN_TAC =
     m3 S2N_TDS_DSATS_TH;
     layout "s2n_derive_client_handshake_traffic_secret", m2 S2N_TDS_DCHTS_TH;
     layout "s2n_derive_server_handshake_traffic_secret", m2 S2N_TDS_DSHTS_TH;
-    layout "s2n_call_secret_callbacks",
-    (fun k -> S2N_TDS_WINDOW_TAC 1920 1968 THEN
-              S2N_SUBROUTINE_SIM_TAC (lth,ex,S2N_TDS_CB_TH)
-               [`conn:int64`; `out:int64`; `read W2 s`; `read X30 s`;
-                `word_add stackpointer (word 1920):int64`] k THEN
-              S2N_TDS_DROP_TAC
-                `word_sub (word_add (stackpointer:int64) (word 1920))
-                          (word sk)` THEN
-              W(fun (asl,w) ->
-                ABBREV_TAC (mk_eq(`cbres:int64`,
-                                  mk_comb(`read X0:armstate->int64`,
-                                          rand w)))) THEN
-              ASM_CASES_TAC `val(word_zx(cbres:int64):int32) = 0`)]);;
+    layout "s2n_call_secret_callbacks", S2N_TDS_XC_TAC]);;
 
 let S2N_TDS_LOOP_TAC =
   let rec loop n =
@@ -721,16 +1218,17 @@ let S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
                   ~(val(hs:int64) = 0)`
     STRIP_ASSUME_TAC THENL
      [ASM_REWRITE_TAC[VAL_EQ_0]; ALL_TAC] THEN
-    ENSURES_EXISTING_PRESERVED_TAC `SP` THEN
-    ENSURES_EXISTING_PRESERVED_TAC `X30` THEN
-    ENSURES_PRESERVED_TAC "x29_init" `X29` THEN
-    ENSURES_PRESERVED_TAC "x19_init" `X19` THEN
-    ENSURES_PRESERVED_TAC "x20_init" `X20` THEN
-    ENSURES_PRESERVED_TAC "x21_init" `X21` THEN
-    ENSURES_PRESERVED_TAC "x22_init" `X22` THEN
+    ALLOC_EXISTING_PRESERVED_TAC `SP` THEN
+    ALLOC_EXISTING_PRESERVED_TAC `X30` THEN
+    ALLOC_PRESERVED_TAC "x29_init" `X29` THEN
+    ALLOC_PRESERVED_TAC "x19_init" `X19` THEN
+    ALLOC_PRESERVED_TAC "x20_init" `X20` THEN
+    ALLOC_PRESERVED_TAC "x21_init" `X21` THEN
+    ALLOC_PRESERVED_TAC "x22_init" `X22` THEN
     GHOST_INTRO_TAC `x1:int64` `read X1` THEN
     GHOST_INTRO_TAC `x2:int64` `read X2` THEN
     ENSURES_INIT_TAC "s0" THEN S2N_PCREL_MEMORY_TAC THEN
+    S2N_TDSH_SNAPSHOT_TAC `s0:armstate` THEN
     S2N_TDS_CODENZ_TAC ["s2n_derive_client_early_traffic_secret";
                        "s2n_derive_server_handshake_traffic_secret";
                        "s2n_derive_client_handshake_traffic_secret";
@@ -738,7 +1236,16 @@ let S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
                        "s2n_derive_client_application_traffic_secret"] THEN
     S2N_TDS_WFACT_TAC `read W1 s0` `x1:int64` THEN
     S2N_TDS_WFACT_TAC `read W2 s0` `x2:int64` in
+  let resolve t =
+    W(fun (asl,w) ->
+      let tth = TAC_PROOF((asl,t),ASM_REWRITE_TAC[]) in
+      REPEAT(FIRST_X_ASSUM(fun th ->
+        if is_imp(concl th) && lhand(concl th) = t
+        then STRIP_ASSUME_TAC(MP th tth) else NO_TAC))) in
   let path = prep THEN S2N_TDS_LOOP_TAC THEN S2N_TDS_END2_TAC in
+  let path_ok =
+    ASM_CASES_TAC `config:int64 = word 0` THEN ASM_REWRITE_TAC[] THEN
+    TRY(resolve `~(config:int64 = word 0)`) THEN path in
   let wsub v t = SUBST_ALL_TAC(REWRITE_RULE[t] (ISPEC v (GSYM WORD_VAL))) in
   let red_tac =
     REWRITE_TAC[s2n_tls13_derive_label_gcc13_O2;
@@ -763,7 +1270,7 @@ let S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
       mk_eq(`s2n_conn_message_type_gcc13_O2 sm hs12 (val(htype:int32))
                (val(mn:int32))`,emt)) in
     ABBREV_TAC(mk_eq(`ok:bool`,cnd)) THEN
-    ASM_CASES_TAC `ok:bool` THEN ASM_REWRITE_TAC[] in
+    ASM_CASES_TAC `ok:bool` THEN ASM_REWRITE_TAC[] THENL [path_ok; path] in
   MAP_EVERY X_GEN_TAC
    [`conn:int64`; `stype:int32`; `mode:int32`; `out:int64`; `sec:int64`;
     `cs:int64`; `alg:int32`; `est:int32`; `hs:int64`; `sb:byte list`;
@@ -779,8 +1286,13 @@ let S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     `xff:int64`; `cpf:int64`; `mmf:int64`; `msf:int64`; `sk:num`;
     `ka:int64`; `kl:num`; `mdr:num->int64->num->byte list->bool`;
     `ko:num->K`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`;
-    `cbr:int64`; `cbl:num`] THEN
-  REWRITE_TAC[ALLOC_STACK_OFFSET; ALL; WORD_ADD_0;
+    `qflags:byte`; `scb:int64`; `sctx:int64`; `config:int64`;
+    `fflags:byte`; `u:byte`; `kcb:int64`; `kctx:int64`; `cr:byte list`;
+    `h:H`; `cont:int64#num->num`; `regions:(int64#num)list`; `align:num`;
+    `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
+    `alloc:H->num->int64#H`; `free:H->int64->H`; `fm:int64`; `ff:int64`;
+    `fr:int64`; `frl:num`] THEN
+  REWRITE_TAC[ALLOC_STACK_OFFSET; ALLPAIRS; ALL; ALL_APPEND; WORD_ADD_0;
               MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
   REWRITE_TAC[s2n_tls13_empty_digests_gcc13_O2; s2n_tls13_label_gcc13_O2] THEN
   CONV_TAC(ONCE_DEPTH_CONV LENGTH_CONV) THEN
@@ -815,5 +1327,4 @@ let S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
   DISCH_THEN(DISJ_CASES_THEN (wsub `mode:int32`)) THEN red_tac THENL
    [lt 1 THEN okcase 1; lt 1 THEN okcase 1;
     lt 2 THEN okcase 2; lt 2 THEN okcase 2;
-    lt 2 THEN lt 3 THEN okcase 3; lt 2 THEN lt 3 THEN okcase 3] THEN
-  path);;
+    lt 2 THEN lt 3 THEN okcase 3; lt 2 THEN lt 3 THEN okcase 3]);;

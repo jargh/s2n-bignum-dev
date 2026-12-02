@@ -27,10 +27,20 @@
 (* -1 if a call returns non-zero and otherwise that of                       *)
 (* s2n_call_secret_callbacks (only its 32 bits W0 are known to be 0).        *)
 (*                                                                           *)
-(* s2n_call_secret_callbacks is the contract hypothesis                      *)
-(* s2n_call_secret_callbacks_contract_gcc13_O2 of                            *)
-(* s2n_derive_exporter_master_secret_spec.ml (it writes only its stack       *)
-(* window, the region (cbr,cbl) and the thread-local block).                 *)
+(* s2n_call_secret_callbacks is the hypothesis                               *)
+(* s2n_call_secret_callbacks_xcontract_gcc13_O2 of                           *)
+(* s2n_call_secret_callbacks_spec.ml (the theorem of that function with its  *)
+(* hypotheses about the image, the allocator and the library functions taken *)
+(* out; S2N_CALL_SECRET_CALLBACKS_XCONTRACT_GCC13_O2 derives it), with the   *)
+(* callbacks of the connection (scb at s2n_connection__secret_cb) and of its *)
+(* configuration config (kcb at s2n_config__key_log_cb) stated, when not     *)
+(* NULL, by the contracts of that spec and of                                *)
+(* s2n_key_log_tls13_secret_spec.ml for any secret and line: they return,    *)
+(* changing only a region (fr,frl) of their own and sk bytes of stack. The   *)
+(* key log allocates its line, so the statement has the allocator of         *)
+(* utils/alloc_contract.ml: the live blocks of h are kept, with their        *)
+(* contents, and the state of the allocator after the call has the same     *)
+(* live blocks.                                                              *)
 (*                                                                           *)
 (* The statement covers the secrets of types already extracted (stype at     *)
 (* most the type est of the extract secret, so that s2n_tls13_extract_secret *)
@@ -58,10 +68,12 @@
 (* methods (those of s2n_tls13_extract_secret for its extraction steps are   *)
 (* not needed), the transcript digest apart from the connection and the      *)
 (* field of the extract secret type apart from out and its buffer (which     *)
-(* that function may write), and the region of the callbacks apart from the  *)
+(* that function may write), the region of the callbacks apart from the      *)
 (* image, the stack, AWS-LC's region, out, its buffer and the Finished       *)
-(* fields. The function uses 48 bytes of stack for its frame, and its        *)
-(* callees 1920 + sk below it.                                               *)
+(* fields, what the code writes (and the connection) apart from the owned    *)
+(* regions, and the fields that s2n_call_secret_callbacks reads apart from   *)
+(* what is written before. The function uses 48 bytes of stack for its       *)
+(* frame, and its callees 1920 + sk below it.                                *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -78,10 +90,14 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_server_handshake_traffic_secret_sp
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_client_handshake_traffic_secret_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_server_application_traffic_secret_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_client_application_traffic_secret_spec.ml";;
-needs "arm/proofs/s2n_tls/gcc13_O2/s2n_derive_exporter_master_secret_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_call_secret_callbacks_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_tls13_derive_secret"; "s2n_tls13_extract_secret";
+   "s2n_connection__secret_cb"; "s2n_connection__secret_cb_context";
+   "s2n_connection__config"; "s2n_connection__client_hello__random";
+   "s2n_config__key_log_cb"; "s2n_config__key_log_ctx";
+   "data_s2n_in_unit_test_value";
    "s2n_call_secret_callbacks"; "data_derive_methods";
    "data_extract_methods"; "s2n_derive_client_early_traffic_secret";
    "s2n_derive_server_handshake_traffic_secret";
@@ -126,7 +142,9 @@ let S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    hs12 fl fips mds
    (H:num->byte list->byte list) HL m pc returnaddress stackpointer tga nwf
    fcf dif mdf duf szf fnf xff cpf mmf msf sk ka kl
-   (mdr:num->int64->num->byte list->bool) (ko:num->K) tlsb ea el ev cbr cbl.
+   (mdr:num->int64->num->byte list->bool) (ko:num->K) tlsb ea el ev
+   qflags scb sctx config fflags u kcb kctx cr h cont regions align
+   (heap_repr:H->armstate->bool) live alloc free fm ff fr frl.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
@@ -140,7 +158,14 @@ let S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      evp_digestfinalxof_contract xff ea el ev sk ka kl mdr ko H HL /\
      evp_md_ctx_copy_ex_contract cpf ea el ev sk ka kl mdr ko /\
      memmove_contract mmf ea el ev /\ memset_contract msf ea el ev /\
-     s2n_call_secret_callbacks_contract_gcc13_O2 pc sk cbr cbl tlsb /\
+     allocator_model regions align heap_repr live alloc free /\
+     s2n_call_secret_callbacks_xcontract_gcc13_O2 pc regions align heap_repr
+       live alloc free fm ff sk tga msf mmf tlsb ea el ev fr frl /\
+     (~(scb = word 0)
+      ==> !t b. s2n_secret_cb_contract_gcc13_O2 scb sk pc ea el ev fr frl
+                  t b) /\
+     (~(kcb = word 0)
+      ==> !l. s2n_key_log_cb_contract_gcc13_O2 kcb sk pc ea el ev fr frl l) /\
      (val alg = 4 \/ val alg = 5) /\
      HL(val alg) = EL (val alg) s2n_hash_digest_sizes_gcc13_O2 /\
      EL (val alg) s2n_hmac_digest_sizes_gcc13_O2 <= olen /\
@@ -195,13 +220,42 @@ let S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           word_add conn (word s2n_connection__handshake__client_finished),48;
           word_add conn (word s2n_connection__handshake__server_finished),48;
           word_add conn (word s2n_connection__handshake__finished_len),1] /\
-     ALL (nonoverlapping (cbr,cbl))
-         [word pc,libs2n_size;
-          word_sub stackpointer (word(sk + 1968)),sk + 1968;
-          ka,kl; out,12; odata,olen;
+     ALL (nonoverlapping (fr,frl))
+         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+          ea,el; word_sub stackpointer (word(sk + 1968)),sk + 1968;
+          tlsb,libs2n_tls_size; ka,kl; out,12; odata,olen;
           word_add conn (word s2n_connection__handshake__client_finished),48;
           word_add conn (word s2n_connection__handshake__server_finished),48;
-          word_add conn (word s2n_connection__handshake__finished_len),1]
+          word_add conn (word s2n_connection__handshake__finished_len),1;
+          word_add conn (word s2n_connection__config),8;
+          word_add conn (word s2n_connection__client_hello__random),32] /\
+     ALLPAIRS nonoverlapping
+      [word 0,1; word pc,libs2n_size;
+       word(pc + libs2n_data),libs2n_data_size; ea,el;
+       tlsb,libs2n_tls_size;
+       word_sub stackpointer (word(sk + 1968)),sk + 1968;
+       fr,frl; ka,kl; conn,s2n_connection_size; out,12; odata,olen]
+      regions /\
+     ALL (nonoverlapping (out,12))
+         [conn,1; word_add conn (word s2n_connection__config),8;
+          word_add conn (word s2n_connection__secret_cb),16;
+          word_add conn (word s2n_connection__client_hello__random),32] /\
+     ALL (nonoverlapping (odata,olen))
+         [conn,1; word_add conn (word s2n_connection__config),8;
+          word_add conn (word s2n_connection__secret_cb),16;
+          word_add conn (word s2n_connection__client_hello__random),32;
+          fr,frl] /\
+     (~(config = word 0)
+      ==> ALL (nonoverlapping (config,1))
+           [word_sub stackpointer (word(sk + 1968)),sk + 1968;
+            tlsb,libs2n_tls_size; ka,kl; conn,s2n_connection_size;
+            out,12; odata,olen] /\
+          ALL (nonoverlapping
+                (word_add config (word s2n_config__key_log_cb),16))
+           (APPEND regions
+            [word_sub stackpointer (word(sk + 1968)),sk + 1968;
+             tlsb,libs2n_tls_size; ka,kl; conn,s2n_connection_size;
+             out,12; odata,olen; fr,frl]))
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_tls13_derive_secret) /\
@@ -336,10 +390,40 @@ let S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\
                read (memory :> bytes(ea,el)) s = ev /\
-               read (memory :> bytes(ka,kl)) s = m)
+               read (memory :> bytes(ka,kl)) s = m /\
+               read (memory :> bytes8 conn) s = qflags /\
+               read (memory :> bytes64(word_add conn
+                      (word s2n_connection__secret_cb))) s = scb /\
+               read (memory :> bytes64(word_add conn
+                      (word s2n_connection__secret_cb_context))) s = sctx /\
+               read (memory :> bytes64(word_add conn
+                      (word s2n_connection__config))) s = config /\
+               read (memory :> bytelist(word_add conn
+                      (word s2n_connection__client_hello__random),32)) s =
+               cr /\
+               (~(config = word 0)
+                ==> read (memory :> bytes8 config) s = fflags /\
+                    read (memory :> bytes64(word_add config
+                           (word s2n_config__key_log_cb))) s = kcb /\
+                    read (memory :> bytes64(word_add config
+                           (word s2n_config__key_log_ctx))) s = kctx) /\
+               read (memory :> bytes8(word(pc + data_s2n_in_unit_test_value)))
+                    s = u /\
+               read (memory :> bytes64(word(pc + got_malloc))) s = fm /\
+               read (memory :> bytes64(word(pc + got_free))) s = ff /\
+               read (memory :> bytes64(word(pc + data_s2n_mem_malloc_cb))) s =
+               word(pc + s2n_mem_malloc_no_mlock_impl) /\
+               read (memory :> bytes64(word(pc + data_s2n_mem_free_cb))) s =
+               word(pc + s2n_mem_free_no_mlock_impl) /\
+               read (memory :> bytes8(word(pc + data_initialized))) s =
+               word 1 /\
+               heap_repr h s /\
+               ALL (\blk. read (memory :> bytes blk) s = cont blk) (live h))
           (\s. read PC s = returnaddress /\
                (?m'. read (memory :> bytes(ka,kl)) s = m' /\
                      evp_md_ctx_frame mdr ko m (word 0) m') /\
+               (?h'. heap_repr h' s /\ live h' = live h) /\
+               ALL (\blk. read (memory :> bytes blk) s = cont blk) (live h) /\
                (if val stype = 0 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
@@ -405,7 +489,8 @@ let S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                         (word s2n_connection__handshake__finished_len),1);
                       memory :> bytes(ka,kl);
                       memory :> bytes(tlsb,libs2n_tls_size);
-                      memory :> bytes(cbr,cbl)])`;;
+                      memory :> bytes(fr,frl)] ,,
+           MAYCHANGE (MAP (\r. memory :> bytes r) regions))`;;
 
 let S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   assume_spec S2N_TLS13_DERIVE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
