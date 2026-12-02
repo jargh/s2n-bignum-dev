@@ -443,6 +443,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_send_callbacks_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_map_slot_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_map_lookup_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_find_cert_matches_callees_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_crypto_parameters_wipe_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_crypto_parameters_free_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_psk_wipe_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1483,5 +1486,11 @@ let S2N_MAP_SLOT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_MAP_SLOT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_MAP_LOOKUP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_MAP_LOOKUP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CRYPTO_PARAMETERS_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CRYPTO_PARAMETERS_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CRYPTO_PARAMETERS_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CRYPTO_PARAMETERS_FREE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_PSK_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_PSK_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
