@@ -37,7 +37,7 @@
 (* proved in the proof file) as its only hypothesis.                         *)
 (* ========================================================================= *)
 
-needs "arm/proofs/s2n_tls/gcc13_O2/alloc_inblock.ml";;
+needs "arm/proofs/utils/alloc_inblock.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_free_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_psk_wipe_spec.ml";;
 
