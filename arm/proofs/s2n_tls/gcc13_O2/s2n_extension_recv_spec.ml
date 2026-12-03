@@ -45,7 +45,9 @@
 (* write cursor <= high water mark <= size of the blob, whose data are not   *)
 (* NULL and do not reach the end of the address space) and the table of the  *)
 (* ids as s2n_extension_type_init makes it (as s2n_extension_send_spec.ml).  *)
-(* It uses 48 bytes of stack for its frame and 256 more for the callback.    *)
+(* It uses 48 bytes of stack for its frame and 512 more for the callback,    *)
+(* and assumes that the stack does not contain the address 0 (the range      *)
+(* word 0,1 among those disjoint from it), as the contract does.             *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -66,8 +68,10 @@ let () = ignore(layout "s2n_connection__extension_responses_received");;
 (* value (bit 31 of w0) exactly if b is false, with s2n_errno set to err in  *)
 (* that case, and leaves the contents cw' in the region; it may change only  *)
 (* the region, the cursors and the flags of the stuffer (the 13 bytes from   *)
-(* 24), s2n-tls's thread-local variables and n bytes of stack. It may rely   *)
-(* on the environment of the error reports and of memmove and memset.       *)
+(* 24), s2n-tls's thread-local variables and n bytes of stack, which does    *)
+(* not contain the address 0 (the callbacks put structures on their stack    *)
+(* and test them for NULL). It may rely on the environment of the error      *)
+(* reports and of memmove and memset.                                        *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_extension_recv_recv_contract_gcc13_O2 = new_definition
@@ -85,7 +89,7 @@ let s2n_extension_recv_recv_contract_gcc13_O2 = new_definition
      val rc <= val wc /\ val wc <= val hwm /\ val hwm <= val bsize /\
      val bdata + val bsize < 2 EXP 64 /\
      ALL (nonoverlapping (word_sub stackpointer (word n),n))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
+         [word 0,1; word pc,libs2n_size; word(pc + got_tls_get_addr),8;
           word(pc + got_memmove),8; word(pc + got_memset),8;
           word(pc + data_s_s2n_stack_traces_enabled),1;
           tlsb,libs2n_tls_size; ea,el; conn,s2n_connection_size;
@@ -159,10 +163,10 @@ let S2N_EXTENSION_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memmove_contract mmf ea el ev /\ memset_contract msf ea el ev /\
      (~(recvf = word 0)
-      ==> s2n_extension_recv_recv_contract_gcc13_O2 recvf 256 pc
+      ==> s2n_extension_recv_recv_contract_gcc13_O2 recvf 512 pc
            tga mmf msf tlsb ea el ev conn cc wa wl cw d b cw' err) /\
-     ALL (nonoverlapping (word_sub stackpointer (word 304),304))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
+     ALL (nonoverlapping (word_sub stackpointer (word 560),560))
+         [word 0,1; word pc,libs2n_size; word(pc + got_tls_get_addr),8;
           word(pc + got_memmove),8; word(pc + got_memset),8;
           word(pc + data_s_s2n_stack_traces_enabled),1;
           word(pc + data_s2n_extension_ianas_to_ids),60;
@@ -173,7 +177,7 @@ let S2N_EXTENSION_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           word(pc + data_s_s2n_stack_traces_enabled),1; ea,el] /\
      (~(ext = word 0)
       ==> ALL (nonoverlapping (ext,40))
-           [word_sub stackpointer (word 304),304; tlsb,libs2n_tls_size]) /\
+           [word_sub stackpointer (word 560),560; tlsb,libs2n_tls_size]) /\
      (~(ext = word 0) /\ ~(recvf = word 0) /\ ~(conn = word 0)
       ==> ~(stuffer = word 0) /\ ~(bdata = word 0) /\
           val rc <= val wc /\ val wc <= val hwm /\ val hwm <= val bsize /\
@@ -182,26 +186,26 @@ let S2N_EXTENSION_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
            [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
             word(pc + got_memmove),8; word(pc + got_memset),8;
             word(pc + data_s_s2n_stack_traces_enabled),1;
-            word_sub stackpointer (word 304),304; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 560),560; tlsb,libs2n_tls_size;
             ea,el; ext,40; stuffer,40; bdata,val bsize] /\
           ALL (nonoverlapping (wa,wl))
            [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
             word(pc + got_memmove),8; word(pc + got_memset),8;
             word(pc + data_s_s2n_stack_traces_enabled),1;
-            word_sub stackpointer (word 304),304; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 560),560; tlsb,libs2n_tls_size;
             ea,el; ext,40; stuffer,40; bdata,val bsize;
             word_add conn (word s2n_connection__extension_requests_sent),9] /\
           ALL (nonoverlapping (stuffer,40))
            [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
             word(pc + got_memmove),8; word(pc + got_memset),8;
             word(pc + data_s_s2n_stack_traces_enabled),1;
-            word_sub stackpointer (word 304),304; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 560),560; tlsb,libs2n_tls_size;
             ea,el; ext,40; bdata,val bsize] /\
           ALL (nonoverlapping (bdata,val bsize))
            [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
             word(pc + got_memmove),8; word(pc + got_memset),8;
             word(pc + data_s_s2n_stack_traces_enabled),1;
-            word_sub stackpointer (word 304),304; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 560),560; tlsb,libs2n_tls_size;
             ea,el])
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
@@ -287,15 +291,15 @@ let S2N_EXTENSION_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                      s2n_extension_send_mark_gcc13_O2 rcv
                       (s2n_extension_id_gcc13_O2 iana))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 304),304)] ,,
+           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 560),560)] ,,
            (if ext = word 0 \/ recvf = word 0 \/ conn = word 0 \/
                ~MEM iana s2n_supported_extensions_gcc13_O2 \/
                bit 0 resp /\
                ~ODD(snt DIV 2 EXP s2n_extension_id_gcc13_O2 iana)
             then MAYCHANGE [memory :> bytes(tlsb,libs2n_tls_size)]
             else if val av < val minv
-            then MAYCHANGE [memory :> bytes(word_sub stackpointer (word 304),
-                                            304)]
+            then MAYCHANGE [memory :> bytes(word_sub stackpointer (word 560),
+                                            560)]
             else if bit 0 resp
             then MAYCHANGE
                   [memory :> bytes(wa,wl);

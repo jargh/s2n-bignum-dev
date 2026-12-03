@@ -55,7 +55,7 @@ let S2N_CD2_EMS_CASE_TAC =
 let S2N_CD2_CLIENT_EMS_RECV = prove
  (`!pc tga mmf msf tlsb ea el ev conn cc cw d.
      s2n_extension_recv_recv_contract_gcc13_O2
-      (word(pc + s2n_client_ems_recv)) 256 pc tga mmf msf tlsb ea el ev
+      (word(pc + s2n_client_ems_recv)) 512 pc tga mmf msf tlsb ea el ev
       conn cc conn 4 cw d (d = [])
       (if d = [] then val(word_or (word cw:int32) (word 4096)) else cw)
       S2N_ERR_UNSUPPORTED_EXTENSION`,
@@ -107,7 +107,7 @@ let S2N_CD2_CLIENT_EMS_RECV = prove
 let S2N_CD2_EC_POINT_FORMAT_RECV = prove
  (`!pc tga mmf msf tlsb ea el ev conn cc cw d err.
      s2n_extension_recv_recv_contract_gcc13_O2
-      (word(pc + s2n_ec_point_format_recv)) 256 pc tga mmf msf tlsb ea el ev
+      (word(pc + s2n_ec_point_format_recv)) 512 pc tga mmf msf tlsb ea el ev
       conn cc conn 4 cw d T (val(word_or (word cw:int32) (word 16))) err`,
   REPEAT GEN_TAC THEN
   REWRITE_TAC[s2n_extension_recv_recv_contract_gcc13_O2] THEN

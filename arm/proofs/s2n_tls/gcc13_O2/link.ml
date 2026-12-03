@@ -456,6 +456,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_call_secret_callbacks_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extract_handshake_secret_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_socket_read_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_socket_write_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_5.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;

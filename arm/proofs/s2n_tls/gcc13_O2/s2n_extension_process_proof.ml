@@ -222,9 +222,9 @@ let S2N_EXTENSION_PROCESS_ADDR = prove
 
 let S2N_EXTENSION_PROCESS_SP_NONZERO = prove
  (`!sp:int64.
-     aligned 16 (word_add sp (word 416))
-     ==> ~(word_add sp (word 375) = word 0) /\
-         ~(word_add sp (word 376) = word 0)`,
+     aligned 16 (word_add sp (word 672))
+     ==> ~(word_add sp (word 631) = word 0) /\
+         ~(word_add sp (word 632) = word 0)`,
   GEN_TAC THEN DISCH_TAC THEN CONJ_TAC THEN
   REWRITE_TAC[WORD_RULE `word_add (sp:int64) (word k) = word 0 <=>
                          sp = word_neg(word k)`] THEN
@@ -628,12 +628,12 @@ let S2N_EXTENSION_PROCESS_RECV_CALL_TAC null =
    S2N_EXTENSION_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
    [S2N_EXTENSION_PROCESS_RECV_CONTRACT_NULL; VAL_WORD_0; LE_0; LE_REFL;
     WORD_ADD_0; SUB_0]
-   ([`ext:int64`; `conn:int64`; `word_add stackpointer (word 376):int64`;
+   ([`ext:int64`; `conn:int64`; `word_add stackpointer (word 632):int64`;
      `iana:int16`; `resp:byte`; `minv:int16`; `recvf:int64`] @ conn_args @
     [`d:byte list`; `b:bool`; `cw':num`; `err:num`;
      `pdata:int64`; `psize:int32`; `word 0:int32`; `psize:int32`;
      `psize:int32`;
-     `read (memory :> bytes8(word_add stackpointer (word 412))) s`;
+     `read (memory :> bytes8(word_add stackpointer (word 668))) s`;
      `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `mmf:int64`;
      `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`]) THEN
   S2N_EXTENSION_PROCESS_AFTER_CALL_TAC;;
@@ -657,7 +657,7 @@ let S2N_EXTENSION_PROCESS_STUFFER_TAC =
   S2N_PC_TAC[] THEN S2N_EXTENSION_PROCESS_STEPS_TAC 7 THEN
   S2N_EXTENSION_PROCESS_SIM_TAC
    S2N_STUFFER_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT []
-   [`word_add stackpointer (word 376):int64`;
+   [`word_add stackpointer (word 632):int64`;
     `word_add parsed (word(32 * id)):int64`;
     `read (memory :> bytes(word_add parsed (word(32 * id)),24)) s`;
     `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `tlsb:int64`;
@@ -674,9 +674,9 @@ let S2N_EXTENSION_PROCESS_STUFFER_TAC =
   S2N_EXTENSION_PROCESS_SIM_TAC
    S2N_STUFFER_SKIP_WRITE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
    [VAL_WORD_0; LE_0; ADD_CLAUSES; LT_REFL]
-   [`word_add stackpointer (word 376):int64`; `psize:int32`;
+   [`word_add stackpointer (word 632):int64`; `psize:int32`;
     `psize:int32`; `word 0:int32`; `word 0:int32`;
-    `read (memory :> bytes8(word_add stackpointer (word 412))) s`;
+    `read (memory :> bytes8(word_add stackpointer (word 668))) s`;
     `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `tlsb:int64`;
     `ea:int64`; `el:num`; `ev:num`] THEN
   RULE_ASSUM_TAC(REWRITE_RULE[WORD_ADD_0; VAL_WORD_0; ADD_CLAUSES;
@@ -703,7 +703,7 @@ let S2N_EXTENSION_PROCESS_ENTRY_PATH_TAC =
   ARM_STEPS_TAC S2N_EXTENSION_PROCESS_GCC13_O2_EXEC (1--14) THEN
   S2N_EXTENSION_PROCESS_W16_TAC THEN
   S2N_EXTENSION_PROCESS_SIM_TAC S2N_EXTENSION_PROCESS_IANA []
-   [`iana:int16`; `word_add stackpointer (word 375):int64`;
+   [`iana:int16`; `word_add stackpointer (word 631):int64`;
     `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `tlsb:int64`;
     `ea:int64`; `el:num`; `ev:num`] THEN
   S2N_EXTENSION_PROCESS_STEPS_TAC 2 THEN
@@ -747,7 +747,7 @@ let S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     `wl:num`; `cw:num`; `pdata:int64`; `psize:int32`; `ptype:int16`;
     `pproc:byte`; `d:byte list`; `b:bool`; `cw':num`; `err:num`;
     `mb:bool`; `mw':num`; `merr:num`; `pc:num`; `returnaddress:int64`] THEN
-  WORD_FORALL_OFFSET_TAC 416 THEN
+  WORD_FORALL_OFFSET_TAC 672 THEN
   MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `tga:int64`; `mmf:int64`;
     `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] THEN
   REWRITE_TAC[ALL; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
@@ -781,7 +781,7 @@ let S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
      S2N_EXTENSION_PROCESS_GCC13_O2_EXEC (1--14) THEN
     S2N_EXTENSION_PROCESS_W16_TAC THEN
     S2N_EXTENSION_PROCESS_SIM_TAC S2N_EXTENSION_PROCESS_IANA []
-     [`iana:int16`; `word_add stackpointer (word 375):int64`;
+     [`iana:int16`; `word_add stackpointer (word 631):int64`;
       `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `tlsb:int64`;
       `ea:int64`; `el:num`; `ev:num`] THEN
     S2N_EXTENSION_PROCESS_RUN_TAC THEN S2N_EXTENSION_PROCESS_FINISH_TAC] THEN

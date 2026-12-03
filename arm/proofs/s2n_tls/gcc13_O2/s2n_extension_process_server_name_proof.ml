@@ -90,7 +90,7 @@ let S2N_PSN_RECV = prove
      (~(conn = word 0) ==> val conn + s2n_connection_size <= 2 EXP 64) /\
      LENGTH sn = 256
      ==> s2n_extension_recv_recv_contract_gcc13_O2
-          (word(pc + s2n_client_server_name_recv)) 256 pc
+          (word(pc + s2n_client_server_name_recv)) 512 pc
           tga mmf msf tlsb ea el ev conn cc
           (word_add conn (word s2n_connection__server_name)) 256
           (num_of_bytelist sn) d T

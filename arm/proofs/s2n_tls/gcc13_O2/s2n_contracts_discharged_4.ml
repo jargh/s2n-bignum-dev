@@ -218,7 +218,7 @@ let S2N_CD4_END_TAC =
 let S2N_CD4_PSK_KEY_EXCHANGE_MODES_RECV = prove
  (`!pc tga mmf msf tlsb ea el ev conn cc cw d.
      s2n_extension_recv_recv_contract_gcc13_O2
-      (word(pc + s2n_psk_key_exchange_modes_recv)) 256 pc
+      (word(pc + s2n_psk_key_exchange_modes_recv)) 512 pc
       tga mmf msf tlsb ea el ev conn cc
       (word_add conn (word s2n_connection__psk_params__psk_ke_mode)) 4 cw d
       (~(d = []))

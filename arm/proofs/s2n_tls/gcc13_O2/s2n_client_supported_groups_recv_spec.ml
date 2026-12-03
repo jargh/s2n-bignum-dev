@@ -63,16 +63,18 @@
 (*                                                                           *)
 (* Errors (result -1): S2N_ERR_NULL for a NULL configuration or ECC          *)
 (* preferences, and S2N_ERR_INVALID_ECC_PREFERENCES if neither policy is     *)
-(* set. The statement assumes that the policy's KEM preferences are set      *)
-(* (without them, the function fails with S2N_ERR_NULL), that the counts nc  *)
-(* and nk are at most 4 (the size of the arrays), the invariants of a valid  *)
-(* stuffer that s2n_stuffer_read_uint16 needs, that the data of its blob are *)
-(* not NULL, and that the connection, the stuffer and the tables do not      *)
-(* overlap the stack, the TLS block or what the function writes, and that    *)
-(* the stack does not wrap around the end of the address space (the buffers  *)
-(* for the preferences, 16 and 8 bytes below the stack pointer, are then not *)
-(* NULL). It uses 144 bytes of stack for its frame and 160 more for its      *)
-(* callees.                                                                  *)
+(* set. When the vector is ignored and on these errors, the function changes *)
+(* no field of the connection (only the read cursor and the thread-local     *)
+(* variables). The statement assumes that the policy's KEM preferences are   *)
+(* set (without them, the function fails with S2N_ERR_NULL), that the counts *)
+(* nc and nk are at most 4 (the size of the arrays), the invariants of a     *)
+(* valid stuffer that s2n_stuffer_read_uint16 needs, that the data of its    *)
+(* blob are not NULL, and that the connection, the stuffer and the tables do *)
+(* not overlap the stack, the TLS block or what the function writes, and     *)
+(* that the stack does not contain the address 0 (the range word 0,1 among   *)
+(* those disjoint from it, so that the buffers for the preferences, 16 and 8 *)
+(* bytes below the stack pointer, are not NULL). It uses 144 bytes of stack  *)
+(* for its frame and 160 more for its callees.                               *)
 (* ========================================================================= *)
 
 needs "common/tls13.ml";;
@@ -437,11 +439,11 @@ let S2N_CLIENT_SUPPORTED_GROUPS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    kid kcv kkm knid oldc oldk actual mode cv sv bdata bsize rc wc l
    pc returnaddress stackpointer tga mmf tlsb ea el ev.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\ 304 <= val stackpointer /\
+     aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memmove_contract mmf ea el ev /\
      ALL (nonoverlapping (word_sub stackpointer (word 304),304))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
+         [word 0,1; word pc,libs2n_size; word(pc + got_tls_get_addr),8;
           word(pc + got_memmove),8; word(pc + got_s2n_ecc_curve_x25519),8;
           word(pc + data_s_s2n_stack_traces_enabled),1;
           tlsb,libs2n_tls_size; ea,el] /\
@@ -686,6 +688,11 @@ let S2N_CLIENT_SUPPORTED_GROUPS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word 304),304)] ,,
            (if conn = word 0 \/ extension = word 0
             then MAYCHANGE [memory :> bytes(tlsb,libs2n_tls_size)]
+            else if s2n_get_supported_groups_gcc13_O2 l = NONE \/
+                    config = word 0 \/
+                    override = word 0 /\ cpolicy = word 0 \/ ep = word 0
+            then MAYCHANGE [memory :> bytes(word_add extension (word 24),4);
+                            memory :> bytes(tlsb,libs2n_tls_size)]
             else MAYCHANGE [memory :> bytes(word_add extension (word 24),4);
                             memory :> bytes(tlsb,libs2n_tls_size);
                             memory :> bytes(word_add conn

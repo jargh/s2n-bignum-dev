@@ -25,6 +25,8 @@
 (* result is 0. The decoder s2n_get_mfl_gcc13_O2 below gives this in the     *)
 (* style of common/tls13.ml: SOME(SOME m,r) for the code recorded and the    *)
 (* bytes r after it, SOME(NONE,r) for a byte ignored, NONE for the error.    *)
+(* Where nothing is recorded (the extension ignored, or the error) the code  *)
+(* and the maximum fragment length keep their values code and mlen.          *)
 (*                                                                           *)
 (* The relation with RFC 6066 (the syntax of MaxFragmentLength, with its     *)
 (* decoder, is defined below, to move to common/tls13.ml): every allowed     *)
@@ -136,7 +138,7 @@ let S2N_GET_MFL_GCC13_O2_NONE = prove
 (* ------------------------------------------------------------------------- *)
 
 let S2N_CLIENT_MAX_FRAG_LEN_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
- `!conn extension config cw code bdata bsize rc wc l pc returnaddress
+ `!conn extension config cw code mlen bdata bsize rc wc l pc returnaddress
    stackpointer tga mmf tlsb ea el ev.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
@@ -191,6 +193,9 @@ let S2N_CLIENT_MAX_FRAG_LEN_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       (word s2n_config__accept_mfl))) s = cw /\
                read (memory :> bytes8(word_add conn
                       (word s2n_connection__negotiated_mfl_code))) s = code /\
+               read (memory :> bytes16(word_add conn
+                      (word s2n_connection__max_outgoing_fragment_length))) s =
+               mlen /\
                read (memory :> bytes64(word_add conn
                       (word s2n_connection__out__blob__data))) s = word 0 /\
                read (memory :> bytes64 extension) s = bdata /\
@@ -218,11 +223,21 @@ let S2N_CLIENT_MAX_FRAG_LEN_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                   read (memory :> bytes32(word_add extension (word 24))) s =
                   rc /\
                   read (memory :> bytes8(word_add conn
-                         (word s2n_connection__negotiated_mfl_code))) s = code
+                         (word s2n_connection__negotiated_mfl_code))) s =
+                  code /\
+                  read (memory :> bytes16(word_add conn
+                         (word s2n_connection__max_outgoing_fragment_length)))
+                       s = mlen
                 else if s2n_get_mfl_gcc13_O2 l = NONE then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_STUFFER_OUT_OF_DATA
+                       s = word S2N_ERR_STUFFER_OUT_OF_DATA /\
+                  read (memory :> bytes8(word_add conn
+                         (word s2n_connection__negotiated_mfl_code))) s =
+                  code /\
+                  read (memory :> bytes16(word_add conn
+                         (word s2n_connection__max_outgoing_fragment_length)))
+                       s = mlen
                 else
                   read X0 s = word 0 /\
                   !x r.
@@ -233,7 +248,11 @@ let S2N_CLIENT_MAX_FRAG_LEN_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                        (x = NONE
                         ==> read (memory :> bytes8(word_add conn
                               (word s2n_connection__negotiated_mfl_code)))
-                            s = code) /\
+                            s = code /\
+                            read (memory :> bytes16(word_add conn
+                              (word
+                                s2n_connection__max_outgoing_fragment_length)))
+                            s = mlen) /\
                        (!m. x = SOME m
                             ==> read (memory :> bytes8(word_add conn
                                   (word s2n_connection__negotiated_mfl_code)))

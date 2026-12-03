@@ -631,14 +631,14 @@ let S2N_EXTENSION_RECV_CALL = prove
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memmove_contract mmf ea el ev /\ memset_contract msf ea el ev /\
-     s2n_extension_recv_recv_contract_gcc13_O2 recvf 256 pc
+     s2n_extension_recv_recv_contract_gcc13_O2 recvf 512 pc
       tga mmf msf tlsb ea el ev conn cc wa wl cw d b cw' err /\
      id < 21 /\ k = (if bit 0 resp then 86 else 83) /\
      ~(conn = word 0) /\ ~(stuffer = word 0) /\ ~(bdata = word 0) /\
      val rc <= val wc /\ val wc <= val hwm /\ val hwm <= val bsize /\
      val bdata + val bsize < 2 EXP 64 /\
-     ALL (nonoverlapping (word_sub stackpointer (word 304),304))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
+     ALL (nonoverlapping (word_sub stackpointer (word 560),560))
+         [word 0,1; word pc,libs2n_size; word(pc + got_tls_get_addr),8;
           word(pc + got_memmove),8; word(pc + got_memset),8;
           word(pc + data_s_s2n_stack_traces_enabled),1;
           tlsb,libs2n_tls_size; ea,el] /\
@@ -647,31 +647,31 @@ let S2N_EXTENSION_RECV_CALL = prove
           word(pc + got_memmove),8; word(pc + got_memset),8;
           word(pc + data_s_s2n_stack_traces_enabled),1; ea,el] /\
      ALL (nonoverlapping (ext,40))
-         [word_sub stackpointer (word 304),304; tlsb,libs2n_tls_size] /\
+         [word_sub stackpointer (word 560),560; tlsb,libs2n_tls_size] /\
      ALL (nonoverlapping (conn,s2n_connection_size))
       [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
        word(pc + got_memmove),8; word(pc + got_memset),8;
        word(pc + data_s_s2n_stack_traces_enabled),1;
-       word_sub stackpointer (word 304),304; tlsb,libs2n_tls_size;
+       word_sub stackpointer (word 560),560; tlsb,libs2n_tls_size;
        ea,el; ext,40; stuffer,40; bdata,val bsize] /\
      ALL (nonoverlapping (wa,wl))
       [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
        word(pc + got_memmove),8; word(pc + got_memset),8;
        word(pc + data_s_s2n_stack_traces_enabled),1;
-       word_sub stackpointer (word 304),304; tlsb,libs2n_tls_size;
+       word_sub stackpointer (word 560),560; tlsb,libs2n_tls_size;
        ea,el; ext,40; stuffer,40; bdata,val bsize;
        word_add conn (word 80),9] /\
      ALL (nonoverlapping (stuffer,40))
       [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
        word(pc + got_memmove),8; word(pc + got_memset),8;
        word(pc + data_s_s2n_stack_traces_enabled),1;
-       word_sub stackpointer (word 304),304; tlsb,libs2n_tls_size;
+       word_sub stackpointer (word 560),560; tlsb,libs2n_tls_size;
        ea,el; ext,40; bdata,val bsize] /\
      ALL (nonoverlapping (bdata,val bsize))
       [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
        word(pc + got_memmove),8; word(pc + got_memset),8;
        word(pc + data_s_s2n_stack_traces_enabled),1;
-       word_sub stackpointer (word 304),304; tlsb,libs2n_tls_size;
+       word_sub stackpointer (word 560),560; tlsb,libs2n_tls_size;
        ea,el]
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
@@ -724,7 +724,7 @@ let S2N_EXTENSION_RECV_CALL = prove
                   s2n_extension_send_mark_gcc13_O2 bm id))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
            MAYCHANGE [X18; X19; X20; X21; X29; X30; SP] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 304),304);
+           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 560),560);
                       memory :> bytes(wa,wl);
                       memory :> bytes(word_add conn (word k),3);
                       memory :> bytes(word_add stuffer (word 24),13);

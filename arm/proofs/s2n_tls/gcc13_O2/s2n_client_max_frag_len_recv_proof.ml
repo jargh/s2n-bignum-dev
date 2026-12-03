@@ -243,8 +243,9 @@ let S2N_CLIENT_MAX_FRAG_LEN_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     start THEN read8 wk THEN S2N_CMFL_TABLEK_TAC k THEN
     runs wk k THEN S2N_FINAL_TAC in
   MAP_EVERY X_GEN_TAC [`conn:int64`; `extension:int64`; `config:int64`;
-    `cw:int32`; `code:byte`; `bdata:int64`; `bsize:int32`; `rc:int32`;
-    `wc:int32`; `l:byte list`; `pc:num`; `returnaddress:int64`] THEN
+    `cw:int32`; `code:byte`; `mlen:int16`; `bdata:int64`; `bsize:int32`;
+    `rc:int32`; `wc:int32`; `l:byte list`; `pc:num`;
+    `returnaddress:int64`] THEN
   WORD_FORALL_OFFSET_TAC 128 THEN
   MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `tga:int64`; `mmf:int64`;
     `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] THEN

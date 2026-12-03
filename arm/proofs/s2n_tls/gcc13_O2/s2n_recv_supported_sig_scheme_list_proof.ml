@@ -10,9 +10,10 @@
 (* length (s2n_stuffer_skip_read), more than 128 schemes (the error report), *)
 (* no scheme, and the loop over the k = n DIV 2 schemes, proved with         *)
 (* ENSURES_WHILE_UP_TAC and an invariant that holds the first i entries as   *)
-(* one number, num_of_wordlist of their list. The cases are split before the *)
-(* simulation, with the conditions of the branches as assumptions in the     *)
-(* forms that the simulation produces.                                       *)
+(* one number, num_of_wordlist of their list, and the bytes of the list      *)
+(* after them up to the byte 256 as the bytes of lv there (split before each *)
+(* store). The cases are split before the simulation, with the conditions of *)
+(* the branches as assumptions in the forms that the simulation produces.    *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_supported_sig_scheme_list_spec.ml";;
@@ -431,6 +432,93 @@ let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_HI257 =
     (ISPECL [`a:int32`; `word 257:int32`] S2N_WORD_HI_LEMMA));;
 
 (* ------------------------------------------------------------------------- *)
+(* The 257 bytes of the list: the first 256 of lv, the bytes after the       *)
+(* first i entries (from those after i - 1 entries, before the store of the  *)
+(* entry i), and the 257 bytes from the entries, the bytes after them and    *)
+(* the number in the byte 256.                                               *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_LV256 = prove
+ (`!(a:int64) lv s.
+     read (memory :> bytes(a,257)) s = lv
+     ==> read (memory :> bytes(a,256)) s = lv MOD 2 EXP (8 * 256)`,
+  REPEAT GEN_TAC THEN DISCH_THEN(SUBST1_TAC o SYM) THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; READ_BYTES_MOD] THEN
+  REWRITE_TAC[ARITH_RULE `MIN 257 256 = 256`]);;
+
+let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_TAIL_STEP = prove
+ (`!(list:int64) lv i s.
+     i < 128 /\
+     read (memory :> bytes(word_add list (word(2 * i)),256 - 2 * i)) s =
+     (lv DIV 2 EXP (16 * i)) MOD 2 EXP (8 * (256 - 2 * i))
+     ==> read (memory :> bytes(word_add list (word(2 * (i + 1))),
+                               256 - 2 * (i + 1))) s =
+         (lv DIV 2 EXP (16 * (i + 1))) MOD 2 EXP (8 * (256 - 2 * (i + 1)))`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o AP_TERM `\x. x DIV 2 EXP (8 * 2)`) THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; READ_BYTES_DIV] THEN
+  REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD;
+              ARITH_RULE `2 * i + 2 = 2 * (i + 1)`;
+              ARITH_RULE `(256 - 2 * i) - 2 = 256 - 2 * (i + 1)`] THEN
+  DISCH_THEN SUBST1_TAC THEN
+  REWRITE_TAC[ARITH_RULE `16 * (i + 1) = 16 * i + 8 * 2`; EXP_ADD;
+              GSYM DIV_DIV] THEN
+  SUBGOAL_THEN `8 * (256 - 2 * i) = 8 * 2 + 8 * (256 - 2 * (i + 1))`
+  SUBST1_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[EXP_ADD; DIV_MOD]);;
+
+let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_BYTES8 = prove
+ (`!(a:int64) s x. read (memory :> bytes8 a) s = x
+                   ==> read (memory :> bytes(a,1)) s = val x`,
+  REPEAT GEN_TAC THEN DISCH_THEN(SUBST1_TAC o SYM) THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; BYTES8_WBYTES; VAL_READ_WBYTES;
+              DIMINDEX_8] THEN
+  CONV_TAC NUM_REDUCE_CONV);;
+
+let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_BYTES257 = prove
+ (`!(list:int64) k s A B c.
+     2 * k <= 256 /\ c < 256 /\
+     read (memory :> bytes(list,2 * k)) s = A /\
+     read (memory :> bytes(word_add list (word(2 * k)),256 - 2 * k)) s = B /\
+     read (memory :> bytes8(word_add list (word 256))) s = word c
+     ==> read (memory :> bytes(list,257)) s =
+         A + 2 EXP (16 * k) * B + 2 EXP (8 * 256) * c`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o MATCH_MP S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_BYTES8 o
+    check (fun th ->
+      can (find_term ((=) `bytes8:int64->(int64->byte,byte)component`))
+          (concl th))) THEN
+  ASM_SIMP_TAC[VAL_WORD; DIMINDEX_8; MOD_LT;
+               ARITH_RULE `c < 256 ==> c < 2 EXP 8`] THEN
+  DISCH_TAC THEN
+  SUBGOAL_THEN `257 = 2 * k + (256 - 2 * k) + 1` SUBST1_TAC THENL
+   [ASM_ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; READ_BYTES_COMBINE] THEN
+  REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THEN
+  SUBGOAL_THEN `2 * k + 256 - 2 * k = 256` SUBST1_TAC THENL
+   [ASM_ARITH_TAC; ALL_TAC] THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[READ_COMPONENT_COMPOSE]) THEN
+  ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[LEFT_ADD_DISTRIB; MULT_ASSOC; GSYM EXP_ADD] THEN
+  SUBGOAL_THEN `(8 * 2) * k + 8 * (256 - 2 * k) = 8 * 256 /\
+                (8 * 2) * k = 16 * k` (fun th -> REWRITE_TAC[th]) THEN
+  ASM_ARITH_TAC);;
+
+let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_FINAL = prove
+ (`!(list:int64) lv ss s.
+     LENGTH ss <= 128 /\
+     read (memory :> bytes(list,2 * LENGTH ss)) s = num_of_wordlist ss /\
+     read (memory :> bytes(word_add list (word(2 * LENGTH ss)),
+                           256 - 2 * LENGTH ss)) s =
+     (lv DIV 2 EXP (16 * LENGTH ss)) MOD 2 EXP (8 * (256 - 2 * LENGTH ss)) /\
+     read (memory :> bytes8(word_add list (word 256))) s = word(LENGTH ss)
+     ==> read (memory :> bytes(list,257)) s =
+         s2n_sig_scheme_list_bytes_gcc13_O2 lv (ss:int16 list)`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[s2n_sig_scheme_list_bytes_gcc13_O2] THEN
+  MATCH_MP_TAC S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_BYTES257 THEN
+  ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC);;
+
+(* ------------------------------------------------------------------------- *)
 (* The postcondition: the decoder's result unwound, and the read cursor.     *)
 (* A fact from the precondition as an assumption (as in                      *)
 (* s2n_extension_list_parse_proof.ml).                                       *)
@@ -491,6 +579,8 @@ let s2n_recv_supported_sig_scheme_list_inv = `\i s.
   read (memory :> bytes(list,2 * i)) s =
   num_of_wordlist(list_of_seq (\j. word(tls_num(SUB_LIST(2 + 2 * j,2) l))) i:
                   int16 list) /\
+  read (memory :> bytes(word_add list (word(2 * i)),256 - 2 * i)) s =
+  (lv DIV 2 EXP (16 * i)) MOD 2 EXP (8 * (256 - 2 * i)) /\
   read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
   read (memory :> bytes64(word(pc + got_memmove))) s = mmf /\
   read (memory :> bytes8(word(pc + data_s_s2n_stack_traces_enabled))) s =
@@ -621,7 +711,7 @@ let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
       ALL_TAC] THEN
     SUBGOAL_THEN `val(rc:int32) + 2 + 2 * i <= val(wc:int32) /\
                   ~(val wc < (val rc + 2 + 2 * i) + 2) /\ i < 256 /\
-                  i + 1 < 256`
+                  i + 1 < 256 /\ i < 128`
     STRIP_ASSUME_TAC THENL [ASM_ARITH_TAC; ALL_TAC]
   and zx8_tac =
     MP_TAC(SPEC `i:num` S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_ZX8) THEN
@@ -644,7 +734,20 @@ let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
     MP_TAC(SPEC `i:num` S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_NEXT) THEN
     ANTS_TAC THENL
      [FIRST_ASSUM ACCEPT_TAC;
-      DISCH_THEN(fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]))] in
+      DISCH_THEN(fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]))]
+  (* The first 256 bytes of lv before the store of the number at 256      *)
+  and lv256_tac =
+    FIRST_ASSUM(ASSUME_TAC o
+      MATCH_MP S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_LV256)
+  (* The bytes after the entry i, before its store                        *)
+  and tail_tac =
+    FIRST_X_ASSUM(fun th ->
+      let c = concl th in
+      if is_eq c && rhs c =
+         `(lv DIV 2 EXP (16 * i)) MOD 2 EXP (8 * (256 - 2 * i))`
+      then ASSUME_TAC(MATCH_MP S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_TAIL_STEP
+                       (CONJ (ASSUME `i < 128`) th))
+      else NO_TAC) in
   MAP_EVERY X_GEN_TAC [`stuffer:int64`; `list:int64`; `bdata:int64`;
     `bsize:int32`; `rc:int32`; `wc:int32`; `l:byte list`; `lv:num`;
     `pc:num`; `returnaddress:int64`] THEN
@@ -767,7 +870,12 @@ let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
                     S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_UNWIND1;
                     list_of_seq; s2n_sig_scheme_list_gcc13_O2; LENGTH;
                     CONJUNCT1 LT] THEN
-    prefix THEN middle THEN ARM_STEPS_TAC ex (21--30) THEN S2N_FINAL_TAC;
+    prefix THEN middle THEN lv256_tac THEN ARM_STEPS_TAC ex (21--30) THEN
+    S2N_FINAL_TAC THEN
+    MATCH_MP_TAC S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_FINAL THEN
+    ASM_REWRITE_TAC[LENGTH; MULT_CLAUSES; num_of_wordlist; SUB_0; EXP;
+                    DIV_1; WORD_ADD_0; READ_MEMORY_BYTES_TRIVIAL] THEN
+    CONV_TAC NUM_REDUCE_CONV;
     ALL_TAC] THEN
   (* E: the loop over the k = n DIV 2 schemes *)
   cursor_tac `2 + n` `word(val(rc:int32) + 2 + n):int32` THEN
@@ -788,7 +896,7 @@ let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
    [(* k is not 0 *)
     FIRST_ASSUM ACCEPT_TAC;
     (* The entry into the loop *)
-    prefix THEN middle THEN ARM_STEPS_TAC ex (21--24) THEN
+    prefix THEN middle THEN lv256_tac THEN ARM_STEPS_TAC ex (21--24) THEN
     MP_TAC(SPECL [`n:num`; `k:num`]
       S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_COUNT) THEN
     ANTS_TAC THENL
@@ -798,9 +906,11 @@ let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
     THEN S2N_PC_TAC[] THEN ARM_STEPS_TAC ex (25--27) THEN S2N_FINAL_TAC THEN
     REWRITE_TAC[MULT_CLAUSES; ADD_CLAUSES; list_of_seq; num_of_wordlist;
                 READ_MEMORY_BYTES_TRIVIAL] THEN
-    REWRITE_TAC[WORD_ADD; WORD_VAL];
+    REWRITE_TAC[WORD_ADD; WORD_VAL] THEN
+    REWRITE_TAC[WORD_ADD_0; SUB_0; EXP; DIV_1] THEN ASM_REWRITE_TAC[];
     (* An iteration: the read of the next scheme and its store *)
-    body_facts THEN ENSURES_INIT_TAC "s0" THEN ARM_STEPS_TAC ex (1--5) THEN
+    body_facts THEN ENSURES_INIT_TAC "s0" THEN tail_tac THEN
+    ARM_STEPS_TAC ex (1--5) THEN
     ru ru_loop_args 6 THEN entry_tac THEN ARM_STEPS_TAC ex (7--10) THEN
     zx8_tac THEN ARM_STEPS_TAC ex (11--12) THEN
     zx8_tac THEN
@@ -830,4 +940,6 @@ let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
       S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_ENTRIES_EL) THEN
     REWRITE_TAC[LENGTH_LIST_OF_SEQ] THEN
     ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; DISCH_TAC] THEN
-    ASM_REWRITE_TAC[s2n_sig_scheme_list_gcc13_O2; LENGTH_LIST_OF_SEQ]]);;
+    ASM_REWRITE_TAC[s2n_sig_scheme_list_gcc13_O2; LENGTH_LIST_OF_SEQ] THEN
+    MATCH_MP_TAC S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_FINAL THEN
+    REWRITE_TAC[LENGTH_LIST_OF_SEQ] THEN ASM_REWRITE_TAC[]]);;

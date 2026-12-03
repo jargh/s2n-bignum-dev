@@ -12,24 +12,27 @@
 (* between the read and write cursors of the struct s2n_stuffer at extension *)
 (* (as in s2n_stuffer_read_bytes_spec.ml), for the struct s2n_connection at  *)
 (* conn. The server's protocols are the blob that                            *)
-(* s2n_connection_get_protocol_preferences gives: the list of the            *)
-(* connection if its size osize is not 0, otherwise that of its              *)
-(* configuration config (s2n_alpn_prefs_gcc13_O2 below); for a NULL conn or  *)
-(* config the error S2N_ERR_NULL is reported. If the server's list (the      *)
-(* psize bytes sv at pdata) is empty, the extension is ignored: the result   *)
-(* is 0 and nothing is read. Otherwise the function reads the 2-byte length  *)
-(* n of the client's list with s2n_stuffer_read_uint16                       *)
-(* (S2N_ERR_STUFFER_OUT_OF_DATA for fewer than 2 bytes); if n is larger than *)
-(* the bytes left, or at most 2, the list is ignored (the result is 0, the   *)
-(* read cursor after the length). Otherwise it takes the n bytes cl of the   *)
-(* list with s2n_stuffer_raw_read (which sets the tainted flag of the        *)
-(* stuffer), makes a blob of them (s2n_blob_init) and a stuffer of the       *)
-(* server's list in its frame (s2n_stuffer_init and s2n_stuffer_skip_write), *)
-(* and the result is that of s2n_select_server_preference_protocol (see its  *)
-(* spec, a contract): -1 with S2N_ERR_BAD_MESSAGE if a name cannot be read,  *)
-(* otherwise 0, with the first protocol of the server's list that the        *)
-(* client's contains copied, with a NUL byte after it, to the 256 bytes at   *)
-(* s2n_connection__application_protocol, or none. The decoder                *)
+(* s2n_connection_get_protocol_preferences gives: the list of the connection *)
+(* if its size osize is not 0, otherwise that of its configuration config    *)
+(* (s2n_alpn_prefs_gcc13_O2 below); for a NULL conn or config the error      *)
+(* S2N_ERR_NULL is reported. If the server's list (the psize bytes sv at     *)
+(* pdata) is empty, the extension is ignored: the result is 0 and nothing is *)
+(* read. Otherwise the function reads the 2-byte length n of the client's    *)
+(* list with s2n_stuffer_read_uint16 (S2N_ERR_STUFFER_OUT_OF_DATA for fewer  *)
+(* than 2 bytes); if n is larger than the bytes left, or at most 2, the list *)
+(* is ignored (the result is 0, the read cursor after the length). Otherwise *)
+(* it takes the n bytes cl of the list with s2n_stuffer_raw_read (which sets *)
+(* the tainted flag of the stuffer), makes a blob of them (s2n_blob_init)    *)
+(* and a stuffer of the server's list in its frame (s2n_stuffer_init and     *)
+(* s2n_stuffer_skip_write), and the result is that of                        *)
+(* s2n_select_server_preference_protocol (see its spec, a contract): -1 with *)
+(* S2N_ERR_BAD_MESSAGE if a name cannot be read, otherwise 0, with the first *)
+(* protocol of the server's list that the client's contains copied, with a   *)
+(* NUL byte after it, to the 256 bytes at                                    *)
+(* s2n_connection__application_protocol (the bytes after the NUL byte keep   *)
+(* their values: s2n_alpn_protocol_gcc13_O2 of                               *)
+(* s2n_select_server_preference_protocol_spec.ml), or none. Except where a   *)
+(* protocol is chosen, the field keeps its contents ap. The decoder          *)
 (* s2n_get_alpn_list_gcc13_O2 below gives the reading of the list:           *)
 (* SOME(SOME cl,r) for the list cl taken and the bytes r after it,           *)
 (* SOME(NONE,r) for a list ignored, NONE for the error.                      *)
@@ -380,7 +383,10 @@ let S2N_CLIENT_ALPN_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                 else if s2n_get_alpn_list_gcc13_O2 l = NONE then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_STUFFER_OUT_OF_DATA
+                       s = word S2N_ERR_STUFFER_OUT_OF_DATA /\
+                  read (memory :> bytes(word_add conn
+                         (word s2n_connection__application_protocol),256)) s =
+                  ap
                 else
                   !x r.
                     s2n_get_alpn_list_gcc13_O2 l = SOME(x,r)
@@ -402,7 +408,11 @@ let S2N_CLIENT_ALPN_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                      read X0 s = word 0xffffffff /\
                                      read (memory :> bytes32(word_add tlsb
                                             (word tls_s2n_errno))) s =
-                                     word S2N_ERR_BAD_MESSAGE
+                                     word S2N_ERR_BAD_MESSAGE /\
+                                     read (memory :> bytes(word_add conn
+                                       (word
+                                         s2n_connection__application_protocol),
+                                       256)) s = ap
                                    else
                                      read X0 s = word 0 /\
                                      !y r'.
@@ -422,7 +432,13 @@ let S2N_CLIENT_ALPN_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                                       (word_add conn (word(
                                          s2n_connection__application_protocol
                                                        + LENGTH p)))) s =
-                                                    word 0)))))
+                                                    word 0 /\
+                                                    read (memory :> bytes
+                                                      (word_add conn (word
+                                         s2n_connection__application_protocol),
+                                                       256)) s =
+                                                    s2n_alpn_protocol_gcc13_O2
+                                                     ap p)))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word 464),464)] ,,
            (if conn = word 0 \/ osize = word 0 /\ config = word 0

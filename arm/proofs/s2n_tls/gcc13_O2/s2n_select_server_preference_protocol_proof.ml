@@ -561,6 +561,58 @@ let S2N_SSPP_IH_TAC =
     else NO_TAC) THEN
   ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ARITH_TAC; ALL_TAC] THEN
   S2N_SSPP_BIGSTEP_TAC THEN S2N_FINAL_TAC;;
+(* The 256 bytes of the field of the protocol: the bytes after the name p    *)
+(* and its NUL byte, from ap, and the field after the copy                   *)
+
+let S2N_SSPP_TAIL = prove
+ (`!(conn:int64) n ap s.
+     n <= 255 /\
+     read (memory :> bytes(word_add conn (word 2384),256)) s = ap
+     ==> read (memory :> bytes(word_add conn (word(n + 2385)),255 - n)) s =
+         ap DIV 2 EXP (8 * (n + 1))`,
+  REPEAT STRIP_TAC THEN FIRST_X_ASSUM(SUBST1_TAC o SYM) THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; READ_BYTES_DIV] THEN
+  REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THEN
+  REWRITE_TAC[ARITH_RULE `2384 + n + 1 = n + 2385`;
+              ARITH_RULE `256 - (n + 1) = 255 - n`]);;
+
+let S2N_SSPP_BYTES8_BYTES = prove
+ (`!(a:int64) s x. read (memory :> bytes8 a) s = x
+                   ==> read (memory :> bytes(a,1)) s = val x`,
+  REPEAT GEN_TAC THEN DISCH_THEN(SUBST1_TAC o SYM) THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; BYTES8_WBYTES; VAL_READ_WBYTES;
+              DIMINDEX_8] THEN
+  CONV_TAC NUM_REDUCE_CONV);;
+
+let S2N_SSPP_PROTOCOL = prove
+ (`!(conn:int64) p ap s.
+     LENGTH p <= 255 /\
+     read (memory :> bytes(word_add conn (word 2384),LENGTH p)) s =
+     num_of_bytelist p /\
+     read (memory :> bytes8(word_add conn (word(LENGTH p + 2384)))) s =
+     word 0 /\
+     read (memory :> bytes(word_add conn (word(LENGTH p + 2385)),
+                           255 - LENGTH p)) s =
+     ap DIV 2 EXP (8 * (LENGTH p + 1))
+     ==> read (memory :> bytes(word_add conn (word 2384),256)) s =
+         s2n_alpn_protocol_gcc13_O2 ap p`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o MATCH_MP S2N_SSPP_BYTES8_BYTES o check (fun th ->
+    can (find_term ((=) `bytes8:int64->(int64->byte,byte)component`))
+        (concl th))) THEN
+  REWRITE_TAC[VAL_WORD_0] THEN DISCH_TAC THEN
+  REWRITE_TAC[s2n_alpn_protocol_gcc13_O2] THEN
+  SUBGOAL_THEN `256 = LENGTH(p:byte list) + 1 + (255 - LENGTH p)`
+  SUBST1_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; READ_BYTES_COMBINE] THEN
+  REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THEN
+  REWRITE_TAC[ARITH_RULE `2384 + n + 1 = n + 2385`] THEN
+  REWRITE_TAC[ARITH_RULE `2384 + n = n + 2384`] THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[READ_COMPONENT_COMPOSE]) THEN
+  ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[LEFT_ADD_DISTRIB; EXP_ADD; ADD_CLAUSES; MULT_CLAUSES] THEN
+  CONV_TAC NUM_RING);;
+
 let S2N_SSPP_LOOP_STMT =
  `!pc conn server client sdata ssize swc cdata csize cl ap stk tga mmf mcf
    tlsb ea el ev x29v x30v x19v x20v x21v x22v x23v x24v.
@@ -662,7 +714,10 @@ let S2N_SSPP_LOOP_STMT =
                         read W0 s = word 0xffffffff /\
                         read (memory :> bytes32(word_add tlsb
                                (word tls_s2n_errno))) s =
-                        word S2N_ERR_BAD_MESSAGE
+                        word S2N_ERR_BAD_MESSAGE /\
+                        read (memory :> bytes(word_add conn
+                               (word s2n_connection__application_protocol),
+                               256)) s = ap
                       else
                         read W0 s = word 0 /\
                         !x r. s2n_alpn_select_gcc13_O2 k sv cl = SOME(x,r)
@@ -678,7 +733,11 @@ let S2N_SSPP_LOOP_STMT =
                                            read (memory :> bytes8(word_add
                                   conn
                                   (word(s2n_connection__application_protocol +
-                                        LENGTH p)))) s = word 0)))
+                                        LENGTH p)))) s = word 0 /\
+                                           read (memory :> bytes(word_add
+                                  conn
+                                  (word s2n_connection__application_protocol),
+                                  256)) s = s2n_alpn_protocol_gcc13_O2 ap p)))
                 (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
                  MAYCHANGE [X18; X19; X20; X21; X22; X23; X24; X29; X30;
                             SP] ,,
@@ -697,6 +756,42 @@ let S2N_SSPP_STEPS_TAC m =
     let n = int_of_string(String.sub (S2N_SSPP_NEXT_STATE g) 1
               (String.length (S2N_SSPP_NEXT_STATE g) - 1)) in
     ARM_STEPS_TAC S2N_SSPP_EXEC (n--(n + m - 1)));;
+
+(* The bytes of the field after the name and its NUL byte at s0, apart from  *)
+(* what the copy writes; and the field at the end of the copy                *)
+
+let S2N_SSPP_TAIL_TAC =
+  FIRST_ASSUM(fun th -> if concl th = `LENGTH(p:byte list) <= 255` then
+    FIRST_ASSUM(fun ath ->
+      if is_eq(concl ath) && rhs(concl ath) = `ap:num` then
+        ASSUME_TAC(MATCH_MP S2N_SSPP_TAIL (CONJ th ath))
+      else NO_TAC)
+    else NO_TAC) THEN
+  SUBGOAL_THEN
+   `nonoverlapping (word_add (conn:int64) (word(LENGTH(p:byte list) + 2385)),
+                    255 - LENGTH p)
+     (word_add conn (word 2384),val(word_zx(word(LENGTH p):int32):int64))`
+  ASSUME_TAC THENL
+   [FIRST_ASSUM(fun th -> if concl th = `LENGTH(p:byte list) <= 255` then
+      REWRITE_TAC[MATCH_MP S2N_SSPP_ZX_LEN th] else NO_TAC) THEN
+    REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
+    SUBGOAL_THEN `LENGTH(p:byte list) MOD 2 EXP 64 = LENGTH p` SUBST1_TAC
+    THENL [MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC; ALL_TAC] THEN
+    NONOVERLAPPING_TAC;
+    ALL_TAC];;
+
+let S2N_SSPP_FIELD_TAC =
+  W(fun (asl,w) ->
+    let s = rand w in
+    SUBGOAL_THEN
+     (subst [s,`s:armstate`]
+       `read (memory :> bytes(word_add (conn:int64) (word 2384),256)) s =
+        s2n_alpn_protocol_gcc13_O2 ap p`)
+    ASSUME_TAC THENL
+     [MATCH_MP_TAC S2N_SSPP_PROTOCOL THEN ASM_REWRITE_TAC[] THEN
+      RULE_ASSUM_TAC(REWRITE_RULE[VAL_WORD; DIMINDEX_64]) THEN
+      ASM_SIMP_TAC[MOD_LT; ARITH_RULE `n <= 255 ==> n < 2 EXP 64`];
+      ALL_TAC]);;
 
 let S2N_SSPP_LOOP = prove
  (S2N_SSPP_LOOP_STMT,
@@ -781,14 +876,15 @@ let S2N_SSPP_LOOP = prove
   ASM_CASES_TAC `b:bool` THEN ASM_REWRITE_TAC[] THENL
    [(* The client's list contains p: p is copied, with a NUL byte *)
     ASM_REWRITE_TAC[option_DISTINCT; S2N_SSPP_UNWIND; S2N_SSPP_UNWIND1] THEN
-    start THEN run THEN S2N_SSPP_SIZE_PC_TAC THEN run THEN
+    start THEN S2N_SSPP_TAIL_TAC THEN
+    run THEN S2N_SSPP_SIZE_PC_TAC THEN run THEN
     S2N_SSPP_SIZE_PC_TAC THEN run THEN S2N_PC_TAC[VAL_EQ_0] THEN
     S2N_SSPP_STEPS_TAC 2 THEN
     FIRST_ASSUM(fun th -> if concl th = `LENGTH(p:byte list) <= 255` then
       RULE_ASSUM_TAC(REWRITE_RULE[WORD_ZX_ZX_32_64;
                                   MATCH_MP S2N_SSPP_ZX_LEN th])
       else NO_TAC) THEN
-    run THEN S2N_FINAL_TAC THEN
+    run THEN S2N_SSPP_FIELD_TAC THEN S2N_FINAL_TAC THEN
     REWRITE_TAC[READ_BYTELIST_EQ_BYTES; ARITH_RULE `2384 + n = n + 2384`] THEN
     ASM_REWRITE_TAC[] THEN S2N_SSPP_W0_FINAL_TAC;
     ALL_TAC] THEN

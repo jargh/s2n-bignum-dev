@@ -191,7 +191,7 @@ let S2N_CD3_CSR_COR = S2N_CD3_POST_RULE
 let S2N_CD3_CLIENT_CERT_STATUS_REQUEST_RECV = prove
  (`!pc tga mmf msf tlsb ea el ev conn cc cw d err.
      s2n_extension_recv_recv_contract_gcc13_O2
-      (word(pc + s2n_client_cert_status_request_recv)) 256 pc
+      (word(pc + s2n_client_cert_status_request_recv)) 512 pc
       tga mmf msf tlsb ea el ev conn cc
       (word_add conn (word s2n_connection__status_type)) 4 cw d T
       (if 5 <= LENGTH d /\ HD d = word 1 then 1 else cw) err`,
@@ -275,7 +275,7 @@ let S2N_CD3_CLIENT_COOKIE_RECV = prove
                      (word(pc + data_s2n_in_unit_test_value))) s = ut /\
               read (memory :> bytelist(cdata,val csize)) s = cv)
      ==> s2n_extension_recv_recv_contract_gcc13_O2
-          (word(pc + s2n_client_cookie_recv)) 256 pc tga mmf msf tlsb
+          (word(pc + s2n_client_cookie_recv)) 512 pc tga mmf msf tlsb
           ea el ev conn cc wa wl cw d
           (bit 0 ut /\ ~(LENGTH d < 2) /\
            tls_decode s2n_get_cookie_gcc13_O2 d = SOME cv /\
@@ -303,9 +303,9 @@ let S2N_CD3_CLIENT_COOKIE_RECV = prove
   SUBGOAL_THEN `val(wc:int32) <= val(bsize:int32)` ASSUME_TAC THENL
    [ASM_ARITH_TAC; ALL_TAC] THEN
   SUBGOAL_THEN
-   `nonoverlapping (word_sub stackpointer (word 256),256)
+   `nonoverlapping (word_sub stackpointer (word 512),512)
       (word(pc + data_s2n_in_unit_test_value):int64,1) /\
-    nonoverlapping (word_sub stackpointer (word 256),256)
+    nonoverlapping (word_sub stackpointer (word 512),512)
       (cdata:int64,val(csize:int32)) /\
     nonoverlapping (tlsb:int64,libs2n_tls_size)
       (cdata:int64,val(csize:int32)) /\

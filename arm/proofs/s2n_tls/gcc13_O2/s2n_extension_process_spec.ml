@@ -47,7 +47,10 @@
 (* assumes that the table at parsed and the data of a received extension do  *)
 (* not reach the end of the address space, and the table of the ids as       *)
 (* s2n_extension_type_init makes it (as s2n_extension_send_spec.ml). It uses *)
-(* 112 bytes of stack for its frame and 304 more for its callees.            *)
+(* 112 bytes of stack for its frame and 560 more for its callees, and it     *)
+(* assumes that the stack does not contain the address 0 (the range word 0,1 *)
+(* among those disjoint from it), as the contract of the recv callbacks      *)
+(* does.                                                                     *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -75,13 +78,13 @@ let S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memmove_contract mmf ea el ev /\ memset_contract msf ea el ev /\
      (~(recvf = word 0)
-      ==> s2n_extension_recv_recv_contract_gcc13_O2 recvf 256 pc
+      ==> s2n_extension_recv_recv_contract_gcc13_O2 recvf 512 pc
            tga mmf msf tlsb ea el ev conn cc wa wl cw d b cw' err) /\
      (~(mfn = word 0)
       ==> s2n_extension_is_missing_if_missing_contract_gcc13_O2 mfn 256 pc
            tga mmf msf tlsb ea el ev conn cc wa wl cw mb mw' merr) /\
-     ALL (nonoverlapping (word_sub stackpointer (word 416),416))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
+     ALL (nonoverlapping (word_sub stackpointer (word 672),672))
+         [word 0,1; word pc,libs2n_size; word(pc + got_tls_get_addr),8;
           word(pc + got_memmove),8; word(pc + got_memset),8;
           word(pc + data_s_s2n_stack_traces_enabled),1;
           word(pc + data_s2n_extension_ianas_to_ids),60;
@@ -94,7 +97,7 @@ let S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(parsed = word 0) /\ ~(ext = word 0)
       ==> val parsed + s2n_parsed_extensions_list_size <= 2 EXP 64 /\
           ALL (nonoverlapping (ext,40))
-           [word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size]) /\
+           [word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size]) /\
      (~(parsed = word 0) /\ ~(ext = word 0) /\
       MEM iana s2n_supported_extensions_gcc13_O2
       ==> ALL (nonoverlapping
@@ -104,7 +107,7 @@ let S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
             word(pc + got_memmove),8; word(pc + got_memset),8;
             word(pc + data_s_s2n_stack_traces_enabled),1;
             word(pc + data_s2n_extension_ianas_to_ids),60;
-            word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
             ea,el; ext,40]) /\
      (~(parsed = word 0) /\ ~(ext = word 0) /\
       MEM iana s2n_supported_extensions_gcc13_O2 /\ ~(conn = word 0)
@@ -113,7 +116,7 @@ let S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
             word(pc + got_memmove),8; word(pc + got_memset),8;
             word(pc + data_s_s2n_stack_traces_enabled),1;
             word(pc + data_s2n_extension_ianas_to_ids),60;
-            word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
             ea,el; ext,40] /\
           nonoverlapping
            (word_add parsed (word(32 * s2n_extension_id_gcc13_O2 iana)),32)
@@ -123,7 +126,7 @@ let S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
             word(pc + got_memmove),8; word(pc + got_memset),8;
             word(pc + data_s_s2n_stack_traces_enabled),1;
             word(pc + data_s2n_extension_ianas_to_ids),60;
-            word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
             ea,el; ext,40;
             word_add parsed (word(32 * s2n_extension_id_gcc13_O2 iana)),32;
             word_add conn (word s2n_connection__extension_requests_sent),9]) /\
@@ -134,7 +137,7 @@ let S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
            [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
             word(pc + got_memmove),8; word(pc + got_memset),8;
             word(pc + data_s_s2n_stack_traces_enabled),1;
-            word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
             ea,el] /\
           (~(conn = word 0)
            ==> ALL (nonoverlapping (pdata,val psize))
@@ -284,7 +287,7 @@ let S2N_EXTENSION_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                             (word(32 * s2n_extension_id_gcc13_O2 iana)))
                            (word 28))) s = word_or pproc (word 1)))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 416),416)] ,,
+           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 672),672)] ,,
            (if parsed = word 0 \/ ext = word 0 \/
                ~MEM iana s2n_supported_extensions_gcc13_O2 \/
                ~bit 0 pproc /\ ~(pdata = word 0) /\ ~(ptype = iana)

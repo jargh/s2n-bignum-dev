@@ -6,30 +6,32 @@
 (* ========================================================================= *)
 (* s2n_recv_supported_sig_scheme_list(stuffer, list) in the image: the       *)
 (* decoding of a list of signature schemes (the data of a                    *)
-(* signature_algorithms extension, RFC 8446, 4.2.3: a vector of 16-bit       *)
-(* codes with a length of 2 bytes) from the struct s2n_stuffer at stuffer    *)
-(* (as in s2n_stuffer_init_spec.ml) into the struct s2n_sig_scheme_list at   *)
-(* list (257 bytes used: an array of 128 16-bit entries, and their number in *)
-(* the byte at 256). With l the bytes of the stuffer between its read and    *)
-(* write cursors, the function reads the 2-byte length n of the vector with  *)
+(* signature_algorithms extension, RFC 8446, 4.2.3: a vector of 16-bit codes *)
+(* with a length of 2 bytes) from the struct s2n_stuffer at stuffer (as in   *)
+(* s2n_stuffer_init_spec.ml) into the struct s2n_sig_scheme_list at list     *)
+(* (257 bytes used: an array of 128 16-bit entries, and their number in the  *)
+(* byte at 256). With l the bytes of the stuffer between its read and write  *)
+(* cursors, the function reads the 2-byte length n of the vector with        *)
 (* s2n_stuffer_read_uint16; then, if n is larger than the bytes left, it     *)
 (* ignores the vector (the result is 0 and nothing else is read); if n is    *)
 (* odd, it skips the n bytes with s2n_stuffer_skip_read and ignores them; if *)
 (* the vector has more than 128 schemes, it reports the error                *)
 (* S2N_ERR_TOO_MANY_SIGNATURE_SCHEMES; otherwise it sets the number of       *)
 (* entries to 0 and stores the n DIV 2 schemes one by one, each read with    *)
-(* s2n_stuffer_read_uint16, and the result is 0. A list is left unchanged    *)
-(* when the vector is ignored. The decoder s2n_get_sig_scheme_list_gcc13_O2  *)
-(* below gives these outcomes, in the style of common/tls13.ml: SOME(SOME    *)
-(* ss,r) for a list ss stored and the bytes r left after it, SOME(NONE,r)    *)
-(* for a vector ignored, and NONE for an error (fewer than 2 bytes, or too   *)
-(* many schemes); the read cursor is left before r. The lemmas after it      *)
-(* relate it to the decoder tls_get_signature_scheme_list of RFC 8446: the   *)
-(* lists stored are exactly the encoded lists of at most 128 schemes (the    *)
-(* RFC's encoding, the empty list included, which the RFC excludes), every   *)
-(* list that the RFC accepts is stored if it has at most 128 schemes and     *)
-(* gives the error otherwise, and the vectors ignored are rejected by the    *)
-(* RFC.                                                                      *)
+(* s2n_stuffer_read_uint16, and the result is 0. The list is left unchanged  *)
+(* when the vector is ignored and on the errors, and the stores change only  *)
+(* the entries of the schemes and their number (the 257 bytes are then       *)
+(* s2n_sig_scheme_list_bytes_gcc13_O2 below). The decoder                    *)
+(* s2n_get_sig_scheme_list_gcc13_O2 below gives these outcomes, in the style *)
+(* of common/tls13.ml: SOME(SOME ss,r) for a list ss stored and the bytes r  *)
+(* left after it, SOME(NONE,r) for a vector ignored, and NONE for an error   *)
+(* (fewer than 2 bytes, or too many schemes); the read cursor is left before *)
+(* r. The lemmas after it relate it to the decoder                           *)
+(* tls_get_signature_scheme_list of RFC 8446: the lists stored are exactly   *)
+(* the encoded lists of at most 128 schemes (the RFC's encoding, the empty   *)
+(* list included, which the RFC excludes), every list that the RFC accepts   *)
+(* is stored if it has at most 128 schemes and gives the error otherwise,    *)
+(* and the vectors ignored are rejected by the RFC.                          *)
 (*                                                                           *)
 (* The result is -1 on errors, with s2n_errno S2N_ERR_NULL for a NULL        *)
 (* stuffer, S2N_ERR_STUFFER_OUT_OF_DATA for fewer than 2 bytes and           *)
@@ -288,6 +290,19 @@ let S2N_GET_SIG_SCHEME_LIST_GCC13_O2_NONE = prove
                 option_DISTINCT]]);;
 
 (* ------------------------------------------------------------------------- *)
+(* The 257 bytes of the list after the schemes ss are stored over the bytes  *)
+(* lv: the entries of ss, the bytes of lv after them up to the byte 256, and *)
+(* the number of schemes in the byte 256.                                    *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_sig_scheme_list_bytes_gcc13_O2 = new_definition
+ `s2n_sig_scheme_list_bytes_gcc13_O2 (lv:num) (ss:int16 list) =
+    num_of_wordlist ss +
+    2 EXP (16 * LENGTH ss) *
+    (lv DIV 2 EXP (16 * LENGTH ss)) MOD 2 EXP (8 * (256 - 2 * LENGTH ss)) +
+    2 EXP (8 * 256) * LENGTH ss`;;
+
+(* ------------------------------------------------------------------------- *)
 (* The statement.                                                            *)
 (* ------------------------------------------------------------------------- *)
 
@@ -352,11 +367,13 @@ let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                 else if LENGTH l < 2 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_STUFFER_OUT_OF_DATA
+                       s = word S2N_ERR_STUFFER_OUT_OF_DATA /\
+                  read (memory :> bytes(list,257)) s = lv
                 else if s2n_get_sig_scheme_list_gcc13_O2 l = NONE then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_TOO_MANY_SIGNATURE_SCHEMES
+                       s = word S2N_ERR_TOO_MANY_SIGNATURE_SCHEMES /\
+                  read (memory :> bytes(list,257)) s = lv
                 else
                   read X0 s = word 0 /\
                   !x r. s2n_get_sig_scheme_list_gcc13_O2 l = SOME(x,r)
@@ -367,7 +384,10 @@ let S2N_RECV_SUPPORTED_SIG_SCHEME_LIST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                              ==> read (memory :> bytes(list,257)) s = lv) /\
                             (!ss. x = SOME ss
                                   ==> s2n_sig_scheme_list_gcc13_O2
-                                       list ss s)))
+                                       list ss s /\
+                                      read (memory :> bytes(list,257)) s =
+                                      s2n_sig_scheme_list_bytes_gcc13_O2
+                                       lv ss)))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word 192),192)] ,,
            (if stuffer = word 0

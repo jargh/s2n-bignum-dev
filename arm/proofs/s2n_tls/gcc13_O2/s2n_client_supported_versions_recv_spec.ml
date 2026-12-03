@@ -30,7 +30,8 @@
 (* handshake type, s2n_is_hello_retry_handshake, and a message number above  *)
 (* 0), both versions must be TLS 1.3 (34), or the error is                   *)
 (* S2N_ERR_PROTOCOL_VERSION_UNSUPPORTED (without reset or alert); and the    *)
-(* result is 0.                                                              *)
+(* result is 0. Where no alert is queued (the extension ignored, the         *)
+(* versions chosen) the byte reader_alert_out keeps its value alert.         *)
 (*                                                                           *)
 (* By the lemmas of                                                          *)
 (* s2n_extensions_client_supported_versions_process_proof.ml the bytes       *)
@@ -203,7 +204,9 @@ let S2N_CLIENT_SUPPORTED_VERSIONS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                   cv /\
                   read (memory :> bytes8(word_add conn
                          (word s2n_connection__actual_protocol_version))) s =
-                  actual
+                  actual /\
+                  read (memory :> bytes8(word_add conn
+                         (word s2n_connection__reader_alert_out))) s = alert
                 else if extension = word 0 \/ config = word 0 then
                   s2n_client_supported_versions_failed_gcc13_O2
                     conn tlsb alert S2N_ERR_NULL s
@@ -244,6 +247,9 @@ let S2N_CLIENT_SUPPORTED_VERSIONS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                     (if bit 2 cflags \/ bit 1 fflags
                                      then MAX (val pmin) 34 else val pmin)
                                     (val sv) vs) /\
+                              read (memory :> bytes8(word_add conn (word
+                                     s2n_connection__reader_alert_out))) s =
+                              alert /\
                               (if bit 4 htype /\ &0 < ival mnum /\
                                   ~(s2n_client_version_gcc13_O2 vs = 34 /\
                                     s2n_selected_version_gcc13_O2

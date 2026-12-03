@@ -15,18 +15,19 @@
 (* outer length. For each name p of the server's list in turn, read with     *)
 (* s2n_protocol_preferences_read, the function asks                          *)
 (* s2n_protocol_preferences_contain whether p is in the client's list, which *)
-(* that function reads, name by name with s2n_protocol_preferences_read      *)
-(* from a stuffer on the client's blob, until it finds p (compared by length *)
-(* and memcmp) or the end of the list. The first p found is copied to the    *)
-(* 256 bytes at s2n_connection__application_protocol of the connection (by   *)
-(* s2n_ensure_memmove_trace), followed by a NUL byte, and the result is 0;   *)
-(* if no name of the server's list is in the client's, the result is 0 and   *)
-(* the field is unchanged. If a name cannot be read, from either list, the   *)
-(* error S2N_ERR_BAD_MESSAGE is reported and the result is -1; the client's  *)
-(* list is read only up to the name found, so data after it are not checked. *)
-(* The decoder s2n_alpn_select_gcc13_O2 below gives this: NONE for the       *)
-(* error, SOME(NONE,r) for no protocol, SOME(SOME p,r) for p chosen, with r  *)
-(* the server's bytes left after those read.                                 *)
+(* that function reads, name by name with s2n_protocol_preferences_read from *)
+(* a stuffer on the client's blob, until it finds p (compared by length and  *)
+(* memcmp) or the end of the list. The first p found is copied to the 256    *)
+(* bytes at s2n_connection__application_protocol of the connection (by       *)
+(* s2n_ensure_memmove_trace), followed by a NUL byte (the bytes after it are *)
+(* unchanged: s2n_alpn_protocol_gcc13_O2 below), and the result is 0; if no  *)
+(* name of the server's list is in the client's, the result is 0 and the     *)
+(* field is unchanged. If a name cannot be read, from either list, the error *)
+(* S2N_ERR_BAD_MESSAGE is reported, the field is unchanged and the result is *)
+(* -1; the client's list is read only up to the name found, so data after it *)
+(* are not checked. The decoder s2n_alpn_select_gcc13_O2 below gives this:   *)
+(* NONE for the error, SOME(NONE,r) for no protocol, SOME(SOME p,r) for p    *)
+(* chosen, with r the server's bytes left after those read.                  *)
 (*                                                                           *)
 (* The statement covers non-NULL pointers (for NULL ones the code reports    *)
 (* S2N_ERR_NULL) and assumes the invariants of a valid stuffer for the       *)
@@ -80,6 +81,17 @@ let s2n_alpn_select_gcc13_O2 = new_recursive_definition num_RECURSION
            (\p r. tls_bind (s2n_alpn_contains_gcc13_O2 (LENGTH cl) cl p)
                    (\found r'. if found then SOME(SOME p,r)
                                else s2n_alpn_select_gcc13_O2 k r cl)))`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The 256 bytes of the field application_protocol, whose contents were ap,  *)
+(* after the protocol p is copied to it: the bytes of p, a NUL byte, and the *)
+(* bytes of ap after them.                                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_alpn_protocol_gcc13_O2 = new_definition
+ `s2n_alpn_protocol_gcc13_O2 (ap:num) (p:byte list) =
+    num_of_bytelist p +
+    2 EXP (8 * (LENGTH p + 1)) * (ap DIV 2 EXP (8 * (LENGTH p + 1)))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The statement.                                                            *)
@@ -151,7 +163,10 @@ let S2N_SELECT_SERVER_PREFERENCE_PROTOCOL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
                (if s2n_alpn_select_gcc13_O2 (LENGTH sv) sv cl = NONE then
                   read W0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_BAD_MESSAGE
+                       s = word S2N_ERR_BAD_MESSAGE /\
+                  read (memory :> bytes(word_add conn
+                         (word s2n_connection__application_protocol),256)) s =
+                  ap
                 else
                   read W0 s = word 0 /\
                   !x r. s2n_alpn_select_gcc13_O2 (LENGTH sv) sv cl = SOME(x,r)
@@ -165,7 +180,10 @@ let S2N_SELECT_SERVER_PREFERENCE_PROTOCOL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
                                   LENGTH p)) s = p /\
                                      read (memory :> bytes8(word_add conn
                                   (word(s2n_connection__application_protocol +
-                                        LENGTH p)))) s = word 0)))
+                                        LENGTH p)))) s = word 0 /\
+                                     read (memory :> bytes(word_add conn
+                                  (word s2n_connection__application_protocol),
+                                  256)) s = s2n_alpn_protocol_gcc13_O2 ap p)))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word 336),336);
                       memory :> bytes(word_add server (word 24),4);

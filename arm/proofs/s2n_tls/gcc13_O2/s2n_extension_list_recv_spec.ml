@@ -53,8 +53,9 @@
 (* may write) and its data are disjoint from the image, the connection, the  *)
 (* stack and the thread-local variables, the stuffer also from the array and *)
 (* the types of the list, and that the stack does not wrap around the end of *)
-(* the address space. It uses 752 bytes of stack for its frame and 480 more  *)
-(* for its callees.                                                          *)
+(* the address space or contain the address 0 (the range word 0,1 among      *)
+(* those disjoint from it, as for the recv callbacks). It uses 752 bytes of  *)
+(* stack for its frame and 736 more for its callees.                         *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -127,7 +128,7 @@ let S2N_EXTENSION_LIST_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    b cw' err mb mw' merr cc bdata bsize rc wc fl l es r
    pc returnaddress stackpointer tga mmf msf tlsb ea el ev.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\ 1232 <= val stackpointer /\ n < 256 /\
+     aligned 16 stackpointer /\ 1488 <= val stackpointer /\ n < 256 /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memmove_contract mmf ea el ev /\ memset_contract msf ea el ev /\
      (s2n_get_extension_list_gcc13_O2 l = NONE \/
@@ -137,7 +138,7 @@ let S2N_EXTENSION_LIST_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
               s2n_elr_error_gcc13_O2 [] iana resp minv recvf mfn wo wl b cw'
                err mb mw' merr cc es i = NONE
               ==> (~(recvf i = word 0)
-                   ==> s2n_extension_recv_recv_contract_gcc13_O2 (recvf i) 256
+                   ==> s2n_extension_recv_recv_contract_gcc13_O2 (recvf i) 512
                         pc tga mmf msf tlsb ea el ev conn
                         (s2n_elr_conn_gcc13_O2 [] iana resp minv wo wl cw' mw'
                           cc es i)
@@ -160,27 +161,28 @@ let S2N_EXTENSION_LIST_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                           (wo i) (wl i))
                         (mb i) (mw' i) (merr i))) /\
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\
-     ALL (nonoverlapping (word_sub stackpointer (word 1232),1232))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+     ALL (nonoverlapping (word_sub stackpointer (word 1488),1488))
+         [word 0,1; word pc,libs2n_size;
+          word(pc + libs2n_data),libs2n_data_size;
           tlsb,libs2n_tls_size; ea,el] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el] /\
      ALL (nonoverlapping (conn,s2n_connection_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 1232),1232; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 1488),1488; tlsb,libs2n_tls_size;
           ea,el] /\
      ALL (nonoverlapping (stuffer,40))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 1232),1232; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 1488),1488; tlsb,libs2n_tls_size;
           ea,el; conn,s2n_connection_size] /\
      ALL (nonoverlapping (arr,8 * n))
-         [word_sub stackpointer (word 1232),1232; tlsb,libs2n_tls_size;
+         [word_sub stackpointer (word 1488),1488; tlsb,libs2n_tls_size;
           conn,s2n_connection_size; stuffer,40] /\
      (!j. j < n
           ==> ~(tys j = word 0) /\
               ALL (nonoverlapping (tys j,40))
-               [word_sub stackpointer (word 1232),1232;
+               [word_sub stackpointer (word 1488),1488;
                 tlsb,libs2n_tls_size; conn,s2n_connection_size;
                 stuffer,40] /\
               wo j + wl j <= s2n_connection_size /\
@@ -192,7 +194,7 @@ let S2N_EXTENSION_LIST_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           nonoverlapping (stuffer,40) (bdata,val bsize) /\
           ALL (nonoverlapping (bdata,val bsize))
            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-            word_sub stackpointer (word 1232),1232; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 1488),1488; tlsb,libs2n_tls_size;
             ea,el; conn,s2n_connection_size])
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
@@ -284,7 +286,7 @@ let S2N_EXTENSION_LIST_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                      s2n_elr_conn_gcc13_O2 [] iana resp minv wo wl cw' mw' cc
                       es n)))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 1232),1232);
+           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 1488),1488);
                       memory :> bytes(word_add stuffer (word 24),4);
                       memory :> bytes(word_add stuffer (word 36),1);
                       memory :> bytes(conn,s2n_connection_size);

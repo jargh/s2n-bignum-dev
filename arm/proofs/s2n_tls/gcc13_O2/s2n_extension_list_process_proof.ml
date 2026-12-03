@@ -657,7 +657,7 @@ let S2N_ELP_CALL_STMT =
      memmove_contract mmf ea el ev /\ memset_contract msf ea el ev /\
      (MEM iana s2n_supported_extensions_gcc13_O2
       ==> (~(recvf = word 0)
-           ==> s2n_extension_recv_recv_contract_gcc13_O2 recvf 256 pc
+           ==> s2n_extension_recv_recv_contract_gcc13_O2 recvf 512 pc
                 tga mmf msf tlsb ea el ev conn c (word_add conn (word wo)) wl
                 (s2n_elp_bytes_gcc13_O2 c wo wl) d b cw' err) /\
           (~(mfn = word 0)
@@ -679,22 +679,23 @@ let S2N_ELP_CALL_STMT =
       ==> wo + wl <= s2n_connection__client_hello__extensions \/
           s2n_connection__client_hello__extensions +
           s2n_parsed_extensions_list_size <= wo) /\
-     ALL (nonoverlapping (word_sub stackpointer (word 416),416))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+     ALL (nonoverlapping (word_sub stackpointer (word 672),672))
+         [word 0,1; word pc,libs2n_size;
+          word(pc + libs2n_data),libs2n_data_size;
           tlsb,libs2n_tls_size; ea,el] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el] /\
      ALL (nonoverlapping (ext,40))
-         [word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+         [word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
           conn,s2n_connection_size; parsed,s2n_parsed_extensions_list_size] /\
      ALL (nonoverlapping (conn,s2n_connection_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
           ea,el] /\
      ALL (nonoverlapping (parsed,s2n_parsed_extensions_list_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
           ea,el] /\
      (MEM iana s2n_supported_extensions_gcc13_O2
       ==> (s2n_elp_pdata_gcc13_O2 t (s2n_extension_id_gcc13_O2 iana) =
@@ -709,7 +710,7 @@ let S2N_ELP_CALL_STMT =
                  val(s2n_elp_psize_gcc13_O2 t
                       (s2n_extension_id_gcc13_O2 iana))))
            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-            word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
             ea,el; conn,s2n_connection_size])
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
@@ -769,7 +770,7 @@ let S2N_ELP_CALL_STMT =
                         (s2n_elp_call_error_gcc13_O2 iana resp minv recvf mfn
                           b err mb merr c t))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 416),416);
+           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 672),672);
                       memory :> bytes(conn,s2n_connection_size);
                       memory :> bytes(parsed,s2n_parsed_extensions_list_size);
                       memory :> bytes(tlsb,libs2n_tls_size)])`;;
@@ -1319,7 +1320,7 @@ let s2n_elp_frame_gcc13_O2 = new_definition
                          (tlsb:int64) =
    MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
    MAYCHANGE [X18; X19; X20; X21; X29; X30; SP] ,,
-   MAYCHANGE [memory :> bytes(word_sub stackpointer (word 480),480);
+   MAYCHANGE [memory :> bytes(word_sub stackpointer (word 736),736);
               memory :> bytes(conn,s2n_connection_size);
               memory :> bytes(parsed,s2n_parsed_extensions_list_size);
               memory :> bytes(tlsb,libs2n_tls_size)]`;;
@@ -1368,7 +1369,7 @@ let S2N_ELP_LOOP_STMT =
           s2n_elp_error_gcc13_O2 ins iana resp minv recvf mfn wo wl b cw' err
            mb mw' merr cc pt i = NONE
           ==> (~(recvf i = word 0)
-               ==> s2n_extension_recv_recv_contract_gcc13_O2 (recvf i) 256 pc
+               ==> s2n_extension_recv_recv_contract_gcc13_O2 (recvf i) 512 pc
                     tga mmf msf tlsb ea el ev conn
                     (s2n_elp_conn_gcc13_O2 ins iana resp minv wo wl cw' mw' cc
                       pt i)
@@ -1402,24 +1403,25 @@ let S2N_ELP_LOOP_STMT =
              s2n_elp_frame_gcc13_O2 stackpointer conn parsed tlsb s s'
              ==> s2n_elp_data_gcc13_O2 pc L arr n tys iana resp minv recvf mfn
                   pt d s') /\
-     ALL (nonoverlapping (word_sub stackpointer (word 480),480))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+     ALL (nonoverlapping (word_sub stackpointer (word 736),736))
+         [word 0,1; word pc,libs2n_size;
+          word(pc + libs2n_data),libs2n_data_size;
           tlsb,libs2n_tls_size; ea,el] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el] /\
      ALL (nonoverlapping (conn,s2n_connection_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 480),480; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 736),736; tlsb,libs2n_tls_size;
           ea,el] /\
      ALL (nonoverlapping (parsed,s2n_parsed_extensions_list_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 480),480; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 736),736; tlsb,libs2n_tls_size;
           ea,el] /\
      (!j. j < n
           ==> ~(tys j = word 0) /\
               ALL (nonoverlapping (tys j,40))
-               [word_sub stackpointer (word 480),480;
+               [word_sub stackpointer (word 736),736;
                 tlsb,libs2n_tls_size; conn,s2n_connection_size;
                 parsed,s2n_parsed_extensions_list_size] /\
               wo j + wl j <= s2n_connection_size /\
@@ -1446,7 +1448,7 @@ let S2N_ELP_LOOP_STMT =
                                (s2n_extension_id_gcc13_O2(iana j)))))
                     [word pc,libs2n_size;
                      word(pc + libs2n_data),libs2n_data_size;
-                     word_sub stackpointer (word 480),480;
+                     word_sub stackpointer (word 736),736;
                      tlsb,libs2n_tls_size; ea,el;
                      conn,s2n_connection_size;
                      parsed,s2n_parsed_extensions_list_size]))
@@ -1868,17 +1870,17 @@ let S2N_ELP_DATA_PRESERVED = prove
  (`!pc L arr n tys iana resp minv recvf mfn pt d stackpointer conn parsed
     tlsb.
      ALL (nonoverlapping (L,16))
-         [word_sub stackpointer (word 480),480; conn,s2n_connection_size;
+         [word_sub stackpointer (word 736),736; conn,s2n_connection_size;
           parsed,s2n_parsed_extensions_list_size; tlsb,libs2n_tls_size] /\
      ALL (nonoverlapping (word(pc + data_s2n_extension_ianas_to_ids),60))
-         [word_sub stackpointer (word 480),480; conn,s2n_connection_size;
+         [word_sub stackpointer (word 736),736; conn,s2n_connection_size;
           parsed,s2n_parsed_extensions_list_size; tlsb,libs2n_tls_size] /\
      ALL (nonoverlapping (arr,8 * n))
-         [word_sub stackpointer (word 480),480; conn,s2n_connection_size;
+         [word_sub stackpointer (word 736),736; conn,s2n_connection_size;
           parsed,s2n_parsed_extensions_list_size; tlsb,libs2n_tls_size] /\
      (!j. j < n
           ==> ALL (nonoverlapping (tys j,40))
-               [word_sub stackpointer (word 480),480;
+               [word_sub stackpointer (word 736),736;
                 conn,s2n_connection_size;
                 parsed,s2n_parsed_extensions_list_size;
                 tlsb,libs2n_tls_size] /\
@@ -1888,7 +1890,7 @@ let S2N_ELP_DATA_PRESERVED = prove
                            (s2n_extension_id_gcc13_O2(iana j)),
                           val(s2n_elp_psize_gcc13_O2 pt
                                (s2n_extension_id_gcc13_O2(iana j)))))
-                    [word_sub stackpointer (word 480),480;
+                    [word_sub stackpointer (word 736),736;
                      conn,s2n_connection_size;
                      parsed,s2n_parsed_extensions_list_size;
                      tlsb,libs2n_tls_size]))

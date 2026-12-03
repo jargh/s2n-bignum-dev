@@ -489,7 +489,7 @@ let S2N_SER_CALL_STMT =
      memmove_contract mmf ea el ev /\ memset_contract msf ea el ev /\
      (MEM iana s2n_supported_extensions_gcc13_O2
       ==> (~(recvf = word 0)
-           ==> s2n_extension_recv_recv_contract_gcc13_O2 recvf 256 pc
+           ==> s2n_extension_recv_recv_contract_gcc13_O2 recvf 512 pc
                 tga mmf msf tlsb ea el ev conn c (word_add conn (word wo)) wl
                 (s2n_elp_bytes_gcc13_O2 c wo wl) d b cw' err) /\
           (~(mfn = word 0)
@@ -502,22 +502,23 @@ let S2N_SER_CALL_STMT =
      wo + wl <= s2n_connection_size /\
      (wo + wl <= s2n_connection__extension_requests_sent \/
       s2n_connection__extension_requests_sent + 9 <= wo) /\
-     ALL (nonoverlapping (word_sub stackpointer (word 416),416))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+     ALL (nonoverlapping (word_sub stackpointer (word 672),672))
+         [word 0,1; word pc,libs2n_size;
+          word(pc + libs2n_data),libs2n_data_size;
           tlsb,libs2n_tls_size; ea,el] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el] /\
      ALL (nonoverlapping (ext,40))
-         [word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+         [word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
           conn,s2n_connection_size; parsed,s2n_parsed_extensions_list_size] /\
      ALL (nonoverlapping (conn,s2n_connection_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
           ea,el] /\
      ALL (nonoverlapping (parsed,s2n_parsed_extensions_list_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
           ea,el; conn,s2n_connection_size] /\
      (MEM iana s2n_supported_extensions_gcc13_O2
       ==> (s2n_elp_pdata_gcc13_O2 t (s2n_extension_id_gcc13_O2 iana) =
@@ -532,7 +533,7 @@ let S2N_SER_CALL_STMT =
                  val(s2n_elp_psize_gcc13_O2 t
                       (s2n_extension_id_gcc13_O2 iana))))
            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-            word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
             ea,el; conn,s2n_connection_size])
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
@@ -589,7 +590,7 @@ let S2N_SER_CALL_STMT =
                         (s2n_elp_call_error_gcc13_O2 iana resp minv recvf mfn
                           b err mb merr c t))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 416),416);
+           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 672),672);
                       memory :> bytes(conn,s2n_connection_size);
                       memory :> bytes(parsed,s2n_parsed_extensions_list_size);
                       memory :> bytes(tlsb,libs2n_tls_size)])`;;
@@ -1587,7 +1588,7 @@ let s2n_ser_frame_gcc13_O2 = new_definition
                          (tlsb:int64) =
    MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
    MAYCHANGE [X18; X19; X20; X21; X22; X29; X30; SP] ,,
-   MAYCHANGE [memory :> bytes(word_sub stackpointer (word 1232),1232);
+   MAYCHANGE [memory :> bytes(word_sub stackpointer (word 1488),1488);
               memory :> bytes(word_add stuffer (word 24),4);
               memory :> bytes(word_add stuffer (word 36),1);
               memory :> bytes(conn,s2n_connection_size);
@@ -1604,17 +1605,17 @@ let S2N_SER_CDATA_PRESERVED = prove
     conn tlsb.
      (val list_type < S2N_EXTENSION_LIST_IDS_COUNT
       ==> ALL (nonoverlapping (L,16))
-           [word_sub stackpointer (word 1232),1232; stuffer,40;
+           [word_sub stackpointer (word 1488),1488; stuffer,40;
             conn,s2n_connection_size; tlsb,libs2n_tls_size]) /\
      ALL (nonoverlapping (word(pc + data_s2n_extension_ianas_to_ids),60))
-         [word_sub stackpointer (word 1232),1232; stuffer,40;
+         [word_sub stackpointer (word 1488),1488; stuffer,40;
           conn,s2n_connection_size; tlsb,libs2n_tls_size] /\
      ALL (nonoverlapping (arr,8 * n))
-         [word_sub stackpointer (word 1232),1232; stuffer,40;
+         [word_sub stackpointer (word 1488),1488; stuffer,40;
           conn,s2n_connection_size; tlsb,libs2n_tls_size] /\
      (!j. j < n
           ==> ALL (nonoverlapping (tys j,40))
-               [word_sub stackpointer (word 1232),1232; stuffer,40;
+               [word_sub stackpointer (word 1488),1488; stuffer,40;
                 conn,s2n_connection_size; tlsb,libs2n_tls_size])
      ==> !s s'.
            s2n_ser_cdata_gcc13_O2 pc list_type L arr n tys iana resp minv
@@ -1796,7 +1797,7 @@ let S2N_SER_PROCESS_STMT =
           s2n_elr_error_gcc13_O2 pre iana resp minv recvf mfn wo wl b cw' err
            mb mw' merr cc es i = NONE
           ==> (~(recvf i = word 0)
-               ==> s2n_extension_recv_recv_contract_gcc13_O2 (recvf i) 256
+               ==> s2n_extension_recv_recv_contract_gcc13_O2 (recvf i) 512
                     pc tga mmf msf tlsb ea el ev conn
                     (s2n_elr_conn_gcc13_O2 pre iana resp minv wo wl cw' mw'
                       cc es i)
@@ -1819,30 +1820,31 @@ let S2N_SER_PROCESS_STMT =
                       (wo i) (wl i))
                     (mb i) (mw' i) (merr i))) /\
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\
-     ALL (nonoverlapping (word_sub stackpointer (word 480),480))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+     ALL (nonoverlapping (word_sub stackpointer (word 736),736))
+         [word 0,1; word pc,libs2n_size;
+          word(pc + libs2n_data),libs2n_data_size;
           tlsb,libs2n_tls_size; ea,el] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el] /\
      ALL (nonoverlapping (conn,s2n_connection_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 480),480; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 736),736; tlsb,libs2n_tls_size;
           ea,el] /\
      ~(parsed = word 0) /\
      val parsed + s2n_parsed_extensions_list_size <= 2 EXP 64 /\
      ALL (nonoverlapping (parsed,s2n_parsed_extensions_list_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 480),480; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 736),736; tlsb,libs2n_tls_size;
           ea,el; conn,s2n_connection_size] /\
      ALL (nonoverlapping (arr,8 * n))
-         [word_sub stackpointer (word 480),480; tlsb,libs2n_tls_size;
+         [word_sub stackpointer (word 736),736; tlsb,libs2n_tls_size;
           conn,s2n_connection_size;
           parsed,s2n_parsed_extensions_list_size] /\
      (!j. j < n
           ==> ~(tys j = word 0) /\
               ALL (nonoverlapping (tys j,40))
-               [word_sub stackpointer (word 480),480;
+               [word_sub stackpointer (word 736),736;
                 tlsb,libs2n_tls_size; conn,s2n_connection_size;
                 parsed,s2n_parsed_extensions_list_size] /\
               wo j + wl j <= s2n_connection_size /\
@@ -1852,7 +1854,7 @@ let S2N_SER_PROCESS_STMT =
      val(rc:int32) <= val wc /\ LENGTH l = val wc - val rc /\
      ALL (nonoverlapping (word_add bdata (word(val rc)),val wc - val rc))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 480),480; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 736),736; tlsb,libs2n_tls_size;
           ea,el; conn,s2n_connection_size;
           parsed,s2n_parsed_extensions_list_size] /\
      (!t. MEM t s2n_supported_extensions_gcc13_O2
@@ -1919,7 +1921,7 @@ let S2N_SER_PROCESS_STMT =
                   s2n_elr_conn_gcc13_O2 pre iana resp minv wo wl cw' mw' cc es
                    n))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 480),480);
+           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 736),736);
                       memory :> bytes(conn,s2n_connection_size);
                       memory :> bytes(parsed,s2n_parsed_extensions_list_size);
                       memory :> bytes(tlsb,libs2n_tls_size)])`;;
@@ -2270,7 +2272,7 @@ let S2N_SER_SV_CALL_STMT =
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memmove_contract mmf ea el ev /\ memset_contract msf ea el ev /\
      (~(recvf0 = word 0)
-      ==> s2n_extension_recv_recv_contract_gcc13_O2 recvf0 256 pc
+      ==> s2n_extension_recv_recv_contract_gcc13_O2 recvf0 512 pc
            tga mmf msf tlsb ea el ev conn cc (word_add conn (word wo0))
            wl0 (s2n_elp_bytes_gcc13_O2 cc wo0 wl0)
            (s2n_elr_data_gcc13_O2 iana0 es) b0 cw0' err0) /\
@@ -2286,28 +2288,29 @@ let S2N_SER_SV_CALL_STMT =
      wo0 + wl0 <= s2n_connection_size /\
      (wo0 + wl0 <= s2n_connection__extension_requests_sent \/
       s2n_connection__extension_requests_sent + 9 <= wo0) /\
-     ALL (nonoverlapping (word_sub stackpointer (word 416),416))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+     ALL (nonoverlapping (word_sub stackpointer (word 672),672))
+         [word 0,1; word pc,libs2n_size;
+          word(pc + libs2n_data),libs2n_data_size;
           tlsb,libs2n_tls_size; ea,el] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el] /\
      ALL (nonoverlapping (svx,40))
-         [word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+         [word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
           conn,s2n_connection_size; parsed,s2n_parsed_extensions_list_size] /\
      ALL (nonoverlapping (conn,s2n_connection_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
           ea,el] /\
      ALL (nonoverlapping (parsed,s2n_parsed_extensions_list_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
           ea,el; conn,s2n_connection_size] /\
      ~(bdata = word 0) /\ val bdata + val(wc:int32) < 2 EXP 64 /\
      val(rc:int32) <= val wc /\ LENGTH l = val wc - val rc /\
      ALL (nonoverlapping (word_add bdata (word(val rc)),val wc - val rc))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 416),416; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 672),672; tlsb,libs2n_tls_size;
           ea,el; conn,s2n_connection_size] /\
      (!t. MEM t s2n_supported_extensions_gcc13_O2
           ==> ~bit 0 (s2n_elp_pproc_gcc13_O2 pt
@@ -2383,7 +2386,7 @@ let S2N_SER_SV_CALL_STMT =
                         (s2n_ser_error1_gcc13_O2 iana0 resp0 minv0 recvf0 mfn0
                           b0 err0 mb0 merr0 cc es))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 416),416);
+           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 672),672);
                       memory :> bytes(conn,s2n_connection_size);
                       memory :> bytes(parsed,s2n_parsed_extensions_list_size);
                       memory :> bytes(tlsb,libs2n_tls_size)])`;;
@@ -2448,25 +2451,25 @@ let S2N_SER_SV_CALL = prove
     DISCH_THEN(ACCEPT_TAC o CONJUNCT1 o CONJUNCT2)]);;
 
 (* ------------------------------------------------------------------------- *)
-(* The stack pointer (offset by the 1232 bytes of the stack), which does not *)
-(* wrap around the end of the address space: the table at stackpointer + 528 *)
+(* The stack pointer (offset by the 1488 bytes of the stack), which does not *)
+(* wrap around the end of the address space: the table at stackpointer + 784 *)
 (* is not NULL; and the bytes at 24 and 36 that s2n_extension_list_parse may *)
 (* change for a NULL stuffer.                                                *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_SER_SP_FACTS = prove
  (`!sp:int64.
-     1232 <= val(word_add sp (word 1232))
-     ==> val sp + 1232 < 2 EXP 64 /\
-         val(word_add sp (word 528)) = val sp + 528 /\
-         ~(word_add sp (word 528) = word 0) /\
-         val(word_add sp (word 528)) + 704 <= 2 EXP 64`,
+     1488 <= val(word_add sp (word 1488))
+     ==> val sp + 1488 < 2 EXP 64 /\
+         val(word_add sp (word 784)) = val sp + 784 /\
+         ~(word_add sp (word 784) = word 0) /\
+         val(word_add sp (word 784)) + 704 <= 2 EXP 64`,
   GEN_TAC THEN MP_TAC(ISPEC `sp:int64` VAL_BOUND) THEN
   REWRITE_TAC[GSYM VAL_EQ_0; VAL_WORD_ADD; VAL_WORD; DIMINDEX_64] THEN
   CONV_TAC(DEPTH_CONV NUM_RED_CONV) THEN REPEAT STRIP_TAC THEN
   REPEAT(POP_ASSUM MP_TAC) THEN
-  SIMP_TAC[MOD_ADD_CASES; ARITH_RULE `1232 < 18446744073709551616`;
-           ARITH_RULE `528 < 18446744073709551616`] THEN
+  SIMP_TAC[MOD_ADD_CASES; ARITH_RULE `1488 < 18446744073709551616`;
+           ARITH_RULE `784 < 18446744073709551616`] THEN
   REPEAT COND_CASES_TAC THEN ASM_ARITH_TAC);;
 
 let S2N_SER_NULL_STUFFER_FACTS = REWRITE_RULE[WORD_ADD_0] (prove
@@ -2526,7 +2529,7 @@ let S2N_SER_HI33 =
 
 (* ------------------------------------------------------------------------- *)
 (* The simulation: the callee theorems, the setup (the stack offset by the   *)
-(* 1232 bytes, the contracts, the callee-saved registers), the start up to   *)
+(* 1488 bytes, the contracts, the callee-saved registers), the start up to   *)
 (* the call of s2n_extension_list_parse (memset of the table through the     *)
 (* PLT), and the arguments of the parse.                                     *)
 (* ------------------------------------------------------------------------- *)
@@ -2548,7 +2551,7 @@ let S2N_SER_SETUP_TAC =
     `hs12:num`; `bdata:int64`; `bsize:int32`; `rc:int32`;
     `wc:int32`; `fl:byte`; `l:byte list`; `es:tls_exts`; `r:byte list`;
     `pc:num`; `returnaddress:int64`] THEN
-  WORD_FORALL_OFFSET_TAC 1232 THEN
+  WORD_FORALL_OFFSET_TAC 1488 THEN
   MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `tga:int64`; `mmf:int64`;
     `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] THEN
   REWRITE_TAC[ALL; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
@@ -2577,18 +2580,18 @@ let S2N_SER_SETUP_TAC =
   ENSURES_PRESERVED_TAC "x21_init" `X21` THEN
   FIRST_ASSUM(STRIP_ASSUME_TAC o MATCH_MP S2N_SER_SP_FACTS o
     check (fun th -> concl th =
-      `1232 <= val(word_add (stackpointer:int64) (word 1232))`));;
+      `1488 <= val(word_add (stackpointer:int64) (word 1488))`));;
 
 let S2N_SER_START_TAC extra =
   ENSURES_INIT_TAC "s0" THEN S2N_PCREL_MEMORY_TAC THEN extra THEN
   ARM_STEPS_TAC S2N_SER_EXEC (1--12) THEN S2N_PLT_TAC S2N_SER_EXEC 12 THEN
   S2N_CALL_TAC "memset" S2N_SER_EXEC
-   [`word_add stackpointer (word 528):int64`; `word 0:int64`;
+   [`word_add stackpointer (word 784):int64`; `word 0:int64`;
     `word 704:int64`; `read X30 s`] 17 THEN
   ARM_STEPS_TAC S2N_SER_EXEC (18--20);;
 
 let S2N_SER_PARSE_ARGS =
-  [`stuffer:int64`; `word_add stackpointer (word 528):int64`;
+  [`stuffer:int64`; `word_add stackpointer (word 784):int64`;
    `bdata:int64`; `bsize:int32`; `rc:int32`; `wc:int32`; `fl:byte`;
    `l:byte list`];;
 
@@ -2608,7 +2611,7 @@ let S2N_SER_NULL_TAC =
     with Failure _ -> ALL_TAC) ths) THEN
   S2N_SER_START_TAC ALL_TAC THEN
   S2N_SER_SIM S2N_EXTENSION_LIST_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-   ([`word 0:int64`; `word_add stackpointer (word 528):int64`;
+   ([`word 0:int64`; `word_add stackpointer (word 784):int64`;
      `read (memory :> bytes64 (word 0)) s`;
      `read (memory :> bytes32 (word_add (word 0) (word 8))) s`;
      `read (memory :> bytes32 (word_add (word 0) (word 24))) s`;
@@ -2651,12 +2654,12 @@ let S2N_SER_LIST_ADDR k =
 
 let S2N_SER_FRAME_LEMMA_TAC k ltm =
   MP_TAC(REWRITE_RULE[WORD_RULE
-   `word_sub (word_add (stackpointer:int64) (word 1232)) (word 1232) =
+   `word_sub (word_add (stackpointer:int64) (word 1488)) (word 1488) =
     stackpointer`]
    (SPECL [`pc:num`; mk_comb(`word:num->int32`,mk_small_numeral k); ltm;
     `arr:int64`; `n:num`; `tys:num->int64`; `iana:num->int16`;
     `resp:num->byte`; `minv:num->int16`; `recvf:num->int64`;
-    `mfn:num->int64`; `word_add stackpointer (word 1232):int64`;
+    `mfn:num->int64`; `word_add stackpointer (word 1488):int64`;
     `stuffer:int64`; `conn:int64`; `tlsb:int64`] S2N_SER_CDATA_PRESERVED)) THEN
   ANTS_TAC THENL
    [REWRITE_TAC[ALL] THEN ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THENL
@@ -2738,7 +2741,7 @@ let S2N_SER_HS_S28_TAC k v =
     ALL_TAC];;
 
 let S2N_SER_SV_ARGS =
-  [`svx:int64`; `conn:int64`; `word_add stackpointer (word 528):int64`;
+  [`svx:int64`; `conn:int64`; `word_add stackpointer (word 784):int64`;
    `iana0:int16`; `resp0:byte`; `minv0:int16`; `recvf0:int64`;
    `mfn0:int64`; `wo0:num`; `wl0:num`; `b0:bool`; `cw0':num`; `err0:num`;
    `mb0:bool`; `mw0':num`; `merr0:num`; `cc:num`; `bdata:int64`;
@@ -2757,9 +2760,9 @@ let S2N_SER_PREFIX_TAC =
    (S2N_SER_PARSE_ARGS @ [`es:tls_exts`; `r:byte list`] @
     S2N_SER_CALL_ARGS) 21 THEN
   ABBREV_TAC
-   `pt = read (memory :> bytes(word_add stackpointer (word 528),704)) s21`
+   `pt = read (memory :> bytes(word_add stackpointer (word 784),704)) s21`
   THEN
-  MP_TAC(SPECL [`word_add stackpointer (word 528):int64`; `bdata:int64`;
+  MP_TAC(SPECL [`word_add stackpointer (word 784):int64`; `bdata:int64`;
     `bsize:int32`; `rc:int32`; `wc:int32`; `l:byte list`; `es:tls_exts`;
     `r:byte list`; `pt:num`; `s21:armstate`] S2N_SER_FIELDS) THEN
   ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
@@ -2809,10 +2812,10 @@ let S2N_SER_TYS480_TM =
  `!j. j < n
       ==> ~((tys:num->int64) j = word 0) /\
           ALL (nonoverlapping (tys j,40))
-           [word_sub (word_add (stackpointer:int64) (word 480)) (word 480),
-            480;
+           [word_sub (word_add (stackpointer:int64) (word 736)) (word 736),
+            736;
             tlsb:int64,libs2n_tls_size; conn:int64,s2n_connection_size;
-            word_add stackpointer (word 528),
+            word_add stackpointer (word 784),
             s2n_parsed_extensions_list_size] /\
           (wo:num->num) j + (wl:num->num) j <= s2n_connection_size /\
           (wo j + wl j <= s2n_connection__extension_requests_sent \/
@@ -2827,7 +2830,7 @@ let S2N_SER_TYS480_TAC =
       then MP_TAC(MP (SPEC `j:num` th) (ASSUME `j < n`))
       else NO_TAC) THEN
     REWRITE_TAC[ALL; WORD_RULE
-     `word_sub (word_add (sp:int64) (word 480)) (word 480) = sp`] THEN
+     `word_sub (word_add (sp:int64) (word 736)) (word 736) = sp`] THEN
     STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
     ABBREV_TAC `ty = (tys:num->int64) j` THEN
     REPEAT CONJ_TAC THEN NONOVERLAPPING_TAC;
@@ -2862,7 +2865,7 @@ let S2N_SER_LIST_CALL_TAC k sn =
   REMOVE_THEN "lcontracts" (fun th ->
     ASSUME_TAC(MP th (ASSUME S2N_SER_ERROR1_TM))) THEN
   S2N_SER_SIM S2N_SER_PROCESS
-   ([wk; `conn:int64`; `word_add stackpointer (word 528):int64`;
+   ([wk; `conn:int64`; `word_add stackpointer (word 784):int64`;
      `[iana0]:int16 list`; `n:num`; `arr:int64`; `tys:num->int64`;
      `iana:num->int16`; `resp:num->byte`; `minv:num->int16`;
      `recvf:num->int64`; `mfn:num->int64`; `wo:num->num`; `wl:num->num`;

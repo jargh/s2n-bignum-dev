@@ -482,26 +482,25 @@ let S2N_SG_RECV_BIT01 = prove
   CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN
   CONV_TAC(DEPTH_CONV BIT_WORD_CONV) THEN REWRITE_TAC[]);;
 
+let S2N_SG_RECV_NONZERO = prove
+ (`!(a:int64) k i.
+     nonoverlapping (a,k) (word 0,1) /\ i < k
+     ==> ~(word_add a (word i) = word 0)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[NONOVERLAPPING; NOT_EXISTS_THM] THEN
+  STRIP_TAC THEN DISCH_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o SPECL [`i:num`; `0`]) THEN
+  ASM_REWRITE_TAC[ARITH; WORD_ADD_0]);;
+
 let S2N_SG_RECV_BUF_NONZERO = prove
  (`!sp:int64.
-     304 <= val(word_add sp (word 304))
+     nonoverlapping (sp,304) (word 0,1)
      ==> ~(word_add sp (word 284) = word 0) /\
          ~(word_add sp (word 286) = word 0) /\
          ~(word_add sp (word 288) = word 0) /\
          ~(word_add sp (word 296) = word 0)`,
-  GEN_TAC THEN REWRITE_TAC[GSYM VAL_EQ_0; VAL_WORD_ADD; VAL_WORD;
-                           DIMINDEX_64] THEN
-  MP_TAC(ISPEC `sp:int64` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_64] THEN
-  DISCH_TAC THEN
-  SUBGOAL_THEN `!c. c < 2 EXP 64 ==> c MOD 2 EXP 64 = c` (fun th ->
-    SIMP_TAC[th; ARITH_RULE `284 < 2 EXP 64 /\ 286 < 2 EXP 64 /\
-                             288 < 2 EXP 64 /\ 296 < 2 EXP 64 /\
-                             304 < 2 EXP 64`]) THENL
-   [SIMP_TAC[MOD_LT]; ALL_TAC] THEN
-  ASM_SIMP_TAC[MOD_ADD_CASES; ARITH_RULE `284 < 2 EXP 64 /\ 286 < 2 EXP 64 /\
-                             288 < 2 EXP 64 /\ 296 < 2 EXP 64 /\
-                             304 < 2 EXP 64`] THEN
-  REPEAT COND_CASES_TAC THEN ASM_ARITH_TAC);;
+  GEN_TAC THEN DISCH_TAC THEN REPEAT CONJ_TAC THEN
+  MATCH_MP_TAC S2N_SG_RECV_NONZERO THEN EXISTS_TAC `304` THEN
+  ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV);;
 
 let S2N_SG_RECV_WORD_NE = prove
  (`!i k. i < k /\ k < 2 EXP 64
@@ -2228,12 +2227,11 @@ let S2N_CLIENT_SUPPORTED_GROUPS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     let aligned,rest = CONJ_PAIR th in
     let size,rest = CONJ_PAIR rest in
     let spal,rest = CONJ_PAIR rest in
-    let spbound,rest = CONJ_PAIR rest in
     let contract,rest = CONJ_PAIR rest in
     let mmc,rest = CONJ_PAIR rest in
     ASSUME_TAC aligned THEN ASSUME_TAC size THEN ASSUME_TAC spal THEN
-    ASSUME_TAC spbound THEN ASSUME_TAC contract THEN
-    S2N_TLS_CONTRACTS_TAC contract THEN ASSUME_TAC mmc THEN MP_TAC rest) THEN
+    ASSUME_TAC contract THEN S2N_TLS_CONTRACTS_TAC contract THEN
+    ASSUME_TAC mmc THEN MP_TAC rest) THEN
   ASM_CASES_TAC `conn:int64 = word 0` THEN ASM_REWRITE_TAC[] THENL
    [S2N_SG_RECV_NULL_TAC; ALL_TAC] THEN
   ASM_CASES_TAC `extension:int64 = word 0` THEN ASM_REWRITE_TAC[] THENL
@@ -2248,7 +2246,8 @@ let S2N_CLIENT_SUPPORTED_GROUPS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
   DISCH_THEN(DISJ_CASES_THEN2 SUBST1_TAC
     (X_CHOOSE_THEN `gs:int16 list` (X_CHOOSE_THEN `r:byte list` ASSUME_TAC)))
   THEN REWRITE_TAC[] THEN DISCH_THEN(K ALL_TAC) THEN
-  ASM_REWRITE_TAC[option_INJ; PAIR_EQ; S2N_SG_RECV_UNWIND2] THEN
+  ASM_REWRITE_TAC[option_INJ; option_DISTINCT; PAIR_EQ;
+                  S2N_SG_RECV_UNWIND2] THEN
   ASM_CASES_TAC `config:int64 = word 0` THEN ASM_REWRITE_TAC[] THENL
    [S2N_SG_RECV_ERR_TAC; ALL_TAC] THEN
   ASM_CASES_TAC `override:int64 = word 0 /\ cpolicy:int64 = word 0` THEN

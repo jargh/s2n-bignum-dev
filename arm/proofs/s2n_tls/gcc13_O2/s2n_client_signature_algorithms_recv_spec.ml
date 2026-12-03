@@ -89,11 +89,13 @@ let S2N_CLIENT_SIGNATURE_ALGORITHMS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
                 else if LENGTH l < 2 then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_STUFFER_OUT_OF_DATA
+                       s = word S2N_ERR_STUFFER_OUT_OF_DATA /\
+                  read (memory :> bytes(list,257)) s = lv
                 else if s2n_get_sig_scheme_list_gcc13_O2 l = NONE then
                   read X0 s = word 0xffffffff /\
                   read (memory :> bytes32(word_add tlsb (word tls_s2n_errno)))
-                       s = word S2N_ERR_TOO_MANY_SIGNATURE_SCHEMES
+                       s = word S2N_ERR_TOO_MANY_SIGNATURE_SCHEMES /\
+                  read (memory :> bytes(list,257)) s = lv
                 else
                   read X0 s = word 0 /\
                   !x r. s2n_get_sig_scheme_list_gcc13_O2 l = SOME(x,r)
@@ -104,7 +106,10 @@ let S2N_CLIENT_SIGNATURE_ALGORITHMS_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
                              ==> read (memory :> bytes(list,257)) s = lv) /\
                             (!ss. x = SOME ss
                                   ==> s2n_sig_scheme_list_gcc13_O2
-                                       list ss s)))
+                                       list ss s /\
+                                      read (memory :> bytes(list,257)) s =
+                                      s2n_sig_scheme_list_bytes_gcc13_O2
+                                       lv ss)))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word 192),192)] ,,
            (if stuffer = word 0

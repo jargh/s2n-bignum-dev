@@ -83,7 +83,9 @@
 (* data of the entries of the types are disjoint from what the calls write   *)
 (* (with size 0 for NULL data, as the debug-only invariant of blobs says),   *)
 (* and the table of the ids as s2n_extension_type_init makes it. It uses 64  *)
-(* bytes of stack for its frame and 416 more for its callees.                *)
+(* bytes of stack for its frame and 672 more for its callees, and assumes    *)
+(* that the stack does not contain the address 0 (the range word 0,1 among   *)
+(* those disjoint from it), as the contract of the recv callbacks does.      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -307,7 +309,7 @@ let S2N_EXTENSION_LIST_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           s2n_elp_error_gcc13_O2 ins iana resp minv recvf mfn wo wl b cw' err
            mb mw' merr cc pt i = NONE
           ==> (~(recvf i = word 0)
-               ==> s2n_extension_recv_recv_contract_gcc13_O2 (recvf i) 256 pc
+               ==> s2n_extension_recv_recv_contract_gcc13_O2 (recvf i) 512 pc
                     tga mmf msf tlsb ea el ev conn
                     (s2n_elp_conn_gcc13_O2 ins iana resp minv wo wl cw' mw' cc
                       pt i)
@@ -329,15 +331,16 @@ let S2N_EXTENSION_LIST_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       (wo i) (wl i))
                     (mb i) (mw' i) (merr i))) /\
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\
-     ALL (nonoverlapping (word_sub stackpointer (word 480),480))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+     ALL (nonoverlapping (word_sub stackpointer (word 736),736))
+         [word 0,1; word pc,libs2n_size;
+          word(pc + libs2n_data),libs2n_data_size;
           tlsb,libs2n_tls_size; ea,el] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el] /\
      ALL (nonoverlapping (conn,s2n_connection_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          word_sub stackpointer (word 480),480; tlsb,libs2n_tls_size;
+          word_sub stackpointer (word 736),736; tlsb,libs2n_tls_size;
           ea,el] /\
      (~(parsed = word 0)
       ==> val parsed + s2n_parsed_extensions_list_size <= 2 EXP 64 /\
@@ -348,16 +351,16 @@ let S2N_EXTENSION_LIST_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                  (conn,s2n_connection_size)) /\
           ALL (nonoverlapping (parsed,s2n_parsed_extensions_list_size))
            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-            word_sub stackpointer (word 480),480; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 736),736; tlsb,libs2n_tls_size;
             ea,el] /\
           ALL (nonoverlapping (arr,8 * n))
-           [word_sub stackpointer (word 480),480; tlsb,libs2n_tls_size;
+           [word_sub stackpointer (word 736),736; tlsb,libs2n_tls_size;
             conn,s2n_connection_size;
             parsed,s2n_parsed_extensions_list_size] /\
           (!j. j < n
                ==> ~(tys j = word 0) /\
                    ALL (nonoverlapping (tys j,40))
-                    [word_sub stackpointer (word 480),480;
+                    [word_sub stackpointer (word 736),736;
                      tlsb,libs2n_tls_size; conn,s2n_connection_size;
                      parsed,s2n_parsed_extensions_list_size] /\
                    wo j + wl j <= s2n_connection_size /\
@@ -386,7 +389,7 @@ let S2N_EXTENSION_LIST_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                     (s2n_extension_id_gcc13_O2(iana j)))))
                          [word pc,libs2n_size;
                           word(pc + libs2n_data),libs2n_data_size;
-                          word_sub stackpointer (word 480),480;
+                          word_sub stackpointer (word 736),736;
                           tlsb,libs2n_tls_size; ea,el;
                           conn,s2n_connection_size;
                           parsed,s2n_parsed_extensions_list_size])))
@@ -473,7 +476,7 @@ let S2N_EXTENSION_LIST_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                         s2n_parsed_extensions_list_size)) s =
                   s2n_elp_table_gcc13_O2 iana pt n))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 480),480)] ,,
+           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 736),736)] ,,
            (if parsed = word 0 \/
                S2N_EXTENSION_LIST_IDS_COUNT <= val list_type
             then MAYCHANGE [memory :> bytes(tlsb,libs2n_tls_size)]
