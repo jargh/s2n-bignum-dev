@@ -463,6 +463,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_5.ml";;
 needs "arm/proofs/s2n_tls/contract_report.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_psk_parameters_wipe_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_wipe_keys_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/alloc_inblock_examples.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
