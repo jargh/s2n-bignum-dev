@@ -12,7 +12,9 @@
 (* contract, and the fields that the callbacks read, which are the same in   *)
 (* the bytes cc and in the bytes of the connection at the call (the random,  *)
 (* the bitmap of the requests sent, the kex_params and the fields of         *)
-(* handshake.io put in).                                                     *)
+(* handshake.io put in). The lemma for a KEM group is proved in the same     *)
+(* way, with the frozen allocator model (S2N_KSSG_FROZEN_MODEL for the       *)
+(* lifted contracts) and key_share's theorem for a KEM group.                *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_send_callbacks_spec.ml";;
@@ -198,6 +200,78 @@ let S2N_SHSC_TLS13_GCALLBACKS_GCC13_O2 = prove
                    (s2n_server_hello_send_conn_gcc13_O2 cc r) 80 3 v`,
                  `cc:num`]
             (SPEC_ALL S2N_SERVER_KEY_SHARE_SEND_GEN_ECDHE_GCC13_O2)) THEN
+    CONV_TAC(DEPTH_CONV(S2N_SHSC_COND_CONV S2N_SHSC_BASE_BYTES)) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN
+      REWRITE_TAC[s2n_server_hello_send_conn_gcc13_O2] THEN
+      REPEAT(MATCH_MP_TAC S2N_SHSC_PUT_BOUND THEN
+             CONV_TAC(RAND_CONV NUM_REDUCE_CONV) THEN REWRITE_TAC[]) THEN
+      ASM_REWRITE_TAC[];
+      REWRITE_TAC[]];
+    (* pre_shared_key *)
+    should S2N_CD1_SERVER_PSK_SHOULD_SEND [];
+    send S2N_CD1_SERVER_PSK_SEND []]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The lemma for a KEM group: as above, with the frozen allocator model,     *)
+(* which is an allocator model (S2N_KSSG_FROZEN_MODEL) for the lifted        *)
+(* contracts of supported_versions and pre_shared_key, and the theorem of    *)
+(* key_share's generalized contract for a KEM group.                         *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_SHSC_TLS13_GCALLBACKS_KEM_GCC13_O2 = prove
+ (S2N_SHSC_TLS13_GCALLBACKS_KEM_GCC13_O2_STMT,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  MAP_EVERY X_GEN_TAC [`r:byte list`; `v:num`] THEN DISCH_TAC THEN
+  FIRST_ASSUM(STRIP_ASSUME_TAC o check (is_conj o concl)) THEN
+  let cc' = `s2n_esg_conn_gcc13_O2 T
+              (s2n_extension_send_put_gcc13_O2
+                (s2n_server_hello_send_conn_gcc13_O2 cc r) 80 3 v)
+              kx wc hwm fl` in
+  let base = [`pc:num`; `tga:int64`; `mmf:int64`; `msf:int64`;
+              `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] in
+  let should th extra =
+    MATCH_MP_TAC S2N_EXTENSION_SEND_SHOULD_SEND_GLIFT THEN
+    MAP_EVERY X_GEN_TAC [`kx:num`; `wc:int32`; `hwm:int32`; `fl:byte`] THEN
+    DISCH_THEN(K ALL_TAC) THEN
+    MATCH_MP_TAC S2N_EXTENSION_SEND_SHOULD_SEND_XCONTRACT THEN
+    MP_TAC(SPECL (base @ [`conn:int64`; cc'] @ extra) th) THEN
+    S2N_SHSC_FIELDS_TAC
+  and send th extra =
+    MATCH_MP_TAC S2N_EXTENSION_SEND_SEND_GLIFT THEN
+    MAP_EVERY EXISTS_TAC [`align:num`; `alloc:H->num->int64#H`;
+                          `free:H->int64->H`] THEN
+    CONJ_TAC THENL
+     [MATCH_MP_TAC S2N_KSSG_FROZEN_MODEL THEN FIRST_ASSUM ACCEPT_TAC;
+      ALL_TAC] THEN
+    MAP_EVERY X_GEN_TAC [`kx:num`; `wc:int32`; `hwm:int32`; `fl:byte`] THEN
+    DISCH_THEN(K ALL_TAC) THEN
+    MP_TAC(SPECL (base @ [`xa:int64`; `xl:num`; `xv:num`; `T`;
+                          `conn:int64`; cc'] @ extra) th) THEN
+    S2N_SHSC_FIELDS_TAC in
+  CONV_TAC EXPAND_CASES_CONV THEN
+  REWRITE_TAC[s2n_shsc_should_gcc13_O2; s2n_shsc_send_gcc13_O2;
+              s2n_shsc_ps_gcc13_O2; s2n_shsc_b_gcc13_O2;
+              s2n_shsc_kem_l_gcc13_O2; s2n_shsc_kem_d_gcc13_O2] THEN
+  CONV_TAC(ONCE_DEPTH_CONV EL_CONV) THEN
+  REWRITE_TAC[ARITH_RULE `(0 < 2 <=> T) /\ (1 < 2 <=> T) /\
+                          (2 < 2 <=> F) /\ (SUC 0 < 2 <=> T) /\
+                          (SUC 1 < 2 <=> F) /\ (SUC 2 < 2 <=> F)`] THEN
+  REWRITE_TAC[ETA_AX] THEN
+  REPEAT CONJ_TAC THENL
+   [(* supported_versions *)
+    should S2N_SV_SHOULD_SEND
+     [`word(cc DIV 2 EXP (8 * 163)):byte`; `word(cc DIV 2 EXP (8 * 92)):int32`;
+      `word(cc DIV 2 EXP (8 * 161)):byte`;
+      `word(cc DIV 2 EXP (8 * 162)):byte`];
+    send S2N_SV_SEND [`word(cc DIV 2 EXP (8 * 162)):byte`];
+    (* key_share *)
+    should S2N_EXTENSION_ALWAYS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT [];
+    MP_TAC(INST [`T`,`ins:bool`;
+                 `s2n_extension_send_put_gcc13_O2
+                   (s2n_server_hello_send_conn_gcc13_O2 cc r) 80 3 v`,
+                 `cc:num`]
+            (SPEC_ALL S2N_SERVER_KEY_SHARE_SEND_GEN_KEM_GCC13_O2)) THEN
     CONV_TAC(DEPTH_CONV(S2N_SHSC_COND_CONV S2N_SHSC_BASE_BYTES)) THEN
     ANTS_TAC THENL
      [ASM_REWRITE_TAC[] THEN

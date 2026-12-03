@@ -438,6 +438,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_key_schedule_generate_key_material_
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_set_key_cb_instances.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_send_gen_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_send_gen_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_kem_encapsulate_live_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_kem_send_ciphertext_live_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_live_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_gen_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_send_callbacks_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_map_slot_proof.ml";;
