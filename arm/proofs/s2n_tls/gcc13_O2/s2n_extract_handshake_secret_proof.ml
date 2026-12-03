@@ -1794,6 +1794,32 @@ let S2N_EHS_ALL_CC0 = prove
   FIRST_X_ASSUM(MP_TAC o SPECL [`p1:int64`; `p2:num`]) THEN
   ASM_SIMP_TAC[]);;
 
+(* The shared secret ss of X25519 (kg NULL and the group g = 948) is not all *)
+(* zero: s2n_tls13_compute_shared_secret states it for dh g k pp, which is   *)
+(* ss for an ECDHE group (X25519_SS, used after a successful call)           *)
+
+let S2N_EHS_X25519_SS = prove
+ (`!e a h ss (g:num).
+     s2n_tcss_secret_gcc13_O2 e a h = ss /\
+     (e /\ g = 948 ==> ~ALL (\b:byte. b = word 0) a)
+     ==> (e /\ g = 948 ==> ~ALL (\b:byte. b = word 0) ss)`,
+  REWRITE_TAC[s2n_tcss_secret_gcc13_O2] THEN MESON_TAC[]);;
+
+let S2N_EHS_X25519_TAC =
+  W(fun (asl,w) ->
+    let is_sec t = match strip_comb t with
+        Const("s2n_tcss_secret_gcc13_O2",_),_ -> true
+      | _ -> false in
+    let eth = snd(find (fun (_,th) -> match concl th with
+        Comb(Comb(Const("=",_),l),Var("ss",_)) -> is_sec l
+      | _ -> false) asl) in
+    let a = rand(rator(lhs(concl eth))) in
+    let ith = snd(find (fun (_,th) -> match concl th with
+        Comb(Comb(Const("==>",_),_),
+             Comb(Const("~",_),Comb(Comb(Const("ALL",_),_),r))) -> r = a
+      | _ -> false) asl) in
+    ASSUME_TAC(MATCH_MP S2N_EHS_X25519_SS (CONJ eth ith)));;
+
 (* The call of s2n_tls13_compute_shared_secret: the conditional facts of     *)
 (* the initial state rebuilt, the keys at the current contents of AWS-LC's   *)
 (* region, the zero blob, the call, and its outcome                          *)
@@ -1816,7 +1842,7 @@ let s2n_ehs_tcss k =
     let s' = mk_var("s"^string_of_int k,`:armstate`) in
     let x0eq = mk_eq(mk_comb(`read X0:armstate->int64`,s'),`word 0:int64`) in
     if exists (fun (_,th) -> concl th = x0eq) asl then
-      S2N_EHS_SECRET_TAC k THEN
+      S2N_EHS_X25519_TAC THEN S2N_EHS_SECRET_TAC k THEN
       TRY(FIRST_ASSUM(fun th ->
             if concl th = `LENGTH(ss:byte list) = 0`
             then SUBST_ALL_TAC(REWRITE_RULE[LENGTH_EQ_NIL] th)

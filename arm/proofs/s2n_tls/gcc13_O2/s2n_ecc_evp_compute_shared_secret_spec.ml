@@ -35,8 +35,10 @@
 (* s2n_free_or_wipe. Otherwise the result is 0: the length of the secret     *)
 (* fits 32 bits, the blob's size and allocated size are that length and its  *)
 (* data are the secret, in a new block of the allocator (with the growable   *)
-(* flag) unless the length is 0 (data NULL). No object of AWS-LC changes     *)
-(* (evp_kex_frame at NULL).                                                  *)
+(* flag) unless the length is 0 (data NULL), and for X25519 (the group g =   *)
+(* 948) the secret is not all zero (RFC 8446, 7.4.2: the function does no    *)
+(* such check itself, AWS-LC's derivation does it; see the contract of       *)
+(* EVP_PKEY_derive). No object of AWS-LC changes (evp_kex_frame at NULL).    *)
 (*                                                                           *)
 (* The allocator is as in s2n_alloc_spec.ml: the live blocks of h keep their *)
 (* contents cont, and the final state h' of the allocator has the live       *)
@@ -175,6 +177,7 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                     heap_repr h' s /\
                     (if read X0 s = word 0 then
                        LENGTH(dh g k pp) < 2 EXP 32 /\
+                       (g = 948 ==> ~ALL (\b:byte. b = word 0) (dh g k pp)) /\
                        ?p. read (memory :> bytes64 shared_key) s = p /\
                            read (memory :> bytes32
                                   (word_add shared_key (word 8))) s =

@@ -17,9 +17,9 @@
 (* s2n_ecc_evp_compute_shared_secret(own, peer, qiana, shared_key) (a tail   *)
 (* of the code; see s2n_ecc_evp_compute_shared_secret_spec.ml for its        *)
 (* outcomes, with the allocator and AWS-LC as there: on failure the blob     *)
-(* keeps its bytes blob or its fields are 0). The function uses 16 bytes of  *)
-(* stack for its frame and, below it, the stack of the callee (sk + 240      *)
-(* bytes).                                                                   *)
+(* keeps its bytes blob or its fields are 0, and on success the secret of    *)
+(* X25519 is not all zero). The function uses 16 bytes of stack for its      *)
+(* frame and, below it, the stack of the callee (sk + 240 bytes).            *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -164,6 +164,7 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_FROM_PARAMS_GCC13_O2_IMAGE_SUBROUTINE_CORR
                     heap_repr h' s /\
                     (if read X0 s = word 0 then
                        LENGTH(dh g k pp) < 2 EXP 32 /\
+                       (g = 948 ==> ~ALL (\b:byte. b = word 0) (dh g k pp)) /\
                        ?p. read (memory :> bytes64 shared_key) s = p /\
                            read (memory :> bytes32
                                   (word_add shared_key (word 8))) s =

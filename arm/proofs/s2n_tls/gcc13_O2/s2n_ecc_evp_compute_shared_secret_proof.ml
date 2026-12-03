@@ -935,6 +935,14 @@ let S2N_ECCS_EMPTY = prove
   ASM_REWRITE_TAC[READ_BYTELIST_EQ_BYTES; LENGTH; num_of_bytelist] THEN
   REWRITE_TAC[READ_COMPONENT_COMPOSE; READ_BYTES_TRIVIAL]);;
 
+(* For X25519 the length of the secret is 32 (the length query), so a       *)
+(* secret of length 0 is not one of X25519                                   *)
+
+let S2N_ECCS_NOT_X25519 = prove
+ (`!(g:num) (l:byte list). (g = 948 ==> LENGTH l = 32) /\ LENGTH l = 0
+                           ==> ~(g = 948)`,
+  MESON_TAC[ARITH_RULE `~(0 = 32)`]);;
+
 let S2N_ECCS_BYTELIST_NIL = prove
  (`!(a:int64) s. read (memory :> bytelist(a,0)) s = []`,
   REPEAT GEN_TAC THEN
@@ -1005,7 +1013,14 @@ let S2N_ECC_EVP_COMPUTE_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
             if is_eq c && is_comb(lhs c) &&
                (match strip_comb(lhs c) with
                   Var("alloc",_),[_;_] -> true | _ -> false)
-            then ASSUME_TAC(REWRITE_RULE[l0] th) else NO_TAC));
+            then ASSUME_TAC(REWRITE_RULE[l0] th) else NO_TAC)) THEN
+          W(fun (asl,w) ->
+            let l0 = snd(find (fun (_,th) -> concl th = mk_eq(lent,`0`))
+                              asl)
+            and ith = snd(find (fun (_,th) -> concl th =
+              `g = 948 ==> LENGTH((dh:num->num->byte list->byte list)
+                                  g k pp) = 32`) asl) in
+            ASSUME_TAC(MATCH_MP S2N_ECCS_NOT_X25519 (CONJ ith l0)));
           ASM_CASES_TAC `p:int64 = word 0`]) in
   let derive k =
     S2N_ECCS_STUB_TAC ex k THEN

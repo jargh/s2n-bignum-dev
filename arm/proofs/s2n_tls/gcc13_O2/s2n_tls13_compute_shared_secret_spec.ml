@@ -11,10 +11,11 @@
 (* group: if the server's KEM group parameters have no KEM group (kg, at     *)
 (* s2n_kss_pq_skg, is NULL) it is the ECDHE secret of                        *)
 (* s2n_tls13_compute_ecc_shared_secret (dh g k pp for the connection's ECDHE *)
-(* keys, see its spec), and otherwise the secret of the KEM group of         *)
-(* s2n_tls13_compute_pq_shared_secret (s2n_pqss_secret_gcc13_O2 of the KEM's *)
-(* secret kss and dh hg hk hpp for the keys of the group's curve, see its    *)
-(* spec). On success it then wipes the key shares with                       *)
+(* keys, see its spec, which for X25519, the group g = 948, is not all zero  *)
+(* on success, as RFC 8446, 7.4.2 requires), and otherwise the secret of the *)
+(* KEM group of s2n_tls13_compute_pq_shared_secret (s2n_pqss_secret_gcc13_O2 *)
+(* of the KEM's secret kss and dh hg hk hpp for the keys of the group's      *)
+(* curve, see its spec). On success it then wipes the key shares with        *)
 (* s2n_connection_wipe_all_keyshares (the four keys spkey, cpkey, spk and    *)
 (* cpk freed and their fields NULL, and the blobs b1 to b6 of the KEM        *)
 (* parameters freed and zeroed) and the secrets of the pre-shared keys with  *)
@@ -419,6 +420,8 @@ let S2N_TLS13_COMPUTE_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                  (curve = word(pc + data_s2n_ecc_curve_none))
                                  (bit 0 kfirst) kss (dh hg hk hpp))) <
                        2 EXP 32 /\
+                       (kg = word 0 /\ g = 948
+                        ==> ~ALL (\b:byte. b = word 0) (dh g k pp)) /\
                        s2n_evp_keys_frame kv ko m [spkey; cpkey; spk; cpk]
                                           m' /\
                        s2n_tcss_wiped_gcc13_O2 conn b1 b2 b3 b4 b5 b6 s /\

@@ -31,7 +31,8 @@
 (* (s2n_hmac_block_gcc13_O2 alg) hl sb (tls_ascii "derived") []) ss for the  *)
 (* hl bytes sb of the extract secret before (the Early Secret) and the       *)
 (* shared secret ss of s2n_tls13_compute_shared_secret_spec.ml (the ECDHE    *)
-(* secret, or that of the KEM group), the key shares are wiped               *)
+(* secret, which for X25519, the group g = 948, is not all zero, as RFC      *)
+(* 8446, 7.4.2 requires, or that of the KEM group), the key shares are wiped *)
 (* (s2n_tcss_wiped_gcc13_O2: the four keys freed, the six blobs of the KEM   *)
 (* parameters freed and zeroed), the secrets of the pre-shared keys are      *)
 (* wiped (s2n_pw_wiped), and the block of the shared secret is zeroed and    *)
@@ -457,6 +458,8 @@ let S2N_EXTRACT_HANDSHAKE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                  read (memory :> bytes(ka,kl)) s = m' /\ heap_repr h' s /\
                  (if est = word 1 then
                     (read X0 s = word 0 /\
+                     (kg = word 0 /\ g = 948
+                      ==> ~ALL (\b:byte. b = word 0) ss) /\
                      read (memory :> bytelist(word_add conn
                             (word s2n_tls13_secret_extract),
                             EL (val alg) s2n_hmac_digest_sizes_gcc13_O2)) s =

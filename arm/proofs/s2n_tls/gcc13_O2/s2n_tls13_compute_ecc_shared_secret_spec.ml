@@ -25,8 +25,9 @@
 (* differ. Otherwise s2n_ecc_evp_compute_shared_secret_from_params is called *)
 (* with the local and the peer's parameters (see its spec: its NULL checks   *)
 (* of the keys, and the secret dh g k pp computed into the blob by           *)
-(* s2n_ecc_evp_compute_shared_secret, after whose failures the blob keeps    *)
-(* its bytes blob or has its fields 0), and the result is that of the call;  *)
+(* s2n_ecc_evp_compute_shared_secret, which is not all zero for X25519, the  *)
+(* group g = 948; after its failures the blob keeps its bytes blob or has    *)
+(* its fields 0), and the result is that of the call;                        *)
 (* otherwise it is -1, with nothing else changed. The function uses 48 bytes *)
 (* of stack for its frame and, below it, the stack of the callees (sk + 256  *)
 (* bytes). The connection does not contain the address 0, and it and the     *)
@@ -229,6 +230,7 @@ let S2N_TLS13_COMPUTE_ECC_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                     heap_repr h' s /\
                     (if read X0 s = word 0 then
                        LENGTH(dh g k pp) < 2 EXP 32 /\
+                       (g = 948 ==> ~ALL (\b:byte. b = word 0) (dh g k pp)) /\
                        ?p. read (memory :> bytes64 shared_key) s = p /\
                            read (memory :> bytes32
                                   (word_add shared_key (word 8))) s =

@@ -464,6 +464,7 @@ needs "arm/proofs/s2n_tls/contract_report.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_psk_parameters_wipe_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_wipe_keys_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/alloc_inblock_examples.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_reset_hash_state_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1535,6 +1536,9 @@ let S2N_PSK_PARAMETERS_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_PSK_PARAMETERS_WIPE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_CONNECTION_WIPE_KEYS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CONNECTION_WIPE_KEYS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_HANDSHAKE_RESET_HASH_STATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_HANDSHAKE_RESET_HASH_STATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
 

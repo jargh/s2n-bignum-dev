@@ -71,7 +71,10 @@
 (* s2n-tls uses (no engines; contexts and keys in the states in which        *)
 (* s2n-tls calls the functions). The derivation gives in addition that the   *)
 (* length of a secret fits the 32-bit sizes of s2n-tls's blobs (secrets are  *)
-(* at most 66 bytes long in the groups of TLS).                              *)
+(* at most 66 bytes long in the groups of TLS), and, for X25519, that a      *)
+(* secret has 32 bytes and that a secret that it writes is not all zero      *)
+(* (AWS-LC's check, which RFC 8446, 7.4.2 requires; see EVP_PKEY_derive      *)
+(* below).                                                                   *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/contracts.ml";;
@@ -529,9 +532,25 @@ let evp_pkey_derive_set_peer_contract = new_definition
 (* at p with the peer's public key pp (of the same group) at q: two cases,   *)
 (* as s2n-tls calls it. With a NULL out it asks for the length: on success   *)
 (* (1) the size at outlen becomes the length of the secret dh g k pp (which  *)
-(* fits 32 bits). With an out that is not NULL and that length at outlen, on *)
-(* success the secret is written at out and the size at outlen is its        *)
-(* length. No abstract value changes.                                        *)
+(* fits 32 bits, and is 32 for X25519, g = 948). With an out that is not     *)
+(* NULL and that length at outlen, on success the secret is written at out   *)
+(* and the size at outlen is its length, and for X25519 the secret is not    *)
+(* all zero. No abstract value changes.                                      *)
+(*                                                                           *)
+(* RFC 8446, 7.4.2 requires the check for X25519 (RFC 7748, 6.1): AWS-LC's   *)
+(* X25519 fails when its output is all zero, and EVP_PKEY_derive with it,    *)
+(* so AWS-LC meets the contract with dh 948 k pp the X25519 function of the  *)
+(* private key k and the 32 bytes pp (pt 948 keeps them). The output is all  *)
+(* zero exactly for the peer values of small order (for any private key,     *)
+(* whose clamped scalar is a multiple of 8): u = 0, 1, p - 1, p, p + 1 and   *)
+(* the two points of order 8, each also with bit 255 set (which X25519       *)
+(* ignores). A test of the AWS-LC build of the verified image (v5.15.0,      *)
+(* aarch64, 2026-12-03) on the path that s2n-tls takes (EVP_PKEY_set_type,   *)
+(* EVP_PKEY_set1_tls_encodedpoint, which takes any 32 bytes, then            *)
+(* EVP_PKEY_derive for the length and with that length) found that the       *)
+(* derivation fails for each of these 14 values with each of four new key    *)
+(* pairs (the length is 32 for all of them), and gives a nonzero secret of   *)
+(* 32 bytes for valid peer values.                                           *)
 (* ------------------------------------------------------------------------- *)
 
 let evp_pkey_derive_contract = new_definition
@@ -562,6 +581,7 @@ let evp_pkey_derive_contract = new_definition
                          evp_kex_frame kv ko m (word 0) m' /\
                          (word_zx r:int32 = word 1
                           ==> LENGTH(dh g k pp) < 2 EXP 32 /\
+                              (g = 948 ==> LENGTH(dh g k pp) = 32) /\
                               read (memory :> bytes64 outlen) s =
                               word(LENGTH(dh g k pp))))
              (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
@@ -600,7 +620,9 @@ let evp_pkey_derive_contract = new_definition
                               word(LENGTH(dh g k pp)) /\
                               read (memory :> bytelist
                                      (out,LENGTH(dh g k pp))) s =
-                              dh g k pp))
+                              dh g k pp /\
+                              (g = 948
+                               ==> ~ALL (\b:byte. b = word 0) (dh g k pp))))
              (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
               MAYCHANGE [X18; X30] ,,
               MAYCHANGE [memory :> bytes(word_sub stackpointer (word sk),sk);
