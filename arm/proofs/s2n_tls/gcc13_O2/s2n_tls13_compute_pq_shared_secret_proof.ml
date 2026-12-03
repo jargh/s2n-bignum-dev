@@ -21,6 +21,12 @@
 (* extended for writes into parts of a new block that the snapshot of the    *)
 (* live blocks does not record, for empty frame regions of callees and for   *)
 (* the stack windows of the callees added just before each call.             *)
+(*                                                                           *)
+(* The assertion at the merge point also has the fact (with no state) that   *)
+(* for a hybrid group of X25519 (g = 948) the ECDHE secret is not all zero,  *)
+(* from the postcondition of s2n_ecc_evp_compute_shared_secret_from_params   *)
+(* on its success (and trivially for a pure KEM group); the second part      *)
+(* keeps it as an assumption up to the postcondition.                        *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_compute_pq_shared_secret_spec.ml";;
@@ -1738,6 +1744,9 @@ let s2n_pqss_f754 = vsubst [s2n_pqss_ecc_term,`ee:byte list`]
    word(pc + s2n_mem_free_no_mlock_impl) /\
    read (memory :> bytes8(word(pc + data_initialized))) s = word 1 /\
    read (memory :> bytes(ea,el)) s = ev /\
+   (~(curve = word(pc + data_s2n_ecc_curve_none):int64) /\ g = 948
+    ==> ~ALL (\b:byte. b = word 0)
+             ((dh:num->num->byte list->byte list) g k pp)) /\
    ?m1 h1 ep efl.
      read (memory :> bytes(ka,kl)) s = m1 /\
      evp_kex_frame (kv:num->int64->kex_obj option) (ko:num->K) m (word 0)

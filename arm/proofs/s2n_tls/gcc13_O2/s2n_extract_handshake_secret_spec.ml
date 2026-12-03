@@ -32,16 +32,17 @@
 (* hl bytes sb of the extract secret before (the Early Secret) and the       *)
 (* shared secret ss of s2n_tls13_compute_shared_secret_spec.ml (the ECDHE    *)
 (* secret, which for X25519, the group g = 948, is not all zero, as RFC      *)
-(* 8446, 7.4.2 requires, or that of the KEM group), the key shares are wiped *)
-(* (s2n_tcss_wiped_gcc13_O2: the four keys freed, the six blobs of the KEM   *)
-(* parameters freed and zeroed), the secrets of the pre-shared keys are      *)
-(* wiped (s2n_pw_wiped), and the block of the shared secret is zeroed and    *)
-(* freed: the allocator ends with the live blocks that the wipes keep, with  *)
-(* their contents. On failure either nothing of the heap changed (the        *)
-(* derivation or the computation failed) or the heap is as on success. In    *)
-(* AWS-LC's region every relation of a digest context that held before still *)
-(* holds, the keys are freed on success, and the other objects keep their    *)
-(* values (s2n_ehs_frame_gcc13_O2).                                          *)
+(* 8446, 7.4.2 requires, or that of the KEM group, whose ECDHE part dh hg hk *)
+(* hpp is not all zero for a hybrid group of X25519, the group hg = 948),    *)
+(* the key shares are wiped (s2n_tcss_wiped_gcc13_O2: the four keys freed,   *)
+(* the six blobs of the KEM parameters freed and zeroed), the secrets of the *)
+(* pre-shared keys are wiped (s2n_pw_wiped), and the block of the shared     *)
+(* secret is zeroed and freed: the allocator ends with the live blocks that  *)
+(* the wipes keep, with their contents. On failure either nothing of the     *)
+(* heap changed (the derivation or the computation failed) or the heap is as *)
+(* on success. In AWS-LC's region every relation of a digest context that    *)
+(* held before still holds, the keys are freed on success, and the other     *)
+(* objects keep their values (s2n_ehs_frame_gcc13_O2).                       *)
 (*                                                                           *)
 (* The digest functions and the key agreement functions have contracts with  *)
 (* decoders of their own of AWS-LC's region (crypto_contracts.ml and         *)
@@ -460,6 +461,10 @@ let S2N_EXTRACT_HANDSHAKE_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                     (read X0 s = word 0 /\
                      (kg = word 0 /\ g = 948
                       ==> ~ALL (\b:byte. b = word 0) ss) /\
+                     (~(kg = word 0) /\
+                      ~(curve = word(pc + data_s2n_ecc_curve_none)) /\
+                      hg = 948
+                      ==> ~ALL (\b:byte. b = word 0) (dh hg hk hpp)) /\
                      read (memory :> bytelist(word_add conn
                             (word s2n_tls13_secret_extract),
                             EL (val alg) s2n_hmac_digest_sizes_gcc13_O2)) s =

@@ -43,12 +43,14 @@
 (* ECDHE secret is released with s2n_free_or_wipe on every path after the    *)
 (* checks. The result is then 0, with the shared secret in the blob as in    *)
 (* s2n_ecc_evp_compute_shared_secret_spec.ml (its length fits 32 bits, in a  *)
-(* new block of the allocator unless it is empty), or -1 (with the error of  *)
-(* the step that failed, which the statement does not specify after the      *)
-(* checks), when the blob keeps its bytes blob or has its fields 0. AWS-LC's *)
-(* objects keep their values (evp_kex_frame at NULL), and the allocator ends *)
-(* with the live blocks of h, and the block of the secret in front of them   *)
-(* on success.                                                               *)
+(* new block of the allocator unless it is empty; and for a hybrid group     *)
+(* whose ECDHE key pair is of X25519, the group g = 948, the ECDHE secret is *)
+(* not all zero, the check of RFC 8446, 7.4.2, which AWS-LC's derivation     *)
+(* does), or -1 (with the error of the step that failed, which the statement *)
+(* does not specify after the checks), when the blob keeps its bytes blob or *)
+(* has its fields 0. AWS-LC's objects keep their values (evp_kex_frame at    *)
+(* NULL), and the allocator ends with the live blocks of h, and the block of *)
+(* the secret in front of them on success.                                   *)
 (*                                                                           *)
 (* The statement assumes that shared_secret is not NULL (the function        *)
 (* reports S2N_ERR_NULL for it), that the KEM's secret is the live block     *)
@@ -348,6 +350,9 @@ let S2N_TLS13_COMPUTE_PQ_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                        LENGTH(s2n_pqss_secret_gcc13_O2
                                (curve = word(pc + data_s2n_ecc_curve_none))
                                (bit 0 kfirst) kss (dh g k pp)) < 2 EXP 32 /\
+                       (~(curve = word(pc + data_s2n_ecc_curve_none)) /\
+                        g = 948
+                        ==> ~ALL (\b:byte. b = word 0) (dh g k pp)) /\
                        ?p. read (memory :> bytes64 shared_secret) s = p /\
                            read (memory :> bytes32
                                   (word_add shared_secret (word 8))) s =

@@ -15,14 +15,15 @@
 (* on success, as RFC 8446, 7.4.2 requires), and otherwise the secret of the *)
 (* KEM group of s2n_tls13_compute_pq_shared_secret (s2n_pqss_secret_gcc13_O2 *)
 (* of the KEM's secret kss and dh hg hk hpp for the keys of the group's      *)
-(* curve, see its spec). On success it then wipes the key shares with        *)
-(* s2n_connection_wipe_all_keyshares (the four keys spkey, cpkey, spk and    *)
-(* cpk freed and their fields NULL, and the blobs b1 to b6 of the KEM        *)
-(* parameters freed and zeroed) and the secrets of the pre-shared keys with  *)
-(* s2n_psk_parameters_wipe_secrets (for the parameters at                    *)
-(* s2n_connection__psk_params: the early secret and the secret of each of    *)
-(* the len keys of the array psk_list, whose memory is the block (ad,aal)    *)
-(* with the element size es, freed and zeroed); the result is 0.             *)
+(* curve, see its spec, whose ECDHE part dh hg hk hpp is not all zero on     *)
+(* success for a hybrid group of X25519, the group hg = 948). On success it  *)
+(* then wipes the key shares with s2n_connection_wipe_all_keyshares (the     *)
+(* four keys spkey, cpkey, spk and cpk freed and their fields NULL, and the  *)
+(* blobs b1 to b6 of the KEM parameters freed and zeroed) and the secrets of *)
+(* the pre-shared keys with s2n_psk_parameters_wipe_secrets (for the         *)
+(* parameters at s2n_connection__psk_params: the early secret and the secret *)
+(* of each of the len keys of the array psk_list, whose memory is the block  *)
+(* (ad,aal) with the element size es, freed and zeroed); the result is 0.    *)
 (*                                                                           *)
 (* For a NULL conn the error S2N_ERR_NULL is reported. If the computation of *)
 (* the secret fails, the result is -1 (with the error of the callee, which   *)
@@ -422,6 +423,10 @@ let S2N_TLS13_COMPUTE_SHARED_SECRET_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                        2 EXP 32 /\
                        (kg = word 0 /\ g = 948
                         ==> ~ALL (\b:byte. b = word 0) (dh g k pp)) /\
+                       (~(kg = word 0) /\
+                        ~(curve = word(pc + data_s2n_ecc_curve_none)) /\
+                        hg = 948
+                        ==> ~ALL (\b:byte. b = word 0) (dh hg hk hpp)) /\
                        s2n_evp_keys_frame kv ko m [spkey; cpkey; spk; cpk]
                                           m' /\
                        s2n_tcss_wiped_gcc13_O2 conn b1 b2 b3 b4 b5 b6 s /\

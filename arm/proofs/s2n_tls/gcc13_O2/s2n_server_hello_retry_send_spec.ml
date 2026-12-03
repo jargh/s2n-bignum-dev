@@ -80,6 +80,16 @@
 (* the memory read is separate from the memory written. It uses 32 bytes of  *)
 (* stack for its frame and 65744 more for its callees (the transcript and    *)
 (* AWS-LC may use sk + 880 of them).                                         *)
+(*                                                                           *)
+(* The version on the theorems of the callees (the CALLEES statement at the  *)
+(* end) has, in place of the contracts of the three functions of the image   *)
+(* that s2n_server_hello_retry_recreate_transcript calls                     *)
+(* (s2n_tls13_keys_from_conn, s2n_tls13_keys_free and                        *)
+(* s2n_handshake_reset_hash_state), the hypotheses of the lemmas that derive *)
+(* them from the theorems of those functions, as in                          *)
+(* s2n_server_hello_retry_recreate_transcript_spec.ml: the contracts of      *)
+(* EVP_MD_CTX_new, EVP_MD_CTX_free, EVP_MD_CTX_reset and EVP_DigestInit_ex,  *)
+(* and that ha is the hash algorithm of the PRF prf if prf is at most 8.     *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -538,3 +548,25 @@ let S2N_SERVER_HELLO_RETRY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
 let S2N_SERVER_HELLO_RETRY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   assume_spec
    S2N_SERVER_HELLO_RETRY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
+
+(* ------------------------------------------------------------------------- *)
+(* The version on the theorems of the callees, with the hypotheses of        *)
+(* s2n_shrrt_callee_hyps of                                                  *)
+(* s2n_server_hello_retry_recreate_transcript_spec.ml for the pointer        *)
+(* secure.                                                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_SERVER_HELLO_RETRY_SEND_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
+  s2n_shrrt_replace_hyps
+   S2N_SERVER_HELLO_RETRY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
+   (s2n_shrrt_callee_hyps `secure:int64`);;
+
+let () = assert
+  (s2n_shrrt_nhyps
+    S2N_SERVER_HELLO_RETRY_SEND_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
+   s2n_shrrt_nhyps
+    S2N_SERVER_HELLO_RETRY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT + 2);;
+
+let S2N_SERVER_HELLO_RETRY_SEND_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  assume_spec
+   S2N_SERVER_HELLO_RETRY_SEND_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;

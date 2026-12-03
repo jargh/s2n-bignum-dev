@@ -21,6 +21,11 @@
 (* s2n_server_hello_send_proof.ml); the handshake hashes, a predicate of the *)
 (* state, are carried to the call of the transcript as the bytes of their    *)
 (* struct, which determine it (S2N_SHRS_HASHES_BYTES).                       *)
+(*                                                                           *)
+(* The version on the theorems of the callees (CALLEES, at the end) follows  *)
+(* from the theorem with the lemmas of the proof files of                    *)
+(* s2n_tls13_keys_from_conn, s2n_tls13_keys_free and                         *)
+(* s2n_handshake_reset_hash_state for the contracts of those functions.      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_hello_retry_send_spec.ml";;
@@ -1250,3 +1255,22 @@ let S2N_SERVER_HELLO_RETRY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     (* s2n_server_extensions_send fails *)
     ARM_STEPS_TAC ex (21--26) THEN S2N_SHRS_FINAL0_TAC THEN
     REPEAT CONJ_TAC THEN TRY(CONV_TAC WORD_RULE)]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The version on the theorems of the callees: the contracts of              *)
+(* s2n_tls13_keys_from_conn, s2n_tls13_keys_free and                         *)
+(* s2n_handshake_reset_hash_state from the lemmas of their proof files.      *)
+(* ------------------------------------------------------------------------- *)
+
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_keys_from_conn_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_keys_free_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_reset_hash_state_proof.ml";;
+
+let S2N_SERVER_HELLO_RETRY_SEND_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  prove
+  (S2N_SERVER_HELLO_RETRY_SEND_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
+   S2N_SHRRT_CALLEES_TAC
+    S2N_SERVER_HELLO_RETRY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
+    [S2N_TLS13_KEYS_FROM_CONN_SHRRT_CONTRACT_GCC13_O2;
+     S2N_TLS13_KEYS_FREE_SHRRT_CONTRACT_GCC13_O2;
+     S2N_HANDSHAKE_RESET_HASH_STATE_SHRRT_CONTRACT_GCC13_O2]);;

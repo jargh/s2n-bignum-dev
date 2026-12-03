@@ -55,6 +55,18 @@
 (* the state consistent with (alg, no bytes, ready), or -1 with its context  *)
 (* still a context; only that context's relations change.                    *)
 (*                                                                           *)
+(* The proof files of the three functions derive these contracts from their  *)
+(* theorems (S2N_TLS13_KEYS_FROM_CONN_SHRRT_CONTRACT_GCC13_O2,               *)
+(* S2N_TLS13_KEYS_FREE_SHRRT_CONTRACT_GCC13_O2 and                           *)
+(* S2N_HANDSHAKE_RESET_HASH_STATE_SHRRT_CONTRACT_GCC13_O2), given the        *)
+(* contracts of the AWS-LC functions that they call (EVP_MD_CTX_new,         *)
+(* EVP_MD_CTX_free, EVP_MD_CTX_reset and EVP_DigestInit_ex) and, for a PRF   *)
+(* prf at most 8, that ha is the hash algorithm of prf (EL (val prf)         *)
+(* s2n_hmac_hash_algs_gcc13_O2 of s2n_hmac_hash_alg_spec.ml). The version on *)
+(* the theorems of the callees (the CALLEES statement at the end) has those  *)
+(* hypotheses in place of the three contracts, so that no contract of a      *)
+(* function of the image is left.                                            *)
+(*                                                                           *)
 (* The statement assumes that conn, hs and the stack are apart from the      *)
 (* memory written, that the hash states do not wrap around the end of        *)
 (* memory, that no state has absorbed 2 EXP 63 bytes or more, that ha is an  *)
@@ -540,3 +552,69 @@ let S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
 let S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   assume_spec
    S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
+
+(* ------------------------------------------------------------------------- *)
+(* The version on the theorems of the callees: the three contracts replaced  *)
+(* by the hypotheses of the lemmas that give them (s2n_shrrt_callee_hyps     *)
+(* sec, for the pointer sec to the connection's parameters; also for         *)
+(* s2n_server_hello_retry_send_spec.ml). s2n_shrrt_replace_hyps stmt r       *)
+(* replaces each antecedent c of stmt that r lists by the list for c (as     *)
+(* s2n_cks_replace_hyps of s2n_client_key_share_parse_ecc_spec.ml), and      *)
+(* S2N_SHRRT_CALLEES_TAC main lemmas proves the version from the theorem     *)
+(* main and the lemmas.                                                      *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_shrrt_replace_hyps stmt r =
+  let vs,bod = strip_forall stmt in
+  let ant,con = dest_imp bod in
+  let cjs = itlist (fun c acc -> (try assoc c r with Failure _ -> [c]) @ acc)
+             (conjuncts ant) [] in
+  let rec dedup l =
+    match l with [] -> [] | h::t -> h :: dedup (filter (fun x -> x <> h) t) in
+  let stmt' = list_mk_forall(vs,mk_imp(list_mk_conj(dedup cjs),con)) in
+  if subset (frees stmt') (frees stmt) then stmt'
+  else failwith "s2n_shrrt_replace_hyps: new free variables";;
+
+let s2n_shrrt_nhyps t = length(conjuncts(lhand(snd(strip_forall t))));;
+
+let s2n_shrrt_callee_hyps sec =
+  map (fun (c,l) -> vsubst [sec,`sec:int64`] c,
+                    map (vsubst [sec,`sec:int64`]) l)
+  [`s2n_shrrt_keys_from_conn_contract_gcc13_O2 pc conn sec cs prf ha tga
+     nwf sk ka kl (mdr:num->int64->num->byte list->bool) (ko:num->K) tlsb
+     ea el ev`,
+   [`evp_md_ctx_new_contract nwf ea el ev sk ka kl
+      (mdr:num->int64->num->byte list->bool) (ko:num->K)`;
+    `val(prf:int32) <= 8 ==> ha = EL (val prf) s2n_hmac_hash_algs_gcc13_O2`];
+   `s2n_shrrt_keys_free_contract_gcc13_O2 pc tga fcf sk ka kl
+     (mdr:num->int64->num->byte list->bool) (ko:num->K) tlsb ea el ev`,
+   [`evp_md_ctx_free_contract fcf ea el ev sk ka kl
+      (mdr:num->int64->num->byte list->bool) (ko:num->K)`];
+   `s2n_shrrt_reset_hash_state_contract_gcc13_O2 pc mds tga rsf dif sk ka
+     kl (mdr:num->int64->num->byte list->bool) (ko:num->K) tlsb ea el ev`,
+   [`evp_md_ctx_reset_contract rsf ea el ev sk ka kl
+      (mdr:num->int64->num->byte list->bool) (ko:num->K)`;
+    `evp_digestinit_ex_contract dif ea el ev sk ka kl
+      (mdr:num->int64->num->byte list->bool) (ko:num->K) mds`]];;
+
+let S2N_SHRRT_CALLEES_TAC main lemmas =
+  REPEAT GEN_TAC THEN STRIP_TAC THEN MATCH_MP_TAC(SPEC_ALL main) THEN
+  ASM_REWRITE_TAC[] THEN RULE_ASSUM_TAC(REWRITE_RULE[ALL]) THEN
+  REPEAT CONJ_TAC THEN
+  FIRST (map (fun th -> MATCH_MP_TAC th THEN REWRITE_TAC[ALL] THEN
+                        ASM_REWRITE_TAC[] THEN NO_TAC) lemmas);;
+
+let S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
+  s2n_shrrt_replace_hyps
+   S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
+   (s2n_shrrt_callee_hyps `sec:int64`);;
+
+let () = assert
+  (s2n_shrrt_nhyps
+    S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
+   s2n_shrrt_nhyps
+    S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT + 2);;
+
+let S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  assume_spec
+   S2N_SERVER_HELLO_RETRY_RECREATE_TRANSCRIPT_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
