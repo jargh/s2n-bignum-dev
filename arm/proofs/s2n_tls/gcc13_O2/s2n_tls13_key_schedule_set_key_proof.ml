@@ -7,10 +7,11 @@
 (* Proof of the theorem of s2n_tls13_key_schedule_set_key_spec.ml: split on  *)
 (* the NULL tests of the connection, its crypto parameters and cipher (the   *)
 (* NULL paths of s2n_tls13_key_schedule_get_keying_material), on the mode md *)
-(* (1 or 0, substituted) and on the mode of the connection; each path runs   *)
-(* to its end, through the callback where it is reached (its contract), and  *)
-(* the objects of AWS-LC at the end come from the frames of the keying       *)
-(* material and of the callback through the ties of the two views.           *)
+(* (1 or 0, substituted, which selects the frame of the fields of md) and on *)
+(* the mode of the connection; each path runs to its end, through the        *)
+(* callback where it is reached (its contract), and the objects of AWS-LC at *)
+(* the end come from the frames of the keying material and of the callback   *)
+(* through the ties of the two views.                                        *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_key_schedule_set_key_spec.ml";;
@@ -633,8 +634,8 @@ let S2N_TKSSK_RUN_TAC mdv =
 (* ------------------------------------------------------------------------- *)
 (* The callback at the current PC f (fenc or fdec), from its contract among  *)
 (* the assumptions, for the key blob of the frame: the facts about its       *)
-(* window first, and the AEAD context without an algorithm in the memory of  *)
-(* AWS-LC after the keying material (WORLD1).                                *)
+(* window first, and the AEAD context (still one) in the memory of AWS-LC    *)
+(* after the keying material (WORLD1).                                       *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_TKSSK_IS_TIE n th =
@@ -688,8 +689,10 @@ let S2N_TKSSK_CB_TAC =
     let w1 = MATCH_MP S2N_TKSSK_WORLD1 (CONJ l1 evp) in
     let eq = el 1 (CONJUNCTS w1) in
     let hyp = find (fun th -> match concl th with
-        Comb(Comb(Const("=",_),Comb(Comb(Var("aeadv",_),Var("m",_)),a)),
-             _) -> a = actx
+        Comb(Const("~",_),
+             Comb(Comb(Const("=",_),
+                       Comb(Comb(Var("aeadv",_),Var("m",_)),a)),_)) ->
+          a = actx
       | _ -> false) ths in
     let th0 = S2N_TKSSK_CB_TH cth in
     let vs = fst(strip_forall(concl th0)) in

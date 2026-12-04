@@ -18,13 +18,13 @@
 (*    crypto_aead_contracts.ml), and                                         *)
 (*    EVP_AEAD_CTX_init(actx, aeads 7, kdata, 32, 16, NULL) is called for    *)
 (*    the AEAD context actx of the key (the pointer at                       *)
-(*    s2n_session_key__evp_aead_ctx, offset 8), which must have no           *)
-(*    algorithm: if it returns 1 the result is 0 and the session key         *)
-(*    represents (7,kb), with kb the 32 bytes of the key at kdata, i.e. actx *)
-(*    is an AEAD context with the algorithm 7 and the key kb; otherwise the  *)
-(*    error S2N_ERR_KEY_INIT is reported and the result is -1. In both cases *)
-(*    actx is still a context and the other objects of AWS-LC are            *)
-(*    unchanged.                                                             *)
+(*    s2n_session_key__evp_aead_ctx, offset 8), which has no algorithm or    *)
+(*    holds a key installed earlier (which the call replaces): if it returns *)
+(*    1 the result is 0 and the session key represents (7,kb), with kb the   *)
+(*    32 bytes of the key at kdata, i.e. actx is an AEAD context with the    *)
+(*    algorithm 7 and the key kb; otherwise the error S2N_ERR_KEY_INIT is    *)
+(*    reported and the result is -1. In both cases actx is still a context   *)
+(*    and the other objects of AWS-LC are unchanged.                         *)
 (*                                                                           *)
 (* The AWS-LC functions are abstract (crypto_aead_contracts.ml, whose        *)
 (* contracts are hypotheses). Unlike its AES-GCM counterparts the code does  *)
@@ -72,7 +72,7 @@ let S2N_AEAD_CHACHA20_POLY1305_SET_ENCRYPTION_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORR
           ea,el; ka,kl] /\
      nonoverlapping (inb,24) (ka,kl) /\
      (ksize = word 32
-      ==> aeadv m actx = SOME(0,[]) /\
+      ==> ~(aeadv m actx = NONE) /\
           ALL (nonoverlapping (kdata,32))
               [word_sub stackpointer (word(sk + 32)),sk + 32; ka,kl]) /\
      ~(key = word 0) /\ ~(inb = word 0)

@@ -34,14 +34,15 @@
 (* s2n_tls13_set_key_cb_contract_gcc13_O2 below, of a fixed form that the    *)
 (* set_encryption_key and set_decryption_key functions of the TLS 1.3        *)
 (* ciphers (s2n_aead_cipher_aes128_gcm_set_encryption_key_tls13 and the      *)
-(* others, see their spec files) are to satisfy: for a session key whose     *)
-(* AEAD context actx (the pointer at offset 8) has no algorithm, and a key   *)
-(* blob with the ksize bytes kb, ksize the length ksz of the keys of the     *)
-(* cipher (its key_material_size kms), the result is 0 with actx holding the *)
-(* algorithm calg and the key kb, or -1; only actx changes among the objects *)
-(* of AWS-LC. s2n_tls13_set_key_cb_instances.ml proves the hypothesis for    *)
-(* the ciphers of the TLS 1.3 record algorithms (AES-128-GCM, AES-256-GCM    *)
-(* and ChaCha20-Poly1305) from the theorems of their functions.              *)
+(* others, see their spec files) are to satisfy: for a session key with an   *)
+(* AEAD context actx (the pointer at offset 8), with no algorithm or with a  *)
+(* key installed earlier (which the callback replaces), and a key blob with  *)
+(* the ksize bytes kb, ksize the length ksz of the keys of the cipher (its   *)
+(* key_material_size kms), the result is 0 with actx holding the algorithm   *)
+(* calg and the key kb, or -1; only actx changes among the objects of        *)
+(* AWS-LC. s2n_tls13_set_key_cb_instances.ml proves the hypothesis for the   *)
+(* ciphers of the TLS 1.3 record algorithms (AES-128-GCM, AES-256-GCM and    *)
+(* ChaCha20-Poly1305) from the theorems of their functions.                  *)
 (*                                                                           *)
 (* The objects of AWS-LC are described both by the digest decoders mdr and   *)
 (* ko of crypto_contracts.ml and by the AEAD decoders aeadv, blkv, cipv and  *)
@@ -59,9 +60,13 @@
 (* objects are unchanged.                                                    *)
 (*                                                                           *)
 (* The statement assumes the memory read apart from the memory written; the  *)
-(* frame is conditional (for NULL conn or sec only the stack and the         *)
-(* thread-local block are written). The function uses 192 bytes of stack for *)
-(* its frame, and its callees 1664 + sk below it.                            *)
+(* frame is conditional: for NULL conn or sec only the stack and the         *)
+(* thread-local block are written, and otherwise, besides them and (ka,kl),  *)
+(* only the fields of the mode md: its record pointer (the 8 bytes at        *)
+(* s2n_connection__client or __server of conn), the 12 bytes of its implicit *)
+(* IV and its sequence number (8 bytes) in sec, so that the fields of the    *)
+(* other mode are kept. The function uses 192 bytes of stack for its frame,  *)
+(* and its callees 1664 + sk below it.                                       *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -124,7 +129,7 @@ let s2n_tls13_set_key_cb_contract_gcc13_O2 = new_definition
       ALL (nonoverlapping (kdata,val ksize))
         [word_sub stackpointer (word(sk + 32)),sk + 32; ka,kl] /\
       ~(keyp = word 0) /\ ~(inb = word 0) /\ val ksize = ksz /\
-      aeadv m actx = SOME(0,[])
+      ~(aeadv m actx = NONE)
       ==> ensures arm
            (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                 read PC s = f /\
@@ -199,7 +204,7 @@ let S2N_TLS13_KEY_SCHEDULE_SET_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (val prf = 4 \/ val prf = 5) /\
      HL(val prf) = EL (val prf) s2n_hash_digest_sizes_gcc13_O2 /\
      val ty <= val est /\ val md <= 1 /\ ~bit 0 fips /\
-     aeadv m (if val md = 1 then actxc else actxs) = SOME(0,[]) /\
+     ~(aeadv m (if val md = 1 then actxc else actxs) = NONE) /\
      ALL (nonoverlapping (ka,kl))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el] /\
@@ -432,11 +437,25 @@ let S2N_TLS13_KEY_SCHEDULE_SET_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                       sk + 1856)] ,,
            (if conn = word 0 \/ sec = word 0
             then MAYCHANGE [memory :> bytes(tlsb,libs2n_tls_size)]
-            else MAYCHANGE [memory :> bytes(word_add conn
-                              (word s2n_connection__client),16);
+            else if val md = 1
+            then MAYCHANGE [memory :> bytes(word_add conn
+                              (word s2n_connection__client),8);
                             memory :> bytes(word_add sec
                               (word s2n_crypto_parameters__client_implicit_iv),
-                              48);
+                              12);
+                            memory :> bytes(word_add sec (word
+                              s2n_crypto_parameters__client_sequence_number),
+                              8);
+                            memory :> bytes(ka,kl);
+                            memory :> bytes(tlsb,libs2n_tls_size)]
+            else MAYCHANGE [memory :> bytes(word_add conn
+                              (word s2n_connection__server),8);
+                            memory :> bytes(word_add sec
+                              (word s2n_crypto_parameters__server_implicit_iv),
+                              12);
+                            memory :> bytes(word_add sec (word
+                              s2n_crypto_parameters__server_sequence_number),
+                              8);
                             memory :> bytes(ka,kl);
                             memory :> bytes(tlsb,libs2n_tls_size)]))`;;
 

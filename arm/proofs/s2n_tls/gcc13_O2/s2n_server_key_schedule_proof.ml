@@ -14,8 +14,10 @@
 (* 1856 bytes, as in s2n_tls13_key_schedule_set_key_proof.ml) and the 32     *)
 (* bytes of s2n_handshake_type_check_tls13_flag at 1824 below it. The calls  *)
 (* of set_key split on their outcomes; before a second call the AEAD context *)
-(* of its mode has no algorithm by the frame of the first, and at the end    *)
-(* the frames of the two calls are composed (COMPOSE). Last, the lemma that  *)
+(* of its mode is still one by the frame of the first, at the end the frames *)
+(* of the two calls are composed (COMPOSE), and the record pointer, the IV   *)
+(* and the sequence number that the first call wrote are kept by the second, *)
+(* whose frame has only the fields of the other mode. Last, the lemma that   *)
 (* the theorem gives the contract s2n_key_schedule_contract_gcc13_O2 of      *)
 (* s2n_tls13_key_schedule_update_spec.ml.                                    *)
 (* ========================================================================= *)
@@ -339,9 +341,9 @@ let S2N_SKS_PCREL_TAC =
 (* 1856), with the numerals reduced as in the assumptions. SK_TAC: its call  *)
 (* with the connection mode cmv, the slot slotv and the secret svv, with the *)
 (* facts about its window added before the call and removed after it.        *)
-(* AEAD_TAC: for a second call, the context actx of its mode without an      *)
-(* algorithm in the memory after the first call. SK_HANDLER: the call for    *)
-(* the values of w1 and w2, with the slot of that pair in the list slots.    *)
+(* AEAD_TAC: for a second call, the context actx of its mode (still an AEAD  *)
+(* context) in the memory after the first call. SK_HANDLER: the call for the *)
+(* values of w1 and w2, with the slot of that pair in the list slots.        *)
 (* FLAG_TAC: s2n_handshake_type_check_tls13_flag(conn, WITH_EARLY_DATA).     *)
 (* ------------------------------------------------------------------------- *)
 
@@ -400,9 +402,11 @@ let S2N_SKS_AEAD_TAC actx =
         let neq' = if concl neq = mk_neg(mk_eq(actx,a)) then neq
                    else GSYM neq in
         let eq1 = MP (SPEC actx fth) neq' in
-        let zero = find (fun th -> is_eq(concl th) &&
-                    lhand(concl th) = rhs(concl eq1)) ths in
-        ASSUME_TAC(TRANS eq1 zero));;
+        let nz = find (fun th -> match concl th with
+            Comb(Const("~",_),Comb(Comb(Const("=",_),l),_)) ->
+              l = rhs(concl eq1)
+          | _ -> false) ths in
+        ASSUME_TAC(REWRITE_RULE[GSYM eq1] nz));;
 
 let S2N_SKS_SK_HANDLER cmv slots k =
   W(fun (asl,w) ->

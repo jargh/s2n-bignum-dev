@@ -62,9 +62,10 @@
 (* algorithms, keys and sizes), and they cover the cases that s2n-tls uses:  *)
 (* the AEAD contexts are in blocks of at least 584 bytes (the size of        *)
 (* EVP_AEAD_CTX in AWS-LC 5.15.0, which s2n-tls allocates),                  *)
-(* EVP_AEAD_CTX_init is called on a context with no algorithm, with tags of  *)
-(* 16 bytes and no engine, and the outputs of sealing and opening are their  *)
-(* inputs (in-place operation) or disjoint from them. A decoder of the       *)
+(* EVP_AEAD_CTX_init is called on a context with no algorithm or with one    *)
+(* that holds a key (which s2n-tls replaces during a handshake), with tags   *)
+(* of 16 bytes and no engine, and the outputs of sealing and opening are     *)
+(* their inputs (in-place operation) or disjoint from them. A decoder of the *)
 (* memory exists for the contexts themselves (the state of a context         *)
 (* determines its algorithm and its key), but the memory alone does not tell *)
 (* a fresh block of OPENSSL_malloc, whose contents are arbitrary, from an    *)
@@ -190,10 +191,17 @@ let evp_aead_ctx_zero_contract = new_definition
                          memory :> bytes(ka,kl)])`;;
 
 (* ------------------------------------------------------------------------- *)
-(* EVP_AEAD_CTX_init(ctx, aeads a, key, keylen, 16, NULL), for a context     *)
-(* with no algorithm and one of the algorithms 1 to 7, with the keylen bytes *)
-(* kb at key: on success (the int result 1) the context has the algorithm a  *)
-(* and the key kb; in any case it is still a context.                        *)
+(* EVP_AEAD_CTX_init(ctx, aeads a, key, keylen, 16, NULL), for any context   *)
+(* (one with no algorithm, or one that holds an algorithm and a key, which   *)
+(* the call replaces) and one of the algorithms 1 to 7, with the keylen      *)
+(* bytes kb at key: on success (the int result 1) the context has the        *)
+(* algorithm a and the key kb; in any case it is still a context. The AWS-LC *)
+(* build of the image (5.15.0, run under QEMU on several CPU models)         *)
+(* initializes a context that holds a key, of any of the algorithms 1 to 7,  *)
+(* as it initializes a zeroed one: the same results of sealing and opening   *)
+(* afterwards, the nonce checks of the TLS variants started afresh and no    *)
+(* allocation; after a failed initialization (a wrong key length) a good one *)
+(* also works.                                                               *)
 (* ------------------------------------------------------------------------- *)
 
 let evp_aead_ctx_init_contract = new_definition
@@ -208,7 +216,7 @@ let evp_aead_ctx_init_contract = new_definition
         nonoverlapping (ka,kl) (ea,el) /\
         nonoverlapping (key,val keylen) (word_sub stackpointer (word sk),sk) /\
         nonoverlapping (key,val keylen) (ka,kl) /\
-        aeadv m ctx = SOME(0,[]) /\ 1 <= a /\ a <= 7
+        ~(aeadv m ctx = NONE) /\ 1 <= a /\ a <= 7
         ==> ensures arm
              (\s. read PC s = f /\
                   read SP s = stackpointer /\

@@ -157,7 +157,7 @@ let S2N_AEAD_CIPHER_AES256_GCM_SET_DECRYPTION_KEY_TLS13_GCC13_O2_IMAGE_SUBROUTIN
   ARM_STEPS_TAC ex (1--11) THEN S2N_PLT_TAC ex 11 THEN
   S2N_CALL_TAC "aead" ex [`m:num`; `read SP s`; `read X30 s`] 16 THEN
   SUBGOAL_THEN
-   `(aeadv:num->int64->(num#byte list)option) m' actx = SOME(0,[])`
+   `~((aeadv:num->int64->(num#byte list)option) m' actx = NONE)`
   ASSUME_TAC THENL
    [FIRST_X_ASSUM(MP_TAC o SPEC `actx:int64` o MATCH_MP AEAD_FRAME_OTHER o
       check (fun th -> match concl th with
@@ -165,7 +165,7 @@ let S2N_AEAD_CIPHER_AES256_GCM_SET_DECRYPTION_KEY_TLS13_GCC13_O2_IMAGE_SUBROUTIN
            (try fst(dest_const(fst(strip_comb(concl th)))) = "aead_frame"
             with Failure _ -> false)
        | _ -> false)) THEN
-    ASM_REWRITE_TAC[NOT_IN_EMPTY] THEN MESON_TAC[];
+    REWRITE_TAC[NOT_IN_EMPTY] THEN STRIP_TAC THEN ASM_REWRITE_TAC[];
     ALL_TAC] THEN
   ARM_STEPS_TAC ex (17--23) THEN S2N_PLT_TAC ex 23 THEN
   S2N_CALL_TAC "init" ex

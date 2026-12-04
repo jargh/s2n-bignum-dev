@@ -34,32 +34,28 @@
 (* cipher, of AWS-LC's digest functions, of memmove and memset, and the ties *)
 (* of the two views of AWS-LC's objects), with the contract of               *)
 (* s2n_tls13_secrets_get, the bound ty <= est of the extracted secrets and   *)
-(* an AEAD context with no algorithm for each pair, the secret of the pair   *)
-(* (ty, d) being at slot ty d (hl bytes, hl the length of the digests of the *)
-(* PRF prf of the cipher suite) with the contents secret ty d. It assumes    *)
-(* that the crypto parameters sec of the connection, their cipher suite cs,  *)
-(* its record algorithm ra and cipher ciph are not NULL, that the AEAD       *)
-(* contexts actxc and actxs of the session keys of the client and the server *)
-(* are different, and that the secrets are apart from what the calls write.  *)
-(* (The AEAD context of each pair must have no algorithm, as the theorem of  *)
-(* s2n_tls13_key_schedule_set_key requires through the contract of           *)
-(* EVP_AEAD_CTX_init; in a handshake of the server the first call of         *)
+(* an AEAD context for each pair (with no algorithm, or with a key that an   *)
+(* earlier call installed: in a handshake of the server the first call of    *)
 (* SERVER_FINISHED and the calls of END_OF_EARLY_DATA and CLIENT_FINISHED    *)
-(* replace a key that an earlier call installed, which these contracts do    *)
-(* not cover yet.)                                                           *)
+(* replace such keys), the secret of the pair (ty, d) being at slot ty d (hl *)
+(* bytes, hl the length of the digests of the PRF prf of the cipher suite)   *)
+(* with the contents secret ty d. It assumes that the crypto parameters sec  *)
+(* of the connection, their cipher suite cs, its record algorithm ra and     *)
+(* cipher ciph are not NULL, that the AEAD contexts actxc and actxs of the   *)
+(* session keys of the client and the server are different, and that the     *)
+(* secrets are apart from what the calls write.                              *)
 (*                                                                           *)
 (* Then, outside FIPS mode: for a nonempty keys the relations of the digest  *)
 (* contexts are kept and the AEAD objects other than the contexts of the     *)
-(* modes of keys are unchanged; on success (0) the AEAD context of each pair *)
-(* (ty, d) of keys holds calg and the key                                    *)
+(* modes of keys are unchanged; on success (0), for each pair (ty, d) of     *)
+(* keys, the AEAD context of d holds calg and the key                        *)
 (* tls_hkdf_expand_label (s2n_hmac_hash_gcc13_O2 H prf)                      *)
 (* (s2n_hmac_block_gcc13_O2 prf) hl (secret ty d) (tls_ascii "key") [] kms,  *)
-(* and for the last pair the record protection of d is sec, the 12 bytes of  *)
-(* the implicit IV of d are those with the label "iv" and the length 12, and *)
-(* the sequence number of d is 0. (The frame of the theorem of               *)
-(* s2n_tls13_key_schedule_set_key covers the record pointers, the IVs and    *)
-(* the sequence numbers of both modes, so after the two calls of             *)
-(* SERVER_FINISHED those of the first one are not stated.)                   *)
+(* the record protection of d is sec, the 12 bytes of the implicit IV of d   *)
+(* are those with the label "iv" and the length 12, and the sequence number  *)
+(* of d is 0: the two pairs of SERVER_FINISHED have different modes, and     *)
+(* each call of s2n_tls13_key_schedule_set_key writes only the record        *)
+(* pointer, the IV and the sequence number of its own mode.                  *)
 (*                                                                           *)
 (* The frame is conditional: for a NULL conn the 32 bytes of the frame of    *)
 (* the function and the thread-local block are written, for an empty keys    *)
@@ -184,8 +180,7 @@ let S2N_SERVER_KEY_SCHEDULE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                      s2n_tls13_secrets_get_contract_gcc13_O2 pc conn ty d
                        (slot ty d) tga tlsb ea el ev /\
                      val ty <= val est /\
-                     aeadv m (if val d = 1 then actxc else actxs) =
-                     SOME(0,[]) /\
+                     ~(aeadv m (if val d = 1 then actxc else actxs) = NONE) /\
                      ALL (nonoverlapping
                            (slot ty d,
                             EL (val prf) s2n_hmac_digest_sizes_gcc13_O2))
@@ -411,7 +406,7 @@ let S2N_SERVER_KEY_SCHEDULE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                      (secret ty d) (tls_ascii "key") []
                                      (val kms)))
                             keys /\
-                        (\(ty,d).
+                        ALL (\(ty,d).
                            read (memory :> bytes64(word_add conn
                                   (word(if val d = 1
                                         then s2n_connection__client
@@ -436,7 +431,7 @@ let S2N_SERVER_KEY_SCHEDULE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                               else word_add sec (word
                                 s2n_crypto_parameters__server_sequence_number))
                              ) s = word 0)
-                        (LAST keys) \/
+                            keys \/
                         read X0 s = word 0xffffffff)))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            (if conn = word 0
