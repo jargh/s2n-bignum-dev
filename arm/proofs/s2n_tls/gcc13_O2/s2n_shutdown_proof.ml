@@ -877,7 +877,7 @@ let S2N_SD_LOOP_STMT =
      val arc <= val awc /\ val awc <= val ahwm /\ val ahwm <= 2 /\
      ~bit 1 afl /\
      ~(c = word(pc + data_s2n_null_cipher)) /\
-     bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k) /\
+     bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k) /\ ~(a = 0) /\
      (if mode = word 1 then spp else cp) = prm /\
      s2n_record_parse_peer_gcc13_O2 mode prm
        s2n_crypto_parameters__client_implicit_iv

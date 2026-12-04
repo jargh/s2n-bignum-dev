@@ -12,7 +12,7 @@
 (* type t, the version v and the length len of the record), the implicit IV  *)
 (* ivb (the 12 bytes at ivp), the 8-byte sequence number seq at seqp (in     *)
 (* network byte order) and the struct s2n_session_key at key, whose AEAD     *)
-(* context actx (at offset 8) has the algorithm a and the key k (the         *)
+(* context actx (at offset 8) has an algorithm a (not 0) and the key k (the  *)
 (* decoder aeadv of crypto_aead_contracts.ml). The record's body ct, its len *)
 (* bytes, is at the start of the blob (data idata, size isize) of the        *)
 (* stuffer in of the connection, with read cursor 0 and write cursor iwc.    *)
@@ -186,16 +186,17 @@ let S2N_RECORD_PARSE_AEAD_NONCE = prove
 (* The contract of the decrypt function at f of an AEAD cipher, for the      *)
 (* primitive OPEN and the decoders of crypto_aead_contracts.ml: called as    *)
 (* f(key, iv, aad, in, in) for the struct s2n_session_key at key, with the   *)
-(* AEAD context actx (at offset 8) holding the algorithm a and the key k,    *)
-(* and the structs s2n_blob at iv (the 12 bytes ivb at ivdata), aad (the     *)
-(* aadsize bytes adb at aaddata) and in (the isize bytes ct at idata, at     *)
-(* least 16), it returns 0 with OPEN a k ivb adb ct = SOME of the isize - 16 *)
-(* bytes at idata (in place), or -1 with S2N_ERR_DECRYPT or S2N_ERR_ENCRYPT  *)
-(* in s2n_errno; in both cases actx is still a context and the other objects *)
-(* of AWS-LC are unchanged. It uses at most n bytes of stack and may change  *)
-(* the data of in, AWS-LC's region (ka,kl) and s2n-tls's thread-local        *)
-(* variables. It may rely on the slot of EVP_AEAD_CTX_open in the GOT (at    *)
-(* opf), as the AEAD ciphers of the image do.                                *)
+(* AEAD context actx (at offset 8) holding an algorithm a (not 0) and the    *)
+(* key k, and the structs s2n_blob at iv (the 12 bytes ivb at ivdata), aad   *)
+(* (the aadsize bytes adb at aaddata) and in (the isize bytes ct at idata,   *)
+(* at least 16), it returns 0 with OPEN a k ivb adb ct = SOME of the         *)
+(* isize - 16 bytes at idata (in place), or -1 with S2N_ERR_DECRYPT or       *)
+(* S2N_ERR_ENCRYPT in s2n_errno; in both cases actx is still a context and   *)
+(* the other objects of AWS-LC are unchanged. It uses at most n bytes of     *)
+(* stack and may change the data of in, AWS-LC's region (ka,kl) and          *)
+(* s2n-tls's thread-local variables. It may rely on the slot of              *)
+(* EVP_AEAD_CTX_open in the GOT (at opf), as the AEAD ciphers of the image   *)
+(* do.                                                                       *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_record_parse_aead_decrypt_contract_gcc13_O2 = new_definition
@@ -213,7 +214,7 @@ let s2n_record_parse_aead_decrypt_contract_gcc13_O2 = new_definition
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      ~(key = word 0) /\ ~(iv = word 0) /\ ~(aad = word 0) /\
      ~(inb = word 0) /\
-     16 <= val isize /\ aeadv m actx = SOME(a,k) /\
+     16 <= val isize /\ aeadv m actx = SOME(a,k) /\ ~(a = 0) /\
      ALL (nonoverlapping (word_sub stackpointer (word n),n))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           tlsb,libs2n_tls_size; ea,el; ka,kl; key,16; iv,24; aad,24;
@@ -383,7 +384,7 @@ let S2N_RECORD_PARSE_AEAD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
       tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
      bit 2 flg /\ ~bit 0 flg /\
      ~(h = word 0) /\ ~(key = word 0) /\ ~(seqp = word 0) /\
-     aeadv m actx = SOME(a,k) /\
+     aeadv m actx = SOME(a,k) /\ ~(a = 0) /\
      ~(idata = word 0) /\ val len <= val iwc /\ val iwc <= val isize /\
      val idata + val isize <= 2 EXP 64 /\
      ALL (nonoverlapping (word_sub stackpointer (word 4400),4400))

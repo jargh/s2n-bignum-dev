@@ -64,14 +64,17 @@
 (* EVP_AEAD_CTX in AWS-LC 5.15.0, which s2n-tls allocates),                  *)
 (* EVP_AEAD_CTX_init is called on a context with no algorithm or with one    *)
 (* that holds a key (which s2n-tls replaces during a handshake), with tags   *)
-(* of 16 bytes and no engine, and the outputs of sealing and opening are     *)
-(* their inputs (in-place operation) or disjoint from them. A decoder of the *)
-(* memory exists for the contexts themselves (the state of a context         *)
-(* determines its algorithm and its key), but the memory alone does not tell *)
-(* a fresh block of OPENSSL_malloc, whose contents are arbitrary, from an    *)
-(* object of another kind; as for the digests (crypto_contracts.ml), a       *)
-(* relational decoder, or one with the history of the allocations, would     *)
-(* close that gap.                                                           *)
+(* of 16 bytes and no engine, EVP_AEAD_CTX_seal and EVP_AEAD_CTX_open on a   *)
+(* context that holds an algorithm (the AWS-LC build of the image, run under *)
+(* QEMU, fails with SIGSEGV when sealing or opening with a context that has  *)
+(* none, zeroed or after a failed initialization), and the outputs of        *)
+(* sealing and opening are their inputs (in-place operation) or disjoint     *)
+(* from them. A decoder of the memory exists for the contexts themselves     *)
+(* (the state of a context determines its algorithm and its key), but the    *)
+(* memory alone does not tell a fresh block of OPENSSL_malloc, whose         *)
+(* contents are arbitrary, from an object of another kind; as for the        *)
+(* digests (crypto_contracts.ml), a relational decoder, or one with the      *)
+(* history of the allocations, would close that gap.                         *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/contracts.ml";;
@@ -239,12 +242,14 @@ let evp_aead_ctx_init_contract = new_definition
 
 (* ------------------------------------------------------------------------- *)
 (* EVP_AEAD_CTX_seal(ctx, out, outlen, maxout, nonce, nlen, in, inlen, ad,   *)
-(* adlen), with the last two arguments on the stack, for a context with the  *)
-(* algorithm a and the key k, the nonce n, the additional data d and the     *)
-(* plaintext p: on success (1) the output SEAL a k n d p, of at most maxout  *)
-(* bytes, is at out and its length in the size_t at outlen, and the context  *)
-(* is unchanged; in any case it is still a context. The output is the input *)
-(* or disjoint from it, and the function may also write its stack arguments. *)
+(* adlen), with the last two arguments on the stack, for a context with an   *)
+(* algorithm a (not 0: with a context that has no algorithm the AWS-LC build *)
+(* of the image fails with SIGSEGV) and the key k, the nonce n, the          *)
+(* additional data d and the plaintext p: on success (1) the output          *)
+(* SEAL a k n d p, of at most maxout bytes, is at out and its length in the  *)
+(* size_t at outlen, and the context is unchanged; in any case it is still a *)
+(* context. The output is the input or disjoint from it, and the function    *)
+(* may also write its stack arguments.                                       *)
 (* ------------------------------------------------------------------------- *)
 
 let evp_aead_ctx_seal_contract = new_definition
@@ -258,7 +263,7 @@ let evp_aead_ctx_seal_contract = new_definition
         nonoverlapping (word_sub stackpointer (word sk),sk) (ea,el) /\
         nonoverlapping (word_sub stackpointer (word sk),sk) (ka,kl) /\
         nonoverlapping (ka,kl) (ea,el) /\
-        aeadv m ctx = SOME(a,k) /\
+        aeadv m ctx = SOME(a,k) /\ ~(a = 0) /\
         ALL (nonoverlapping (out,val maxout))
             [word_sub stackpointer (word sk),sk; stackpointer,16; ka,kl;
              ea,el; outlen,8; nonce,val nlen; ad,val adlen] /\
@@ -309,9 +314,10 @@ let evp_aead_ctx_seal_contract = new_definition
 
 (* ------------------------------------------------------------------------- *)
 (* EVP_AEAD_CTX_open(ctx, out, outlen, maxout, nonce, nlen, in, inlen, ad,   *)
-(* adlen), as EVP_AEAD_CTX_seal, for the ciphertext c: on success (1) OPEN a *)
-(* k n d c is SOME p for the plaintext p, of at most maxout bytes, at out,   *)
-(* with its length at outlen, and the context is unchanged.                  *)
+(* adlen), as EVP_AEAD_CTX_seal (for a context with an algorithm a, not 0),  *)
+(* for the ciphertext c: on success (1) OPEN a k n d c is SOME p for the     *)
+(* plaintext p, of at most maxout bytes, at out, with its length at outlen,  *)
+(* and the context is unchanged.                                             *)
 (* ------------------------------------------------------------------------- *)
 
 let evp_aead_ctx_open_contract = new_definition
@@ -326,7 +332,7 @@ let evp_aead_ctx_open_contract = new_definition
         nonoverlapping (word_sub stackpointer (word sk),sk) (ea,el) /\
         nonoverlapping (word_sub stackpointer (word sk),sk) (ka,kl) /\
         nonoverlapping (ka,kl) (ea,el) /\
-        aeadv m ctx = SOME(a,k) /\
+        aeadv m ctx = SOME(a,k) /\ ~(a = 0) /\
         ALL (nonoverlapping (out,val maxout))
             [word_sub stackpointer (word sk),sk; stackpointer,16; ka,kl;
              ea,el; outlen,8; nonce,val nlen; ad,val adlen] /\

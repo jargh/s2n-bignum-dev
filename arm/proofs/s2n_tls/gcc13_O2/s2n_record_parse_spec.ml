@@ -54,7 +54,8 @@
 (* other than SSLv3, the contracts of AWS-LC's digest functions), and        *)
 (* otherwise those of s2n_record_parse_aead (a cipher of type 2 with the     *)
 (* TLS 1.3 nonce, bit 2 of the flags of ra, the contract of its decrypt      *)
-(* function); that the header parses; that the handshake state of the       *)
+(* function, and an AEAD context of the session key that holds an algorithm, *)
+(* a not 0); that the header parses; that the handshake state of the         *)
 (* connection is in the tables (as s2n_handshake_is_complete_spec.ml         *)
 (* assumes); the relocated slots of s2n_null_cipher, of s2n_evp_hash and     *)
 (* of the GOT; the invariants of a valid stuffer for in, with its read       *)
@@ -190,7 +191,7 @@ let S2N_RECORD_PARSE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(c = word(pc + data_s2n_null_cipher))
       ==> s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga
             opf tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
-          bit 2 flg /\ ~bit 0 flg /\ aeadv m actx = SOME(a,k)) /\
+          bit 2 flg /\ ~bit 0 flg /\ aeadv m actx = SOME(a,k) /\ ~(a = 0)) /\
      val hrc + 5 <= val hwc /\ val hwc <= val hsize /\
      val hdata + val hsize <= 2 EXP 64 /\ ~(hdata = word 0) /\
      (~(est = word 0)

@@ -1057,7 +1057,7 @@ let S2N_RFR_TAIL_STMT =
      (~(c = word(pc + data_s2n_null_cipher))
       ==> s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga
             opf tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
-          bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k)) /\
+          bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k) /\ ~(a = 0)) /\
      (c = word(pc + data_s2n_null_cipher)
       ==> !s. read (memory :> bytes(mac,432)) s = fz
               ==> s2n_hmac_keyed_gcc13_O2 pc mds mdr H am mac ictx ikctx octx
@@ -1698,7 +1698,7 @@ let S2N_RFR_BODY_STMT0 =
      (~(c = word(pc + data_s2n_null_cipher))
       ==> s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga
             opf tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
-          bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k)) /\
+          bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k) /\ ~(a = 0)) /\
      (c = word(pc + data_s2n_null_cipher)
       ==> !s. read (memory :> bytes(mac,432)) s = fz
               ==> s2n_hmac_keyed_gcc13_O2 pc mds mdr H am mac ictx ikctx octx
@@ -2472,7 +2472,7 @@ let S2N_RFR_HDR_STMT0 =
      (~(c = word(pc + data_s2n_null_cipher))
       ==> s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga
             opf tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
-          bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k)) /\
+          bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k) /\ ~(a = 0)) /\
      (c = word(pc + data_s2n_null_cipher)
       ==> !s. read (memory :> bytes(mac,432)) s = fz
               ==> s2n_hmac_keyed_gcc13_O2 pc mds mdr H am mac ictx ikctx

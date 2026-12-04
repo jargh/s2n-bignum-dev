@@ -46,7 +46,8 @@
 (* fatal); the receive callback has then consumed some bytes of its input.   *)
 (* The records are read under the crypto parameters prm of the peer          *)
 (* (s2n_record_parse_params_gcc13_O2 for a complete handshake: spp for a     *)
-(* client, cp for a server) with an AEAD cipher of TLS 1.3 (as in            *)
+(* client, cp for a server) with an AEAD cipher of TLS 1.3 and a session key *)
+(* whose AEAD context holds an algorithm (a not 0; as in                     *)
 (* s2n_record_parse_spec.ml; the null cipher, CBC, composite, other stream   *)
 (* ciphers and TLS 1.2 AEAD are excluded). With whole records to read, the   *)
 (* statement assumes that recv_buffering (bit 21 of cfl) is off, that the    *)
@@ -238,7 +239,7 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           val arc <= val awc /\ val awc <= val ahwm /\ val ahwm <= 2 /\
           ~bit 1 afl /\
           ~(c = word(pc + data_s2n_null_cipher)) /\
-          bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k) /\
+          bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k) /\ ~(a = 0) /\
           (if mode = word 1 then spp else cp) = prm /\
           s2n_record_parse_peer_gcc13_O2 mode prm
             s2n_crypto_parameters__client_implicit_iv

@@ -25,12 +25,15 @@
 (*    does not have isize - 16 bytes, the error S2N_ERR_ENCRYPT (sic) is     *)
 (*    reported and the result is -1; otherwise the result is 0 and, for the  *)
 (*    session key representing (a,k) (actx is an AEAD context with the       *)
-(*    algorithm a and the key k), OPEN a k ivb adb ct is SOME of the         *)
+(*    algorithm a, not 0, and the key k), OPEN a k ivb adb ct is SOME of the *)
 (*    isize - 16 bytes at odata. In all three cases actx is still a context  *)
 (*    and the other objects of AWS-LC are unchanged.                         *)
 (*                                                                           *)
 (* The output may be the input itself (odata = idata, as the record layer    *)
-(* decrypts in place) or disjoint from it. The code reads isize again after  *)
+(* decrypts in place) or disjoint from it. On the path of the call the       *)
+(* statement assumes that actx holds an algorithm (a is not 0), as the       *)
+(* contract of EVP_AEAD_CTX_open does (the AWS-LC build of the image fails   *)
+(* with SIGSEGV on a context with none). The code reads isize again after    *)
 (* the call, so the blob at in must be disjoint from what EVP_AEAD_CTX_open  *)
 (* writes. The function uses 64 bytes of stack for its frame (in which it    *)
 (* passes the additional data to EVP_AEAD_CTX_open and receives the length   *)
@@ -85,7 +88,7 @@ let S2N_AEAD_CIPHER_AES_GCM_DECRYPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(key = word 0) /\ ~(iv = word 0) /\ ~(aad = word 0) /\
       ~(inb = word 0) /\ ~(outb = word 0) /\
       16 <= val isize /\ val isize - 16 <= val osize /\ ivsize = word 12
-      ==> aeadv m actx = SOME(a,k) /\
+      ==> aeadv m actx = SOME(a,k) /\ ~(a = 0) /\
           ALL (nonoverlapping (odata,val osize))
               [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
                word_sub stackpointer (word(sk + 64)),sk + 64;

@@ -53,8 +53,8 @@
 (*    handshake is complete, otherwise the server's spp for a client and the *)
 (*    client's cp for a server) and the fields of the peer in p (the IV ivb  *)
 (*    at ivp, the MAC state at mac, the sequence number seq at seqp and the  *)
-(*    session key at key, whose AEAD context actx has the algorithm a and    *)
-(*    the key k). If it fails, the result is -1:                             *)
+(*    session key at key, whose AEAD context actx has an algorithm a (not 0) *)
+(*    and the key k). If it fails, the result is -1:                         *)
 (*    S2N_ERR_EARLY_DATA_TRIAL_DECRYPT if trial decryption is allowed, and   *)
 (*    otherwise after the error blinding. If it succeeds, the fragment ct    *)
 (*    gives the plaintext pt (s2n_read_full_record_open_gcc13_O2 below: ct   *)
@@ -354,7 +354,7 @@ let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(c = word(pc + data_s2n_null_cipher))
       ==> s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga
             opf tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
-          bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k)) /\
+          bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k) /\ ~(a = 0)) /\
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\
      ~(rt = word 0) /\ ~bit 18 cfl /\
      val hwc <= val hhwm /\ val hhwm <= 5 /\

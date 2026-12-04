@@ -24,14 +24,17 @@
 (*    the contract of crypto_aead_contracts.ml is a hypothesis. If it        *)
 (*    returns 1 and its output has isize bytes, the result is 0 and the      *)
 (*    isize bytes at odata are SEAL a k ivb adb pt, for the session key      *)
-(*    representing (a,k) (actx is an AEAD context with the algorithm a and   *)
-(*    the key k); otherwise the error S2N_ERR_ENCRYPT is reported and the    *)
-(*    result is -1. In both cases actx is still a context and the other      *)
-(*    objects of AWS-LC are unchanged.                                       *)
+(*    representing (a,k) (actx is an AEAD context with the algorithm a,      *)
+(*    not 0, and the key k); otherwise the error S2N_ERR_ENCRYPT is reported *)
+(*    and the result is -1. In both cases actx is still a context and the    *)
+(*    other objects of AWS-LC are unchanged.                                 *)
 (*                                                                           *)
 (* The output may be the input itself (odata = idata, as the record layer    *)
-(* encrypts in place) or disjoint from it. The function uses 64 bytes of     *)
-(* stack for its frame (in which it passes the additional data to            *)
+(* encrypts in place) or disjoint from it. On the path of the call the       *)
+(* statement assumes that actx holds an algorithm (a is not 0), as the       *)
+(* contract of EVP_AEAD_CTX_seal does (the AWS-LC build of the image fails   *)
+(* with SIGSEGV on a context with none). The function uses 64 bytes of stack *)
+(* for its frame (in which it passes the additional data to                  *)
 (* EVP_AEAD_CTX_seal and receives the length of its output), and             *)
 (* EVP_AEAD_CTX_seal sk bytes below it; it writes the output and AWS-LC's    *)
 (* region only on the path of the call.                                      *)
@@ -77,7 +80,7 @@ let S2N_AEAD_CHACHA20_POLY1305_ENCRYPT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      ALL (nonoverlapping (word_sub stackpointer (word(sk + 64)),sk + 64))
          [key,16; iv,24; aad,24; inb,24; outb,24] /\
      (16 <= val isize /\ val isize <= val osize /\ ivsize = word 12
-      ==> aeadv m actx = SOME(a,k) /\
+      ==> aeadv m actx = SOME(a,k) /\ ~(a = 0) /\
           ALL (nonoverlapping (odata,val osize))
               [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
                word_sub stackpointer (word(sk + 64)),sk + 64;
