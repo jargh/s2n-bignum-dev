@@ -1,0 +1,1919 @@
+(*
+ * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
+ *)
+
+(* ========================================================================= *)
+(* Known-answer tests of SHA-256 (common/tls13_sha256.ml) and, with H =      *)
+(* tls_sha256, of the HMAC, HKDF and key schedule functions of               *)
+(* common/tls13_hkdf.ml, each proved by evaluation, with no hypotheses: the  *)
+(* examples of FIPS 180-4 (the messages "abc", "" and the 448-bit one),      *)
+(* further messages at the limits of the padding (55, 56, 64, 119 and 120    *)
+(* bytes, and the 896-bit message of the standard's examples for the longer  *)
+(* SHA-2 functions), the test cases of HMAC-SHA-256 of RFC 4231 (1 to 7) and *)
+(* two with keys at the limit of the block size, of HKDF with SHA-256 of RFC *)
+(* 5869 (A.1 to A.3), and the values of the simple 1-RTT handshake (section  *)
+(* 3) and of the handshake with a HelloRetryRequest (section 5) of RFC 8448: *)
+(* the early, handshake and master secrets, the client and server handshake  *)
+(* and application traffic secrets with their keys and IVs, the exporter and *)
+(* resumption master secrets, the resumption secret, the transcript hashes,  *)
+(* and the verify_data of the server and client Finished messages (also as   *)
+(* the Finished messages of common/tls13_kats.ml, whose messages are those   *)
+(* hashed in the transcripts). No proof depends on these tests. The tests of *)
+(* RFC 8448 and RFC 5869 were generated with a script from the RFCs' texts,  *)
+(* and are checked here. The other values (those of the standards' examples, *)
+(* and the digests of the further messages) were also computed with an       *)
+(* independent implementation (Python's hashlib and hmac).                   *)
+(* ========================================================================= *)
+
+needs "common/tls13_sha256.ml";;
+needs "common/tls13_kats.ml";;
+
+let TLS_SHA256_KAT_TAC =
+  CONV_TAC(BINOP_CONV TLS_SHA256_CONV) THEN REFL_TAC;;
+
+let TLS_HKDF_SHA256_KAT_TAC =
+  CONV_TAC(BINOP_CONV TLS_HKDF_SHA256_CONV) THEN REFL_TAC;;
+
+(* ------------------------------------------------------------------------- *)
+(* SHA-256 (FIPS 180-4, and the padding limits).                             *)
+(* ------------------------------------------------------------------------- *)
+
+(* The message "abc" (one block).                                            *)
+
+let FIPS180_SHA256_ABC = prove
+ (`tls_sha256
+    [word 0x61; word 0x62; word 0x63] =
+   [word 0xba; word 0x78; word 0x16; word 0xbf; word 0x8f; word 0x01;
+    word 0xcf; word 0xea; word 0x41; word 0x41; word 0x40; word 0xde;
+    word 0x5d; word 0xae; word 0x22; word 0x23; word 0xb0; word 0x03;
+    word 0x61; word 0xa3; word 0x96; word 0x17; word 0x7a; word 0x9c;
+    word 0xb4; word 0x10; word 0xff; word 0x61; word 0xf2; word 0x00;
+    word 0x15; word 0xad]`,
+  TLS_SHA256_KAT_TAC);;
+
+(* The empty message (one block).                                            *)
+
+let FIPS180_SHA256_EMPTY = prove
+ (`tls_sha256
+    [] =
+   [word 0xe3; word 0xb0; word 0xc4; word 0x42; word 0x98; word 0xfc;
+    word 0x1c; word 0x14; word 0x9a; word 0xfb; word 0xf4; word 0xc8;
+    word 0x99; word 0x6f; word 0xb9; word 0x24; word 0x27; word 0xae;
+    word 0x41; word 0xe4; word 0x64; word 0x9b; word 0x93; word 0x4c;
+    word 0xa4; word 0x95; word 0x99; word 0x1b; word 0x78; word 0x52;
+    word 0xb8; word 0x55]`,
+  TLS_SHA256_KAT_TAC);;
+
+(* The 448-bit message "abcdbcde...nopq" of the standard (two blocks).       *)
+
+let FIPS180_SHA256_448 = prove
+ (`tls_sha256
+    [word 0x61; word 0x62; word 0x63; word 0x64; word 0x62; word 0x63;
+     word 0x64; word 0x65; word 0x63; word 0x64; word 0x65; word 0x66;
+     word 0x64; word 0x65; word 0x66; word 0x67; word 0x65; word 0x66;
+     word 0x67; word 0x68; word 0x66; word 0x67; word 0x68; word 0x69;
+     word 0x67; word 0x68; word 0x69; word 0x6a; word 0x68; word 0x69;
+     word 0x6a; word 0x6b; word 0x69; word 0x6a; word 0x6b; word 0x6c;
+     word 0x6a; word 0x6b; word 0x6c; word 0x6d; word 0x6b; word 0x6c;
+     word 0x6d; word 0x6e; word 0x6c; word 0x6d; word 0x6e; word 0x6f;
+     word 0x6d; word 0x6e; word 0x6f; word 0x70; word 0x6e; word 0x6f;
+     word 0x70; word 0x71] =
+   [word 0x24; word 0x8d; word 0x6a; word 0x61; word 0xd2; word 0x06;
+    word 0x38; word 0xb8; word 0xe5; word 0xc0; word 0x26; word 0x93;
+    word 0x0c; word 0x3e; word 0x60; word 0x39; word 0xa3; word 0x3c;
+    word 0xe4; word 0x59; word 0x64; word 0xff; word 0x21; word 0x67;
+    word 0xf6; word 0xec; word 0xed; word 0xd4; word 0x19; word 0xdb;
+    word 0x06; word 0xc1]`,
+  TLS_SHA256_KAT_TAC);;
+
+(* The 896-bit message "abcdefgh...nopqrstu" of the standard's examples for  *)
+(* SHA-384 and SHA-512 (two blocks).                                         *)
+
+let FIPS180_SHA256_896 = prove
+ (`tls_sha256
+    [word 0x61; word 0x62; word 0x63; word 0x64; word 0x65; word 0x66;
+     word 0x67; word 0x68; word 0x62; word 0x63; word 0x64; word 0x65;
+     word 0x66; word 0x67; word 0x68; word 0x69; word 0x63; word 0x64;
+     word 0x65; word 0x66; word 0x67; word 0x68; word 0x69; word 0x6a;
+     word 0x64; word 0x65; word 0x66; word 0x67; word 0x68; word 0x69;
+     word 0x6a; word 0x6b; word 0x65; word 0x66; word 0x67; word 0x68;
+     word 0x69; word 0x6a; word 0x6b; word 0x6c; word 0x66; word 0x67;
+     word 0x68; word 0x69; word 0x6a; word 0x6b; word 0x6c; word 0x6d;
+     word 0x67; word 0x68; word 0x69; word 0x6a; word 0x6b; word 0x6c;
+     word 0x6d; word 0x6e; word 0x68; word 0x69; word 0x6a; word 0x6b;
+     word 0x6c; word 0x6d; word 0x6e; word 0x6f; word 0x69; word 0x6a;
+     word 0x6b; word 0x6c; word 0x6d; word 0x6e; word 0x6f; word 0x70;
+     word 0x6a; word 0x6b; word 0x6c; word 0x6d; word 0x6e; word 0x6f;
+     word 0x70; word 0x71; word 0x6b; word 0x6c; word 0x6d; word 0x6e;
+     word 0x6f; word 0x70; word 0x71; word 0x72; word 0x6c; word 0x6d;
+     word 0x6e; word 0x6f; word 0x70; word 0x71; word 0x72; word 0x73;
+     word 0x6d; word 0x6e; word 0x6f; word 0x70; word 0x71; word 0x72;
+     word 0x73; word 0x74; word 0x6e; word 0x6f; word 0x70; word 0x71;
+     word 0x72; word 0x73; word 0x74; word 0x75] =
+   [word 0xcf; word 0x5b; word 0x16; word 0xa7; word 0x78; word 0xaf;
+    word 0x83; word 0x80; word 0x03; word 0x6c; word 0xe5; word 0x9e;
+    word 0x7b; word 0x04; word 0x92; word 0x37; word 0x0b; word 0x24;
+    word 0x9b; word 0x11; word 0xe8; word 0xf0; word 0x7a; word 0x51;
+    word 0xaf; word 0xac; word 0x45; word 0x03; word 0x7a; word 0xfe;
+    word 0xe9; word 0xd1]`,
+  TLS_SHA256_KAT_TAC);;
+
+(* The message of 55 bytes "a" (padding: the 0x80 byte and the length just   *)
+(* fit in one block).                                                        *)
+
+let SHA256_A55 = prove
+ (`tls_sha256
+    (REPLICATE 55 (word 0x61)) =
+   [word 0x9f; word 0x43; word 0x90; word 0xf8; word 0xd3; word 0x0c;
+    word 0x2d; word 0xd9; word 0x2e; word 0xc9; word 0xf0; word 0x95;
+    word 0xb6; word 0x5e; word 0x2b; word 0x9a; word 0xe9; word 0xb0;
+    word 0xa9; word 0x25; word 0xa5; word 0x25; word 0x8e; word 0x24;
+    word 0x1c; word 0x9f; word 0x1e; word 0x91; word 0x0f; word 0x73;
+    word 0x43; word 0x18]`,
+  TLS_SHA256_KAT_TAC);;
+
+(* The message of 56 bytes "a" (padding: the length goes to a second block). *)
+
+let SHA256_A56 = prove
+ (`tls_sha256
+    (REPLICATE 56 (word 0x61)) =
+   [word 0xb3; word 0x54; word 0x39; word 0xa4; word 0xac; word 0x6f;
+    word 0x09; word 0x48; word 0xb6; word 0xd6; word 0xf9; word 0xe3;
+    word 0xc6; word 0xaf; word 0x0f; word 0x5f; word 0x59; word 0x0c;
+    word 0xe2; word 0x0f; word 0x1b; word 0xde; word 0x70; word 0x90;
+    word 0xef; word 0x79; word 0x70; word 0x68; word 0x6e; word 0xc6;
+    word 0x73; word 0x8a]`,
+  TLS_SHA256_KAT_TAC);;
+
+(* The message of 64 bytes "a" (padding: a full block, and a block of        *)
+(* padding).                                                                 *)
+
+let SHA256_A64 = prove
+ (`tls_sha256
+    (REPLICATE 64 (word 0x61)) =
+   [word 0xff; word 0xe0; word 0x54; word 0xfe; word 0x7a; word 0xe0;
+    word 0xcb; word 0x6d; word 0xc6; word 0x5c; word 0x3a; word 0xf9;
+    word 0xb6; word 0x1d; word 0x52; word 0x09; word 0xf4; word 0x39;
+    word 0x85; word 0x1d; word 0xb4; word 0x3d; word 0x0b; word 0xa5;
+    word 0x99; word 0x73; word 0x37; word 0xdf; word 0x15; word 0x46;
+    word 0x68; word 0xeb]`,
+  TLS_SHA256_KAT_TAC);;
+
+(* The message of 119 bytes "a" (padding: the 0x80 byte and the length just  *)
+(* fit in two blocks).                                                       *)
+
+let SHA256_A119 = prove
+ (`tls_sha256
+    (REPLICATE 119 (word 0x61)) =
+   [word 0x31; word 0xeb; word 0xa5; word 0x1c; word 0x31; word 0x3a;
+    word 0x5c; word 0x08; word 0x22; word 0x6a; word 0xdf; word 0x18;
+    word 0xd4; word 0xa3; word 0x59; word 0xcf; word 0xdf; word 0xd8;
+    word 0xd2; word 0xe8; word 0x16; word 0xb1; word 0x3f; word 0x4a;
+    word 0xf9; word 0x52; word 0xf7; word 0xea; word 0x65; word 0x84;
+    word 0xdc; word 0xfb]`,
+  TLS_SHA256_KAT_TAC);;
+
+(* The message of 120 bytes "a" (padding: the length goes to a third block). *)
+
+let SHA256_A120 = prove
+ (`tls_sha256
+    (REPLICATE 120 (word 0x61)) =
+   [word 0x2f; word 0x3d; word 0x33; word 0x54; word 0x32; word 0xc7;
+    word 0x0b; word 0x58; word 0x0a; word 0xf0; word 0xe8; word 0xe1;
+    word 0xb3; word 0x67; word 0x4a; word 0x7c; word 0x02; word 0x0d;
+    word 0x68; word 0x3a; word 0xa5; word 0xf7; word 0x3a; word 0xaa;
+    word 0xed; word 0xfd; word 0xc5; word 0x5a; word 0xf9; word 0x04;
+    word 0xc2; word 0x1c]`,
+  TLS_SHA256_KAT_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* HMAC-SHA-256 (RFC 4231, section 4: test cases 1 to 7, and the limit of    *)
+(* the key size).                                                            *)
+(* ------------------------------------------------------------------------- *)
+
+(* Test case 1: a key of 20 bytes, the data "Hi There".                      *)
+
+let RFC4231_HMAC_SHA256_1 = prove
+ (`tls_hmac tls_sha256 64
+    (REPLICATE 20 (word 0x0b))
+    [word 0x48; word 0x69; word 0x20; word 0x54; word 0x68; word 0x65;
+     word 0x72; word 0x65] =
+   [word 0xb0; word 0x34; word 0x4c; word 0x61; word 0xd8; word 0xdb;
+    word 0x38; word 0x53; word 0x5c; word 0xa8; word 0xaf; word 0xce;
+    word 0xaf; word 0x0b; word 0xf1; word 0x2b; word 0x88; word 0x1d;
+    word 0xc2; word 0x00; word 0xc9; word 0x83; word 0x3d; word 0xa7;
+    word 0x26; word 0xe9; word 0x37; word 0x6c; word 0x2e; word 0x32;
+    word 0xcf; word 0xf7]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* Test case 2: the key "Jefe".                                              *)
+
+let RFC4231_HMAC_SHA256_2 = prove
+ (`tls_hmac tls_sha256 64
+    [word 0x4a; word 0x65; word 0x66; word 0x65]
+    [word 0x77; word 0x68; word 0x61; word 0x74; word 0x20; word 0x64;
+     word 0x6f; word 0x20; word 0x79; word 0x61; word 0x20; word 0x77;
+     word 0x61; word 0x6e; word 0x74; word 0x20; word 0x66; word 0x6f;
+     word 0x72; word 0x20; word 0x6e; word 0x6f; word 0x74; word 0x68;
+     word 0x69; word 0x6e; word 0x67; word 0x3f] =
+   [word 0x5b; word 0xdc; word 0xc1; word 0x46; word 0xbf; word 0x60;
+    word 0x75; word 0x4e; word 0x6a; word 0x04; word 0x24; word 0x26;
+    word 0x08; word 0x95; word 0x75; word 0xc7; word 0x5a; word 0x00;
+    word 0x3f; word 0x08; word 0x9d; word 0x27; word 0x39; word 0x83;
+    word 0x9d; word 0xec; word 0x58; word 0xb9; word 0x64; word 0xec;
+    word 0x38; word 0x43]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* Test case 3: a key of 20 bytes 0xaa, data of 50 bytes 0xdd.               *)
+
+let RFC4231_HMAC_SHA256_3 = prove
+ (`tls_hmac tls_sha256 64
+    (REPLICATE 20 (word 0xaa))
+    (REPLICATE 50 (word 0xdd)) =
+   [word 0x77; word 0x3e; word 0xa9; word 0x1e; word 0x36; word 0x80;
+    word 0x0e; word 0x46; word 0x85; word 0x4d; word 0xb8; word 0xeb;
+    word 0xd0; word 0x91; word 0x81; word 0xa7; word 0x29; word 0x59;
+    word 0x09; word 0x8b; word 0x3e; word 0xf8; word 0xc1; word 0x22;
+    word 0xd9; word 0x63; word 0x55; word 0x14; word 0xce; word 0xd5;
+    word 0x65; word 0xfe]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* Test case 4: the key 0x01 to 0x19 (25 bytes), data of 50 bytes 0xcd.      *)
+
+let RFC4231_HMAC_SHA256_4 = prove
+ (`tls_hmac tls_sha256 64
+    [word 0x01; word 0x02; word 0x03; word 0x04; word 0x05; word 0x06;
+     word 0x07; word 0x08; word 0x09; word 0x0a; word 0x0b; word 0x0c;
+     word 0x0d; word 0x0e; word 0x0f; word 0x10; word 0x11; word 0x12;
+     word 0x13; word 0x14; word 0x15; word 0x16; word 0x17; word 0x18;
+     word 0x19]
+    (REPLICATE 50 (word 0xcd)) =
+   [word 0x82; word 0x55; word 0x8a; word 0x38; word 0x9a; word 0x44;
+    word 0x3c; word 0x0e; word 0xa4; word 0xcc; word 0x81; word 0x98;
+    word 0x99; word 0xf2; word 0x08; word 0x3a; word 0x85; word 0xf0;
+    word 0xfa; word 0xa3; word 0xe5; word 0x78; word 0xf8; word 0x07;
+    word 0x7a; word 0x2e; word 0x3f; word 0xf4; word 0x67; word 0x29;
+    word 0x66; word 0x5b]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* Test case 5: the data "Test With Truncation", whose output the RFC        *)
+(* truncates to 128 bits.                                                    *)
+
+let RFC4231_HMAC_SHA256_5 = prove
+ (`SUB_LIST (0,16)
+    (tls_hmac tls_sha256 64
+      (REPLICATE 20 (word 0x0c))
+      [word 0x54; word 0x65; word 0x73; word 0x74; word 0x20; word 0x57;
+       word 0x69; word 0x74; word 0x68; word 0x20; word 0x54; word 0x72;
+       word 0x75; word 0x6e; word 0x63; word 0x61; word 0x74; word 0x69;
+       word 0x6f; word 0x6e]) =
+   [word 0xa3; word 0xb6; word 0x16; word 0x74; word 0x73; word 0x10;
+    word 0x0e; word 0xe0; word 0x6e; word 0x0c; word 0x79; word 0x6c;
+    word 0x29; word 0x55; word 0x55; word 0x2b]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* Test case 6: a key of 131 bytes 0xaa, longer than the block, which is     *)
+(* hashed first.                                                             *)
+
+let RFC4231_HMAC_SHA256_6 = prove
+ (`tls_hmac tls_sha256 64
+    (REPLICATE 131 (word 0xaa))
+    [word 0x54; word 0x65; word 0x73; word 0x74; word 0x20; word 0x55;
+     word 0x73; word 0x69; word 0x6e; word 0x67; word 0x20; word 0x4c;
+     word 0x61; word 0x72; word 0x67; word 0x65; word 0x72; word 0x20;
+     word 0x54; word 0x68; word 0x61; word 0x6e; word 0x20; word 0x42;
+     word 0x6c; word 0x6f; word 0x63; word 0x6b; word 0x2d; word 0x53;
+     word 0x69; word 0x7a; word 0x65; word 0x20; word 0x4b; word 0x65;
+     word 0x79; word 0x20; word 0x2d; word 0x20; word 0x48; word 0x61;
+     word 0x73; word 0x68; word 0x20; word 0x4b; word 0x65; word 0x79;
+     word 0x20; word 0x46; word 0x69; word 0x72; word 0x73; word 0x74] =
+   [word 0x60; word 0xe4; word 0x31; word 0x59; word 0x1e; word 0xe0;
+    word 0xb6; word 0x7f; word 0x0d; word 0x8a; word 0x26; word 0xaa;
+    word 0xcb; word 0xf5; word 0xb7; word 0x7f; word 0x8e; word 0x0b;
+    word 0xc6; word 0x21; word 0x37; word 0x28; word 0xc5; word 0x14;
+    word 0x05; word 0x46; word 0x04; word 0x0f; word 0x0e; word 0xe3;
+    word 0x7f; word 0x54]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* Test case 7: the same key and a text longer than a block.                 *)
+
+let RFC4231_HMAC_SHA256_7 = prove
+ (`tls_hmac tls_sha256 64
+    (REPLICATE 131 (word 0xaa))
+    [word 0x54; word 0x68; word 0x69; word 0x73; word 0x20; word 0x69;
+     word 0x73; word 0x20; word 0x61; word 0x20; word 0x74; word 0x65;
+     word 0x73; word 0x74; word 0x20; word 0x75; word 0x73; word 0x69;
+     word 0x6e; word 0x67; word 0x20; word 0x61; word 0x20; word 0x6c;
+     word 0x61; word 0x72; word 0x67; word 0x65; word 0x72; word 0x20;
+     word 0x74; word 0x68; word 0x61; word 0x6e; word 0x20; word 0x62;
+     word 0x6c; word 0x6f; word 0x63; word 0x6b; word 0x2d; word 0x73;
+     word 0x69; word 0x7a; word 0x65; word 0x20; word 0x6b; word 0x65;
+     word 0x79; word 0x20; word 0x61; word 0x6e; word 0x64; word 0x20;
+     word 0x61; word 0x20; word 0x6c; word 0x61; word 0x72; word 0x67;
+     word 0x65; word 0x72; word 0x20; word 0x74; word 0x68; word 0x61;
+     word 0x6e; word 0x20; word 0x62; word 0x6c; word 0x6f; word 0x63;
+     word 0x6b; word 0x2d; word 0x73; word 0x69; word 0x7a; word 0x65;
+     word 0x20; word 0x64; word 0x61; word 0x74; word 0x61; word 0x2e;
+     word 0x20; word 0x54; word 0x68; word 0x65; word 0x20; word 0x6b;
+     word 0x65; word 0x79; word 0x20; word 0x6e; word 0x65; word 0x65;
+     word 0x64; word 0x73; word 0x20; word 0x74; word 0x6f; word 0x20;
+     word 0x62; word 0x65; word 0x20; word 0x68; word 0x61; word 0x73;
+     word 0x68; word 0x65; word 0x64; word 0x20; word 0x62; word 0x65;
+     word 0x66; word 0x6f; word 0x72; word 0x65; word 0x20; word 0x62;
+     word 0x65; word 0x69; word 0x6e; word 0x67; word 0x20; word 0x75;
+     word 0x73; word 0x65; word 0x64; word 0x20; word 0x62; word 0x79;
+     word 0x20; word 0x74; word 0x68; word 0x65; word 0x20; word 0x48;
+     word 0x4d; word 0x41; word 0x43; word 0x20; word 0x61; word 0x6c;
+     word 0x67; word 0x6f; word 0x72; word 0x69; word 0x74; word 0x68;
+     word 0x6d; word 0x2e] =
+   [word 0x9b; word 0x09; word 0xff; word 0xa7; word 0x1b; word 0x94;
+    word 0x2f; word 0xcb; word 0x27; word 0x63; word 0x5f; word 0xbc;
+    word 0xd5; word 0xb0; word 0xe9; word 0x44; word 0xbf; word 0xdc;
+    word 0x63; word 0x64; word 0x4f; word 0x07; word 0x13; word 0x93;
+    word 0x8a; word 0x7f; word 0x51; word 0x53; word 0x5c; word 0x3a;
+    word 0x35; word 0xe2]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* A key of exactly the block size, 64 bytes 0x01 (not hashed), and the data *)
+(* "abc" (computed with an independent implementation).                      *)
+
+let HMAC_SHA256_KEY64 = prove
+ (`tls_hmac tls_sha256 64
+    (REPLICATE 64 (word 0x01))
+    [word 0x61; word 0x62; word 0x63] =
+   [word 0x0c; word 0x46; word 0x2f; word 0xe9; word 0x78; word 0x94;
+    word 0x24; word 0xc4; word 0x5e; word 0xbe; word 0xb3; word 0x7b;
+    word 0x90; word 0xd6; word 0xe8; word 0x79; word 0xe8; word 0xe0;
+    word 0x58; word 0x08; word 0x49; word 0xc9; word 0x1a; word 0x84;
+    word 0x19; word 0x8b; word 0x26; word 0x7a; word 0x90; word 0xc7;
+    word 0x72; word 0x50]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* A key of one byte more than the block size, 65 bytes 0x01 (hashed first), *)
+(* and the data "abc" (computed with an independent implementation).         *)
+
+let HMAC_SHA256_KEY65 = prove
+ (`tls_hmac tls_sha256 64
+    (REPLICATE 65 (word 0x01))
+    [word 0x61; word 0x62; word 0x63] =
+   [word 0xfb; word 0x1e; word 0x9b; word 0x9f; word 0x78; word 0x33;
+    word 0x37; word 0xca; word 0x80; word 0x7b; word 0x11; word 0xcd;
+    word 0x39; word 0x6d; word 0x1c; word 0x31; word 0xeb; word 0x52;
+    word 0x67; word 0xd9; word 0x5d; word 0x2d; word 0x2b; word 0xb0;
+    word 0xf1; word 0xd8; word 0x3f; word 0xfa; word 0xfb; word 0xbf;
+    word 0x64; word 0xe9]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* HKDF-SHA-256 (RFC 5869, appendix A: test cases 1 to 3).                   *)
+(* ------------------------------------------------------------------------- *)
+
+(* Test case 1, HKDF-Extract (the salt has 13 bytes).                        *)
+
+let RFC5869_HKDF_SHA256_1_PRK = prove
+ (`tls_hkdf_extract tls_sha256 64
+    [word 0x00; word 0x01; word 0x02; word 0x03; word 0x04; word 0x05;
+     word 0x06; word 0x07; word 0x08; word 0x09; word 0x0a; word 0x0b;
+     word 0x0c]
+    [word 0x0b; word 0x0b; word 0x0b; word 0x0b; word 0x0b; word 0x0b;
+     word 0x0b; word 0x0b; word 0x0b; word 0x0b; word 0x0b; word 0x0b;
+     word 0x0b; word 0x0b; word 0x0b; word 0x0b; word 0x0b; word 0x0b;
+     word 0x0b; word 0x0b; word 0x0b; word 0x0b] =
+   [word 0x07; word 0x77; word 0x09; word 0x36; word 0x2c; word 0x2e;
+    word 0x32; word 0xdf; word 0x0d; word 0xdc; word 0x3f; word 0x0d;
+    word 0xc4; word 0x7b; word 0xba; word 0x63; word 0x90; word 0xb6;
+    word 0xc7; word 0x3b; word 0xb5; word 0x0f; word 0x9c; word 0x31;
+    word 0x22; word 0xec; word 0x84; word 0x4a; word 0xd7; word 0xc2;
+    word 0xb3; word 0xe5]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* Test case 1, HKDF-Expand (L = 42).                                        *)
+
+let RFC5869_HKDF_SHA256_1_OKM = prove
+ (`tls_hkdf_expand tls_sha256 64 32
+    [word 0x07; word 0x77; word 0x09; word 0x36; word 0x2c; word 0x2e;
+     word 0x32; word 0xdf; word 0x0d; word 0xdc; word 0x3f; word 0x0d;
+     word 0xc4; word 0x7b; word 0xba; word 0x63; word 0x90; word 0xb6;
+     word 0xc7; word 0x3b; word 0xb5; word 0x0f; word 0x9c; word 0x31;
+     word 0x22; word 0xec; word 0x84; word 0x4a; word 0xd7; word 0xc2;
+     word 0xb3; word 0xe5]
+    [word 0xf0; word 0xf1; word 0xf2; word 0xf3; word 0xf4; word 0xf5;
+     word 0xf6; word 0xf7; word 0xf8; word 0xf9]
+    42 =
+   [word 0x3c; word 0xb2; word 0x5f; word 0x25; word 0xfa; word 0xac;
+    word 0xd5; word 0x7a; word 0x90; word 0x43; word 0x4f; word 0x64;
+    word 0xd0; word 0x36; word 0x2f; word 0x2a; word 0x2d; word 0x2d;
+    word 0x0a; word 0x90; word 0xcf; word 0x1a; word 0x5a; word 0x4c;
+    word 0x5d; word 0xb0; word 0x2d; word 0x56; word 0xec; word 0xc4;
+    word 0xc5; word 0xbf; word 0x34; word 0x00; word 0x72; word 0x08;
+    word 0xd5; word 0xb8; word 0x87; word 0x18; word 0x58; word 0x65]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* Test case 2, HKDF-Extract (the salt has 80 bytes).                        *)
+
+let RFC5869_HKDF_SHA256_2_PRK = prove
+ (`tls_hkdf_extract tls_sha256 64
+    [word 0x60; word 0x61; word 0x62; word 0x63; word 0x64; word 0x65;
+     word 0x66; word 0x67; word 0x68; word 0x69; word 0x6a; word 0x6b;
+     word 0x6c; word 0x6d; word 0x6e; word 0x6f; word 0x70; word 0x71;
+     word 0x72; word 0x73; word 0x74; word 0x75; word 0x76; word 0x77;
+     word 0x78; word 0x79; word 0x7a; word 0x7b; word 0x7c; word 0x7d;
+     word 0x7e; word 0x7f; word 0x80; word 0x81; word 0x82; word 0x83;
+     word 0x84; word 0x85; word 0x86; word 0x87; word 0x88; word 0x89;
+     word 0x8a; word 0x8b; word 0x8c; word 0x8d; word 0x8e; word 0x8f;
+     word 0x90; word 0x91; word 0x92; word 0x93; word 0x94; word 0x95;
+     word 0x96; word 0x97; word 0x98; word 0x99; word 0x9a; word 0x9b;
+     word 0x9c; word 0x9d; word 0x9e; word 0x9f; word 0xa0; word 0xa1;
+     word 0xa2; word 0xa3; word 0xa4; word 0xa5; word 0xa6; word 0xa7;
+     word 0xa8; word 0xa9; word 0xaa; word 0xab; word 0xac; word 0xad;
+     word 0xae; word 0xaf]
+    [word 0x00; word 0x01; word 0x02; word 0x03; word 0x04; word 0x05;
+     word 0x06; word 0x07; word 0x08; word 0x09; word 0x0a; word 0x0b;
+     word 0x0c; word 0x0d; word 0x0e; word 0x0f; word 0x10; word 0x11;
+     word 0x12; word 0x13; word 0x14; word 0x15; word 0x16; word 0x17;
+     word 0x18; word 0x19; word 0x1a; word 0x1b; word 0x1c; word 0x1d;
+     word 0x1e; word 0x1f; word 0x20; word 0x21; word 0x22; word 0x23;
+     word 0x24; word 0x25; word 0x26; word 0x27; word 0x28; word 0x29;
+     word 0x2a; word 0x2b; word 0x2c; word 0x2d; word 0x2e; word 0x2f;
+     word 0x30; word 0x31; word 0x32; word 0x33; word 0x34; word 0x35;
+     word 0x36; word 0x37; word 0x38; word 0x39; word 0x3a; word 0x3b;
+     word 0x3c; word 0x3d; word 0x3e; word 0x3f; word 0x40; word 0x41;
+     word 0x42; word 0x43; word 0x44; word 0x45; word 0x46; word 0x47;
+     word 0x48; word 0x49; word 0x4a; word 0x4b; word 0x4c; word 0x4d;
+     word 0x4e; word 0x4f] =
+   [word 0x06; word 0xa6; word 0xb8; word 0x8c; word 0x58; word 0x53;
+    word 0x36; word 0x1a; word 0x06; word 0x10; word 0x4c; word 0x9c;
+    word 0xeb; word 0x35; word 0xb4; word 0x5c; word 0xef; word 0x76;
+    word 0x00; word 0x14; word 0x90; word 0x46; word 0x71; word 0x01;
+    word 0x4a; word 0x19; word 0x3f; word 0x40; word 0xc1; word 0x5f;
+    word 0xc2; word 0x44]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* Test case 2, HKDF-Expand (L = 82).                                        *)
+
+let RFC5869_HKDF_SHA256_2_OKM = prove
+ (`tls_hkdf_expand tls_sha256 64 32
+    [word 0x06; word 0xa6; word 0xb8; word 0x8c; word 0x58; word 0x53;
+     word 0x36; word 0x1a; word 0x06; word 0x10; word 0x4c; word 0x9c;
+     word 0xeb; word 0x35; word 0xb4; word 0x5c; word 0xef; word 0x76;
+     word 0x00; word 0x14; word 0x90; word 0x46; word 0x71; word 0x01;
+     word 0x4a; word 0x19; word 0x3f; word 0x40; word 0xc1; word 0x5f;
+     word 0xc2; word 0x44]
+    [word 0xb0; word 0xb1; word 0xb2; word 0xb3; word 0xb4; word 0xb5;
+     word 0xb6; word 0xb7; word 0xb8; word 0xb9; word 0xba; word 0xbb;
+     word 0xbc; word 0xbd; word 0xbe; word 0xbf; word 0xc0; word 0xc1;
+     word 0xc2; word 0xc3; word 0xc4; word 0xc5; word 0xc6; word 0xc7;
+     word 0xc8; word 0xc9; word 0xca; word 0xcb; word 0xcc; word 0xcd;
+     word 0xce; word 0xcf; word 0xd0; word 0xd1; word 0xd2; word 0xd3;
+     word 0xd4; word 0xd5; word 0xd6; word 0xd7; word 0xd8; word 0xd9;
+     word 0xda; word 0xdb; word 0xdc; word 0xdd; word 0xde; word 0xdf;
+     word 0xe0; word 0xe1; word 0xe2; word 0xe3; word 0xe4; word 0xe5;
+     word 0xe6; word 0xe7; word 0xe8; word 0xe9; word 0xea; word 0xeb;
+     word 0xec; word 0xed; word 0xee; word 0xef; word 0xf0; word 0xf1;
+     word 0xf2; word 0xf3; word 0xf4; word 0xf5; word 0xf6; word 0xf7;
+     word 0xf8; word 0xf9; word 0xfa; word 0xfb; word 0xfc; word 0xfd;
+     word 0xfe; word 0xff]
+    82 =
+   [word 0xb1; word 0x1e; word 0x39; word 0x8d; word 0xc8; word 0x03;
+    word 0x27; word 0xa1; word 0xc8; word 0xe7; word 0xf7; word 0x8c;
+    word 0x59; word 0x6a; word 0x49; word 0x34; word 0x4f; word 0x01;
+    word 0x2e; word 0xda; word 0x2d; word 0x4e; word 0xfa; word 0xd8;
+    word 0xa0; word 0x50; word 0xcc; word 0x4c; word 0x19; word 0xaf;
+    word 0xa9; word 0x7c; word 0x59; word 0x04; word 0x5a; word 0x99;
+    word 0xca; word 0xc7; word 0x82; word 0x72; word 0x71; word 0xcb;
+    word 0x41; word 0xc6; word 0x5e; word 0x59; word 0x0e; word 0x09;
+    word 0xda; word 0x32; word 0x75; word 0x60; word 0x0c; word 0x2f;
+    word 0x09; word 0xb8; word 0x36; word 0x77; word 0x93; word 0xa9;
+    word 0xac; word 0xa3; word 0xdb; word 0x71; word 0xcc; word 0x30;
+    word 0xc5; word 0x81; word 0x79; word 0xec; word 0x3e; word 0x87;
+    word 0xc1; word 0x4c; word 0x01; word 0xd5; word 0xc1; word 0xf3;
+    word 0x43; word 0x4f; word 0x1d; word 0x87]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* Test case 3, HKDF-Extract (the salt is empty).                            *)
+
+let RFC5869_HKDF_SHA256_3_PRK = prove
+ (`tls_hkdf_extract tls_sha256 64
+    []
+    [word 0x0b; word 0x0b; word 0x0b; word 0x0b; word 0x0b; word 0x0b;
+     word 0x0b; word 0x0b; word 0x0b; word 0x0b; word 0x0b; word 0x0b;
+     word 0x0b; word 0x0b; word 0x0b; word 0x0b; word 0x0b; word 0x0b;
+     word 0x0b; word 0x0b; word 0x0b; word 0x0b] =
+   [word 0x19; word 0xef; word 0x24; word 0xa3; word 0x2c; word 0x71;
+    word 0x7b; word 0x16; word 0x7f; word 0x33; word 0xa9; word 0x1d;
+    word 0x6f; word 0x64; word 0x8b; word 0xdf; word 0x96; word 0x59;
+    word 0x67; word 0x76; word 0xaf; word 0xdb; word 0x63; word 0x77;
+    word 0xac; word 0x43; word 0x4c; word 0x1c; word 0x29; word 0x3c;
+    word 0xcb; word 0x04]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* Test case 3, HKDF-Expand (L = 42).                                        *)
+
+let RFC5869_HKDF_SHA256_3_OKM = prove
+ (`tls_hkdf_expand tls_sha256 64 32
+    [word 0x19; word 0xef; word 0x24; word 0xa3; word 0x2c; word 0x71;
+     word 0x7b; word 0x16; word 0x7f; word 0x33; word 0xa9; word 0x1d;
+     word 0x6f; word 0x64; word 0x8b; word 0xdf; word 0x96; word 0x59;
+     word 0x67; word 0x76; word 0xaf; word 0xdb; word 0x63; word 0x77;
+     word 0xac; word 0x43; word 0x4c; word 0x1c; word 0x29; word 0x3c;
+     word 0xcb; word 0x04]
+    []
+    42 =
+   [word 0x8d; word 0xa4; word 0xe7; word 0x75; word 0xa5; word 0x63;
+    word 0xc1; word 0x8f; word 0x71; word 0x5f; word 0x80; word 0x2a;
+    word 0x06; word 0x3c; word 0x5a; word 0x31; word 0xb8; word 0xa1;
+    word 0x1f; word 0x5c; word 0x5e; word 0xe1; word 0x87; word 0x9e;
+    word 0xc3; word 0x45; word 0x4e; word 0x5f; word 0x3c; word 0x73;
+    word 0x8d; word 0x2d; word 0x9d; word 0x20; word 0x13; word 0x95;
+    word 0xfa; word 0xa4; word 0xb6; word 0x1a; word 0x96; word 0xc8]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* The transcript of a handshake depends on whether its second message is a  *)
+(* HelloRetryRequest (tls_hello_retry_request, a property of the message     *)
+(* that the evaluation cannot decide): the ServerHello of the 1-RTT          *)
+(* handshake is not one, since its random is not that of a                   *)
+(* HelloRetryRequest, and the HelloRetryRequest message of section 5 is one  *)
+(* (both by the decoding of these messages in common/tls13_kats.ml). These   *)
+(* two facts, with the explicit bytes of the messages in place of their      *)
+(* names, and the definitions of the messages, are added to the evaluator of *)
+(* common/tls13_sha256.ml for the transcript hashes below.                   *)
+(* ------------------------------------------------------------------------- *)
+
+let TLS_NOT_HRR_TAC decode_th =
+  REWRITE_TAC[TLS_HELLO_RETRY_REQUEST_DECODE; decode_th; OPTION_INJ;
+              PAIR_EQ] THEN
+  STRIP_TAC THEN
+  FIRST_X_ASSUM(SUBST_ALL_TAC o SYM o
+    check (fun th -> is_var(rand(concl th)) &&
+                     type_of(rand(concl th)) = `:byte list`)) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[decode_th; OPTION_INJ]) THEN
+  FIRST_X_ASSUM(SUBST_ALL_TAC o SYM o
+    check (fun th -> is_var(rand(concl th)))) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[tls_server_hello_random;
+                              tls_hello_retry_request_random; CONS_11]) THEN
+  RULE_ASSUM_TAC(CONV_RULE(DEPTH_CONV WORD_RED_CONV)) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[]) THEN
+  FIRST_X_ASSUM CONTR_TAC;;
+
+let RFC8448_1RTT_SERVER_HELLO_NOT_HRR = prove
+ (`~tls_hello_retry_request rfc8448_1rtt_server_hello`,
+  TLS_NOT_HRR_TAC RFC8448_1RTT_SERVER_HELLO);;
+
+let RFC8448_HRR_HELLO_RETRY_REQUEST_IS_HRR = prove
+ (`tls_hello_retry_request rfc8448_hrr_hello_retry_request`,
+  REWRITE_TAC[TLS_HELLO_RETRY_REQUEST_DECODE] THEN
+  MESON_TAC[RFC8448_HRR_HELLO_RETRY_REQUEST; tls_server_hello_random;
+            tls_hello_retry_request_random]);;
+
+let rfc8448_message_definitions =
+ [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello;
+  rfc8448_1rtt_encrypted_extensions; rfc8448_1rtt_server_certificate;
+  rfc8448_1rtt_server_certificate_verify; rfc8448_1rtt_server_finished;
+  rfc8448_1rtt_client_finished; rfc8448_hrr_client_hello_1;
+  rfc8448_hrr_hello_retry_request; rfc8448_hrr_client_hello_2;
+  rfc8448_hrr_server_hello; rfc8448_hrr_encrypted_extensions;
+  rfc8448_hrr_server_certificate; rfc8448_hrr_server_certificate_verify;
+  rfc8448_hrr_server_finished; rfc8448_hrr_client_finished];;
+
+Compute.add_thms
+ (rfc8448_message_definitions @
+  map (REWRITE_RULE rfc8448_message_definitions)
+      [RFC8448_1RTT_SERVER_HELLO_NOT_HRR;
+       RFC8448_HRR_HELLO_RETRY_REQUEST_IS_HRR])
+ tls_hkdf_sha256_cs;;
+
+(* ------------------------------------------------------------------------- *)
+(* The simple 1-RTT handshake (RFC 8448, 3).                                 *)
+(* ------------------------------------------------------------------------- *)
+
+(* {server} extract secret "early": HKDF-Extract of the zero salt and zero   *)
+(* IKM of 32 bytes.                                                          *)
+
+let RFC8448_1RTT_EARLY_SECRET = prove
+ (`tls_hkdf_extract tls_sha256 64
+    (REPLICATE 32 (word 0)) (REPLICATE 32 (word 0)) =
+   [word 0x33; word 0xad; word 0x0a; word 0x1c; word 0x60; word 0x7e;
+    word 0xc0; word 0x3b; word 0x09; word 0xe6; word 0xcd; word 0x98;
+    word 0x93; word 0x68; word 0x0c; word 0xe2; word 0x10; word 0xad;
+    word 0xf3; word 0x00; word 0xaa; word 0x1f; word 0x26; word 0x60;
+    word 0xe1; word 0xb2; word 0x2e; word 0x10; word 0xf1; word 0x70;
+    word 0xf9; word 0x2a]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The same with an empty salt (a salt that is not provided is HashLen zero  *)
+(* bytes, RFC 5869, 2.2: the key of HMAC is padded with zero bytes to the    *)
+(* block size either way).                                                   *)
+
+let RFC8448_1RTT_EARLY_SECRET_EMPTY_SALT = prove
+ (`tls_hkdf_extract tls_sha256 64
+    [] (REPLICATE 32 (word 0)) =
+   [word 0x33; word 0xad; word 0x0a; word 0x1c; word 0x60; word 0x7e;
+    word 0xc0; word 0x3b; word 0x09; word 0xe6; word 0xcd; word 0x98;
+    word 0x93; word 0x68; word 0x0c; word 0xe2; word 0x10; word 0xad;
+    word 0xf3; word 0x00; word 0xaa; word 0x1f; word 0x26; word 0x60;
+    word 0xe1; word 0xb2; word 0x2e; word 0x10; word 0xf1; word 0x70;
+    word 0xf9; word 0x2a]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The transcript hash of the empty list of messages (the "hash" of the      *)
+(* Derive-Secret steps for "derived").                                       *)
+
+let RFC8448_1RTT_TRANSCRIPT_EMPTY = prove
+ (`tls_transcript_hash tls_sha256 [] =
+   [word 0xe3; word 0xb0; word 0xc4; word 0x42; word 0x98; word 0xfc;
+    word 0x1c; word 0x14; word 0x9a; word 0xfb; word 0xf4; word 0xc8;
+    word 0x99; word 0x6f; word 0xb9; word 0x24; word 0x27; word 0xae;
+    word 0x41; word 0xe4; word 0x64; word 0x9b; word 0x93; word 0x4c;
+    word 0xa4; word 0x95; word 0x99; word 0x1b; word 0x78; word 0x52;
+    word 0xb8; word 0x55]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret for handshake "tls13 derived": Derive-Secret(early *)
+(* secret, "derived", "").                                                   *)
+
+let RFC8448_1RTT_DERIVED_HANDSHAKE = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x33; word 0xad; word 0x0a; word 0x1c; word 0x60; word 0x7e;
+     word 0xc0; word 0x3b; word 0x09; word 0xe6; word 0xcd; word 0x98;
+     word 0x93; word 0x68; word 0x0c; word 0xe2; word 0x10; word 0xad;
+     word 0xf3; word 0x00; word 0xaa; word 0x1f; word 0x26; word 0x60;
+     word 0xe1; word 0xb2; word 0x2e; word 0x10; word 0xf1; word 0x70;
+     word 0xf9; word 0x2a]
+    (tls_ascii "derived") [] =
+   [word 0x6f; word 0x26; word 0x15; word 0xa1; word 0x08; word 0xc7;
+    word 0x02; word 0xc5; word 0x67; word 0x8f; word 0x54; word 0xfc;
+    word 0x9d; word 0xba; word 0xb6; word 0x97; word 0x16; word 0xc0;
+    word 0x76; word 0x18; word 0x9c; word 0x48; word 0x25; word 0x0c;
+    word 0xeb; word 0xea; word 0xc3; word 0x57; word 0x6c; word 0x36;
+    word 0x11; word 0xba]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} extract secret "handshake": HKDF-Extract(the derived secret, the *)
+(* (EC)DHE shared secret).                                                   *)
+
+let RFC8448_1RTT_HANDSHAKE_SECRET = prove
+ (`tls_hkdf_extract tls_sha256 64
+    [word 0x6f; word 0x26; word 0x15; word 0xa1; word 0x08; word 0xc7;
+     word 0x02; word 0xc5; word 0x67; word 0x8f; word 0x54; word 0xfc;
+     word 0x9d; word 0xba; word 0xb6; word 0x97; word 0x16; word 0xc0;
+     word 0x76; word 0x18; word 0x9c; word 0x48; word 0x25; word 0x0c;
+     word 0xeb; word 0xea; word 0xc3; word 0x57; word 0x6c; word 0x36;
+     word 0x11; word 0xba]
+    [word 0x8b; word 0xd4; word 0x05; word 0x4f; word 0xb5; word 0x5b;
+     word 0x9d; word 0x63; word 0xfd; word 0xfb; word 0xac; word 0xf9;
+     word 0xf0; word 0x4b; word 0x9f; word 0x0d; word 0x35; word 0xe6;
+     word 0xd6; word 0x3f; word 0x53; word 0x75; word 0x63; word 0xef;
+     word 0xd4; word 0x62; word 0x72; word 0x90; word 0x0f; word 0x89;
+     word 0x49; word 0x2d] =
+   [word 0x1d; word 0xc8; word 0x26; word 0xe9; word 0x36; word 0x06;
+    word 0xaa; word 0x6f; word 0xdc; word 0x0a; word 0xad; word 0xc1;
+    word 0x2f; word 0x74; word 0x1b; word 0x01; word 0x04; word 0x6a;
+    word 0xa6; word 0xb9; word 0x9f; word 0x69; word 0x1e; word 0xd2;
+    word 0x21; word 0xa9; word 0xf0; word 0xca; word 0x04; word 0x3f;
+    word 0xbe; word 0xac]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The transcript hash of the messages up to the ServerHello.                *)
+
+let RFC8448_1RTT_TRANSCRIPT_SH = prove
+ (`tls_transcript_hash tls_sha256
+    [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello] =
+   [word 0x86; word 0x0c; word 0x06; word 0xed; word 0xc0; word 0x78;
+    word 0x58; word 0xee; word 0x8e; word 0x78; word 0xf0; word 0xe7;
+    word 0x42; word 0x8c; word 0x58; word 0xed; word 0xd6; word 0xb4;
+    word 0x3f; word 0x2c; word 0xa3; word 0xe6; word 0xe9; word 0x5f;
+    word 0x02; word 0xed; word 0x06; word 0x3c; word 0xf0; word 0xe1;
+    word 0xca; word 0xd8]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The handshake secret from the zero salt and IKM, by the key schedule of   *)
+(* RFC 8446, 7.1: HKDF-Extract(Derive-Secret(HKDF-Extract(0, 0), "derived",  *)
+(* ""), (EC)DHE).                                                            *)
+
+let RFC8448_1RTT_HANDSHAKE_SECRET_CHAIN = prove
+ (`tls_hkdf_extract tls_sha256 64
+    (tls_derive_secret tls_sha256 64 32
+      (tls_hkdf_extract tls_sha256 64
+        (REPLICATE 32 (word 0)) (REPLICATE 32 (word 0)))
+      (tls_ascii "derived") [])
+    [word 0x8b; word 0xd4; word 0x05; word 0x4f; word 0xb5; word 0x5b;
+     word 0x9d; word 0x63; word 0xfd; word 0xfb; word 0xac; word 0xf9;
+     word 0xf0; word 0x4b; word 0x9f; word 0x0d; word 0x35; word 0xe6;
+     word 0xd6; word 0x3f; word 0x53; word 0x75; word 0x63; word 0xef;
+     word 0xd4; word 0x62; word 0x72; word 0x90; word 0x0f; word 0x89;
+     word 0x49; word 0x2d] =
+   [word 0x1d; word 0xc8; word 0x26; word 0xe9; word 0x36; word 0x06;
+    word 0xaa; word 0x6f; word 0xdc; word 0x0a; word 0xad; word 0xc1;
+    word 0x2f; word 0x74; word 0x1b; word 0x01; word 0x04; word 0x6a;
+    word 0xa6; word 0xb9; word 0x9f; word 0x69; word 0x1e; word 0xd2;
+    word 0x21; word 0xa9; word 0xf0; word 0xca; word 0x04; word 0x3f;
+    word 0xbe; word 0xac]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret "tls13 c hs traffic".                              *)
+
+let RFC8448_1RTT_C_HS_TRAFFIC = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x1d; word 0xc8; word 0x26; word 0xe9; word 0x36; word 0x06;
+     word 0xaa; word 0x6f; word 0xdc; word 0x0a; word 0xad; word 0xc1;
+     word 0x2f; word 0x74; word 0x1b; word 0x01; word 0x04; word 0x6a;
+     word 0xa6; word 0xb9; word 0x9f; word 0x69; word 0x1e; word 0xd2;
+     word 0x21; word 0xa9; word 0xf0; word 0xca; word 0x04; word 0x3f;
+     word 0xbe; word 0xac]
+    (tls_ascii "c hs traffic")
+    [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello] =
+   [word 0xb3; word 0xed; word 0xdb; word 0x12; word 0x6e; word 0x06;
+    word 0x7f; word 0x35; word 0xa7; word 0x80; word 0xb3; word 0xab;
+    word 0xf4; word 0x5e; word 0x2d; word 0x8f; word 0x3b; word 0x1a;
+    word 0x95; word 0x07; word 0x38; word 0xf5; word 0x2e; word 0x96;
+    word 0x00; word 0x74; word 0x6a; word 0x0e; word 0x27; word 0xa5;
+    word 0x5a; word 0x21]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret "tls13 s hs traffic".                              *)
+
+let RFC8448_1RTT_S_HS_TRAFFIC = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x1d; word 0xc8; word 0x26; word 0xe9; word 0x36; word 0x06;
+     word 0xaa; word 0x6f; word 0xdc; word 0x0a; word 0xad; word 0xc1;
+     word 0x2f; word 0x74; word 0x1b; word 0x01; word 0x04; word 0x6a;
+     word 0xa6; word 0xb9; word 0x9f; word 0x69; word 0x1e; word 0xd2;
+     word 0x21; word 0xa9; word 0xf0; word 0xca; word 0x04; word 0x3f;
+     word 0xbe; word 0xac]
+    (tls_ascii "s hs traffic")
+    [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello] =
+   [word 0xb6; word 0x7b; word 0x7d; word 0x69; word 0x0c; word 0xc1;
+    word 0x6c; word 0x4e; word 0x75; word 0xe5; word 0x42; word 0x13;
+    word 0xcb; word 0x2d; word 0x37; word 0xb4; word 0xe9; word 0xc9;
+    word 0x12; word 0xbc; word 0xde; word 0xd9; word 0x10; word 0x5d;
+    word 0x42; word 0xbe; word 0xfd; word 0x59; word 0xd3; word 0x91;
+    word 0xad; word 0x38]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret for master "tls13 derived": Derive-                *)
+(* Secret(handshake secret, "derived", "").                                  *)
+
+let RFC8448_1RTT_DERIVED_MASTER = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x1d; word 0xc8; word 0x26; word 0xe9; word 0x36; word 0x06;
+     word 0xaa; word 0x6f; word 0xdc; word 0x0a; word 0xad; word 0xc1;
+     word 0x2f; word 0x74; word 0x1b; word 0x01; word 0x04; word 0x6a;
+     word 0xa6; word 0xb9; word 0x9f; word 0x69; word 0x1e; word 0xd2;
+     word 0x21; word 0xa9; word 0xf0; word 0xca; word 0x04; word 0x3f;
+     word 0xbe; word 0xac]
+    (tls_ascii "derived") [] =
+   [word 0x43; word 0xde; word 0x77; word 0xe0; word 0xc7; word 0x77;
+    word 0x13; word 0x85; word 0x9a; word 0x94; word 0x4d; word 0xb9;
+    word 0xdb; word 0x25; word 0x90; word 0xb5; word 0x31; word 0x90;
+    word 0xa6; word 0x5b; word 0x3e; word 0xe2; word 0xe4; word 0xf1;
+    word 0x2d; word 0xd7; word 0xa0; word 0xbb; word 0x7c; word 0xe2;
+    word 0x54; word 0xb4]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} extract secret "master": HKDF-Extract(the derived secret, 32     *)
+(* zero bytes).                                                              *)
+
+let RFC8448_1RTT_MASTER_SECRET = prove
+ (`tls_hkdf_extract tls_sha256 64
+    [word 0x43; word 0xde; word 0x77; word 0xe0; word 0xc7; word 0x77;
+     word 0x13; word 0x85; word 0x9a; word 0x94; word 0x4d; word 0xb9;
+     word 0xdb; word 0x25; word 0x90; word 0xb5; word 0x31; word 0x90;
+     word 0xa6; word 0x5b; word 0x3e; word 0xe2; word 0xe4; word 0xf1;
+     word 0x2d; word 0xd7; word 0xa0; word 0xbb; word 0x7c; word 0xe2;
+     word 0x54; word 0xb4]
+    (REPLICATE 32 (word 0)) =
+   [word 0x18; word 0xdf; word 0x06; word 0x84; word 0x3d; word 0x13;
+    word 0xa0; word 0x8b; word 0xf2; word 0xa4; word 0x49; word 0x84;
+    word 0x4c; word 0x5f; word 0x8a; word 0x47; word 0x80; word 0x01;
+    word 0xbc; word 0x4d; word 0x4c; word 0x62; word 0x79; word 0x84;
+    word 0xd5; word 0xa4; word 0x1d; word 0xa8; word 0xd0; word 0x40;
+    word 0x29; word 0x19]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The master secret from the handshake secret: HKDF-Extract(Derive-         *)
+(* Secret(handshake secret, "derived", ""), 0).                              *)
+
+let RFC8448_1RTT_MASTER_SECRET_CHAIN = prove
+ (`tls_hkdf_extract tls_sha256 64
+    (tls_derive_secret tls_sha256 64 32
+      [word 0x1d; word 0xc8; word 0x26; word 0xe9; word 0x36; word 0x06;
+       word 0xaa; word 0x6f; word 0xdc; word 0x0a; word 0xad; word 0xc1;
+       word 0x2f; word 0x74; word 0x1b; word 0x01; word 0x04; word 0x6a;
+       word 0xa6; word 0xb9; word 0x9f; word 0x69; word 0x1e; word 0xd2;
+       word 0x21; word 0xa9; word 0xf0; word 0xca; word 0x04; word 0x3f;
+       word 0xbe; word 0xac]
+      (tls_ascii "derived") [])
+    (REPLICATE 32 (word 0)) =
+   [word 0x18; word 0xdf; word 0x06; word 0x84; word 0x3d; word 0x13;
+    word 0xa0; word 0x8b; word 0xf2; word 0xa4; word 0x49; word 0x84;
+    word 0x4c; word 0x5f; word 0x8a; word 0x47; word 0x80; word 0x01;
+    word 0xbc; word 0x4d; word 0x4c; word 0x62; word 0x79; word 0x84;
+    word 0xd5; word 0xa4; word 0x1d; word 0xa8; word 0xd0; word 0x40;
+    word 0x29; word 0x19]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive write traffic keys for handshake data. (key, 16 bytes).   *)
+
+let RFC8448_1RTT_S_HS_KEY = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0xb6; word 0x7b; word 0x7d; word 0x69; word 0x0c; word 0xc1;
+     word 0x6c; word 0x4e; word 0x75; word 0xe5; word 0x42; word 0x13;
+     word 0xcb; word 0x2d; word 0x37; word 0xb4; word 0xe9; word 0xc9;
+     word 0x12; word 0xbc; word 0xde; word 0xd9; word 0x10; word 0x5d;
+     word 0x42; word 0xbe; word 0xfd; word 0x59; word 0xd3; word 0x91;
+     word 0xad; word 0x38]
+    (tls_ascii "key") [] 16 =
+   [word 0x3f; word 0xce; word 0x51; word 0x60; word 0x09; word 0xc2;
+    word 0x17; word 0x27; word 0xd0; word 0xf2; word 0xe4; word 0xe8;
+    word 0x6e; word 0xe4; word 0x03; word 0xbc]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive write traffic keys for handshake data. (IV, 12 bytes).    *)
+
+let RFC8448_1RTT_S_HS_IV = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0xb6; word 0x7b; word 0x7d; word 0x69; word 0x0c; word 0xc1;
+     word 0x6c; word 0x4e; word 0x75; word 0xe5; word 0x42; word 0x13;
+     word 0xcb; word 0x2d; word 0x37; word 0xb4; word 0xe9; word 0xc9;
+     word 0x12; word 0xbc; word 0xde; word 0xd9; word 0x10; word 0x5d;
+     word 0x42; word 0xbe; word 0xfd; word 0x59; word 0xd3; word 0x91;
+     word 0xad; word 0x38]
+    (tls_ascii "iv") [] 12 =
+   [word 0x5d; word 0x31; word 0x3e; word 0xb2; word 0x67; word 0x12;
+    word 0x76; word 0xee; word 0x13; word 0x00; word 0x0b; word 0x30]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive read traffic keys for handshake data. (key, 16 bytes).    *)
+
+let RFC8448_1RTT_C_HS_KEY = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0xb3; word 0xed; word 0xdb; word 0x12; word 0x6e; word 0x06;
+     word 0x7f; word 0x35; word 0xa7; word 0x80; word 0xb3; word 0xab;
+     word 0xf4; word 0x5e; word 0x2d; word 0x8f; word 0x3b; word 0x1a;
+     word 0x95; word 0x07; word 0x38; word 0xf5; word 0x2e; word 0x96;
+     word 0x00; word 0x74; word 0x6a; word 0x0e; word 0x27; word 0xa5;
+     word 0x5a; word 0x21]
+    (tls_ascii "key") [] 16 =
+   [word 0xdb; word 0xfa; word 0xa6; word 0x93; word 0xd1; word 0x76;
+    word 0x2c; word 0x5b; word 0x66; word 0x6a; word 0xf5; word 0xd9;
+    word 0x50; word 0x25; word 0x8d; word 0x01]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive read traffic keys for handshake data. (IV, 12 bytes).     *)
+
+let RFC8448_1RTT_C_HS_IV = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0xb3; word 0xed; word 0xdb; word 0x12; word 0x6e; word 0x06;
+     word 0x7f; word 0x35; word 0xa7; word 0x80; word 0xb3; word 0xab;
+     word 0xf4; word 0x5e; word 0x2d; word 0x8f; word 0x3b; word 0x1a;
+     word 0x95; word 0x07; word 0x38; word 0xf5; word 0x2e; word 0x96;
+     word 0x00; word 0x74; word 0x6a; word 0x0e; word 0x27; word 0xa5;
+     word 0x5a; word 0x21]
+    (tls_ascii "iv") [] 12 =
+   [word 0x5b; word 0xd3; word 0xc7; word 0x1b; word 0x83; word 0x6e;
+    word 0x0b; word 0x76; word 0xbb; word 0x73; word 0x26; word 0x5f]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} calculate finished "tls13 finished": the finished key from the   *)
+(* server handshake traffic secret.                                          *)
+
+let RFC8448_1RTT_S_FINISHED_KEY = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0xb6; word 0x7b; word 0x7d; word 0x69; word 0x0c; word 0xc1;
+     word 0x6c; word 0x4e; word 0x75; word 0xe5; word 0x42; word 0x13;
+     word 0xcb; word 0x2d; word 0x37; word 0xb4; word 0xe9; word 0xc9;
+     word 0x12; word 0xbc; word 0xde; word 0xd9; word 0x10; word 0x5d;
+     word 0x42; word 0xbe; word 0xfd; word 0x59; word 0xd3; word 0x91;
+     word 0xad; word 0x38]
+    (tls_ascii "finished") [] 32 =
+   [word 0x00; word 0x8d; word 0x3b; word 0x66; word 0xf8; word 0x16;
+    word 0xea; word 0x55; word 0x9f; word 0x96; word 0xb5; word 0x37;
+    word 0xe8; word 0x85; word 0xc3; word 0x1f; word 0xc0; word 0x68;
+    word 0xbf; word 0x49; word 0x2c; word 0x65; word 0x2f; word 0x01;
+    word 0xf2; word 0x88; word 0xa1; word 0xd8; word 0xcd; word 0xc1;
+    word 0x9f; word 0xc8]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} calculate finished "tls13 finished": verify_data = HMAC(finished *)
+(* key, Transcript-Hash(ClientHello ... CertificateVerify)), from the server *)
+(* handshake traffic secret.                                                 *)
+
+let RFC8448_1RTT_S_FINISHED = prove
+ (`tls_hmac tls_sha256 64
+    (tls_hkdf_expand_label tls_sha256 64 32
+      [word 0xb6; word 0x7b; word 0x7d; word 0x69; word 0x0c; word 0xc1;
+       word 0x6c; word 0x4e; word 0x75; word 0xe5; word 0x42; word 0x13;
+       word 0xcb; word 0x2d; word 0x37; word 0xb4; word 0xe9; word 0xc9;
+       word 0x12; word 0xbc; word 0xde; word 0xd9; word 0x10; word 0x5d;
+       word 0x42; word 0xbe; word 0xfd; word 0x59; word 0xd3; word 0x91;
+       word 0xad; word 0x38]
+      (tls_ascii "finished") [] 32)
+    (tls_transcript_hash tls_sha256
+      [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello;
+       rfc8448_1rtt_encrypted_extensions; rfc8448_1rtt_server_certificate;
+       rfc8448_1rtt_server_certificate_verify]) =
+   [word 0x9b; word 0x9b; word 0x14; word 0x1d; word 0x90; word 0x63;
+    word 0x37; word 0xfb; word 0xd2; word 0xcb; word 0xdc; word 0xe7;
+    word 0x1d; word 0xf4; word 0xde; word 0xda; word 0x4a; word 0xb4;
+    word 0x2c; word 0x30; word 0x95; word 0x72; word 0xcb; word 0x7f;
+    word 0xff; word 0xee; word 0x54; word 0x54; word 0xb7; word 0x8f;
+    word 0x07; word 0x18]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The server Finished message of the trace is its handshake header and that *)
+(* verify_data.                                                              *)
+
+let RFC8448_1RTT_S_FINISHED_MESSAGE = prove
+ (`tls_handshake (tls_msg_finished,
+     tls_hmac tls_sha256 64
+      (tls_hkdf_expand_label tls_sha256 64 32
+        [word 0xb6; word 0x7b; word 0x7d; word 0x69; word 0x0c; word 0xc1;
+         word 0x6c; word 0x4e; word 0x75; word 0xe5; word 0x42; word 0x13;
+         word 0xcb; word 0x2d; word 0x37; word 0xb4; word 0xe9; word 0xc9;
+         word 0x12; word 0xbc; word 0xde; word 0xd9; word 0x10; word 0x5d;
+         word 0x42; word 0xbe; word 0xfd; word 0x59; word 0xd3; word 0x91;
+         word 0xad; word 0x38]
+        (tls_ascii "finished") [] 32)
+      (tls_transcript_hash tls_sha256
+        [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello;
+         rfc8448_1rtt_encrypted_extensions; rfc8448_1rtt_server_certificate;
+         rfc8448_1rtt_server_certificate_verify])) =
+   rfc8448_1rtt_server_finished`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The transcript hash of the messages up to the server Finished.            *)
+
+let RFC8448_1RTT_TRANSCRIPT_SF = prove
+ (`tls_transcript_hash tls_sha256
+    [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello;
+     rfc8448_1rtt_encrypted_extensions; rfc8448_1rtt_server_certificate;
+     rfc8448_1rtt_server_certificate_verify;
+     rfc8448_1rtt_server_finished] =
+   [word 0x96; word 0x08; word 0x10; word 0x2a; word 0x0f; word 0x1c;
+    word 0xcc; word 0x6d; word 0xb6; word 0x25; word 0x0b; word 0x7b;
+    word 0x7e; word 0x41; word 0x7b; word 0x1a; word 0x00; word 0x0e;
+    word 0xaa; word 0xda; word 0x3d; word 0xaa; word 0xe4; word 0x77;
+    word 0x7a; word 0x76; word 0x86; word 0xc9; word 0xff; word 0x83;
+    word 0xdf; word 0x13]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret "tls13 c ap traffic".                              *)
+
+let RFC8448_1RTT_C_AP_TRAFFIC = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x18; word 0xdf; word 0x06; word 0x84; word 0x3d; word 0x13;
+     word 0xa0; word 0x8b; word 0xf2; word 0xa4; word 0x49; word 0x84;
+     word 0x4c; word 0x5f; word 0x8a; word 0x47; word 0x80; word 0x01;
+     word 0xbc; word 0x4d; word 0x4c; word 0x62; word 0x79; word 0x84;
+     word 0xd5; word 0xa4; word 0x1d; word 0xa8; word 0xd0; word 0x40;
+     word 0x29; word 0x19]
+    (tls_ascii "c ap traffic")
+    [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello;
+     rfc8448_1rtt_encrypted_extensions; rfc8448_1rtt_server_certificate;
+     rfc8448_1rtt_server_certificate_verify;
+     rfc8448_1rtt_server_finished] =
+   [word 0x9e; word 0x40; word 0x64; word 0x6c; word 0xe7; word 0x9a;
+    word 0x7f; word 0x9d; word 0xc0; word 0x5a; word 0xf8; word 0x88;
+    word 0x9b; word 0xce; word 0x65; word 0x52; word 0x87; word 0x5a;
+    word 0xfa; word 0x0b; word 0x06; word 0xdf; word 0x00; word 0x87;
+    word 0xf7; word 0x92; word 0xeb; word 0xb7; word 0xc1; word 0x75;
+    word 0x04; word 0xa5]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret "tls13 s ap traffic".                              *)
+
+let RFC8448_1RTT_S_AP_TRAFFIC = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x18; word 0xdf; word 0x06; word 0x84; word 0x3d; word 0x13;
+     word 0xa0; word 0x8b; word 0xf2; word 0xa4; word 0x49; word 0x84;
+     word 0x4c; word 0x5f; word 0x8a; word 0x47; word 0x80; word 0x01;
+     word 0xbc; word 0x4d; word 0x4c; word 0x62; word 0x79; word 0x84;
+     word 0xd5; word 0xa4; word 0x1d; word 0xa8; word 0xd0; word 0x40;
+     word 0x29; word 0x19]
+    (tls_ascii "s ap traffic")
+    [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello;
+     rfc8448_1rtt_encrypted_extensions; rfc8448_1rtt_server_certificate;
+     rfc8448_1rtt_server_certificate_verify;
+     rfc8448_1rtt_server_finished] =
+   [word 0xa1; word 0x1a; word 0xf9; word 0xf0; word 0x55; word 0x31;
+    word 0xf8; word 0x56; word 0xad; word 0x47; word 0x11; word 0x6b;
+    word 0x45; word 0xa9; word 0x50; word 0x32; word 0x82; word 0x04;
+    word 0xb4; word 0xf4; word 0x4b; word 0xfb; word 0x6b; word 0x3a;
+    word 0x4b; word 0x4f; word 0x1f; word 0x3f; word 0xcb; word 0x63;
+    word 0x16; word 0x43]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret "tls13 exp master".                                *)
+
+let RFC8448_1RTT_EXP_MASTER = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x18; word 0xdf; word 0x06; word 0x84; word 0x3d; word 0x13;
+     word 0xa0; word 0x8b; word 0xf2; word 0xa4; word 0x49; word 0x84;
+     word 0x4c; word 0x5f; word 0x8a; word 0x47; word 0x80; word 0x01;
+     word 0xbc; word 0x4d; word 0x4c; word 0x62; word 0x79; word 0x84;
+     word 0xd5; word 0xa4; word 0x1d; word 0xa8; word 0xd0; word 0x40;
+     word 0x29; word 0x19]
+    (tls_ascii "exp master")
+    [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello;
+     rfc8448_1rtt_encrypted_extensions; rfc8448_1rtt_server_certificate;
+     rfc8448_1rtt_server_certificate_verify;
+     rfc8448_1rtt_server_finished] =
+   [word 0xfe; word 0x22; word 0xf8; word 0x81; word 0x17; word 0x6e;
+    word 0xda; word 0x18; word 0xeb; word 0x8f; word 0x44; word 0x52;
+    word 0x9e; word 0x67; word 0x92; word 0xc5; word 0x0c; word 0x9a;
+    word 0x3f; word 0x89; word 0x45; word 0x2f; word 0x68; word 0xd8;
+    word 0xae; word 0x31; word 0x1b; word 0x43; word 0x09; word 0xd3;
+    word 0xcf; word 0x50]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive write traffic keys for application data. (key, 16 bytes). *)
+
+let RFC8448_1RTT_S_AP_KEY = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0xa1; word 0x1a; word 0xf9; word 0xf0; word 0x55; word 0x31;
+     word 0xf8; word 0x56; word 0xad; word 0x47; word 0x11; word 0x6b;
+     word 0x45; word 0xa9; word 0x50; word 0x32; word 0x82; word 0x04;
+     word 0xb4; word 0xf4; word 0x4b; word 0xfb; word 0x6b; word 0x3a;
+     word 0x4b; word 0x4f; word 0x1f; word 0x3f; word 0xcb; word 0x63;
+     word 0x16; word 0x43]
+    (tls_ascii "key") [] 16 =
+   [word 0x9f; word 0x02; word 0x28; word 0x3b; word 0x6c; word 0x9c;
+    word 0x07; word 0xef; word 0xc2; word 0x6b; word 0xb9; word 0xf2;
+    word 0xac; word 0x92; word 0xe3; word 0x56]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive write traffic keys for application data. (IV, 12 bytes).  *)
+
+let RFC8448_1RTT_S_AP_IV = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0xa1; word 0x1a; word 0xf9; word 0xf0; word 0x55; word 0x31;
+     word 0xf8; word 0x56; word 0xad; word 0x47; word 0x11; word 0x6b;
+     word 0x45; word 0xa9; word 0x50; word 0x32; word 0x82; word 0x04;
+     word 0xb4; word 0xf4; word 0x4b; word 0xfb; word 0x6b; word 0x3a;
+     word 0x4b; word 0x4f; word 0x1f; word 0x3f; word 0xcb; word 0x63;
+     word 0x16; word 0x43]
+    (tls_ascii "iv") [] 12 =
+   [word 0xcf; word 0x78; word 0x2b; word 0x88; word 0xdd; word 0x83;
+    word 0x54; word 0x9a; word 0xad; word 0xf1; word 0xe9; word 0x84]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {client} derive write traffic keys for application data. (key, 16 bytes). *)
+
+let RFC8448_1RTT_C_AP_KEY = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x9e; word 0x40; word 0x64; word 0x6c; word 0xe7; word 0x9a;
+     word 0x7f; word 0x9d; word 0xc0; word 0x5a; word 0xf8; word 0x88;
+     word 0x9b; word 0xce; word 0x65; word 0x52; word 0x87; word 0x5a;
+     word 0xfa; word 0x0b; word 0x06; word 0xdf; word 0x00; word 0x87;
+     word 0xf7; word 0x92; word 0xeb; word 0xb7; word 0xc1; word 0x75;
+     word 0x04; word 0xa5]
+    (tls_ascii "key") [] 16 =
+   [word 0x17; word 0x42; word 0x2d; word 0xda; word 0x59; word 0x6e;
+    word 0xd5; word 0xd9; word 0xac; word 0xd8; word 0x90; word 0xe3;
+    word 0xc6; word 0x3f; word 0x50; word 0x51]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {client} derive write traffic keys for application data. (IV, 12 bytes).  *)
+
+let RFC8448_1RTT_C_AP_IV = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x9e; word 0x40; word 0x64; word 0x6c; word 0xe7; word 0x9a;
+     word 0x7f; word 0x9d; word 0xc0; word 0x5a; word 0xf8; word 0x88;
+     word 0x9b; word 0xce; word 0x65; word 0x52; word 0x87; word 0x5a;
+     word 0xfa; word 0x0b; word 0x06; word 0xdf; word 0x00; word 0x87;
+     word 0xf7; word 0x92; word 0xeb; word 0xb7; word 0xc1; word 0x75;
+     word 0x04; word 0xa5]
+    (tls_ascii "iv") [] 12 =
+   [word 0x5b; word 0x78; word 0x92; word 0x3d; word 0xee; word 0x08;
+    word 0x57; word 0x90; word 0x33; word 0xe5; word 0x23; word 0xd9]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {client} calculate finished "tls13 finished": the finished key from the   *)
+(* client handshake traffic secret.                                          *)
+
+let RFC8448_1RTT_C_FINISHED_KEY = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0xb3; word 0xed; word 0xdb; word 0x12; word 0x6e; word 0x06;
+     word 0x7f; word 0x35; word 0xa7; word 0x80; word 0xb3; word 0xab;
+     word 0xf4; word 0x5e; word 0x2d; word 0x8f; word 0x3b; word 0x1a;
+     word 0x95; word 0x07; word 0x38; word 0xf5; word 0x2e; word 0x96;
+     word 0x00; word 0x74; word 0x6a; word 0x0e; word 0x27; word 0xa5;
+     word 0x5a; word 0x21]
+    (tls_ascii "finished") [] 32 =
+   [word 0xb8; word 0x0a; word 0xd0; word 0x10; word 0x15; word 0xfb;
+    word 0x2f; word 0x0b; word 0xd6; word 0x5f; word 0xf7; word 0xd4;
+    word 0xda; word 0x5d; word 0x6b; word 0xf8; word 0x3f; word 0x84;
+    word 0x82; word 0x1d; word 0x1f; word 0x87; word 0xfd; word 0xc7;
+    word 0xd3; word 0xc7; word 0x5b; word 0x5a; word 0x7b; word 0x42;
+    word 0xd9; word 0xc4]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {client} calculate finished "tls13 finished": verify_data = HMAC(finished *)
+(* key, Transcript-Hash(ClientHello ... server Finished)), from the client   *)
+(* handshake traffic secret.                                                 *)
+
+let RFC8448_1RTT_C_FINISHED = prove
+ (`tls_hmac tls_sha256 64
+    (tls_hkdf_expand_label tls_sha256 64 32
+      [word 0xb3; word 0xed; word 0xdb; word 0x12; word 0x6e; word 0x06;
+       word 0x7f; word 0x35; word 0xa7; word 0x80; word 0xb3; word 0xab;
+       word 0xf4; word 0x5e; word 0x2d; word 0x8f; word 0x3b; word 0x1a;
+       word 0x95; word 0x07; word 0x38; word 0xf5; word 0x2e; word 0x96;
+       word 0x00; word 0x74; word 0x6a; word 0x0e; word 0x27; word 0xa5;
+       word 0x5a; word 0x21]
+      (tls_ascii "finished") [] 32)
+    (tls_transcript_hash tls_sha256
+      [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello;
+       rfc8448_1rtt_encrypted_extensions; rfc8448_1rtt_server_certificate;
+       rfc8448_1rtt_server_certificate_verify;
+       rfc8448_1rtt_server_finished]) =
+   [word 0xa8; word 0xec; word 0x43; word 0x6d; word 0x67; word 0x76;
+    word 0x34; word 0xae; word 0x52; word 0x5a; word 0xc1; word 0xfc;
+    word 0xeb; word 0xe1; word 0x1a; word 0x03; word 0x9e; word 0xc1;
+    word 0x76; word 0x94; word 0xfa; word 0xc6; word 0xe9; word 0x85;
+    word 0x27; word 0xb6; word 0x42; word 0xf2; word 0xed; word 0xd5;
+    word 0xce; word 0x61]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The client Finished message of the trace is its handshake header and that *)
+(* verify_data.                                                              *)
+
+let RFC8448_1RTT_C_FINISHED_MESSAGE = prove
+ (`tls_handshake (tls_msg_finished,
+     tls_hmac tls_sha256 64
+      (tls_hkdf_expand_label tls_sha256 64 32
+        [word 0xb3; word 0xed; word 0xdb; word 0x12; word 0x6e; word 0x06;
+         word 0x7f; word 0x35; word 0xa7; word 0x80; word 0xb3; word 0xab;
+         word 0xf4; word 0x5e; word 0x2d; word 0x8f; word 0x3b; word 0x1a;
+         word 0x95; word 0x07; word 0x38; word 0xf5; word 0x2e; word 0x96;
+         word 0x00; word 0x74; word 0x6a; word 0x0e; word 0x27; word 0xa5;
+         word 0x5a; word 0x21]
+        (tls_ascii "finished") [] 32)
+      (tls_transcript_hash tls_sha256
+        [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello;
+         rfc8448_1rtt_encrypted_extensions; rfc8448_1rtt_server_certificate;
+         rfc8448_1rtt_server_certificate_verify;
+         rfc8448_1rtt_server_finished])) =
+   rfc8448_1rtt_client_finished`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The transcript hash of the messages up to the client Finished.            *)
+
+let RFC8448_1RTT_TRANSCRIPT_CF = prove
+ (`tls_transcript_hash tls_sha256
+    [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello;
+     rfc8448_1rtt_encrypted_extensions; rfc8448_1rtt_server_certificate;
+     rfc8448_1rtt_server_certificate_verify; rfc8448_1rtt_server_finished;
+     rfc8448_1rtt_client_finished] =
+   [word 0x20; word 0x91; word 0x45; word 0xa9; word 0x6e; word 0xe8;
+    word 0xe2; word 0xa1; word 0x22; word 0xff; word 0x81; word 0x00;
+    word 0x47; word 0xcc; word 0x95; word 0x26; word 0x84; word 0x65;
+    word 0x8d; word 0x60; word 0x49; word 0xe8; word 0x64; word 0x29;
+    word 0x42; word 0x6d; word 0xb8; word 0x7c; word 0x54; word 0xad;
+    word 0x14; word 0x3d]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {client} derive secret "tls13 res master".                                *)
+
+let RFC8448_1RTT_RES_MASTER = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x18; word 0xdf; word 0x06; word 0x84; word 0x3d; word 0x13;
+     word 0xa0; word 0x8b; word 0xf2; word 0xa4; word 0x49; word 0x84;
+     word 0x4c; word 0x5f; word 0x8a; word 0x47; word 0x80; word 0x01;
+     word 0xbc; word 0x4d; word 0x4c; word 0x62; word 0x79; word 0x84;
+     word 0xd5; word 0xa4; word 0x1d; word 0xa8; word 0xd0; word 0x40;
+     word 0x29; word 0x19]
+    (tls_ascii "res master")
+    [rfc8448_1rtt_client_hello; rfc8448_1rtt_server_hello;
+     rfc8448_1rtt_encrypted_extensions; rfc8448_1rtt_server_certificate;
+     rfc8448_1rtt_server_certificate_verify; rfc8448_1rtt_server_finished;
+     rfc8448_1rtt_client_finished] =
+   [word 0x7d; word 0xf2; word 0x35; word 0xf2; word 0x03; word 0x1d;
+    word 0x2a; word 0x05; word 0x12; word 0x87; word 0xd0; word 0x2b;
+    word 0x02; word 0x41; word 0xb0; word 0xbf; word 0xda; word 0xf8;
+    word 0x6c; word 0xc8; word 0x56; word 0x23; word 0x1f; word 0x2d;
+    word 0x5a; word 0xba; word 0x46; word 0xc4; word 0x34; word 0xec;
+    word 0x19; word 0x6c]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} generate resumption secret "tls13 resumption": the context is    *)
+(* the ticket nonce, of 2 bytes.                                             *)
+
+let RFC8448_1RTT_RESUMPTION = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x7d; word 0xf2; word 0x35; word 0xf2; word 0x03; word 0x1d;
+     word 0x2a; word 0x05; word 0x12; word 0x87; word 0xd0; word 0x2b;
+     word 0x02; word 0x41; word 0xb0; word 0xbf; word 0xda; word 0xf8;
+     word 0x6c; word 0xc8; word 0x56; word 0x23; word 0x1f; word 0x2d;
+     word 0x5a; word 0xba; word 0x46; word 0xc4; word 0x34; word 0xec;
+     word 0x19; word 0x6c]
+    (tls_ascii "resumption") [word 0x00; word 0x00] 32 =
+   [word 0x4e; word 0xcd; word 0x0e; word 0xb6; word 0xec; word 0x3b;
+    word 0x4d; word 0x87; word 0xf5; word 0xd6; word 0x02; word 0x8f;
+    word 0x92; word 0x2c; word 0xa4; word 0xc5; word 0x85; word 0x1a;
+    word 0x27; word 0x7f; word 0xd4; word 0x13; word 0x11; word 0xc9;
+    word 0xe6; word 0x2d; word 0x2c; word 0x94; word 0x92; word 0xe1;
+    word 0xc4; word 0xf3]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* The handshake with a HelloRetryRequest (RFC 8448, 5).                     *)
+(* ------------------------------------------------------------------------- *)
+
+(* {server} extract secret "early": HKDF-Extract of the zero salt and zero   *)
+(* IKM of 32 bytes.                                                          *)
+
+let RFC8448_HRR_EARLY_SECRET = prove
+ (`tls_hkdf_extract tls_sha256 64
+    (REPLICATE 32 (word 0)) (REPLICATE 32 (word 0)) =
+   [word 0x33; word 0xad; word 0x0a; word 0x1c; word 0x60; word 0x7e;
+    word 0xc0; word 0x3b; word 0x09; word 0xe6; word 0xcd; word 0x98;
+    word 0x93; word 0x68; word 0x0c; word 0xe2; word 0x10; word 0xad;
+    word 0xf3; word 0x00; word 0xaa; word 0x1f; word 0x26; word 0x60;
+    word 0xe1; word 0xb2; word 0x2e; word 0x10; word 0xf1; word 0x70;
+    word 0xf9; word 0x2a]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The transcript hash of the empty list of messages (the "hash" of the      *)
+(* Derive-Secret steps for "derived").                                       *)
+
+let RFC8448_HRR_TRANSCRIPT_EMPTY = prove
+ (`tls_transcript_hash tls_sha256 [] =
+   [word 0xe3; word 0xb0; word 0xc4; word 0x42; word 0x98; word 0xfc;
+    word 0x1c; word 0x14; word 0x9a; word 0xfb; word 0xf4; word 0xc8;
+    word 0x99; word 0x6f; word 0xb9; word 0x24; word 0x27; word 0xae;
+    word 0x41; word 0xe4; word 0x64; word 0x9b; word 0x93; word 0x4c;
+    word 0xa4; word 0x95; word 0x99; word 0x1b; word 0x78; word 0x52;
+    word 0xb8; word 0x55]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret for handshake "tls13 derived": Derive-Secret(early *)
+(* secret, "derived", "").                                                   *)
+
+let RFC8448_HRR_DERIVED_HANDSHAKE = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x33; word 0xad; word 0x0a; word 0x1c; word 0x60; word 0x7e;
+     word 0xc0; word 0x3b; word 0x09; word 0xe6; word 0xcd; word 0x98;
+     word 0x93; word 0x68; word 0x0c; word 0xe2; word 0x10; word 0xad;
+     word 0xf3; word 0x00; word 0xaa; word 0x1f; word 0x26; word 0x60;
+     word 0xe1; word 0xb2; word 0x2e; word 0x10; word 0xf1; word 0x70;
+     word 0xf9; word 0x2a]
+    (tls_ascii "derived") [] =
+   [word 0x6f; word 0x26; word 0x15; word 0xa1; word 0x08; word 0xc7;
+    word 0x02; word 0xc5; word 0x67; word 0x8f; word 0x54; word 0xfc;
+    word 0x9d; word 0xba; word 0xb6; word 0x97; word 0x16; word 0xc0;
+    word 0x76; word 0x18; word 0x9c; word 0x48; word 0x25; word 0x0c;
+    word 0xeb; word 0xea; word 0xc3; word 0x57; word 0x6c; word 0x36;
+    word 0x11; word 0xba]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} extract secret "handshake": HKDF-Extract(the derived secret, the *)
+(* (EC)DHE shared secret).                                                   *)
+
+let RFC8448_HRR_HANDSHAKE_SECRET = prove
+ (`tls_hkdf_extract tls_sha256 64
+    [word 0x6f; word 0x26; word 0x15; word 0xa1; word 0x08; word 0xc7;
+     word 0x02; word 0xc5; word 0x67; word 0x8f; word 0x54; word 0xfc;
+     word 0x9d; word 0xba; word 0xb6; word 0x97; word 0x16; word 0xc0;
+     word 0x76; word 0x18; word 0x9c; word 0x48; word 0x25; word 0x0c;
+     word 0xeb; word 0xea; word 0xc3; word 0x57; word 0x6c; word 0x36;
+     word 0x11; word 0xba]
+    [word 0xc1; word 0x42; word 0xce; word 0x13; word 0xca; word 0x11;
+     word 0xb5; word 0xc2; word 0x23; word 0x36; word 0x52; word 0xe6;
+     word 0x3a; word 0xd3; word 0xd9; word 0x78; word 0x44; word 0xf1;
+     word 0x62; word 0x1f; word 0xbf; word 0xb9; word 0xde; word 0x69;
+     word 0xd5; word 0x47; word 0xdc; word 0x8f; word 0xed; word 0xea;
+     word 0xbe; word 0xb4] =
+   [word 0xce; word 0x02; word 0x2e; word 0x5e; word 0x6e; word 0x81;
+    word 0xe5; word 0x07; word 0x36; word 0xd7; word 0x73; word 0xf2;
+    word 0xd3; word 0xad; word 0xfc; word 0xe8; word 0x22; word 0x0d;
+    word 0x04; word 0x9b; word 0xf5; word 0x10; word 0xf0; word 0xdb;
+    word 0xfa; word 0xc9; word 0x27; word 0xef; word 0x42; word 0x43;
+    word 0xb1; word 0x48]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The transcript hash of the messages up to the ServerHello (the first      *)
+(* ClientHello replaced by its message_hash message, RFC 8446, 4.4.1).       *)
+
+let RFC8448_HRR_TRANSCRIPT_SH = prove
+ (`tls_transcript_hash tls_sha256
+    [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+     rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello] =
+   [word 0x8a; word 0xa8; word 0xe8; word 0x28; word 0xec; word 0x2f;
+    word 0x8a; word 0x88; word 0x4f; word 0xec; word 0x95; word 0xa3;
+    word 0x13; word 0x9d; word 0xe0; word 0x1c; word 0x15; word 0xa3;
+    word 0xda; word 0xa7; word 0xff; word 0x5b; word 0xfc; word 0x3f;
+    word 0x4b; word 0xfc; word 0xc2; word 0x1b; word 0x43; word 0x8d;
+    word 0x7b; word 0xf8]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The handshake secret from the zero salt and IKM, by the key schedule of   *)
+(* RFC 8446, 7.1: HKDF-Extract(Derive-Secret(HKDF-Extract(0, 0), "derived",  *)
+(* ""), (EC)DHE).                                                            *)
+
+let RFC8448_HRR_HANDSHAKE_SECRET_CHAIN = prove
+ (`tls_hkdf_extract tls_sha256 64
+    (tls_derive_secret tls_sha256 64 32
+      (tls_hkdf_extract tls_sha256 64
+        (REPLICATE 32 (word 0)) (REPLICATE 32 (word 0)))
+      (tls_ascii "derived") [])
+    [word 0xc1; word 0x42; word 0xce; word 0x13; word 0xca; word 0x11;
+     word 0xb5; word 0xc2; word 0x23; word 0x36; word 0x52; word 0xe6;
+     word 0x3a; word 0xd3; word 0xd9; word 0x78; word 0x44; word 0xf1;
+     word 0x62; word 0x1f; word 0xbf; word 0xb9; word 0xde; word 0x69;
+     word 0xd5; word 0x47; word 0xdc; word 0x8f; word 0xed; word 0xea;
+     word 0xbe; word 0xb4] =
+   [word 0xce; word 0x02; word 0x2e; word 0x5e; word 0x6e; word 0x81;
+    word 0xe5; word 0x07; word 0x36; word 0xd7; word 0x73; word 0xf2;
+    word 0xd3; word 0xad; word 0xfc; word 0xe8; word 0x22; word 0x0d;
+    word 0x04; word 0x9b; word 0xf5; word 0x10; word 0xf0; word 0xdb;
+    word 0xfa; word 0xc9; word 0x27; word 0xef; word 0x42; word 0x43;
+    word 0xb1; word 0x48]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret "tls13 c hs traffic".                              *)
+
+let RFC8448_HRR_C_HS_TRAFFIC = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0xce; word 0x02; word 0x2e; word 0x5e; word 0x6e; word 0x81;
+     word 0xe5; word 0x07; word 0x36; word 0xd7; word 0x73; word 0xf2;
+     word 0xd3; word 0xad; word 0xfc; word 0xe8; word 0x22; word 0x0d;
+     word 0x04; word 0x9b; word 0xf5; word 0x10; word 0xf0; word 0xdb;
+     word 0xfa; word 0xc9; word 0x27; word 0xef; word 0x42; word 0x43;
+     word 0xb1; word 0x48]
+    (tls_ascii "c hs traffic")
+    [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+     rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello] =
+   [word 0x15; word 0x8a; word 0xa7; word 0xab; word 0x88; word 0x55;
+    word 0x07; word 0x35; word 0x82; word 0xb4; word 0x1d; word 0x67;
+    word 0x4b; word 0x40; word 0x55; word 0xca; word 0xbc; word 0xc5;
+    word 0x34; word 0x72; word 0x8f; word 0x65; word 0x93; word 0x14;
+    word 0x86; word 0x1b; word 0x4e; word 0x08; word 0xe2; word 0x01;
+    word 0x15; word 0x66]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret "tls13 s hs traffic".                              *)
+
+let RFC8448_HRR_S_HS_TRAFFIC = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0xce; word 0x02; word 0x2e; word 0x5e; word 0x6e; word 0x81;
+     word 0xe5; word 0x07; word 0x36; word 0xd7; word 0x73; word 0xf2;
+     word 0xd3; word 0xad; word 0xfc; word 0xe8; word 0x22; word 0x0d;
+     word 0x04; word 0x9b; word 0xf5; word 0x10; word 0xf0; word 0xdb;
+     word 0xfa; word 0xc9; word 0x27; word 0xef; word 0x42; word 0x43;
+     word 0xb1; word 0x48]
+    (tls_ascii "s hs traffic")
+    [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+     rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello] =
+   [word 0x34; word 0x03; word 0xe7; word 0x81; word 0xe2; word 0xaf;
+    word 0x7b; word 0x65; word 0x08; word 0xda; word 0x28; word 0x57;
+    word 0x4f; word 0x6e; word 0x95; word 0xa1; word 0xab; word 0xf1;
+    word 0x62; word 0xde; word 0x83; word 0xa9; word 0x79; word 0x27;
+    word 0xc3; word 0x76; word 0x72; word 0xa4; word 0xa0; word 0xce;
+    word 0xf8; word 0xa1]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret for master "tls13 derived": Derive-                *)
+(* Secret(handshake secret, "derived", "").                                  *)
+
+let RFC8448_HRR_DERIVED_MASTER = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0xce; word 0x02; word 0x2e; word 0x5e; word 0x6e; word 0x81;
+     word 0xe5; word 0x07; word 0x36; word 0xd7; word 0x73; word 0xf2;
+     word 0xd3; word 0xad; word 0xfc; word 0xe8; word 0x22; word 0x0d;
+     word 0x04; word 0x9b; word 0xf5; word 0x10; word 0xf0; word 0xdb;
+     word 0xfa; word 0xc9; word 0x27; word 0xef; word 0x42; word 0x43;
+     word 0xb1; word 0x48]
+    (tls_ascii "derived") [] =
+   [word 0xad; word 0x1c; word 0xbc; word 0xd3; word 0xa0; word 0xdc;
+    word 0x70; word 0x53; word 0xee; word 0xb3; word 0xed; word 0x3a;
+    word 0x47; word 0x90; word 0x1d; word 0x16; word 0xa9; word 0xfc;
+    word 0x63; word 0xa7; word 0x3c; word 0x64; word 0xbe; word 0xb5;
+    word 0x67; word 0x48; word 0x1a; word 0x7d; word 0xfb; word 0x3a;
+    word 0x2c; word 0xb3]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} extract secret "master": HKDF-Extract(the derived secret, 32     *)
+(* zero bytes).                                                              *)
+
+let RFC8448_HRR_MASTER_SECRET = prove
+ (`tls_hkdf_extract tls_sha256 64
+    [word 0xad; word 0x1c; word 0xbc; word 0xd3; word 0xa0; word 0xdc;
+     word 0x70; word 0x53; word 0xee; word 0xb3; word 0xed; word 0x3a;
+     word 0x47; word 0x90; word 0x1d; word 0x16; word 0xa9; word 0xfc;
+     word 0x63; word 0xa7; word 0x3c; word 0x64; word 0xbe; word 0xb5;
+     word 0x67; word 0x48; word 0x1a; word 0x7d; word 0xfb; word 0x3a;
+     word 0x2c; word 0xb3]
+    (REPLICATE 32 (word 0)) =
+   [word 0x11; word 0x31; word 0x54; word 0x5d; word 0x0b; word 0xaf;
+    word 0x79; word 0xdd; word 0xce; word 0x9b; word 0x87; word 0xf0;
+    word 0x69; word 0x45; word 0x78; word 0x1a; word 0x57; word 0xdd;
+    word 0x18; word 0xef; word 0x37; word 0x8d; word 0xcd; word 0x20;
+    word 0x60; word 0xf8; word 0xf9; word 0xa5; word 0x69; word 0x02;
+    word 0x7e; word 0xd8]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The master secret from the handshake secret: HKDF-Extract(Derive-         *)
+(* Secret(handshake secret, "derived", ""), 0).                              *)
+
+let RFC8448_HRR_MASTER_SECRET_CHAIN = prove
+ (`tls_hkdf_extract tls_sha256 64
+    (tls_derive_secret tls_sha256 64 32
+      [word 0xce; word 0x02; word 0x2e; word 0x5e; word 0x6e; word 0x81;
+       word 0xe5; word 0x07; word 0x36; word 0xd7; word 0x73; word 0xf2;
+       word 0xd3; word 0xad; word 0xfc; word 0xe8; word 0x22; word 0x0d;
+       word 0x04; word 0x9b; word 0xf5; word 0x10; word 0xf0; word 0xdb;
+       word 0xfa; word 0xc9; word 0x27; word 0xef; word 0x42; word 0x43;
+       word 0xb1; word 0x48]
+      (tls_ascii "derived") [])
+    (REPLICATE 32 (word 0)) =
+   [word 0x11; word 0x31; word 0x54; word 0x5d; word 0x0b; word 0xaf;
+    word 0x79; word 0xdd; word 0xce; word 0x9b; word 0x87; word 0xf0;
+    word 0x69; word 0x45; word 0x78; word 0x1a; word 0x57; word 0xdd;
+    word 0x18; word 0xef; word 0x37; word 0x8d; word 0xcd; word 0x20;
+    word 0x60; word 0xf8; word 0xf9; word 0xa5; word 0x69; word 0x02;
+    word 0x7e; word 0xd8]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive write traffic keys for handshake data. (key, 16 bytes).   *)
+
+let RFC8448_HRR_S_HS_KEY = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x34; word 0x03; word 0xe7; word 0x81; word 0xe2; word 0xaf;
+     word 0x7b; word 0x65; word 0x08; word 0xda; word 0x28; word 0x57;
+     word 0x4f; word 0x6e; word 0x95; word 0xa1; word 0xab; word 0xf1;
+     word 0x62; word 0xde; word 0x83; word 0xa9; word 0x79; word 0x27;
+     word 0xc3; word 0x76; word 0x72; word 0xa4; word 0xa0; word 0xce;
+     word 0xf8; word 0xa1]
+    (tls_ascii "key") [] 16 =
+   [word 0x46; word 0x46; word 0xbf; word 0xac; word 0x17; word 0x12;
+    word 0xc4; word 0x26; word 0xcd; word 0x78; word 0xd8; word 0xa2;
+    word 0x4a; word 0x8a; word 0x6f; word 0x6b]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive write traffic keys for handshake data. (IV, 12 bytes).    *)
+
+let RFC8448_HRR_S_HS_IV = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x34; word 0x03; word 0xe7; word 0x81; word 0xe2; word 0xaf;
+     word 0x7b; word 0x65; word 0x08; word 0xda; word 0x28; word 0x57;
+     word 0x4f; word 0x6e; word 0x95; word 0xa1; word 0xab; word 0xf1;
+     word 0x62; word 0xde; word 0x83; word 0xa9; word 0x79; word 0x27;
+     word 0xc3; word 0x76; word 0x72; word 0xa4; word 0xa0; word 0xce;
+     word 0xf8; word 0xa1]
+    (tls_ascii "iv") [] 12 =
+   [word 0xc7; word 0xd3; word 0x95; word 0xc0; word 0x8d; word 0x62;
+    word 0xf2; word 0x97; word 0xd1; word 0x37; word 0x68; word 0xea]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive read traffic keys for handshake data. (key, 16 bytes).    *)
+
+let RFC8448_HRR_C_HS_KEY = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x15; word 0x8a; word 0xa7; word 0xab; word 0x88; word 0x55;
+     word 0x07; word 0x35; word 0x82; word 0xb4; word 0x1d; word 0x67;
+     word 0x4b; word 0x40; word 0x55; word 0xca; word 0xbc; word 0xc5;
+     word 0x34; word 0x72; word 0x8f; word 0x65; word 0x93; word 0x14;
+     word 0x86; word 0x1b; word 0x4e; word 0x08; word 0xe2; word 0x01;
+     word 0x15; word 0x66]
+    (tls_ascii "key") [] 16 =
+   [word 0x2f; word 0x1f; word 0x91; word 0x86; word 0x63; word 0xd5;
+    word 0x90; word 0xe7; word 0x42; word 0x11; word 0x49; word 0xa2;
+    word 0x9d; word 0x94; word 0xb0; word 0xb6]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive read traffic keys for handshake data. (IV, 12 bytes).     *)
+
+let RFC8448_HRR_C_HS_IV = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x15; word 0x8a; word 0xa7; word 0xab; word 0x88; word 0x55;
+     word 0x07; word 0x35; word 0x82; word 0xb4; word 0x1d; word 0x67;
+     word 0x4b; word 0x40; word 0x55; word 0xca; word 0xbc; word 0xc5;
+     word 0x34; word 0x72; word 0x8f; word 0x65; word 0x93; word 0x14;
+     word 0x86; word 0x1b; word 0x4e; word 0x08; word 0xe2; word 0x01;
+     word 0x15; word 0x66]
+    (tls_ascii "iv") [] 12 =
+   [word 0x41; word 0x4d; word 0x54; word 0x85; word 0x23; word 0x5e;
+    word 0x1a; word 0x68; word 0x87; word 0x93; word 0xbd; word 0x74]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} calculate finished "tls13 finished": the finished key from the   *)
+(* server handshake traffic secret.                                          *)
+
+let RFC8448_HRR_S_FINISHED_KEY = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x34; word 0x03; word 0xe7; word 0x81; word 0xe2; word 0xaf;
+     word 0x7b; word 0x65; word 0x08; word 0xda; word 0x28; word 0x57;
+     word 0x4f; word 0x6e; word 0x95; word 0xa1; word 0xab; word 0xf1;
+     word 0x62; word 0xde; word 0x83; word 0xa9; word 0x79; word 0x27;
+     word 0xc3; word 0x76; word 0x72; word 0xa4; word 0xa0; word 0xce;
+     word 0xf8; word 0xa1]
+    (tls_ascii "finished") [] 32 =
+   [word 0xe7; word 0xf8; word 0xbb; word 0x3e; word 0xa4; word 0xb6;
+    word 0xc3; word 0x0c; word 0x47; word 0x10; word 0xb3; word 0xd0;
+    word 0x9c; word 0x33; word 0x13; word 0x65; word 0x81; word 0x17;
+    word 0xe7; word 0x0b; word 0x09; word 0x7e; word 0x85; word 0x03;
+    word 0x68; word 0xe2; word 0x51; word 0x0c; word 0xa5; word 0x63;
+    word 0x1f; word 0x74]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} calculate finished "tls13 finished": verify_data = HMAC(finished *)
+(* key, Transcript-Hash(ClientHello ... CertificateVerify)), from the server *)
+(* handshake traffic secret.                                                 *)
+
+let RFC8448_HRR_S_FINISHED = prove
+ (`tls_hmac tls_sha256 64
+    (tls_hkdf_expand_label tls_sha256 64 32
+      [word 0x34; word 0x03; word 0xe7; word 0x81; word 0xe2; word 0xaf;
+       word 0x7b; word 0x65; word 0x08; word 0xda; word 0x28; word 0x57;
+       word 0x4f; word 0x6e; word 0x95; word 0xa1; word 0xab; word 0xf1;
+       word 0x62; word 0xde; word 0x83; word 0xa9; word 0x79; word 0x27;
+       word 0xc3; word 0x76; word 0x72; word 0xa4; word 0xa0; word 0xce;
+       word 0xf8; word 0xa1]
+      (tls_ascii "finished") [] 32)
+    (tls_transcript_hash tls_sha256
+      [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+       rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello;
+       rfc8448_hrr_encrypted_extensions; rfc8448_hrr_server_certificate;
+       rfc8448_hrr_server_certificate_verify]) =
+   [word 0x88; word 0x63; word 0xe6; word 0xbf; word 0xb0; word 0x42;
+    word 0x0a; word 0x92; word 0x7f; word 0xa2; word 0x7f; word 0x34;
+    word 0x33; word 0x6a; word 0x70; word 0xae; word 0x42; word 0x6e;
+    word 0x96; word 0x8e; word 0x3e; word 0xb8; word 0x84; word 0x94;
+    word 0x5b; word 0x96; word 0x85; word 0x6d; word 0xba; word 0x39;
+    word 0x76; word 0xd1]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The server Finished message of the trace is its handshake header and that *)
+(* verify_data.                                                              *)
+
+let RFC8448_HRR_S_FINISHED_MESSAGE = prove
+ (`tls_handshake (tls_msg_finished,
+     tls_hmac tls_sha256 64
+      (tls_hkdf_expand_label tls_sha256 64 32
+        [word 0x34; word 0x03; word 0xe7; word 0x81; word 0xe2; word 0xaf;
+         word 0x7b; word 0x65; word 0x08; word 0xda; word 0x28; word 0x57;
+         word 0x4f; word 0x6e; word 0x95; word 0xa1; word 0xab; word 0xf1;
+         word 0x62; word 0xde; word 0x83; word 0xa9; word 0x79; word 0x27;
+         word 0xc3; word 0x76; word 0x72; word 0xa4; word 0xa0; word 0xce;
+         word 0xf8; word 0xa1]
+        (tls_ascii "finished") [] 32)
+      (tls_transcript_hash tls_sha256
+        [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+         rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello;
+         rfc8448_hrr_encrypted_extensions; rfc8448_hrr_server_certificate;
+         rfc8448_hrr_server_certificate_verify])) =
+   rfc8448_hrr_server_finished`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The transcript hash of the messages up to the server Finished.            *)
+
+let RFC8448_HRR_TRANSCRIPT_SF = prove
+ (`tls_transcript_hash tls_sha256
+    [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+     rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello;
+     rfc8448_hrr_encrypted_extensions; rfc8448_hrr_server_certificate;
+     rfc8448_hrr_server_certificate_verify; rfc8448_hrr_server_finished] =
+   [word 0x50; word 0xf6; word 0x3c; word 0xbf; word 0x36; word 0xb0;
+    word 0xdd; word 0x04; word 0x9e; word 0x7a; word 0x0b; word 0xa2;
+    word 0x7d; word 0x64; word 0x55; word 0x74; word 0x5e; word 0xa2;
+    word 0xaa; word 0xac; word 0x54; word 0xbb; word 0x16; word 0x7f;
+    word 0x99; word 0x50; word 0xb2; word 0xb7; word 0xce; word 0x95;
+    word 0x09; word 0xda]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret "tls13 c ap traffic".                              *)
+
+let RFC8448_HRR_C_AP_TRAFFIC = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x11; word 0x31; word 0x54; word 0x5d; word 0x0b; word 0xaf;
+     word 0x79; word 0xdd; word 0xce; word 0x9b; word 0x87; word 0xf0;
+     word 0x69; word 0x45; word 0x78; word 0x1a; word 0x57; word 0xdd;
+     word 0x18; word 0xef; word 0x37; word 0x8d; word 0xcd; word 0x20;
+     word 0x60; word 0xf8; word 0xf9; word 0xa5; word 0x69; word 0x02;
+     word 0x7e; word 0xd8]
+    (tls_ascii "c ap traffic")
+    [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+     rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello;
+     rfc8448_hrr_encrypted_extensions; rfc8448_hrr_server_certificate;
+     rfc8448_hrr_server_certificate_verify; rfc8448_hrr_server_finished] =
+   [word 0x75; word 0xec; word 0xf4; word 0xb9; word 0x72; word 0x52;
+    word 0x5a; word 0xa0; word 0xdc; word 0xd0; word 0x57; word 0xc9;
+    word 0x94; word 0x4d; word 0x4c; word 0xd5; word 0xd8; word 0x26;
+    word 0x71; word 0xd8; word 0x84; word 0x31; word 0x41; word 0xd7;
+    word 0xdc; word 0x2a; word 0x4f; word 0xf1; word 0x5a; word 0x21;
+    word 0xdc; word 0x51]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret "tls13 s ap traffic".                              *)
+
+let RFC8448_HRR_S_AP_TRAFFIC = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x11; word 0x31; word 0x54; word 0x5d; word 0x0b; word 0xaf;
+     word 0x79; word 0xdd; word 0xce; word 0x9b; word 0x87; word 0xf0;
+     word 0x69; word 0x45; word 0x78; word 0x1a; word 0x57; word 0xdd;
+     word 0x18; word 0xef; word 0x37; word 0x8d; word 0xcd; word 0x20;
+     word 0x60; word 0xf8; word 0xf9; word 0xa5; word 0x69; word 0x02;
+     word 0x7e; word 0xd8]
+    (tls_ascii "s ap traffic")
+    [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+     rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello;
+     rfc8448_hrr_encrypted_extensions; rfc8448_hrr_server_certificate;
+     rfc8448_hrr_server_certificate_verify; rfc8448_hrr_server_finished] =
+   [word 0x5c; word 0x74; word 0xf8; word 0x7d; word 0xf0; word 0x42;
+    word 0x25; word 0xdb; word 0x0f; word 0x82; word 0x09; word 0xc9;
+    word 0xde; word 0x64; word 0x29; word 0xe4; word 0x94; word 0x35;
+    word 0xfd; word 0xef; word 0xa7; word 0xca; word 0xd6; word 0x18;
+    word 0x64; word 0x87; word 0x4d; word 0x12; word 0xf3; word 0x1c;
+    word 0xfc; word 0x8d]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive secret "tls13 exp master".                                *)
+
+let RFC8448_HRR_EXP_MASTER = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x11; word 0x31; word 0x54; word 0x5d; word 0x0b; word 0xaf;
+     word 0x79; word 0xdd; word 0xce; word 0x9b; word 0x87; word 0xf0;
+     word 0x69; word 0x45; word 0x78; word 0x1a; word 0x57; word 0xdd;
+     word 0x18; word 0xef; word 0x37; word 0x8d; word 0xcd; word 0x20;
+     word 0x60; word 0xf8; word 0xf9; word 0xa5; word 0x69; word 0x02;
+     word 0x7e; word 0xd8]
+    (tls_ascii "exp master")
+    [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+     rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello;
+     rfc8448_hrr_encrypted_extensions; rfc8448_hrr_server_certificate;
+     rfc8448_hrr_server_certificate_verify; rfc8448_hrr_server_finished] =
+   [word 0x7c; word 0x06; word 0xd3; word 0xae; word 0x10; word 0x6a;
+    word 0x3a; word 0x37; word 0x4a; word 0xce; word 0x48; word 0x37;
+    word 0xb3; word 0x98; word 0x5c; word 0xac; word 0x67; word 0x78;
+    word 0x0a; word 0x6e; word 0x2c; word 0x5c; word 0x04; word 0xb5;
+    word 0x83; word 0x19; word 0xd5; word 0x84; word 0xdf; word 0x09;
+    word 0xd2; word 0x23]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive write traffic keys for application data. (key, 16 bytes). *)
+
+let RFC8448_HRR_S_AP_KEY = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x5c; word 0x74; word 0xf8; word 0x7d; word 0xf0; word 0x42;
+     word 0x25; word 0xdb; word 0x0f; word 0x82; word 0x09; word 0xc9;
+     word 0xde; word 0x64; word 0x29; word 0xe4; word 0x94; word 0x35;
+     word 0xfd; word 0xef; word 0xa7; word 0xca; word 0xd6; word 0x18;
+     word 0x64; word 0x87; word 0x4d; word 0x12; word 0xf3; word 0x1c;
+     word 0xfc; word 0x8d]
+    (tls_ascii "key") [] 16 =
+   [word 0xf2; word 0x7a; word 0x5d; word 0x97; word 0xbd; word 0x25;
+    word 0x55; word 0x0c; word 0x48; word 0x23; word 0xb0; word 0xf3;
+    word 0xe5; word 0xd2; word 0x93; word 0x88]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {server} derive write traffic keys for application data. (IV, 12 bytes).  *)
+
+let RFC8448_HRR_S_AP_IV = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x5c; word 0x74; word 0xf8; word 0x7d; word 0xf0; word 0x42;
+     word 0x25; word 0xdb; word 0x0f; word 0x82; word 0x09; word 0xc9;
+     word 0xde; word 0x64; word 0x29; word 0xe4; word 0x94; word 0x35;
+     word 0xfd; word 0xef; word 0xa7; word 0xca; word 0xd6; word 0x18;
+     word 0x64; word 0x87; word 0x4d; word 0x12; word 0xf3; word 0x1c;
+     word 0xfc; word 0x8d]
+    (tls_ascii "iv") [] 12 =
+   [word 0x0d; word 0xd6; word 0x31; word 0xf7; word 0xb7; word 0x1c;
+    word 0xbb; word 0xc7; word 0x97; word 0xc3; word 0x5f; word 0xe7]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {client} derive write traffic keys for application data. (key, 16 bytes). *)
+
+let RFC8448_HRR_C_AP_KEY = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x75; word 0xec; word 0xf4; word 0xb9; word 0x72; word 0x52;
+     word 0x5a; word 0xa0; word 0xdc; word 0xd0; word 0x57; word 0xc9;
+     word 0x94; word 0x4d; word 0x4c; word 0xd5; word 0xd8; word 0x26;
+     word 0x71; word 0xd8; word 0x84; word 0x31; word 0x41; word 0xd7;
+     word 0xdc; word 0x2a; word 0x4f; word 0xf1; word 0x5a; word 0x21;
+     word 0xdc; word 0x51]
+    (tls_ascii "key") [] 16 =
+   [word 0xa7; word 0xeb; word 0x2a; word 0x05; word 0x25; word 0xeb;
+    word 0x43; word 0x31; word 0xd5; word 0x8f; word 0xcb; word 0xf9;
+    word 0xf7; word 0xca; word 0x2e; word 0x9c]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {client} derive write traffic keys for application data. (IV, 12 bytes).  *)
+
+let RFC8448_HRR_C_AP_IV = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x75; word 0xec; word 0xf4; word 0xb9; word 0x72; word 0x52;
+     word 0x5a; word 0xa0; word 0xdc; word 0xd0; word 0x57; word 0xc9;
+     word 0x94; word 0x4d; word 0x4c; word 0xd5; word 0xd8; word 0x26;
+     word 0x71; word 0xd8; word 0x84; word 0x31; word 0x41; word 0xd7;
+     word 0xdc; word 0x2a; word 0x4f; word 0xf1; word 0x5a; word 0x21;
+     word 0xdc; word 0x51]
+    (tls_ascii "iv") [] 12 =
+   [word 0x86; word 0xe8; word 0xbe; word 0x22; word 0x7c; word 0x1b;
+    word 0xd2; word 0xb3; word 0xe3; word 0x9c; word 0xb4; word 0x44]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {client} calculate finished "tls13 finished": the finished key from the   *)
+(* client handshake traffic secret.                                          *)
+
+let RFC8448_HRR_C_FINISHED_KEY = prove
+ (`tls_hkdf_expand_label tls_sha256 64 32
+    [word 0x15; word 0x8a; word 0xa7; word 0xab; word 0x88; word 0x55;
+     word 0x07; word 0x35; word 0x82; word 0xb4; word 0x1d; word 0x67;
+     word 0x4b; word 0x40; word 0x55; word 0xca; word 0xbc; word 0xc5;
+     word 0x34; word 0x72; word 0x8f; word 0x65; word 0x93; word 0x14;
+     word 0x86; word 0x1b; word 0x4e; word 0x08; word 0xe2; word 0x01;
+     word 0x15; word 0x66]
+    (tls_ascii "finished") [] 32 =
+   [word 0x81; word 0xbe; word 0x41; word 0x31; word 0xfb; word 0xb9;
+    word 0xb6; word 0xf4; word 0x47; word 0x14; word 0x50; word 0x84;
+    word 0x6f; word 0x74; word 0xfd; word 0x1e; word 0x68; word 0xc5;
+    word 0x22; word 0x4b; word 0xa7; word 0xc2; word 0xa8; word 0x67;
+    word 0x7f; word 0x5c; word 0x53; word 0xad; word 0x22; word 0x6f;
+    word 0xdc; word 0x13]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {client} calculate finished "tls13 finished": verify_data = HMAC(finished *)
+(* key, Transcript-Hash(ClientHello ... server Finished)), from the client   *)
+(* handshake traffic secret.                                                 *)
+
+let RFC8448_HRR_C_FINISHED = prove
+ (`tls_hmac tls_sha256 64
+    (tls_hkdf_expand_label tls_sha256 64 32
+      [word 0x15; word 0x8a; word 0xa7; word 0xab; word 0x88; word 0x55;
+       word 0x07; word 0x35; word 0x82; word 0xb4; word 0x1d; word 0x67;
+       word 0x4b; word 0x40; word 0x55; word 0xca; word 0xbc; word 0xc5;
+       word 0x34; word 0x72; word 0x8f; word 0x65; word 0x93; word 0x14;
+       word 0x86; word 0x1b; word 0x4e; word 0x08; word 0xe2; word 0x01;
+       word 0x15; word 0x66]
+      (tls_ascii "finished") [] 32)
+    (tls_transcript_hash tls_sha256
+      [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+       rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello;
+       rfc8448_hrr_encrypted_extensions; rfc8448_hrr_server_certificate;
+       rfc8448_hrr_server_certificate_verify;
+       rfc8448_hrr_server_finished]) =
+   [word 0x23; word 0xf5; word 0x2f; word 0xdb; word 0x07; word 0x09;
+    word 0xa5; word 0x5b; word 0xd7; word 0xf7; word 0x9b; word 0x99;
+    word 0x1f; word 0x25; word 0x48; word 0x40; word 0x87; word 0xbc;
+    word 0xfd; word 0x4d; word 0x43; word 0x80; word 0xb1; word 0x23;
+    word 0x26; word 0xa5; word 0x2a; word 0x28; word 0xb2; word 0xe3;
+    word 0x68; word 0xe1]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The client Finished message of the trace is its handshake header and that *)
+(* verify_data.                                                              *)
+
+let RFC8448_HRR_C_FINISHED_MESSAGE = prove
+ (`tls_handshake (tls_msg_finished,
+     tls_hmac tls_sha256 64
+      (tls_hkdf_expand_label tls_sha256 64 32
+        [word 0x15; word 0x8a; word 0xa7; word 0xab; word 0x88; word 0x55;
+         word 0x07; word 0x35; word 0x82; word 0xb4; word 0x1d; word 0x67;
+         word 0x4b; word 0x40; word 0x55; word 0xca; word 0xbc; word 0xc5;
+         word 0x34; word 0x72; word 0x8f; word 0x65; word 0x93; word 0x14;
+         word 0x86; word 0x1b; word 0x4e; word 0x08; word 0xe2; word 0x01;
+         word 0x15; word 0x66]
+        (tls_ascii "finished") [] 32)
+      (tls_transcript_hash tls_sha256
+        [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+         rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello;
+         rfc8448_hrr_encrypted_extensions; rfc8448_hrr_server_certificate;
+         rfc8448_hrr_server_certificate_verify;
+         rfc8448_hrr_server_finished])) =
+   rfc8448_hrr_client_finished`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* The transcript hash of the messages up to the client Finished.            *)
+
+let RFC8448_HRR_TRANSCRIPT_CF = prove
+ (`tls_transcript_hash tls_sha256
+    [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+     rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello;
+     rfc8448_hrr_encrypted_extensions; rfc8448_hrr_server_certificate;
+     rfc8448_hrr_server_certificate_verify; rfc8448_hrr_server_finished;
+     rfc8448_hrr_client_finished] =
+   [word 0x0e; word 0x8b; word 0x34; word 0x91; word 0x58; word 0xb8;
+    word 0x55; word 0xfd; word 0xcd; word 0x0c; word 0x11; word 0xdb;
+    word 0xbc; word 0x4e; word 0x83; word 0xe4; word 0x3c; word 0xaa;
+    word 0x6e; word 0x48; word 0x3c; word 0x6c; word 0x65; word 0xdf;
+    word 0x53; word 0x15; word 0x18; word 0x88; word 0xe5; word 0x01;
+    word 0x65; word 0xf4]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* {client} derive secret "tls13 res master".                                *)
+
+let RFC8448_HRR_RES_MASTER = prove
+ (`tls_derive_secret tls_sha256 64 32
+    [word 0x11; word 0x31; word 0x54; word 0x5d; word 0x0b; word 0xaf;
+     word 0x79; word 0xdd; word 0xce; word 0x9b; word 0x87; word 0xf0;
+     word 0x69; word 0x45; word 0x78; word 0x1a; word 0x57; word 0xdd;
+     word 0x18; word 0xef; word 0x37; word 0x8d; word 0xcd; word 0x20;
+     word 0x60; word 0xf8; word 0xf9; word 0xa5; word 0x69; word 0x02;
+     word 0x7e; word 0xd8]
+    (tls_ascii "res master")
+    [rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+     rfc8448_hrr_client_hello_2; rfc8448_hrr_server_hello;
+     rfc8448_hrr_encrypted_extensions; rfc8448_hrr_server_certificate;
+     rfc8448_hrr_server_certificate_verify; rfc8448_hrr_server_finished;
+     rfc8448_hrr_client_finished] =
+   [word 0x09; word 0x17; word 0x0c; word 0x6d; word 0x47; word 0x27;
+    word 0x21; word 0x56; word 0x6f; word 0x9c; word 0xf9; word 0x9b;
+    word 0x08; word 0x69; word 0x9d; word 0xaf; word 0xf5; word 0x61;
+    word 0xec; word 0x8f; word 0xb2; word 0x2d; word 0x5a; word 0x32;
+    word 0xc3; word 0xf9; word 0x4c; word 0xe0; word 0x09; word 0xb6;
+    word 0x99; word 0x75]`,
+  TLS_HKDF_SHA256_KAT_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* The tests, for the check that they are all there, with no hypotheses.     *)
+(* ------------------------------------------------------------------------- *)
+
+let TLS_SHA256_KATS = fun () ->
+ ["FIPS180_SHA256_ABC",FIPS180_SHA256_ABC;
+  "FIPS180_SHA256_EMPTY",FIPS180_SHA256_EMPTY;
+  "FIPS180_SHA256_448",FIPS180_SHA256_448;
+  "FIPS180_SHA256_896",FIPS180_SHA256_896; "SHA256_A55",SHA256_A55;
+  "SHA256_A56",SHA256_A56; "SHA256_A64",SHA256_A64;
+  "SHA256_A119",SHA256_A119; "SHA256_A120",SHA256_A120;
+  "RFC4231_HMAC_SHA256_1",RFC4231_HMAC_SHA256_1;
+  "RFC4231_HMAC_SHA256_2",RFC4231_HMAC_SHA256_2;
+  "RFC4231_HMAC_SHA256_3",RFC4231_HMAC_SHA256_3;
+  "RFC4231_HMAC_SHA256_4",RFC4231_HMAC_SHA256_4;
+  "RFC4231_HMAC_SHA256_5",RFC4231_HMAC_SHA256_5;
+  "RFC4231_HMAC_SHA256_6",RFC4231_HMAC_SHA256_6;
+  "RFC4231_HMAC_SHA256_7",RFC4231_HMAC_SHA256_7;
+  "HMAC_SHA256_KEY64",HMAC_SHA256_KEY64;
+  "HMAC_SHA256_KEY65",HMAC_SHA256_KEY65;
+  "RFC5869_HKDF_SHA256_1_PRK",RFC5869_HKDF_SHA256_1_PRK;
+  "RFC5869_HKDF_SHA256_1_OKM",RFC5869_HKDF_SHA256_1_OKM;
+  "RFC5869_HKDF_SHA256_2_PRK",RFC5869_HKDF_SHA256_2_PRK;
+  "RFC5869_HKDF_SHA256_2_OKM",RFC5869_HKDF_SHA256_2_OKM;
+  "RFC5869_HKDF_SHA256_3_PRK",RFC5869_HKDF_SHA256_3_PRK;
+  "RFC5869_HKDF_SHA256_3_OKM",RFC5869_HKDF_SHA256_3_OKM;
+  "RFC8448_1RTT_EARLY_SECRET",RFC8448_1RTT_EARLY_SECRET;
+  "RFC8448_1RTT_EARLY_SECRET_EMPTY_SALT",RFC8448_1RTT_EARLY_SECRET_EMPTY_SALT;
+  "RFC8448_1RTT_TRANSCRIPT_EMPTY",RFC8448_1RTT_TRANSCRIPT_EMPTY;
+  "RFC8448_1RTT_DERIVED_HANDSHAKE",RFC8448_1RTT_DERIVED_HANDSHAKE;
+  "RFC8448_1RTT_HANDSHAKE_SECRET",RFC8448_1RTT_HANDSHAKE_SECRET;
+  "RFC8448_1RTT_TRANSCRIPT_SH",RFC8448_1RTT_TRANSCRIPT_SH;
+  "RFC8448_1RTT_HANDSHAKE_SECRET_CHAIN",RFC8448_1RTT_HANDSHAKE_SECRET_CHAIN;
+  "RFC8448_1RTT_C_HS_TRAFFIC",RFC8448_1RTT_C_HS_TRAFFIC;
+  "RFC8448_1RTT_S_HS_TRAFFIC",RFC8448_1RTT_S_HS_TRAFFIC;
+  "RFC8448_1RTT_DERIVED_MASTER",RFC8448_1RTT_DERIVED_MASTER;
+  "RFC8448_1RTT_MASTER_SECRET",RFC8448_1RTT_MASTER_SECRET;
+  "RFC8448_1RTT_MASTER_SECRET_CHAIN",RFC8448_1RTT_MASTER_SECRET_CHAIN;
+  "RFC8448_1RTT_S_HS_KEY",RFC8448_1RTT_S_HS_KEY;
+  "RFC8448_1RTT_S_HS_IV",RFC8448_1RTT_S_HS_IV;
+  "RFC8448_1RTT_C_HS_KEY",RFC8448_1RTT_C_HS_KEY;
+  "RFC8448_1RTT_C_HS_IV",RFC8448_1RTT_C_HS_IV;
+  "RFC8448_1RTT_S_FINISHED_KEY",RFC8448_1RTT_S_FINISHED_KEY;
+  "RFC8448_1RTT_S_FINISHED",RFC8448_1RTT_S_FINISHED;
+  "RFC8448_1RTT_S_FINISHED_MESSAGE",RFC8448_1RTT_S_FINISHED_MESSAGE;
+  "RFC8448_1RTT_TRANSCRIPT_SF",RFC8448_1RTT_TRANSCRIPT_SF;
+  "RFC8448_1RTT_C_AP_TRAFFIC",RFC8448_1RTT_C_AP_TRAFFIC;
+  "RFC8448_1RTT_S_AP_TRAFFIC",RFC8448_1RTT_S_AP_TRAFFIC;
+  "RFC8448_1RTT_EXP_MASTER",RFC8448_1RTT_EXP_MASTER;
+  "RFC8448_1RTT_S_AP_KEY",RFC8448_1RTT_S_AP_KEY;
+  "RFC8448_1RTT_S_AP_IV",RFC8448_1RTT_S_AP_IV;
+  "RFC8448_1RTT_C_AP_KEY",RFC8448_1RTT_C_AP_KEY;
+  "RFC8448_1RTT_C_AP_IV",RFC8448_1RTT_C_AP_IV;
+  "RFC8448_1RTT_C_FINISHED_KEY",RFC8448_1RTT_C_FINISHED_KEY;
+  "RFC8448_1RTT_C_FINISHED",RFC8448_1RTT_C_FINISHED;
+  "RFC8448_1RTT_C_FINISHED_MESSAGE",RFC8448_1RTT_C_FINISHED_MESSAGE;
+  "RFC8448_1RTT_TRANSCRIPT_CF",RFC8448_1RTT_TRANSCRIPT_CF;
+  "RFC8448_1RTT_RES_MASTER",RFC8448_1RTT_RES_MASTER;
+  "RFC8448_1RTT_RESUMPTION",RFC8448_1RTT_RESUMPTION;
+  "RFC8448_HRR_EARLY_SECRET",RFC8448_HRR_EARLY_SECRET;
+  "RFC8448_HRR_TRANSCRIPT_EMPTY",RFC8448_HRR_TRANSCRIPT_EMPTY;
+  "RFC8448_HRR_DERIVED_HANDSHAKE",RFC8448_HRR_DERIVED_HANDSHAKE;
+  "RFC8448_HRR_HANDSHAKE_SECRET",RFC8448_HRR_HANDSHAKE_SECRET;
+  "RFC8448_HRR_TRANSCRIPT_SH",RFC8448_HRR_TRANSCRIPT_SH;
+  "RFC8448_HRR_HANDSHAKE_SECRET_CHAIN",RFC8448_HRR_HANDSHAKE_SECRET_CHAIN;
+  "RFC8448_HRR_C_HS_TRAFFIC",RFC8448_HRR_C_HS_TRAFFIC;
+  "RFC8448_HRR_S_HS_TRAFFIC",RFC8448_HRR_S_HS_TRAFFIC;
+  "RFC8448_HRR_DERIVED_MASTER",RFC8448_HRR_DERIVED_MASTER;
+  "RFC8448_HRR_MASTER_SECRET",RFC8448_HRR_MASTER_SECRET;
+  "RFC8448_HRR_MASTER_SECRET_CHAIN",RFC8448_HRR_MASTER_SECRET_CHAIN;
+  "RFC8448_HRR_S_HS_KEY",RFC8448_HRR_S_HS_KEY;
+  "RFC8448_HRR_S_HS_IV",RFC8448_HRR_S_HS_IV;
+  "RFC8448_HRR_C_HS_KEY",RFC8448_HRR_C_HS_KEY;
+  "RFC8448_HRR_C_HS_IV",RFC8448_HRR_C_HS_IV;
+  "RFC8448_HRR_S_FINISHED_KEY",RFC8448_HRR_S_FINISHED_KEY;
+  "RFC8448_HRR_S_FINISHED",RFC8448_HRR_S_FINISHED;
+  "RFC8448_HRR_S_FINISHED_MESSAGE",RFC8448_HRR_S_FINISHED_MESSAGE;
+  "RFC8448_HRR_TRANSCRIPT_SF",RFC8448_HRR_TRANSCRIPT_SF;
+  "RFC8448_HRR_C_AP_TRAFFIC",RFC8448_HRR_C_AP_TRAFFIC;
+  "RFC8448_HRR_S_AP_TRAFFIC",RFC8448_HRR_S_AP_TRAFFIC;
+  "RFC8448_HRR_EXP_MASTER",RFC8448_HRR_EXP_MASTER;
+  "RFC8448_HRR_S_AP_KEY",RFC8448_HRR_S_AP_KEY;
+  "RFC8448_HRR_S_AP_IV",RFC8448_HRR_S_AP_IV;
+  "RFC8448_HRR_C_AP_KEY",RFC8448_HRR_C_AP_KEY;
+  "RFC8448_HRR_C_AP_IV",RFC8448_HRR_C_AP_IV;
+  "RFC8448_HRR_C_FINISHED_KEY",RFC8448_HRR_C_FINISHED_KEY;
+  "RFC8448_HRR_C_FINISHED",RFC8448_HRR_C_FINISHED;
+  "RFC8448_HRR_C_FINISHED_MESSAGE",RFC8448_HRR_C_FINISHED_MESSAGE;
+  "RFC8448_HRR_TRANSCRIPT_CF",RFC8448_HRR_TRANSCRIPT_CF;
+  "RFC8448_HRR_RES_MASTER",RFC8448_HRR_RES_MASTER];;
