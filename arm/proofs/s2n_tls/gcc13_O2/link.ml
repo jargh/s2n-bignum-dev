@@ -472,6 +472,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extract_early_secret_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_key_schedule_update_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_schedule_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_crypto_parameters_new_keep_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_new_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_set_config_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_wipe_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1560,6 +1563,12 @@ let S2N_SERVER_KEY_SCHEDULE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_CRYPTO_PARAMETERS_NEW_KEEP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_CRYPTO_PARAMETERS_NEW_KEEP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CN_SET_CONFIG_FRESH =
+  relative_close S2N_CN_SET_CONFIG_FRESH;;
+let S2N_CN_WIPE_FRESH =
+  relative_close S2N_CN_WIPE_FRESH;;
+let S2N_CONNECTION_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CONNECTION_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
 
