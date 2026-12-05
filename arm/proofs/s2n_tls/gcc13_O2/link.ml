@@ -479,6 +479,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_kex_supported_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_configure_kex_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_set_cipher_as_server_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_set_cipher_as_tls_server_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_sendv_with_offset_total_size_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_validate_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_post_handshake_send_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1581,6 +1584,12 @@ let S2N_SET_CIPHER_AS_SERVER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_SET_CIPHER_AS_SERVER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_SET_CIPHER_AS_TLS_SERVER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_SET_CIPHER_AS_TLS_SERVER_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SENDV_WITH_OFFSET_TOTAL_SIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SENDV_WITH_OFFSET_TOTAL_SIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_EARLY_DATA_VALIDATE_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EARLY_DATA_VALIDATE_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_POST_HANDSHAKE_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_POST_HANDSHAKE_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
 
