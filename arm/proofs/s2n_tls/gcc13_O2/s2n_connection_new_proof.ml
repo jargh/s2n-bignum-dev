@@ -791,6 +791,8 @@ let S2N_CN_PHASE_STMT =
                read (memory :> bytes64(word(pc + got_EVP_PKEY_free))) s =
                pkf /\
                read (memory :> bytes64(word(pc + got_DH_free))) s = dff /\
+               read (memory :> bytes64(word(pc + got_s2n_null_cipher_suite)))
+                 s = word(pc + data_s2n_null_cipher_suite) /\
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\

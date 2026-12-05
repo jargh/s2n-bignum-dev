@@ -123,7 +123,8 @@ let () = List.iter (fun n -> ignore(layout n))
    "got_EVP_AEAD_CTX_free"; "got_X509_STORE_CTX_new";
    "got_X509_STORE_CTX_free"; "got_OPENSSL_sk_new_null";
    "got_OPENSSL_sk_pop_free_ex"; "got_globdat_X509_free";
-   "got_EVP_PKEY_free"; "got_DH_free"; "libs2n_data"; "libs2n_data_size";
+   "got_EVP_PKEY_free"; "got_DH_free"; "got_s2n_null_cipher_suite";
+   "data_s2n_null_cipher_suite"; "libs2n_data"; "libs2n_data_size";
    "libs2n_size"; "libs2n_tls_size"; "tls_s2n_errno"];;
 
 let () = assert
@@ -351,7 +352,9 @@ let S2N_CN_SET_CONFIG_FRESH = assume_spec S2N_CN_SET_CONFIG_FRESH_STMT;;
 (* frame is the connection, the thread-local block, AWS-LC's region, the     *)
 (* owned regions and its stack: 432 bytes for its frame and below it that of *)
 (* its callees, sk + 1232 at most (s2n_crypto_parameters_new), sk + 1664 in  *)
-(* all. The hypotheses are the contracts of the functions its callees call.  *)
+(* all. The hypotheses are the contracts of the functions its callees call   *)
+(* and the GOT slot of s2n_null_cipher_suite, which                          *)
+(* s2n_crypto_parameters_wipe reads.                                         *)
 (* The statement is assumed: a spec file of the function is still to be      *)
 (* written.                                                                  *)
 (* ------------------------------------------------------------------------- *)
@@ -575,6 +578,8 @@ let S2N_CN_WIPE_FRESH_STMT =
                read (memory :> bytes64(word(pc + got_EVP_PKEY_free))) s =
                pkf /\
                read (memory :> bytes64(word(pc + got_DH_free))) s = dff /\
+               read (memory :> bytes64(word(pc + got_s2n_null_cipher_suite)))
+                 s = word(pc + data_s2n_null_cipher_suite) /\
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\
@@ -774,6 +779,8 @@ let S2N_CONNECTION_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes64(word(pc + got_EVP_PKEY_free))) s =
                pkf /\
                read (memory :> bytes64(word(pc + got_DH_free))) s = dff /\
+               read (memory :> bytes64(word(pc + got_s2n_null_cipher_suite)))
+                 s = word(pc + data_s2n_null_cipher_suite) /\
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\
