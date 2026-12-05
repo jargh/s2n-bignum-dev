@@ -29,6 +29,18 @@
 (* of the statement at each exit (S2N_SVO_FRAME_TAC). The contracts are the  *)
 (* hypotheses of the statement and keep their labels (tsz, eds, mpl, psd,    *)
 (* ktl) in the assumptions.                                                  *)
+(*                                                                           *)
+(* The contracts tsz, eds and psd are the corrected ones of the spec (the    *)
+(* forms contract2, which the proofs of the callees meet). What they need    *)
+(* beyond the first versions: the output address of total_size is a local    *)
+(* of the frame, which is not NULL (S2N_SVO_OUT2_NZ); the fields of the      *)
+(* connection that eds reads are those of the state at the call, with the    *)
+(* ghosts htype, mn and hs12 of the statement for the bounded fields and the *)
+(* tables; the regions ws are apart from the window of the callees           *)
+(* (S2N_SVO_WS_FACT, from the window of the statement). Both facts are       *)
+(* assumed at the start of the main path (S2N_SVO_NZ_PURE). The antecedent   *)
+(* of psd mentions the regions ws, which S2N_SUBROUTINE_SIM_TAC cannot take  *)
+(* from the assumptions: S2N_SVO_CALL_ANT proves it before the call.         *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_sendv_with_offset_impl_spec.ml";;
@@ -150,6 +162,57 @@ let S2N_SVO_OUT_NZ = prove
   SUBGOAL_THEN `16 divides 0` MP_TAC THENL
    [REWRITE_TAC[DIVIDES_0]; ALL_TAC] THEN
   MESON_TAC[]);;
+
+(* the address out of the call of s2n_sendv_with_offset_total_size (the
+   local at sp + 128, in the frame of 144 bytes) is not NULL *)
+let S2N_SVO_OUT2_NZ = prove
+ (`!sp:int64 nn. 144 + nn <= val sp /\ 4272 <= nn
+     ==> ~(word_add (word_sub sp (word 144)) (word 128) = word 0)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN `word_add (word_sub sp (word 144)) (word 128):int64 =
+                word_sub sp (word 16)` SUBST1_TAC THENL
+   [CONV_TAC WORD_RULE; ALL_TAC] THEN
+  REWRITE_TAC[WORD_SUB_EQ_0] THEN
+  DISCH_THEN(MP_TAC o AP_TERM `val:int64->num`) THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  ASM_ARITH_TAC);;
+
+(* the regions ws apart from a region are apart from a region inside it, and
+   in particular from the window of the callees below the frame *)
+let S2N_SVO_NOV_SYM = prove
+ (`!x y:int64#num. nonoverlapping x y <=> nonoverlapping y x`,
+  REWRITE_TAC[FORALL_PAIR_THM] THEN REPEAT GEN_TAC THEN
+  MATCH_ACCEPT_TAC NONOVERLAPPING_SYM);;
+
+let S2N_SVO_WS_SUB = prove
+ (`!(a:int64) m (b:int64) n (ws:(int64#num)list).
+     contained (a,m) (b,n) /\ ALL (nonoverlapping (b,n)) ws
+     ==> ALL (nonoverlapping (a,m)) ws`,
+  REPEAT GEN_TAC THEN DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC MP_TAC) THEN
+  SPEC_TAC(`ws:(int64#num)list`,`ws:(int64#num)list`) THEN
+  LIST_INDUCT_TAC THEN REWRITE_TAC[ALL] THEN
+  STRIP_TAC THEN CONJ_TAC THENL
+   [MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
+    EXISTS_TAC `(b:int64),(n:num)` THEN
+    CONJ_TAC THENL
+     [ASM_REWRITE_TAC[];
+      ONCE_REWRITE_TAC[S2N_SVO_NOV_SYM] THEN ASM_REWRITE_TAC[]];
+    FIRST_X_ASSUM MATCH_MP_TAC THEN ASM_REWRITE_TAC[]]);;
+
+let S2N_SVO_WS_FACT = prove
+ (`!(sp:int64) nn (ws:(int64#num)list).
+     ALL (nonoverlapping (word_sub sp (word(144 + nn)),144 + nn)) ws
+     ==> ALL (nonoverlapping (word_sub (word_sub sp (word 144)) (word nn),nn))
+             ws`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC S2N_SVO_WS_SUB THEN
+  MAP_EVERY EXISTS_TAC [`word_sub (sp:int64) (word(144 + nn))`;
+                        `144 + nn`] THEN
+  ASM_REWRITE_TAC[] THEN
+  MATCH_MP_TAC CONTAINED_VAL_SUB THEN
+  SUBGOAL_THEN `word_sub (word_sub (sp:int64) (word 144)) (word nn) =
+                word_sub sp (word(144 + nn))` SUBST1_TAC THENL
+   [CONV_TAC WORD_RULE; ALL_TAC] THEN
+  REWRITE_TAC[WORD_SUB_REFL; VAL_WORD_0] THEN ARITH_TAC);;
 
 let S2N_SVO_SP_RESTORE = prove
  (`!(x:int64) k. word_add (word_sub x (word k)) (word k) = x`,
@@ -375,14 +438,14 @@ let S2N_SVO_INTRO_TAC =
     let pick nm = find (fun th -> S2N_SVO_HEAD nm (concl th)) ths in
     let unf d nm = REWRITE_RULE[d] (pick nm) in
     S2N_TLS_CONTRACTS_TAC (pick "tls_get_addr_contract") THEN
-    LABEL_TAC "tsz" (unf s2n_sendv_total_size_contract_gcc13_O2
-                       "s2n_sendv_total_size_contract_gcc13_O2") THEN
-    LABEL_TAC "eds" (unf s2n_sendv_early_data_contract_gcc13_O2
-                       "s2n_sendv_early_data_contract_gcc13_O2") THEN
+    LABEL_TAC "tsz" (unf s2n_sendv_total_size_contract2_gcc13_O2
+                       "s2n_sendv_total_size_contract2_gcc13_O2") THEN
+    LABEL_TAC "eds" (unf s2n_sendv_early_data_contract2_gcc13_O2
+                       "s2n_sendv_early_data_contract2_gcc13_O2") THEN
     LABEL_TAC "mpl" (unf s2n_sendv_min_payload_contract_gcc13_O2
                        "s2n_sendv_min_payload_contract_gcc13_O2") THEN
-    LABEL_TAC "psd" (unf s2n_sendv_psend_contract_gcc13_O2
-                       "s2n_sendv_psend_contract_gcc13_O2") THEN
+    LABEL_TAC "psd" (unf s2n_sendv_psend_contract2_gcc13_O2
+                       "s2n_sendv_psend_contract2_gcc13_O2") THEN
     LABEL_TAC "ktl" (unf s2n_sendv_ktls_contract_gcc13_O2
                        "s2n_sendv_ktls_contract_gcc13_O2") THEN
     MAP_EVERY ASSUME_TAC ths) THEN
@@ -436,6 +499,32 @@ let S2N_SVO_CALL name ilist k =
   W(fun (asl,_) ->
     let th = snd(find (fun (l,_) -> l = name) asl) in
     S2N_SVO_SIM th ilist k);;
+
+(* a call of a contract whose antecedent has facts about the regions ws (the
+   regions of the callee's window and the image apart from them): the
+   antecedent is proved first, the facts about ws from the assumptions once
+   the lists are expanded and the others by the arithmetic of the regions
+   (S2N_SUBROUTINE_SIM_TAC does the two in the other order, and gives up) *)
+let S2N_SVO_CALL_ANT name ilist0 k =
+  let sv = mk_var("s"^string_of_int(k-1),`:armstate`) in
+  let ilist = map (vsubst[sv,`s:armstate`]) ilist0 in
+  W(fun (asl,w) ->
+    let cth = snd(find (fun (l,_) -> l = name) asl) in
+    let value t =
+      try rhs(concl(snd(find (fun (_,th) -> is_eq(concl th) &&
+                                            lhand(concl th) = t) asl)))
+      with Failure _ -> t in
+    let th2 = SPECL (map value ilist) cth in
+    let ant = lhand(concl th2) in
+    SUBGOAL_THEN ant ASSUME_TAC THENL
+     [REWRITE_TAC[ALL; ALLPAIRS; PAIRWISE; NONOVERLAPPING_CLAUSES] THEN
+      ASM_REWRITE_TAC[] THEN
+      CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+      ALIGNED_WORD_TAC THEN REPEAT CONJ_TAC THEN
+      TRY(CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN NO_TAC) THEN
+      NONOVERLAPPING_TAC;
+      ALL_TAC] THEN
+    S2N_SVO_SIM cth ilist0 k);;
 
 let S2N_SVO_IO k =
   S2N_SVO_SIM S2N_CONNECTION_CHECK_IO_STATUS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
@@ -791,9 +880,20 @@ let S2N_SVO_TSZ k =
    [`offs:int64`; `word_add (read SP s) (word 128):int64`; `read X30 s`;
     `read SP s`] k;;
 
+(* the fields of the connection that the contract needs, with the ghosts: the
+   ones the statement gives (htype, mn, hs12) and the contents at the call *)
 let S2N_SVO_EDS k =
   S2N_SVO_W (k-1) 1 THEN
-  S2N_SVO_CALL "eds" [`conn:int64`; `read W1 s`; `read X30 s`; `read SP s`] k;;
+  S2N_SVO_CALL "eds"
+   [`conn:int64`; `read W1 s`;
+    `read (memory :> bytes32 conn) s`;
+    `read (memory :> bytes32 (word_add conn (word s2n_connection__mode))) s`;
+    `read (memory :> bytes32 (word_add conn
+       (word s2n_connection__early_data_state))) s`;
+    `read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__state_machine))) s`;
+    `htype:int32`; `mn:int32`; `hs12:num`;
+    `read X30 s`; `read SP s`] k;;
 
 let S2N_SVO_MPL k =
   S2N_SVO_CALL "mpl"
@@ -997,6 +1097,19 @@ let S2N_SVO_FLUSH_PURE =
     `rcd:num->byte->byte list->byte list` (X_CHOOSE_THEN
     `nxt:num->byte->byte list->num` (fun th ->
       ASSUME_TAC(SPECL [`lwe:int64`; `act:int64`] th)))));;
+
+(* the facts about the frame of the main path that the contracts of the
+   callees need: the output address of total_size is not NULL, and the
+   regions ws are apart from the window of the callees *)
+let S2N_SVO_NZ_PURE =
+  ASSUME_TAC(MATCH_MP S2N_SVO_OUT2_NZ
+    (CONJ (ASSUME `144 + nn <= val(stackpointer:int64)`)
+          (ASSUME `4272 <= nn`))) THEN
+  FIRST_ASSUM(fun th ->
+    if concl th = `ALL (nonoverlapping (word_sub (stackpointer:int64)
+                         (word(144 + nn)),144 + nn)) ws`
+    then ASSUME_TAC(MATCH_MP S2N_SVO_WS_FACT th)
+    else failwith "S2N_SVO_NZ_PURE");;
 
 let S2N_SVO_FIN_IF_DONE =
   W(fun (asl,w) ->
@@ -1752,7 +1865,7 @@ let S2N_SVO_MP_OLD =
   SUBGOAL_THEN `~(33 < val(actual:byte))` ASSUME_TAC THENL
    [S2N_SVO_USING [`val(actual:byte) <= 33`] ARITH_TAC; ALL_TAC] THEN
   S2N_SVO_PIECE_B THEN
-  S2N_SVO_CALL "psd" S2N_SVO_PSEND_ARGS 7 THEN
+  S2N_SVO_CALL_ANT "psd" S2N_SVO_PSEND_ARGS 7 THEN
   ARM_STEPS_TAC S2N_SVO_EXEC [8] THEN S2N_SVO_PCRES THEN
   S2N_SVO_MP_IT []
    [`cw:int64`; `dw:int64`; `aw:int64`; `lw:int64`; `orcl:int32`;
@@ -2192,6 +2305,7 @@ let S2N_SVO_MAIN_BODY =
 (* ------------------------------------------------------------------------- *)
 
 let S2N_SVO_PROOF_NZ =
+  S2N_SVO_NZ_PURE THEN
   S2N_SVO_LEMMA "tailIT" svo_it_tm ~concrete:true S2N_SVO_IT_TAC THEN
   S2N_SVO_LEMMA "tailIT2" svo_it2_tm ~concrete:true S2N_SVO_IT2_TAC THEN
   S2N_SVO_LEMMA "lhm" svo_lh_tm ~concrete:false S2N_SVO_LH_TAC THEN

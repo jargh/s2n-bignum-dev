@@ -10,8 +10,9 @@
 (*                                                                           *)
 (* The contracts of the statement of s2n_sendv_with_offset_impl are too      *)
 (* strong for the code in these clauses, so that each lemma below is about   *)
-(* a corrected contract (defined here, with the text of the original and the *)
-(* added hypotheses), which the lemma proves for the callee:                 *)
+(* a corrected contract (defined in s2n_sendv_with_offset_impl_spec.ml, with *)
+(* the text of the original and the added hypotheses), which the lemma       *)
+(* proves for the callee:                                                    *)
 (*                                                                           *)
 (* - s2n_sendv_total_size_contract_gcc13_O2: for an address out that is      *)
 (*   NULL the function reports S2N_ERR_NULL and returns -1 even for a valid  *)
@@ -88,48 +89,8 @@ let S2N_SCD_VALID_EQ = prove
 (* function reports S2N_ERR_NULL and returns -1 whatever the array is).      *)
 (* ------------------------------------------------------------------------- *)
 
-let s2n_sendv_total_size_contract2_gcc13_O2 = new_definition
- `s2n_sendv_total_size_contract2_gcc13_O2
-    (f:int64) (n:num) (pc:num) (tga:int64) (tlsb:int64) (ea:int64)
-    (el:num) (ev:num) (bufs:int64) (iovs:(int64#int64)list) <=>
-  !offs out returnaddress stackpointer.
-     aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\ ~(out = word 0) /\
-     tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
-     ALL (nonoverlapping (word_sub stackpointer (word n),n))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el; tlsb,libs2n_tls_size; bufs,16 * LENGTH iovs; out,8] /\
-     ALL (nonoverlapping (tlsb,libs2n_tls_size))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el; bufs,16 * LENGTH iovs; out,8] /\
-     ALL (nonoverlapping (out,8))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el; bufs,16 * LENGTH iovs]
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
-               read PC s = f /\
-               read X30 s = returnaddress /\
-               read SP s = stackpointer /\
-               read X0 s = bufs /\ read X1 s = word(LENGTH iovs) /\
-               read X2 s = offs /\ read X3 s = out /\
-               read (memory :> bytes(bufs,16 * LENGTH iovs)) s =
-               s2n_sendv_words_gcc13_O2 iovs /\
-               read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
-               read (memory :> bytes8
-                      (word(pc + data_s_s2n_stack_traces_enabled))) s =
-               word 0 /\
-               read (memory :> bytes(ea,el)) s = ev)
-          (\s. read PC s = returnaddress /\
-               (s2n_sendv_total_valid_gcc13_O2 bufs iovs offs /\
-                read X0 s = word 0 /\
-                read (memory :> bytes64 out) s =
-                word(s2n_sendv_total_gcc13_O2 iovs - val offs) \/
-                ~s2n_sendv_total_valid_gcc13_O2 bufs iovs offs /\
-                read X0 s = word 0xffffffff))
-          (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18; X30] ,,
-           MAYCHANGE [memory :> bytes(out,8);
-                      memory :> bytes(tlsb,libs2n_tls_size);
-                      memory :> bytes(word_sub stackpointer (word n),n)])`;;
+(* The definition of s2n_sendv_total_size_contract2_gcc13_O2 *)
+(* is in s2n_sendv_with_offset_impl_spec.ml. *)
 
 (* A window below the stack pointer inside a larger one *)
 let S2N_SCD_CONTAINED_SUB = prove
@@ -274,59 +235,8 @@ let S2N_SENDV_TOTAL_SIZE_CONTRACT_DISCHARGED = prove
 (* s2n_is_early_data_io reads). For a NULL connection the result is -1.      *)
 (* ------------------------------------------------------------------------- *)
 
-let s2n_sendv_early_data_contract2_gcc13_O2 = new_definition
- `s2n_sendv_early_data_contract2_gcc13_O2
-    (f:int64) (n:num) (pc:num) (tga:int64) (tlsb:int64) (ea:int64)
-    (el:num) (ev:num) <=>
-  !conn size fl mode eds sm htype mn hs12 returnaddress stackpointer.
-     aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\ val htype < 256 /\ val mn < 32 /\
-     tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
-     ALL (nonoverlapping (word_sub stackpointer (word n),n))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el; tlsb,libs2n_tls_size] /\
-     ALL (nonoverlapping (tlsb,libs2n_tls_size))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el] /\
-     (~(conn = word 0)
-      ==> nonoverlapping (conn,s2n_connection_size)
-                         (word_sub stackpointer (word n),n))
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
-               read PC s = f /\
-               read X30 s = returnaddress /\
-               read SP s = stackpointer /\
-               read X0 s = conn /\ read W1 s = size /\
-               (~(conn = word 0)
-                ==> read (memory :> bytes32 conn) s = fl /\
-                    read (memory :> bytes32(word_add conn
-                           (word s2n_connection__mode))) s = mode /\
-                    read (memory :> bytes32(word_add conn
-                           (word s2n_connection__early_data_state))) s = eds /\
-                    read (memory :> bytes32(word_add conn
-                           (word s2n_connection__handshake__state_machine)))
-                         s = sm /\
-                    read (memory :> bytes32(word_add conn
-                           (word s2n_connection__handshake__handshake_type)))
-                         s = htype /\
-                    read (memory :> bytes32(word_add conn
-                           (word s2n_connection__handshake__message_number)))
-                         s = mn) /\
-               read (memory :> bytes(word(pc + data_tls13_handshakes),32768))
-                    s =
-               num_of_wordlist tls13_handshakes_gcc13_O2 /\
-               read (memory :> bytes(word(pc + data_handshakes),32768)) s =
-               hs12 /\
-               read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
-               read (memory :> bytes8
-                      (word(pc + data_s_s2n_stack_traces_enabled))) s =
-               word 0 /\
-               read (memory :> bytes(ea,el)) s = ev)
-          (\s. read PC s = returnaddress /\
-               (read X0 s = word 0 \/ read X0 s = word 0xffffffff))
-          (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18; X30] ,,
-           MAYCHANGE [memory :> bytes(tlsb,libs2n_tls_size);
-                      memory :> bytes(word_sub stackpointer (word n),n)])`;;
+(* The definition of s2n_sendv_early_data_contract2_gcc13_O2 *)
+(* is in s2n_sendv_with_offset_impl_spec.ml. *)
 
 let S2N_SCD_EDV_DISCHARGE_STMT =
  `!n pc tga tlsb ea el ev.
@@ -411,90 +321,8 @@ let S2N_SENDV_EARLY_DATA_CONTRACT_DISCHARGED = prove
 (* ws overlapping the stack no frame is kept).                               *)
 (* ------------------------------------------------------------------------- *)
 
-let s2n_sendv_psend_contract2_gcc13_O2 = new_definition
- `s2n_sendv_psend_contract2_gcc13_O2
-    (f:int64) (n:num) (pc:num) (tga:int64) (tlsb:int64) (ea:int64)
-    (el:num) (ev:num) (conn:int64) (blocked:int64)
-    (vw:num->num->num->num->num->bool) (ws:(int64#num)list) <=>
-  !ver cv1a lwe cv1b cv2a act cv2b cv3 osize orc owc returnaddress
-   stackpointer.
-     aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\ ~(conn = word 0) /\
-     tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
-     vw cv1a cv1b cv2a cv2b cv3 /\
-     val orc <= val owc /\ val owc <= val osize /\
-     ALL (nonoverlapping (word_sub stackpointer (word n),n))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el; tlsb,libs2n_tls_size; conn,s2n_connection_size; blocked,4] /\
-     ALL (nonoverlapping (tlsb,libs2n_tls_size))
-         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el] /\
-     ALL (\r. ALL (nonoverlapping r) ws)
-         [word_sub stackpointer (word n),n; word pc,libs2n_size;
-          word(pc + libs2n_data),libs2n_data_size; ea,el]
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
-               read PC s = f /\
-               read X30 s = returnaddress /\
-               read SP s = stackpointer /\
-               read X0 s = conn /\ read X1 s = blocked /\
-               read (memory :> bytes8(word_add conn
-                      (word s2n_connection__actual_protocol_version))) s =
-               ver /\
-               read (memory :> bytes(word_add conn (word 4),108)) s = cv1a /\
-               read (memory :> bytes64(word_add conn
-                      (word s2n_connection__last_write_elapsed))) s = lwe /\
-               read (memory :> bytes(word_add conn (word 120),1632)) s =
-               cv1b /\
-               read (memory :> bytes(word_add conn (word 1912),168)) s =
-               cv2a /\
-               read (memory :> bytes64(word_add conn
-                      (word s2n_connection__active_application_bytes_consumed))
-                    ) s = act /\
-               read (memory :> bytes(word_add conn (word 2088),16)) s =
-               cv2b /\
-               read (memory :> bytes(word_add conn (word 2112),2168)) s =
-               cv3 /\
-               read (memory :> bytes32(word_add conn
-                      (word s2n_connection__out__blob__size))) s = osize /\
-               read (memory :> bytes32(word_add conn
-                      (word s2n_connection__out__read_cursor))) s = orc /\
-               read (memory :> bytes32(word_add conn
-                      (word s2n_connection__out__write_cursor))) s = owc /\
-               read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
-               read (memory :> bytes8
-                      (word(pc + data_s_s2n_stack_traces_enabled))) s =
-               word 0 /\
-               read (memory :> bytes(ea,el)) s = ev)
-          (\s. read PC s = returnaddress /\
-               (val ver <= 33 /\ read X0 s = word 0 \/
-                33 < val ver /\
-                (bit 31 (read X0 s) \/
-                     (?cv1a' cv1b' cv2a' cv2b' cv3' orc' owc'.
-                        vw cv1a' cv1b' cv2a' cv2b' cv3' /\
-                        val orc' <= val owc' /\ val owc' <= val osize /\
-                        read (memory :> bytes(word_add conn (word 4),108))
-                             s = cv1a' /\
-                        read (memory :> bytes(word_add conn (word 120),1632))
-                             s = cv1b' /\
-                        read (memory :> bytes(word_add conn (word 1912),168))
-                             s = cv2a' /\
-                        read (memory :> bytes(word_add conn (word 2088),16))
-                             s = cv2b' /\
-                        read (memory :> bytes(word_add conn (word 2112),2168))
-                             s = cv3' /\
-                        read (memory :> bytes32(word_add conn
-                               (word s2n_connection__out__read_cursor))) s =
-                        orc' /\
-                        read (memory :> bytes32(word_add conn
-                               (word s2n_connection__out__write_cursor))) s =
-                        owc'))))
-          (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18; X30] ,,
-           (if val ver <= 33
-            then MAYCHANGE [memory :> bytes(word_sub stackpointer (word n),n)]
-            else MAYCHANGE [memory :> bytes(word_sub stackpointer (word n),n);
-                            memory :> bytes(tlsb,libs2n_tls_size)] ,,
-                 MAYCHANGE (MAP (\r. memory :> bytes r) ws)))`;;
+(* The definition of s2n_sendv_psend_contract2_gcc13_O2 *)
+(* is in s2n_sendv_with_offset_impl_spec.ml. *)
 
 (* The lemma: n = m + 32 (the frame of the function and the window of the   *)
 (* callees), and the contracts of the four callees for a connection that is  *)

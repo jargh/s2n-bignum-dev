@@ -65,21 +65,55 @@
 (* later: the code splits the first record of a client with a CBC cipher in  *)
 (* TLS 1.0 and SSLv3 (1/n-1 splitting), which it does not cover.             *)
 (*                                                                           *)
-(* The functions that are not proved are hypotheses of the statement, as     *)
-(* contracts of a fixed form defined below: s2n_sendv_with_offset_total_size *)
-(* (a precise statement), s2n_early_data_validate_send (0 or -1),            *)
-(* s2n_record_min_write_payload_size (0 and a 16-bit value from 1 to 1500,   *)
-(* or -1), s2n_post_handshake_send (nothing up to TLS 1.2; for TLS 1.3 it    *)
-(* may change the regions ws and leaves the record view of the connection    *)
-(* one for which the abstract predicate vw holds), s2n_record_writev for an  *)
-(* array of iovecs (0 < k <= the length; the record fits in the output       *)
-(* buffer) and s2n_ktls_sendv_with_offset (the result is unspecified; it may *)
-(* change the regions ws). The record view of the connection (see            *)
+(* The callees that the proof uses through contracts of a fixed form,        *)
+(* defined below, are hypotheses of the statement:                           *)
+(* s2n_sendv_with_offset_total_size (a precise statement),                   *)
+(* s2n_early_data_validate_send (0 or -1), s2n_record_min_write_payload_size *)
+(* (0 and a 16-bit value from 1 to 1500, or -1), s2n_post_handshake_send     *)
+(* (nothing up to TLS 1.2; for TLS 1.3 it may change the regions ws and      *)
+(* leaves the record view of the connection one for which the abstract       *)
+(* predicate vw holds), s2n_record_writev for an array of iovecs (0 < k <=   *)
+(* the length; the record fits in the output buffer) and                     *)
+(* s2n_ktls_sendv_with_offset (the result is unspecified; it may change the  *)
+(* regions ws). The record view of the connection (see                       *)
 (* s2n_record_write_spec.ml) is given by the pieces cv1a, cv1b, cv2a, cv2b   *)
 (* and cv3, and the two counters of it that this function changes,           *)
 (* last_write_elapsed (lwe) and active_application_bytes_consumed (act),     *)
 (* which the contracts of s2n_record_writev do not depend on (they are       *)
 (* quantified there).                                                        *)
+(*                                                                           *)
+(* The contracts of s2n_sendv_with_offset_total_size,                        *)
+(* s2n_early_data_validate_send and s2n_post_handshake_send are the          *)
+(* corrected ones (their names end in contract2). The first version of this  *)
+(* statement had contracts that were too strong for these functions, which   *)
+(* were proved afterwards (their spec files);                                *)
+(* s2n_contracts_discharged_sendv.ml has the lemmas that prove each of the   *)
+(* three contracts from the theorem of the callee. The corrections, and what *)
+(* the statement assumes for them:                                           *)
+(* - s2n_sendv_with_offset_total_size: the contract needs ~(out = word 0)    *)
+(*   (with a NULL out the function reports S2N_ERR_NULL and returns -1 for   *)
+(*   any array). The function passes an address of its frame, which is not   *)
+(*   0, since the stack pointer is at least 144 + nn (nn >= 4272): the proof *)
+(*   shows it, the statement has nothing new.                                *)
+(* - s2n_early_data_validate_send: the contract needs val htype < 256 and    *)
+(*   val mn < 32 (the indices of the table of handshakes: htype is the       *)
+(*   handshake type, mn the message number, at                               *)
+(*   s2n_connection__handshake__message_number, which the statement now      *)
+(*   reads), the tables of handshakes of the image (the TLS 1.3 table        *)
+(*   exactly, the TLS 1.2 one as the ghost hs12, both in the writable data,  *)
+(*   which is apart from the regions of the statement), and the connection   *)
+(*   apart from the stack window (the statement has it). The statement       *)
+(*   assumes the two bounds for a connection that is not NULL, the message   *)
+(*   number and the two tables. The contract of                              *)
+(*   s2n_connection_get_remaining_early_data_size is a hypothesis of the     *)
+(*   discharge lemma (the callee needs it), not of this statement.           *)
+(* - s2n_post_handshake_send: the contract needs ~(conn = word 0), the       *)
+(*   thread-local block apart from the image, its data and (ea,el), and the  *)
+(*   regions ws apart from the stack window, the image, its data and         *)
+(*   (ea,el): the statement has them, for a connection and a pointer blocked *)
+(*   that are not NULL (the function calls it only then). The discharge      *)
+(*   lemma takes the window of the contract to be the window of the four     *)
+(*   callees of s2n_post_handshake_send plus the 32 bytes of its frame.      *)
 (*                                                                           *)
 (* The statement assumes that the buffer of out is allocated and that the    *)
 (* records fit in it (s2n_record_writev does not reallocate it), that the    *)
@@ -100,6 +134,7 @@ needs "arm/proofs/s2n_tls/relative.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/libs2n.ml";;
 needs "arm/proofs/utils/s2n_tls.ml";;
 needs "arm/proofs/s2n_tls/contracts.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/tls13_tables.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_calculate_stacktrace_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_check_io_status_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_is_quic_enabled_spec.ml";;
@@ -123,6 +158,10 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_config__monotonic_clock_ctx";
    "s2n_connection__max_outgoing_fragment_length";
    "s2n_connection__handshake__handshake_type";
+   "s2n_connection__handshake__message_number";
+   "s2n_connection__handshake__state_machine";
+   "s2n_connection__early_data_state"; "data_tls13_handshakes";
+   "data_handshakes";
    "s2n_connection__current_user_data_consumed";
    "s2n_connection__dynamic_record_resize_threshold";
    "s2n_connection__dynamic_record_timeout_threshold";
@@ -215,18 +254,21 @@ let s2n_sendv_kept_gcc13_O2 = new_definition
 (* ------------------------------------------------------------------------- *)
 (* The contract of s2n_sendv_with_offset_total_size at f for the array of    *)
 (* iovecs iovs at bufs, using at most n bytes of stack: called with bufs,    *)
-(* the count (LENGTH iovs), an offset offs and the address out of 8 bytes    *)
-(* in x0 to x3, it returns 0 and stores the total less offs at out if the    *)
-(* array is valid, and returns -1 (with s2n_errno set) if not.               *)
+(* the count (LENGTH iovs), an offset offs and an address out of 8 bytes     *)
+(* that is not NULL, in x0 to x3, it returns 0 and stores the total less     *)
+(* offs at out if the array is valid, and returns -1 (with s2n_errno set) if *)
+(* not. (With a NULL out the function reports S2N_ERR_NULL and returns -1    *)
+(* whatever the array is: the first version of this contract, without ~(out  *)
+(* = word 0), was too strong.)                                               *)
 (* ------------------------------------------------------------------------- *)
 
-let s2n_sendv_total_size_contract_gcc13_O2 = new_definition
- `s2n_sendv_total_size_contract_gcc13_O2
+let s2n_sendv_total_size_contract2_gcc13_O2 = new_definition
+ `s2n_sendv_total_size_contract2_gcc13_O2
     (f:int64) (n:num) (pc:num) (tga:int64) (tlsb:int64) (ea:int64)
     (el:num) (ev:num) (bufs:int64) (iovs:(int64#int64)list) <=>
   !offs out returnaddress stackpointer.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\
+     aligned 16 stackpointer /\ ~(out = word 0) /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      ALL (nonoverlapping (word_sub stackpointer (word n),n))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
@@ -267,29 +309,58 @@ let s2n_sendv_total_size_contract_gcc13_O2 = new_definition
 (* The contract of s2n_early_data_validate_send at f, using at most n bytes  *)
 (* of stack: called with conn in x0 and the 32-bit size in w1, it returns 0  *)
 (* or -1 in w0, and may change only the thread-local variables and the stack *)
-(* (it reads the connection).                                                *)
+(* (it reads the connection). The first version of this contract, for any    *)
+(* connection, was too strong: the function is proved for a connection that  *)
+(* is NULL (the result is -1) or is not NULL and apart from the stack        *)
+(* window, whose fields have the contents fl, mode, eds, sm, htype and mn,   *)
+(* with the indices of the table of handshakes in range (val htype < 256 and *)
+(* val mn < 32), and for the tables of handshakes of the image (the 32768    *)
+(* bytes of the TLS 1.3 table exactly, the TLS 1.2 table as hs12).           *)
 (* ------------------------------------------------------------------------- *)
 
-let s2n_sendv_early_data_contract_gcc13_O2 = new_definition
- `s2n_sendv_early_data_contract_gcc13_O2
+let s2n_sendv_early_data_contract2_gcc13_O2 = new_definition
+ `s2n_sendv_early_data_contract2_gcc13_O2
     (f:int64) (n:num) (pc:num) (tga:int64) (tlsb:int64) (ea:int64)
     (el:num) (ev:num) <=>
-  !conn size returnaddress stackpointer.
+  !conn size fl mode eds sm htype mn hs12 returnaddress stackpointer.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\
+     aligned 16 stackpointer /\ val htype < 256 /\ val mn < 32 /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      ALL (nonoverlapping (word_sub stackpointer (word n),n))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el; tlsb,libs2n_tls_size] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el]
+          ea,el] /\
+     (~(conn = word 0)
+      ==> nonoverlapping (conn,s2n_connection_size)
+                         (word_sub stackpointer (word n),n))
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = f /\
                read X30 s = returnaddress /\
                read SP s = stackpointer /\
                read X0 s = conn /\ read W1 s = size /\
+               (~(conn = word 0)
+                ==> read (memory :> bytes32 conn) s = fl /\
+                    read (memory :> bytes32(word_add conn
+                           (word s2n_connection__mode))) s = mode /\
+                    read (memory :> bytes32(word_add conn
+                           (word s2n_connection__early_data_state))) s = eds /\
+                    read (memory :> bytes32(word_add conn
+                           (word s2n_connection__handshake__state_machine)))
+                         s = sm /\
+                    read (memory :> bytes32(word_add conn
+                           (word s2n_connection__handshake__handshake_type)))
+                         s = htype /\
+                    read (memory :> bytes32(word_add conn
+                           (word s2n_connection__handshake__message_number)))
+                         s = mn) /\
+               read (memory :> bytes(word(pc + data_tls13_handshakes),32768))
+                    s =
+               num_of_wordlist tls13_handshakes_gcc13_O2 /\
+               read (memory :> bytes(word(pc + data_handshakes),32768)) s =
+               hs12 /\
                read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
@@ -351,29 +422,40 @@ let s2n_sendv_min_payload_contract_gcc13_O2 = new_definition
 (* the pointer blocked, using at most n bytes of stack, with the regions ws  *)
 (* that it may change and the predicate vw on the record view of the         *)
 (* connection (its pieces; see s2n_sendv_view1_gcc13_O2): called with conn   *)
-(* in x0 and blocked in x1 for a view with vw and a valid out stuffer, it    *)
-(* returns an int in w0. If the version byte of the connection is at most 33 *)
-(* (TLS 1.2) it returns 0 and changes only the stack. Otherwise it may      *)
-(* change the regions ws and the thread-local variables, and either fails    *)
-(* (a negative result) or leaves the connection with a record view for which *)
-(* vw holds and a valid stuffer out (its data pointer and size are kept).    *)
+(* (not NULL) in x0 and blocked in x1 for a view with vw and a valid out     *)
+(* stuffer, it returns an int in w0. If the version byte of the connection   *)
+(* is at most 33 (TLS 1.2) it returns 0 and changes only the stack.          *)
+(* Otherwise it may change the regions ws and the thread-local variables,    *)
+(* and either fails (a negative result) or leaves the connection with a      *)
+(* record view for which vw holds and a valid stuffer out (its data pointer  *)
+(* and size are kept). The thread-local block is apart from the image, its   *)
+(* data and the environment, and so are the regions ws and the stack window  *)
+(* (the callees write their frames and ws: with ws overlapping the stack no  *)
+(* frame is kept). (The first version of this contract, for any connection,  *)
+(* was too strong.)                                                          *)
 (* ------------------------------------------------------------------------- *)
 
-let s2n_sendv_psend_contract_gcc13_O2 = new_definition
- `s2n_sendv_psend_contract_gcc13_O2
+let s2n_sendv_psend_contract2_gcc13_O2 = new_definition
+ `s2n_sendv_psend_contract2_gcc13_O2
     (f:int64) (n:num) (pc:num) (tga:int64) (tlsb:int64) (ea:int64)
     (el:num) (ev:num) (conn:int64) (blocked:int64)
     (vw:num->num->num->num->num->bool) (ws:(int64#num)list) <=>
   !ver cv1a lwe cv1b cv2a act cv2b cv3 osize orc owc returnaddress
    stackpointer.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\
+     aligned 16 stackpointer /\ ~(conn = word 0) /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      vw cv1a cv1b cv2a cv2b cv3 /\
      val orc <= val owc /\ val owc <= val osize /\
      ALL (nonoverlapping (word_sub stackpointer (word n),n))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-          ea,el; tlsb,libs2n_tls_size; conn,s2n_connection_size; blocked,4]
+          ea,el; tlsb,libs2n_tls_size; conn,s2n_connection_size; blocked,4] /\
+     ALL (nonoverlapping (tlsb,libs2n_tls_size))
+         [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+          ea,el] /\
+     ALL (\r. ALL (nonoverlapping r) ws)
+         [word_sub stackpointer (word n),n; word pc,libs2n_size;
+          word(pc + libs2n_data),libs2n_data_size; ea,el]
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = f /\
@@ -574,7 +656,8 @@ let s2n_sendv_ktls_contract_gcc13_O2 = new_definition
 
 let S2N_SENDV_WITH_OFFSET_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
  `!conn bufs n offs blocked (iovs:(int64#int64)list) rc wc actual mode cpv
-   spv cfl cfg fflags mfl override htype c0 tth rth lwe time0 act cv1a cv1b
+   spv cfl cfg fflags mfl override htype mn hs12 c0 tth rth lwe time0 act
+   cv1a cv1b
    cv2a cv2b cv3 odata osize orc owc sendf ctx sa sl io iol eloc
    (outp:num->byte list) (intr:num->num) clk cctx fr frl
    (vw:num->num->num->num->num->bool) (ws:(int64#num)list) nn pc
@@ -604,14 +687,14 @@ let S2N_SENDV_WITH_OFFSET_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                ev conn bufs iovs (s2n_sendv_view1_gcc13_O2 a1 lw b1)
                (s2n_sendv_view2_gcc13_O2 a2 ac b2) c3 sa sl) /\
      s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx /\
-     s2n_sendv_total_size_contract_gcc13_O2
+     s2n_sendv_total_size_contract2_gcc13_O2
       (word(pc + s2n_sendv_with_offset_total_size)) nn pc tga tlsb ea el ev
       bufs iovs /\
-     s2n_sendv_early_data_contract_gcc13_O2
+     s2n_sendv_early_data_contract2_gcc13_O2
       (word(pc + s2n_early_data_validate_send)) nn pc tga tlsb ea el ev /\
      s2n_sendv_min_payload_contract_gcc13_O2
       (word(pc + s2n_record_min_write_payload_size)) nn pc tga tlsb ea el ev /\
-     s2n_sendv_psend_contract_gcc13_O2
+     s2n_sendv_psend_contract2_gcc13_O2
       (word(pc + s2n_post_handshake_send)) nn pc tga tlsb ea el ev conn
       blocked vw ws /\
      s2n_sendv_ktls_contract_gcc13_O2
@@ -624,6 +707,7 @@ let S2N_SENDV_WITH_OFFSET_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           ea,el] /\
      (~(conn = word 0)
       ==> val conn + s2n_connection_size <= 2 EXP 64 /\
+          val htype < 256 /\ val mn < 32 /\
           ALL (nonoverlapping (conn,s2n_connection_size))
               [word_sub stackpointer (word(144 + nn)),144 + nn;
                tlsb,libs2n_tls_size] /\
@@ -697,6 +781,9 @@ let S2N_SENDV_WITH_OFFSET_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes32(word_add conn
                       (word s2n_connection__handshake__handshake_type))) s =
                htype /\
+               read (memory :> bytes32(word_add conn
+                      (word s2n_connection__handshake__message_number))) s =
+               mn /\
                read (memory :> bytes64(word_add conn
                       (word s2n_connection__current_user_data_consumed))) s =
                c0 /\
@@ -736,6 +823,10 @@ let S2N_SENDV_WITH_OFFSET_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       (word s2n_connection__send_io_context))) s = ctx /\
                read (memory :> bytes(bufs,16 * n)) s =
                s2n_sendv_words_gcc13_O2 iovs /\
+               read (memory :> bytes(word(pc + data_tls13_handshakes),32768))
+                    s = num_of_wordlist tls13_handshakes_gcc13_O2 /\
+               read (memory :> bytes(word(pc + data_handshakes),32768)) s =
+               hs12 /\
                read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
                read (memory :> bytes64(word(pc + got_errno_location))) s =
                errf /\
