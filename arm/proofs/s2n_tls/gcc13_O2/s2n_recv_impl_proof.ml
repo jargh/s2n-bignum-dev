@@ -11,12 +11,15 @@
 (* s2n_atomic_flag_test, s2n_connection_is_quic_enabled,                     *)
 (* s2n_early_data_validate_recv, s2n_calculate_stacktrace for the error      *)
 (* reports). The loop is entered once: the call of s2n_read_full_record is   *)
-(* made through S2N_RI_RFR, a corollary of the assumed statement             *)
-(* S2N_RECV_IMPL_RFR_STMT (the committed theorem with the configuration      *)
-(* pointer and the length of the session id of the connection kept on        *)
-(* failure) for the first record of the stream, with the scenario of the     *)
-(* specification (the facts that its hypotheses need follow from those of    *)
-(* the specification and the header). A failure ends in the test of the      *)
+(* made through S2N_RI_RFR, a corollary of the theorem of                    *)
+(* s2n_read_full_record_keep_spec.ml (S2N_RI_KEEP, which this proof uses as  *)
+(* a hypothesis; it has its own proof in                                     *)
+(* s2n_read_full_record_keep_proof.ml): the committed theorem with the       *)
+(* configuration pointer and the length of the session id of the connection  *)
+(* kept on failure, and the contract of the error blinding with a frame that *)
+(* leaves them out, for the first record of the stream, with the scenario of *)
+(* the specification (the facts that its hypotheses need follow from those   *)
+(* of the specification and the header). A failure ends in the test of the   *)
 (* error (blocked, or the call of s2n_allowed_to_cache_connection and of the *)
 (* cache_delete callback); the success continues with the fields of the      *)
 (* connection read from the regions that the callee keeps,                   *)
@@ -408,8 +411,13 @@ let S2N_RI_RFR_POST =
 (* The statement: the hypotheses of the strengthened theorem except the     *)
 (* three that follow from the facts about the record, and those facts.      *)
 
+let S2N_RI_KEEP_STMT =
+  S2N_READ_FULL_RECORD_KEEP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
+
+let S2N_RI_KEEP = S2N_READ_FULL_RECORD_KEEP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+
 let S2N_RI_RFR_PARTS =
-  let vs,bod = strip_forall S2N_RECV_IMPL_RFR_STMT in
+  let vs,bod = strip_forall S2N_RI_KEEP_STMT in
   let hyp,ens = dest_imp bod in
   let f,args = strip_comb ens in
   vs,hyp,f,args;;
@@ -557,7 +565,7 @@ let S2N_RI_RFR = prove
     CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN ASM_REWRITE_TAC[];
     ALL_TAC] THEN
   SUBGOAL_THEN hyp0
-   (fun hth -> MP_TAC(MATCH_MP (SPEC_ALL S2N_RECV_IMPL_RFR) hth)) THENL
+   (fun hth -> MP_TAC(MATCH_MP (SPEC_ALL S2N_RI_KEEP) hth)) THENL
    [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
   MATCH_MP_TAC S2N_RI_POST_MONO THEN
   X_GEN_TAC `s:armstate` THEN REWRITE_TAC[] THEN

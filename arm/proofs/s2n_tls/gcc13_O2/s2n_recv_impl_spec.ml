@@ -83,14 +83,37 @@
 (* 1, in_status is 1 and the read cursor of in is val sz, its write cursor   *)
 (* LENGTH cn.                                                                *)
 (*                                                                           *)
-(* The theorem of s2n_read_full_record that the code uses here is            *)
-(* S2N_RECV_IMPL_RFR_STMT below: the committed statement with two additions  *)
-(* to the precondition and the postcondition, the configuration pointer and  *)
-(* the length of the session id of the connection (cfg0 and sid0), which the *)
-(* code of s2n_read_full_record and its callees do not write, kept when it   *)
-(* returns -1. It is ASSUMED (not proved), to be proved with the callee; the *)
-(* committed statement does not give them because its frame is the whole     *)
-(* connection.                                                               *)
+(* The theorem of s2n_read_full_record that the code uses here is that of    *)
+(* s2n_read_full_record_keep_spec.ml (proved in                              *)
+(* s2n_read_full_record_keep_proof.ml): the committed statement of           *)
+(* s2n_read_full_record_spec.ml with two additions to the precondition and   *)
+(* the postcondition, the configuration pointer and the length of the        *)
+(* session id of the connection (cfg0 and sid0), which the code of           *)
+(* s2n_read_full_record and its callees do not write, kept when it returns   *)
+(* -1 (the committed statement does not give them because its frame is the   *)
+(* whole connection). The statement below is relative to this theorem, as it *)
+(* is to those of the other callees (the proof of s2n_recv_impl leaves it as *)
+(* a hypothesis), and so to the contract of the error blinding that the      *)
+(* theorem takes as an antecedent,                                           *)
+(* s2n_read_full_record_blinding_keep_contract_gcc13_O2 of that spec file:   *)
+(* the contract of the committed statement with a frame that is the          *)
+(* connection except for the 8 bytes of the configuration pointer and the    *)
+(* byte of the length of the session id (so that those two fields can be     *)
+(* kept). It stands as an antecedent of the statement below where the        *)
+(* committed contract stood, and the statement is otherwise unchanged: the   *)
+(* two further hypotheses of the theorem, that the regions (sa,sl) and       *)
+(* (idata,isize) avoid the two fields, follow from the pairwise disjointness *)
+(* of (sa,sl) and (idata,val isize) from the whole connection below.         *)
+(*                                                                           *)
+(* The keep contract is unmet, as the committed one is: what its             *)
+(* precondition fixes (the configuration, the blinding flag, the clock       *)
+(* callback, the GOT slots of nanosleep and of the random generator, the     *)
+(* state of the stuffer in) is not part of it. The contract that the theorem *)
+(* of s2n_connection_apply_error_blinding_spec.ml meets is                   *)
+(* s2n_blinding_contract_gcc13_O2 there (its discharge lemma is              *)
+(* S2N_BLINDING_CONTRACT_DISCHARGE in s2n_contracts_discharged_blinding.ml); *)
+(* a restatement of the users of the old contracts onto it, with the facts   *)
+(* that its precondition needs, is planned and not part of this statement.   *)
 (*                                                                           *)
 (* It uses 128 bytes of stack for its frame and 4624 more for its callees    *)
 (* (4752 below the stack pointer in all).                                    *)
@@ -110,6 +133,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_check_io_status_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_is_quic_enabled_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_validate_recv_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_keep_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_erase_and_read_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_wipe_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_allowed_to_cache_connection_spec.ml";;
@@ -176,46 +200,6 @@ let () = List.iter (fun n -> ignore(layout n))
    "S2N_ERR_EARLY_DATA_NOT_ALLOWED"; "s2n_read_full_record"];;
 
 (* ------------------------------------------------------------------------- *)
-(* The theorem of s2n_read_full_record, strengthened for a failure: the      *)
-(* configuration pointer of the connection (the 8 bytes at s2n_connection__  *)
-(* config) and the length of its session id (the byte at                     *)
-(* s2n_connection__session_id_len) are kept when it returns -1. The theorem  *)
-(* of s2n_read_full_record_spec.ml leaves the whole connection in the frame  *)
-(* and gives no fact about it after a failure; the code of the function and  *)
-(* of its callees (s2n_connection_apply_error_blinding, which changes the    *)
-(* delay and the closed flags) does not write these two fields. It is built  *)
-(* from that statement: the same hypotheses, the same frame, the entry      *)
-(* values cfg0 and sid0 of the two fields added to the precondition, and    *)
-(* their being kept when X0 is -1 to the postcondition. ASSUMED here (not    *)
-(* proved), to be proved with the callee.                                    *)
-(* ------------------------------------------------------------------------- *)
-
-let S2N_RECV_IMPL_RFR_STMT_FN = fun () ->
-  let vs,bod =
-    strip_forall S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT in
-  let hyp,ens = dest_imp bod in
-  let f,args = strip_comb ens in
-  let cfg0 = `cfg0:int64` and sid0 = `sid0:byte` in
-  let s0,prebody = dest_abs(el 1 args) and s1,postbody = dest_abs(el 2 args) in
-  let kept = `read (memory :> bytes64(word_add conn
-                      (word s2n_connection__config))) s = cfg0 /\
-              read (memory :> bytes8(word_add conn
-                      (word s2n_connection__session_id_len))) s = sid0` in
-  let pre' = mk_abs(s0,mk_conj(prebody,vsubst[s0,`s:armstate`] kept))
-  and post' = mk_abs(s1,mk_conj(postbody,
-        mk_imp(vsubst[s1,`s:armstate`] `read X0 s = word 0xffffffff`,
-               vsubst[s1,`s:armstate`] kept))) in
-  list_mk_forall(vs @ [cfg0; sid0],
-    mk_imp(hyp,list_mk_comb(f,[el 0 args; pre'; post'; el 3 args])));;
-
-let S2N_RECV_IMPL_RFR_STMT = S2N_RECV_IMPL_RFR_STMT_FN ();;
-
-let () = if frees S2N_RECV_IMPL_RFR_STMT <> []
-         then failwith "S2N_RECV_IMPL_RFR_STMT";;
-
-let S2N_RECV_IMPL_RFR = assume_spec S2N_RECV_IMPL_RFR_STMT;;
-
-(* ------------------------------------------------------------------------- *)
 (* The statement.                                                            *)
 (* ------------------------------------------------------------------------- *)
 
@@ -239,7 +223,7 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(recvf = word 0)
       ==> s2n_connection_recv_stuffer_recv_contract_gcc13_O2 recvf 256 pc
            tga tlsb ea el ev eloc ctx io iol inp intr) /\
-     s2n_read_full_record_blinding_contract_gcc13_O2
+     s2n_read_full_record_blinding_keep_contract_gcc13_O2
       (word(pc + s2n_connection_apply_error_blinding)) 4096 pc tga mmf msf
       tlsb ea el ev conn sa sl /\
      s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga opf
