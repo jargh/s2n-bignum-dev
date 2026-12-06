@@ -48,13 +48,32 @@
 (* utils/alloc_inblock.ml, since the connection is a live block that the     *)
 (* callees write: the proof sees the allocator with the block carved out);   *)
 (* alloc h 4280 = (p,h1) is the allocation of the connection. The functions  *)
-(* of the C library, of AWS-LC and the clock callback have contracts; the    *)
+(* of the C library, of AWS-LC and the clock callback have contracts. The    *)
 (* decoders of AWS-LC's region (ka,kl) are tied as in the specs of the       *)
-(* callees. Of the callees, s2n_connection_set_config and                    *)
-(* s2n_connection_wipe have no spec files yet: statements for them, for the  *)
-(* fresh connection of this function only, are assumed below                 *)
-(* (S2N_CN_SET_CONFIG_FRESH, S2N_CN_WIPE_FRESH); s2n_fetch_default_config    *)
-(* (and its two leaf callees) is proved in the proof file.                   *)
+(* callees (s2n_connection_free_spec.ml): each group of contracts has an     *)
+(* other-decoder, which its calls keep, and the tie of each says which of    *)
+(* the decoders of the objects it determines: ko for the digest contracts,   *)
+(* kko for EVP_PKEY_free (whose calls change the key objects kv, so that kko *)
+(* does not determine kv), xo, dho and ao for the X.509, DH and AEAD         *)
+(* contracts.                                                                *)
+(*                                                                           *)
+(* What was wrong: the statements as first committed gave the digest         *)
+(* contracts and the contract of EVP_PKEY_free the same other-decoder ko,    *)
+(* with the tie that ko determines kv. A call of EVP_PKEY_free on a live key *)
+(* changes kv and keeps ko, so that contract is false at every live key and  *)
+(* the antecedents could hold only in a library in which no key object ever  *)
+(* exists, which no real AWS-LC is: the theorems said nothing about the real *)
+(* library. Found by agent a133, repaired on 2026-12-06 as in                *)
+(* s2n_connection_free_spec.ml: the contract of EVP_PKEY_free has its own    *)
+(* kko, with the tie of the key agreement group (xv, dhv, mdr, aeadv, blkv,  *)
+(* cipv), and the tie of ko no longer mentions kv. The proofs use the        *)
+(* contract at NULL keys only (a fresh connection has none).                 *)
+(*                                                                           *)
+(* Of the callees, s2n_connection_set_config and s2n_connection_wipe have no *)
+(* spec files yet: statements for them, for the fresh connection of this     *)
+(* function only, are assumed below (S2N_CN_SET_CONFIG_FRESH,                *)
+(* S2N_CN_WIPE_FRESH); s2n_fetch_default_config (and its two leaf callees)   *)
+(* is proved in the proof file.                                              *)
 (*                                                                           *)
 (* The function uses 80 bytes of stack for its frame (the saved registers    *)
 (* and the blob at offset 56) and, below it, the stack of its callees, at    *)
@@ -353,7 +372,8 @@ let S2N_CN_SET_CONFIG_FRESH = assume_spec S2N_CN_SET_CONFIG_FRESH_STMT;;
 (* owned regions and its stack: 432 bytes for its frame and below it that of *)
 (* its callees, sk + 1232 at most (s2n_crypto_parameters_new), sk + 1664 in  *)
 (* all. The hypotheses are the contracts of the functions its callees call   *)
-(* and the GOT slot of s2n_null_cipher_suite, which                          *)
+(* (the digest contracts have the other-decoder ko, EVP_PKEY_free its own    *)
+(* kko, see the header) and the GOT slot of s2n_null_cipher_suite, which     *)
 (* s2n_crypto_parameters_wipe reads.                                         *)
 (* The statement is assumed: a spec file of the function is still to be      *)
 (* written.                                                                  *)
@@ -369,7 +389,7 @@ let S2N_CN_WIPE_FRESH_STMT =
    (blkv:num->int64->num option) (cipv:num->int64->C option) (ao:num->L)
    (xv:num->int64->x509_obj option) (xo:num->K)
    (kv:num->int64->kex_obj option) (dhv:num->int64->bool) (dho:num->K)
-   tlsb ea el ev.
+   tlsb ea el ev (kko:num->K).
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      allocator_model regions align heap_repr live alloc free /\
@@ -398,10 +418,14 @@ let S2N_CN_WIPE_FRESH_STMT =
      openssl_sk_new_null_contract snf ea el ev sk ka kl xv xo /\
      x509_store_ctx_free_contract xcf ea el ev sk ka kl xv xo /\
      openssl_sk_pop_free_ex_contract xpf ea el ev sk ka kl xv xo pc x9f /\
-     evp_pkey_free_contract pkf ea el ev sk ka kl kv ko /\
+     evp_pkey_free_contract pkf ea el ev sk ka kl kv kko /\
      dh_free_contract dff ea el ev sk ka kl dhv dho /\
      (!m1 m2. ko m1 = ko m2
-              ==> xv m1 = xv m2 /\ kv m1 = kv m2 /\ dhv m1 = dhv m2 /\
+              ==> xv m1 = xv m2 /\ dhv m1 = dhv m2 /\
+                  aeadv m1 = aeadv m2 /\ blkv m1 = blkv m2 /\
+                  cipv m1 = cipv m2) /\
+     (!m1 m2. kko m1 = kko m2
+              ==> xv m1 = xv m2 /\ dhv m1 = dhv m2 /\ mdr m1 = mdr m2 /\
                   aeadv m1 = aeadv m2 /\ blkv m1 = blkv m2 /\
                   cipv m1 = cipv m2) /\
      (!m1 m2. xo m1 = xo m2
@@ -649,7 +673,7 @@ let S2N_CONNECTION_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    (aeadv:num->int64->(num#byte list)option) (blkv:num->int64->num option)
    (cipv:num->int64->C option) (ao:num->L) (xv:num->int64->x509_obj option)
    (xo:num->K) (kv:num->int64->kex_obj option) (dhv:num->int64->bool)
-   (dho:num->K) tlsb ea el ev.
+   (dho:num->K) tlsb ea el ev (kko:num->K).
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      allocator_model regions align heap_repr live alloc free /\
@@ -678,11 +702,15 @@ let S2N_CONNECTION_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      openssl_sk_new_null_contract snf ea el ev sk ka kl xv xo /\
      x509_store_ctx_free_contract xcf ea el ev sk ka kl xv xo /\
      openssl_sk_pop_free_ex_contract xpf ea el ev sk ka kl xv xo pc x9f /\
-     evp_pkey_free_contract pkf ea el ev sk ka kl kv ko /\
+     evp_pkey_free_contract pkf ea el ev sk ka kl kv kko /\
      dh_free_contract dff ea el ev sk ka kl dhv dho /\
      s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx /\
      (!m1 m2. ko m1 = ko m2
-              ==> xv m1 = xv m2 /\ kv m1 = kv m2 /\ dhv m1 = dhv m2 /\
+              ==> xv m1 = xv m2 /\ dhv m1 = dhv m2 /\
+                  aeadv m1 = aeadv m2 /\ blkv m1 = blkv m2 /\
+                  cipv m1 = cipv m2) /\
+     (!m1 m2. kko m1 = kko m2
+              ==> xv m1 = xv m2 /\ dhv m1 = dhv m2 /\ mdr m1 = mdr m2 /\
                   aeadv m1 = aeadv m2 /\ blkv m1 = blkv m2 /\
                   cipv m1 = cipv m2) /\
      (!m1 m2. xo m1 = xo m2

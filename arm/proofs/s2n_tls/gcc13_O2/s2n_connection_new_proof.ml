@@ -25,6 +25,13 @@
 (* s2n_prf_new and s2n_handshake_hashes_new allocate must be kept through    *)
 (* the later heap calls: their contents are passed to those calls in the     *)
 (* function s2n_cn_upd cont (p,n) v, which extends cont to the new block.    *)
+(*                                                                           *)
+(* The contract of EVP_PKEY_free, which s2n_connection_wipe_keys calls, has  *)
+(* its own other-decoder kko, apart from the ko of the digest contracts: the *)
+(* statements as first committed gave both one ko, tied to kv, and so could  *)
+(* hold only in a library with no key object (EVP_PKEY_free of a live key    *)
+(* changes kv and keeps ko). S2N_CN_PHASE has the hypotheses of the theorem; *)
+(* only the call of the wipe (S2N_CN_WIPE_TAC) passes kko.                   *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_new_spec.ml";;
@@ -642,7 +649,7 @@ let S2N_CN_PHASE_STMT =
    (aeadv:num->int64->(num#byte list)option) (blkv:num->int64->num option)
    (cipv:num->int64->C option) (ao:num->L) (xv:num->int64->x509_obj option)
    (xo:num->K) (kv:num->int64->kex_obj option) (dhv:num->int64->bool)
-   (dho:num->K) tlsb ea el ev.
+   (dho:num->K) tlsb ea el ev (kko:num->K).
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      allocator_model regions align heap_repr live alloc free /\
@@ -671,11 +678,15 @@ let S2N_CN_PHASE_STMT =
      openssl_sk_new_null_contract snf ea el ev sk ka kl xv xo /\
      x509_store_ctx_free_contract xcf ea el ev sk ka kl xv xo /\
      openssl_sk_pop_free_ex_contract xpf ea el ev sk ka kl xv xo pc x9f /\
-     evp_pkey_free_contract pkf ea el ev sk ka kl kv ko /\
+     evp_pkey_free_contract pkf ea el ev sk ka kl kv kko /\
      dh_free_contract dff ea el ev sk ka kl dhv dho /\
      s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx /\
      (!m1 m2. ko m1 = ko m2
-              ==> xv m1 = xv m2 /\ kv m1 = kv m2 /\ dhv m1 = dhv m2 /\
+              ==> xv m1 = xv m2 /\ dhv m1 = dhv m2 /\
+                  aeadv m1 = aeadv m2 /\ blkv m1 = blkv m2 /\
+                  cipv m1 = cipv m2) /\
+     (!m1 m2. kko m1 = kko m2
+              ==> xv m1 = xv m2 /\ dhv m1 = dhv m2 /\ mdr m1 = mdr m2 /\
                   aeadv m1 = aeadv m2 /\ blkv m1 = blkv m2 /\
                   cipv m1 = cipv m2) /\
      (!m1 m2. xo m1 = xo m2
@@ -1610,7 +1621,7 @@ let S2N_CN_WIPE_TAC k =
     `cipv:num->int64->C option`; `ao:num->L`;
     `xv:num->int64->x509_obj option`; `xo:num->K`;
     `kv:num->int64->kex_obj option`; `dhv:num->int64->bool`; `dho:num->K`;
-    `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] k;;
+    `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `kko:num->K`] k;;
 
 (* After s2n_connection_wipe: the contents of the blocks of h at sv          *)
 

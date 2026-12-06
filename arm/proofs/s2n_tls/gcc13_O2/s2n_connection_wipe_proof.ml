@@ -52,6 +52,14 @@
 (* facts, S2N_CW_GOT_TAC). The statement S2N_CN_WIPE_FRESH_STMT is proved    *)
 (* under the contracts of its callees: the hypotheses that remain are the    *)
 (* assumed specs of the callees listed in s2n_connection_wipe_spec.ml.       *)
+(*                                                                           *)
+(* The contract of EVP_PKEY_free has its own other-decoder kko, apart from   *)
+(* the ko of the digest contracts: the statement as first committed gave     *)
+(* both one ko, tied to kv, and so could hold only in a library with no key  *)
+(* object (EVP_PKEY_free of a live key changes kv and keeps ko). The call of *)
+(* s2n_connection_wipe_keys passes kko as its ko (S2N_CW_WK_TAC), with the   *)
+(* ties of kko (S2N_CW_WK_TIES_TAC): the proof uses the contract of          *)
+(* EVP_PKEY_free only there, on a connection with no keys.                   *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_wipe_spec.ml";;
@@ -2103,17 +2111,18 @@ let S2N_CW_WK_TAC ra hv contv mv pre k =
       "k3",z64; "k4",z64; "v",z; "b1",z; "b2",z; "b3",z; "b4",z; "b5",z;
       "b6",z; "kb1",z; "kb2",z; "kb3",z; "cc",z; "ct",z;
       "m",mv; "h",hv; "cont",contv; "returnaddress",s2n_cw_ra ra;
-      "stackpointer",s2n_cw_sp; "xff",`x9f:int64`])
+      "stackpointer",s2n_cw_sp; "xff",`x9f:int64`;
+      "ko",`kko:num->K`])
    k;;
 
 (* The ties of the decoders as s2n_connection_wipe_keys asks for them, from  *)
 (* those of the statement                                                    *)
 
 let S2N_CW_WK_TIES_TAC =
-  let t_ko = ASSUME `!m1 m2. (ko:num->K) m1 = ko m2
+  let t_kko = ASSUME `!m1 m2. (kko:num->K) m1 = kko m2
               ==> (xv:num->int64->x509_obj option) m1 = xv m2 /\
-                  (kv:num->int64->kex_obj option) m1 = kv m2 /\
                   (dhv:num->int64->bool) m1 = dhv m2 /\
+                  (mdr:num->int64->num->byte list->bool) m1 = mdr m2 /\
                   (aeadv:num->int64->(num#byte list)option) m1 = aeadv m2 /\
                   (blkv:num->int64->num option) m1 = blkv m2 /\
                   (cipv:num->int64->C option) m1 = cipv m2`
@@ -2131,10 +2140,10 @@ let S2N_CW_WK_TIES_TAC =
                   (aeadv:num->int64->(num#byte list)option) m1 = aeadv m2 /\
                   (blkv:num->int64->num option) m1 = blkv m2 /\
                   (cipv:num->int64->C option) m1 = cipv m2` in
-  SUBGOAL_THEN `!m1 m2. (ko:num->K) m1 = ko m2
+  SUBGOAL_THEN `!m1 m2. (kko:num->K) m1 = kko m2
                 ==> (xv:num->int64->x509_obj option) m1 = xv m2 /\
                     (dhv:num->int64->bool) m1 = dhv m2` ASSUME_TAC THENL
-   [MESON_TAC[t_ko]; ALL_TAC] THEN
+   [MESON_TAC[t_kko]; ALL_TAC] THEN
   SUBGOAL_THEN `!m1 m2. (xo:num->K) m1 = xo m2
                 ==> (kv:num->int64->kex_obj option) m1 = kv m2 /\
                     (dhv:num->int64->bool) m1 = dhv m2` ASSUME_TAC THENL
