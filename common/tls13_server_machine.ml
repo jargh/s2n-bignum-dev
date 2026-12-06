@@ -1,0 +1,517 @@
+(*
+ * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
+ *)
+
+(* ========================================================================= *)
+(* The abstract machine of the top-level theorem: the ghost state of a       *)
+(* connection (the shared secret, the trace, the records and bytes read and  *)
+(* sent, the bytes that the peer has still to deliver), the invariant        *)
+(* (tls_inv_st: the view conforms), one call of s2n_negotiate as a step with *)
+(* an outcome (done, blocked on read, blocked on write, failed, exit), and   *)
+(* the runs (tls_runs). The statements of the sanity theorems (complete      *)
+(* handshakes, C1, a legal trace is a run of A.2) are at the end; they are   *)
+(* proved in tls13_server_sanity.ml.                                         *)
+(* ========================================================================= *)
+
+needs "common/tls13_server_trace.ml";;
+
+(* ------------------------------------------------------------------------- *)
+(* PART 7. The abstract invariant, the step and the runs. The state of a     *)
+(* connection between two calls of s2n_negotiate is related to a ghost       *)
+(* state g (the shared secret, the trace done and the events of the message  *)
+(* in flight, the records read and written, the bytes read, the unprocessed  *)
+(* rest of them, the bytes sent and the bytes that the peer has still to     *)
+(* deliver) by the conformance of the bytes (tls_inv_abs, a view of part 6)  *)
+(* and by relations of ghost values that the committed specs use (the        *)
+(* secrets at their slots, the bytes absorbed by the hash, the choices       *)
+(* stored); the memory part of the invariant is in part 8. One call of       *)
+(* s2n_negotiate is a step of the ghost state (tls_step) with an outcome;    *)
+(* a run is a sequence of calls with the peer's steps between them           *)
+(* (tls_runs).                                                               *)
+(* ------------------------------------------------------------------------- *)
+
+(* The number of Finished messages of a transcript (the server's, then the   *)
+(* client's) and the messages up to the server's Finished.                   *)
+
+let tls_nfin = new_definition
+ `tls_nfin (ms:(byte list)list) =
+    LENGTH (FILTER (\m. ~(m = []) /\ HD m = tls_msg_finished) ms)`;;
+
+let tls_ms_to_sfin = new_definition
+ `tls_ms_to_sfin (ms:(byte list)list) =
+    SUB_LIST(0,LENGTH ms - (if tls_nfin ms = 2 then 1 else 0)) ms`;;
+
+(* The secrets of the key schedule at their slots, sec ty d (ty 2 handshake, *)
+(* 3 master; d 0 the server's, 1 the client's, as in s2n_server_key_         *)
+(* schedule_spec.ml). secrets_update runs after each message is processed:   *)
+(* the handshake traffic secrets are in their slots once the ServerHello is  *)
+(* in the transcript, until the handshake is complete: s2n_tls13_secrets_    *)
+(* clean, which negotiate calls at the end, zeroes them (and the extract     *)
+(* secret and the early secrets); the application traffic secrets are in     *)
+(* their slots from the server's Finished on.                                *)
+
+let s2n_rel_secrets = new_definition
+ `s2n_rel_secrets P (ss:byte list) (ms:(byte list)list)
+                  (sec:num->num->byte list) <=>
+    let H = tls_p_H P and c = tls_ms_suite ms in
+    (tls_sent_sh ms /\ tls_nfin ms < 2
+     ==> sec 2 0 = tls_s_hs_secret H c ss (tls_sh_prefix ms) /\
+         sec 2 1 = tls_c_hs_secret H c ss (tls_sh_prefix ms)) /\
+    (tls_nfin ms = 2
+     ==> sec 2 0 = tls_zeros (tls_suite_hl c) /\
+         sec 2 1 = tls_zeros (tls_suite_hl c)) /\
+    (1 <= tls_nfin ms
+     ==> sec 3 0 = tls_s_ap_secret H c ss (tls_ms_to_sfin ms) /\
+         sec 3 1 = tls_c_ap_secret H c ss (tls_ms_to_sfin ms))`;;
+
+(* The bytes absorbed by the transcript hash of the algorithm of the chosen  *)
+(* suite cs are those of the transcript (4.4.1, with the HelloRetryRequest   *)
+(* rule), as s2n_tls13_cert_verify_send_spec.ml and the finished specs use.  *)
+
+let s2n_rel_hash = new_definition
+ `s2n_rel_hash P (cs:int16) (ms:(byte list)list) (bss:num->byte list) <=>
+    ~(ms = []) ==>
+    bss (tls_suite_prf cs) =
+    tls_transcript (tls_p_H P (tls_suite_prf cs)) ms`;;
+
+(* The choices of the server that the connection stores between the          *)
+(* processing of the ClientHello and the ServerHello: suite, group,          *)
+(* certificate and signature scheme are legal (section 4 of the design).     *)
+
+let s2n_rel_choice = new_definition
+ `s2n_rel_choice cfg (ms:(byte list)list) (cs:int16) (g:int16)
+                 (cert:tls_cert) (sg:int16) <=>
+    ~(ms = []) ==>
+    ?ch. tls_ms_ch ms = SOME ch /\ tls_suite_legal cfg ch cs /\
+         tls_group_legal cfg ch g /\ tls_cert_legal cfg ch cert sg /\
+         (!sh. tls_ms_sh ms = SOME sh ==> tls_sh_suite sh = cs)`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The ghost state: the shared secret ss, the trace tr, the events fl of the *)
+(* message being sent (not yet hashed or advanced over: empty at the head of *)
+(* the loop of the driver), the records read ri and written ro, the bytes    *)
+(* read R and their last rest that is not yet a record, the bytes sent S     *)
+(* (the output of the send callback) and the bytes inp that the receive      *)
+(* callback has still to deliver.                                            *)
+(* ------------------------------------------------------------------------- *)
+
+let tls_ghost_INDUCT,tls_ghost_RECURSION = define_type
+ "tls_ghost = TlsGhost (byte list) (tls_ev list) (tls_ev list)
+                       (tls_rec list) (tls_rec list) (byte list)
+                       (byte list) (byte list) (byte list)";;
+
+let tls_g_ss = define `tls_g_ss (TlsGhost ss tr fl ri ro r rest s inp) = ss`;;
+let tls_g_tr = define `tls_g_tr (TlsGhost ss tr fl ri ro r rest s inp) = tr`;;
+let tls_g_fl = define `tls_g_fl (TlsGhost ss tr fl ri ro r rest s inp) = fl`;;
+let tls_g_ri = define `tls_g_ri (TlsGhost ss tr fl ri ro r rest s inp) = ri`;;
+let tls_g_ro = define `tls_g_ro (TlsGhost ss tr fl ri ro r rest s inp) = ro`;;
+let tls_g_R = define `tls_g_R (TlsGhost ss tr fl ri ro r rest s inp) = r`;;
+let tls_g_rest = define
+ `tls_g_rest (TlsGhost ss tr fl ri ro r rest s inp) = rest`;;
+let tls_g_S = define `tls_g_S (TlsGhost ss tr fl ri ro r rest s inp) = s`;;
+let tls_g_inp = define
+ `tls_g_inp (TlsGhost ss tr fl ri ro r rest s inp) = inp`;;
+
+(* THE ABSTRACT INVARIANT between calls: the bytes conform (the view of the  *)
+(* trace and the events in flight, whose message may be only partly in the   *)
+(* records written), the state of A.2 is st, and the rest of the bytes read  *)
+(* is less than a record.                                                    *)
+
+let tls_inv_st = new_definition
+ `tls_inv_st P cfg (g:tls_ghost) (st:tls_server_state) <=>
+    tls_srv_view P cfg (tls_g_ss g) (APPEND (tls_g_tr g) (tls_g_fl g))
+      (tls_g_ri g) (tls_g_ro g) (tls_g_R g) (tls_g_rest g) (tls_g_S g) []
+      st (~(tls_g_fl g = [])) /\
+    tls_rec_incomplete (tls_g_rest g)`;;
+
+let tls_inv_abs = new_definition
+ `tls_inv_abs P cfg (g:tls_ghost) <=> ?st. tls_inv_st P cfg g st`;;
+
+(* The bytes of the records written, for the trace with its events in flight *)
+
+let tls_g_wire = new_definition
+ `tls_g_wire P (g:tls_ghost) =
+    tls_srv_wire P (APPEND (tls_g_tr g) (tls_g_fl g)) (tls_g_ss g)
+      (tls_g_ro g)`;;
+
+(* The state of A.2 in which the server waits for the client: before its     *)
+(* ClientHello (also after a HelloRetryRequest), or before its Finished.     *)
+
+let tls_srv_waits = new_definition
+ `tls_srv_waits (st:tls_server_state) <=>
+    st = S_START \/ st = S_WAIT_FINISHED`;;
+
+(* EXIT. Either the next record to read starts with a byte that has the bit  *)
+(* 7 set (class X0, tls_x0), or a ClientHello is followed in its record by   *)
+(* the beginning of another message (X7, tls_x7), or a change_cipher_spec    *)
+(* record follows the beginning of the second ClientHello (X8, tls_x8), or   *)
+(* the bytes read R                                                          *)
+(* contain a complete ClientHello that is in one of the classes X1 to X6     *)
+(* (tls_exit_ch) after a legal exchange that is MAXIMAL: the server owes     *)
+(* nothing at that point (its state of A.2 is one in which it waits for the  *)
+(* client, S_START or S_WAIT_FINISHED, tls_srv_waits: the driver reads only  *)
+(* there) and the bytes sent up to then (S0) are all those of the trace (the *)
+(* driver flushes before it reads), and the bytes sent S extend them.        *)
+(* Nothing is said of what is sent after that message. (The first draft did  *)
+(* not ask for the maximal exchange: a ClientHello followed by an exit-class *)
+(* ClientHello in the stream excused any bytes sent: item 1.1 of the second  *)
+(* review.)                                                                  *)
+
+let tls_x0 = new_definition
+ `tls_x0 P cfg (R:byte list) (S:byte list) <=>
+    ?ss tr ri ro rest st S0.
+      tls_srv_view P cfg ss tr ri ro R rest S0 [] st F /\
+      ~(rest = []) /\ 128 <= val (HD rest) /\ tls_srv_waits st /\
+      S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
+
+let tls_x7 = new_definition
+ `tls_x7 P cfg (R:byte list) (S:byte list) <=>
+    ?ss tr ri' d ro rest junk S0.
+      tls_srv_view P cfg ss tr (APPEND ri' [TlsRec (word 22) d F]) ro R rest
+                   S0 [] S_RECVD_CH F /\
+      ~(junk = []) /\ tls_hs_incomplete junk /\ LENGTH junk < LENGTH d /\
+      tls_in_hs (APPEND ri' [TlsRec (word 22) d F]) =
+        APPEND (ITLIST APPEND (tls_ev_recv_msgs tr) []) junk /\
+      S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
+
+(* X8: the view is that of the records before the change_cipher_spec record: *)
+(* what is left of the bytes read after them (its rest) is that record, a    *)
+(* plaintext one of any version (before the real ServerHello no record is    *)
+(* protected: tls_ri_epochs) with the single byte 1, and anything after it.  *)
+(* The record is not an event of the trace (the library drops the fragment   *)
+(* before it), so it is not a place that the view allows (item 2.1 of the    *)
+(* third review: the positions of the records read are tied to the events,   *)
+(* tls_in_ccs_off).                                                          *)
+
+let tls_x8 = new_definition
+ `tls_x8 P cfg (R:byte list) (S:byte list) <=>
+    ?ss tr ri' ro v rest S0.
+      tls_srv_view P cfg ss tr ri' ro R
+        (APPEND (tls_record (word 20,v,[word 1])) rest) S0 [] S_START F /\
+      tls_has_hrr (tls_ev_msgs tr) /\
+      ~(tls_in_hs ri' = ITLIST APPEND (tls_ev_recv_msgs tr) []) /\
+      S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
+
+let tls_srv_exit = new_definition
+ `tls_srv_exit P cfg (R:byte list) (S:byte list) <=>
+    tls_x0 P cfg R S \/ tls_x7 P cfg R S \/ tls_x8 P cfg R S \/
+    ?ss tr ri ro rest pend st S0.
+      tls_srv_view P cfg ss tr ri ro R rest S0 pend st F /\
+      ~(pend = []) /\ tls_exit_msg P cfg (tls_ev_msgs tr) pend /\
+      tls_srv_waits st /\
+      S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
+
+(* The outcomes of a call: done (the handshake is complete and everything    *)
+(* is sent), blocked on read (the callback has nothing more: the server      *)
+(* waits for the client and everything is sent), blocked on write (the send  *)
+(* callback did not take everything: only in an environment that is not      *)
+(* fair_w, where the send callback may fail with EAGAIN), failed (any other  *)
+(* error: the messages accepted are a legal exchange and what has been sent  *)
+(* conforms to it; the bytes read after them are the rejected message and    *)
+(* whatever followed it in its record (pend, any bytes) and at most one more *)
+(* record (rest): the outcome has no cause, C2), exit (R starts with an      *)
+(* SSL 2.0 format byte, or contains a ClientHello of a named class after a   *)
+(* maximal exchange). The two fair variants (item 2.2 of the third review:   *)
+(* the first four revisions had one flag for both, which no real socket can  *)
+(* meet): fair_r, a receive callback that delivers something when it has     *)
+(* input (the call is blocked on read only if it has none: a non-blocking    *)
+(* socket is fair on this side), and fair_w, a send callback that never      *)
+(* fails with EAGAIN (so that the call is never blocked on write: only a     *)
+(* blocking socket is fair on this side). Without fair_r the null server     *)
+(* that reads nothing and reports "blocked" satisfies the step (theorem      *)
+(* NULL_STEP_UNFAIR_R of tests137.ml); without fair_w a call may stall on    *)
+(* write (EX_STEP1_BW_UNFAIR).                                               *)
+
+let tls_oc_INDUCT,tls_oc_RECURSION = define_type
+ "tls_oc = OcDone | OcBlockedRead | OcBlockedWrite | OcFailed | OcExit";;
+
+let tls_oc_post = define
+ `(tls_oc_post P cfg (fair_r:bool) (fair_w:bool) OcDone (g:tls_ghost) <=>
+     tls_g_fl g = [] /\ tls_inv_st P cfg g S_CONNECTED /\
+     tls_g_S g = tls_g_wire P g) /\
+  (tls_oc_post P cfg fair_r fair_w OcBlockedRead g <=>
+     tls_g_fl g = [] /\ (?st. tls_inv_st P cfg g st /\ tls_srv_waits st) /\
+     tls_g_S g = tls_g_wire P g /\ (fair_r ==> tls_g_inp g = [])) /\
+  (tls_oc_post P cfg fair_r fair_w OcBlockedWrite g <=>
+     ~fair_w /\ tls_inv_abs P cfg g /\ ~(tls_g_S g = tls_g_wire P g)) /\
+  (tls_oc_post P cfg fair_r fair_w OcFailed g <=>
+     ?pend st. tls_srv_view P cfg (tls_g_ss g)
+            (APPEND (tls_g_tr g) (tls_g_fl g)) (tls_g_ri g) (tls_g_ro g)
+            (tls_g_R g) (tls_g_rest g) (tls_g_S g) pend st
+            (~(tls_g_fl g = [])) /\
+         tls_rec_atmost_one (tls_g_rest g)) /\
+  (tls_oc_post P cfg fair_r fair_w OcExit g <=>
+     tls_srv_exit P cfg (tls_g_R g) (tls_g_S g))`;;
+
+(* ONE CALL: the bytes read are a prefix of what the callback has to deliver *)
+(* (what it delivered is gone from it), the trace, the records and the bytes *)
+(* sent only grow, the shared secret is that of the ServerHello once it is   *)
+(* sent (one secret explains the whole run), and the outcome holds.          *)
+
+let tls_step = new_definition
+ `tls_step P cfg fair_r fair_w (g:tls_ghost) (g':tls_ghost) (oc:tls_oc) <=>
+    (?k. k <= LENGTH (tls_g_inp g) /\
+         tls_g_R g' = APPEND (tls_g_R g) (SUB_LIST(0,k) (tls_g_inp g)) /\
+         tls_g_inp g' = SUB_LIST(k,LENGTH (tls_g_inp g) - k) (tls_g_inp g)) /\
+    tls_is_prefix (APPEND (tls_g_tr g) (tls_g_fl g))
+                  (APPEND (tls_g_tr g') (tls_g_fl g')) /\
+    tls_is_prefix (tls_g_ri g) (tls_g_ri g') /\
+    tls_is_prefix (tls_g_ro g) (tls_g_ro g') /\
+    tls_is_prefix (tls_g_S g) (tls_g_S g') /\
+    (tls_sent_sh (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g)))
+     ==> tls_g_ss g' = tls_g_ss g) /\
+    tls_oc_post P cfg fair_r fair_w oc g'`;;
+
+(* What the peer does between two calls: it delivers more bytes to the       *)
+(* receive callback (and reads what has been sent, which changes nothing of  *)
+(* the state of the connection or of the ghost state).                       *)
+
+let tls_world = new_definition
+ `tls_world (g:tls_ghost) (g':tls_ghost) <=>
+    ?more. g' = TlsGhost (tls_g_ss g) (tls_g_tr g) (tls_g_fl g) (tls_g_ri g)
+                         (tls_g_ro g) (tls_g_R g) (tls_g_rest g) (tls_g_S g)
+                         (APPEND (tls_g_inp g) more)`;;
+
+(* RUNS (the run lemma, abstract part): the ghost states at the boundaries   *)
+(* of the calls of s2n_negotiate on a fresh connection, with the peer's      *)
+(* steps in between. A call that ends blocked continues the run; one that    *)
+(* ends done, failed or in an exit class ends it (done: the handshake is     *)
+(* over; failed: the run ends, a later call is outside the theorem (H-APP:   *)
+(* the connection is NOT always closed after a failure, finding 57: with a   *)
+(* client Finished and surplus bytes in its record the handshake is complete *)
+(* and the next call returns 0; the post-state of a failure says nothing of  *)
+(* it); exit: no claim). The fresh connection has read and sent nothing.     *)
+
+let tls_runs_RULES,tls_runs_INDUCT,tls_runs_CASES = new_inductive_definition
+ `(!P cfg fair_r fair_w ss inp.
+     tls_runs P cfg fair_r fair_w (TlsGhost ss [] [] [] [] [] [] [] inp)) /\
+  (!P cfg fair_r fair_w g g'.
+     tls_runs P cfg fair_r fair_w g /\ tls_world g g' ==> tls_runs P cfg fair_r
+       fair_w g') /\
+  (!P cfg fair_r fair_w g g' oc.
+     tls_runs P cfg fair_r fair_w g /\ tls_step P cfg fair_r fair_w g g' oc /\
+     (oc = OcBlockedRead \/ oc = OcBlockedWrite)
+     ==> tls_runs P cfg fair_r fair_w g') /\
+  (!P cfg fair_r fair_w g g'.
+     tls_runs P cfg fair_r fair_w g /\ tls_step P cfg fair_r fair_w g g' OcDone
+     ==> tls_runs P cfg fair_r fair_w g')`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The empty exchange is legal (the fresh connection), and the run lemma:    *)
+(* at every boundary of a call of a run the invariant holds, so that the     *)
+(* bytes conform.                                                            *)
+(* ------------------------------------------------------------------------- *)
+
+let TLS_INV_ABS_INIT = prove
+ (`!P cfg ss inp. tls_inv_abs P cfg (TlsGhost ss [] [] [] [] [] [] [] inp)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[tls_inv_abs; tls_inv_st; tls_g_ss; tls_g_tr; tls_g_fl;
+              tls_g_ri; tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp] THEN
+  EXISTS_TAC `S_START` THEN
+  REWRITE_TAC[tls_srv_view] THEN
+  CONJ_TAC THENL
+   [ALL_TAC; REWRITE_TAC[tls_rec_incomplete; LENGTH; ARITH]] THEN
+  MAP_EVERY EXISTS_TAC [`[]:byte list`; `[]:byte list`] THEN
+  REWRITE_TAC[tls_hs_incomplete; tls_wire_in; tls_wire_out; tls_in_hs;
+              tls_in_ccs_off; tls_ev_recv_msgs; tls_ev_ccs_off;
+              tls_items; tls_flush; tls_ro_ok; tls_ri_epochs; tls_ev_msgs;
+              tls_is_prefix; tls_srv_wire; APPEND; ITLIST; MAP; FILTER;
+              LENGTH; ALL; ARITH; EXISTS_REFL; tls_srv_trace; tls_srv_legal;
+              NOT_CONS_NIL] THEN
+  EXISTS_TAC `[]:tls_server_record_event list` THEN
+  REWRITE_TAC[MAP; tls_server_handshake_events; ITLIST;
+              TLS_SERVER_RUN_CLAUSES; tls_srv_ccs_ok; tls_srv_auth_ok;
+              tls_opt_all; tls_ms_ch1; tls_first_dec; tls_ev_msgs]);;
+
+let TLS_INV_ABS_CONFORMS = prove
+ (`!P cfg g. tls_inv_abs P cfg g
+             ==> tls_srv_conforms P cfg (tls_g_R g) (tls_g_rest g)
+                                  (tls_g_S g)`,
+  REWRITE_TAC[tls_inv_abs; tls_inv_st; tls_srv_conforms] THEN
+  REPEAT STRIP_TAC THEN
+  MAP_EVERY EXISTS_TAC [`tls_g_ss g`; `APPEND (tls_g_tr g) (tls_g_fl g)`;
+                        `tls_g_ri g`; `tls_g_ro g`; `st:tls_server_state`;
+                        `~(tls_g_fl g = [])`] THEN
+  ASM_REWRITE_TAC[]);;
+
+let TLS_OC_DISTINCT = distinctness "tls_oc";;
+
+let TLS_OC_POST_INV = prove
+ (`!P cfg fair_r fair_w g oc.
+     (oc = OcDone \/ oc = OcBlockedRead \/ oc = OcBlockedWrite) /\
+     tls_oc_post P cfg fair_r fair_w oc g
+     ==> tls_inv_abs P cfg g`,
+  REPEAT GEN_TAC THEN
+  STRUCT_CASES_TAC (SPEC `oc:tls_oc` (cases "tls_oc")) THEN
+  REWRITE_TAC[tls_oc_post; tls_inv_abs; TLS_OC_DISTINCT] THEN MESON_TAC[]);;
+
+let TLS_RUNS_INV = prove
+ (`!P cfg fair_r fair_w g. tls_runs P cfg fair_r fair_w g ==> tls_inv_abs P cfg
+   g`,
+  MATCH_MP_TAC tls_runs_INDUCT THEN REPEAT CONJ_TAC THENL
+   [REWRITE_TAC[TLS_INV_ABS_INIT];
+    REPEAT GEN_TAC THEN REWRITE_TAC[tls_world; tls_inv_abs; tls_inv_st] THEN
+    STRIP_TAC THEN FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    ASM_REWRITE_TAC[tls_g_ss; tls_g_tr; tls_g_fl; tls_g_ri; tls_g_ro;
+                    tls_g_R; tls_g_rest; tls_g_S; tls_g_inp] THEN
+    ASM_MESON_TAC[];
+    REPEAT GEN_TAC THEN REWRITE_TAC[tls_step] THEN STRIP_TAC THEN
+    MATCH_MP_TAC TLS_OC_POST_INV THEN
+    MAP_EVERY EXISTS_TAC [`fair_r:bool`; `fair_w:bool`; `oc:tls_oc`] THEN
+      ASM_REWRITE_TAC[];
+    REPEAT GEN_TAC THEN REWRITE_TAC[tls_step] THEN STRIP_TAC THEN
+    MATCH_MP_TAC TLS_OC_POST_INV THEN
+    MAP_EVERY EXISTS_TAC [`fair_r:bool`; `fair_w:bool`; `OcDone`] THEN
+      ASM_REWRITE_TAC[]]);;
+
+let TLS_RUNS_CONFORMS = prove
+ (`!P cfg fair_r fair_w g. tls_runs P cfg fair_r fair_w g
+                  ==> tls_srv_conforms P cfg (tls_g_R g) (tls_g_rest g)
+                                       (tls_g_S g)`,
+  MESON_TAC[TLS_RUNS_INV; TLS_INV_ABS_CONFORMS]);;
+
+(* ------------------------------------------------------------------------- *)
+(* C1, NO SILENT STALL (design 3.2, item 2.2 of the third review). With the  *)
+(* two flags: a fair send callback (fair_w) never fails with EAGAIN, so no   *)
+(* call is blocked on write; a fair receive callback (fair_r) delivers when  *)
+(* it has input, so a call that is blocked on read has read EVERYTHING that  *)
+(* the peer had delivered, and the bytes read are then not the client's side *)
+(* of a complete exchange with the keys of the server's choices: if they     *)
+(* were, the machine of A.2 would be in the state CONNECTED and could not be *)
+(* waiting for the client's Finished (tls_srv_waits). The statements are     *)
+(* terms here (checked closed) and proved in sanity137.ml.                   *)
+(* ------------------------------------------------------------------------- *)
+
+let TLS_C1_WRITE_STMT =
+ `!P cfg fair_r g g'. ~tls_step P cfg fair_r T g g' OcBlockedWrite`;;
+
+let TLS_C1_READ_ALL_STMT =
+ `!P cfg fair_w g g'.
+     tls_step P cfg T fair_w g g' OcBlockedRead
+     ==> tls_g_R g' = APPEND (tls_g_R g) (tls_g_inp g) /\ tls_g_inp g' = []`;;
+
+let TLS_C1_READ_STMT =
+ `!P cfg fair_w g g' tr2 ri2 ro2 rest2 S2 part2.
+     tls_step P cfg T fair_w g g' OcBlockedRead /\
+     tls_srv_view P cfg (tls_g_ss g') tr2 ri2 ro2
+       (APPEND (tls_g_R g) (tls_g_inp g)) rest2 S2 [] S_CONNECTED part2 /\
+     tls_rec_incomplete rest2 /\
+     tls_sh_prefix (tls_ev_msgs tr2) =
+       tls_sh_prefix (tls_ev_msgs (tls_g_tr g')) /\
+     tls_ms_suite (tls_ev_msgs tr2) = tls_ms_suite (tls_ev_msgs (tls_g_tr g'))
+     ==> F`;;
+
+(* A legal trace is a run of the state machine of RFC 8446, A.2 (the events  *)
+(* are those of tls13_server.ml, whose machine is deterministic).            *)
+
+let TLS_SRV_TRACE_RUN_STMT =
+ `!P cfg ss tr st.
+     tls_srv_trace P cfg ss tr st
+     ==> ?rs. MAP tls_ev_event tr = MAP SOME rs /\
+              tls_server_run S_START (tls_server_handshake_events rs) st`;;
+
+(* Two predicates of the trace that are existential in their definitions    *)
+(* are computable: the second message is a HelloRetryRequest, and a real     *)
+(* ServerHello is in the trace (used to evaluate the memory definitions on  *)
+(* the traces of real runs: the memory regression).                          *)
+
+let HS_DEC = MATCH_MP TLS_DECODE_DECODES TLS_DECODES_GET_HANDSHAKE;;
+let TLS_HRR_EVAL = prove
+ (`!m. tls_hello_retry_request m <=>
+       tls_opt_all
+         (\sh. tls_server_hello_random sh = tls_hello_retry_request_random)
+         (tls_dec_typed tls_msg_server_hello tls_get_server_hello m)`,
+  GEN_TAC THEN REWRITE_TAC[tls_hello_retry_request; tls_dec_typed] THEN
+  EQ_TAC THENL
+   [DISCH_THEN(X_CHOOSE_THEN `sh:tls_server_hello` STRIP_ASSUME_TAC) THEN
+    SUBGOAL_THEN `tls_decode tls_get_handshake m =
+                  SOME(tls_msg_server_hello,tls_server_hello sh)`
+      (fun th -> REWRITE_TAC[th]) THENL
+     [REWRITE_TAC[HS_DEC] THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    REWRITE_TAC[tls_dec_typed_aux] THEN
+    SUBGOAL_THEN `tls_decode tls_get_server_hello (tls_server_hello sh) =
+                  SOME sh` (fun th -> REWRITE_TAC[th]) THENL
+     [REWRITE_TAC[TLS_DECODE_SERVER_HELLO] THEN ASM_REWRITE_TAC[];
+      ALL_TAC] THEN
+    REWRITE_TAC[tls_opt_all] THEN ASM_REWRITE_TAC[];
+    DISJ_CASES_THEN2 ASSUME_TAC (X_CHOOSE_THEN `a:byte#byte list` ASSUME_TAC)
+      (ISPEC `tls_decode tls_get_handshake m` (cases "option")) THENL
+     [ASM_REWRITE_TAC[tls_dec_typed_aux; tls_opt_all];
+      MP_TAC(ISPEC `a:byte#byte list` PAIR_SURJECTIVE) THEN
+      DISCH_THEN(X_CHOOSE_THEN `u:byte` (X_CHOOSE_THEN `body:byte list`
+        ASSUME_TAC)) THEN
+      FIRST_X_ASSUM(fun th ->
+        if is_eq(concl th) && lhand(concl th) = `a:byte#byte list`
+        then SUBST_ALL_TAC th else NO_TAC) THEN
+      ASM_REWRITE_TAC[tls_dec_typed_aux] THEN
+      ASM_CASES_TAC `u = tls_msg_server_hello` THEN
+      ASM_REWRITE_TAC[tls_opt_all] THEN
+      DISJ_CASES_THEN2 ASSUME_TAC
+        (X_CHOOSE_THEN `sh:tls_server_hello` ASSUME_TAC)
+        (ISPEC `tls_decode tls_get_server_hello body` (cases "option")) THEN
+      ASM_REWRITE_TAC[tls_opt_all] THEN
+      FIRST_X_ASSUM(MP_TAC o check (fun th ->
+        lhand(concl th) = `tls_decode tls_get_server_hello body`)) THEN
+      REWRITE_TAC[TLS_DECODE_SERVER_HELLO] THEN
+      FIRST_X_ASSUM(MP_TAC o check (fun th ->
+        lhand(concl th) = `tls_decode tls_get_handshake m`)) THEN
+      REWRITE_TAC[HS_DEC] THEN
+      REPEAT STRIP_TAC THEN EXISTS_TAC `sh:tls_server_hello` THEN
+      ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[]]]);;
+
+let TLS_SENT_SH_EVAL = prove
+ (`!ms. tls_sent_sh ms <=>
+         tls_opt_all (\sh. ~tls_sh_is_hrr sh) (tls_ms_sh ms)`,
+  GEN_TAC THEN REWRITE_TAC[tls_sent_sh] THEN
+  DISJ_CASES_THEN2 ASSUME_TAC (X_CHOOSE_THEN `x:tls_server_hello` ASSUME_TAC)
+    (ISPEC `tls_ms_sh ms` (cases "option")) THEN
+  ASM_REWRITE_TAC[tls_opt_all; option_DISTINCT; option_INJ; UNWIND_THM2] THEN
+  MESON_TAC[]);;
+
+(* A legal trace that ends in CONNECTED is a complete server handshake of    *)
+(* tls13_server.ml with its change_cipher_spec records (RFC 8446, A.2 and    *)
+(* D.4): the sanity statement that ties the prefix predicates of the draft   *)
+(* (tls_srv_ccs_ok, tls_srv_ccs_first) to the predicate of complete          *)
+(* handshakes. The compatibility mode is that of the FIRST ClientHello.      *)
+
+let TLS_SRV_COMPLETE_HANDSHAKE_STMT =
+ `!P cfg ss tr compat.
+     tls_srv_trace P cfg ss tr S_CONNECTED /\
+     (compat <=> tls_opt_all (\ch. ~(tls_ch_sid ch = []))
+                             (tls_ms_ch1 (tls_ev_msgs tr)))
+     ==> ?rs. MAP tls_ev_event tr = MAP SOME rs /\
+              tls_server_handshake_records compat rs`;;
+
+(* The statements are closed terms: no free variables, no invented type    *)
+(* variables.                                                                *)
+
+let () =
+  List.iter (fun (n,t) ->
+      if frees t <> [] then
+        failwith ("tls13_server_machine.ml: " ^ n ^ " has frees");
+      if type_vars_in_term t <> [] then
+        failwith ("tls13_server_machine.ml: " ^ n ^ " has type variables"))
+   ["TLS_SRV_COMPLETE_HANDSHAKE_STMT",TLS_SRV_COMPLETE_HANDSHAKE_STMT;
+    "TLS_C1_WRITE_STMT",TLS_C1_WRITE_STMT;
+    "TLS_C1_READ_ALL_STMT",TLS_C1_READ_ALL_STMT;
+    "TLS_C1_READ_STMT",TLS_C1_READ_STMT;
+    "TLS_SRV_TRACE_RUN_STMT",TLS_SRV_TRACE_RUN_STMT];;
+
+let NOT_EQ_SYM' = MESON[] `!a b:A. ~(a = b) ==> ~(b = a)`;;
+
+let TLS_OC_NE =
+  let ths = CONJUNCTS TLS_OC_DISTINCT in
+  end_itlist CONJ (ths @ map (MATCH_MP NOT_EQ_SYM') ths);;
+
+(* A step to done or blocked leaves the abstract invariant.                  *)
+
+let TLS_STEP_INV = prove
+ (`!P cfg fair_r fair_w g g' oc.
+     tls_step P cfg fair_r fair_w g g' oc /\
+     (oc = OcDone \/ oc = OcBlockedRead \/ oc = OcBlockedWrite)
+     ==> tls_inv_abs P cfg g'`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_step] THEN STRIP_TAC THEN
+  MATCH_MP_TAC TLS_OC_POST_INV THEN
+  MAP_EVERY EXISTS_TAC [`fair_r:bool`; `fair_w:bool`; `oc:tls_oc`] THEN
+    ASM_REWRITE_TAC[]);;
