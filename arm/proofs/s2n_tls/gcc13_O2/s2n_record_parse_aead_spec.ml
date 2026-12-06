@@ -97,6 +97,7 @@ needs "arm/proofs/utils/s2n_tls.ml";;
 needs "arm/proofs/s2n_tls/contracts.ml";;
 needs "arm/proofs/s2n_tls/crypto_aead_contracts.ml";;
 needs "common/tls13.ml";;
+needs "common/tls13_record.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_calculate_stacktrace_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls_record_overhead_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_session_key_alloc_spec.ml";;
@@ -146,16 +147,6 @@ let () = assert (layout "s2n_record_algorithm__cipher" = 0 &&
                  layout "s2n_connection__in" + 28 &&
                  layout "s2n_connection__in__blob__size" =
                  layout "s2n_connection__in" + 8);;
-
-(* ------------------------------------------------------------------------- *)
-(* The per-record nonce of RFC 8446, 5.3, for the IV iv (client_write_iv or  *)
-(* server_write_iv) and the sequence number sn: sn in network byte order,    *)
-(* padded to the left with zeros to the length of iv, XORed with iv.         *)
-(* ------------------------------------------------------------------------- *)
-
-let tls_record_nonce = new_definition
- `tls_record_nonce (iv:byte list) (sn:num) =
-    MAP2 word_xor (tls_uint (LENGTH iv) sn) iv`;;
 
 (* The 12 bytes that the code builds: 4 zero bytes and the 8 bytes of the    *)
 (* sequence number (a number below 2^64), XORed with the IV.                 *)
