@@ -156,12 +156,14 @@ let tls_strip = define
      if a = b then tls_strip x d else NONE)`;;
 
 (* The records ro carry the items: part says that the last item may be       *)
-(* carried only in part (a message in flight).                               *)
+(* carried only in part (a message in flight), or not carried yet (the       *)
+(* change_cipher_spec record of the server, which is in flight from the exit *)
+(* of the handler that makes it: the driver writes the record afterwards).   *)
 
 let tls_ro_ok = define
  `(tls_ro_ok part ([]:tls_item list) ([]:tls_rec list) <=> T) /\
   (tls_ro_ok part ([]:tls_item list) (CONS r rs) <=> F) /\
-  (tls_ro_ok part (CONS ItCcs its) ([]:tls_rec list) <=> F) /\
+  (tls_ro_ok part (CONS ItCcs its) ([]:tls_rec list) <=> part /\ its = []) /\
   (tls_ro_ok part (CONS (ItRun b d) its) ([]:tls_rec list) <=>
      part /\ its = []) /\
   (tls_ro_ok part (CONS ItCcs its) (CONS (TlsRec t x p) rs) <=>

@@ -19,6 +19,7 @@
 
 needs "common/tls13_server_checks.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_stmt.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_handlers.ml";;
 
 t128_check "2.1"
   "s2n_runs and s2n_neg_post carry the callbacks and their contexts"
@@ -144,5 +145,60 @@ t140_check "5.8"
   "the state of early data counts a received message in flight (s2n_int_misc)"
   (string_of_bool(has_sub (def_rhs s2n_int_misc)
      `tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))`)) "true";;
+
+
+(* ---- the states inside a call (toplevel_handlers.ml, T146) -------------- *)
+
+let t146_check id desc got expect =
+  Printf.printf "T146 %-6s %s %s (got %s, expected %s)\n%!" id
+    (if got = expect then "PASS" else "FAIL") desc got expect;;
+
+t146_check "1.1"
+  "the contracts inside a call have the six decoders at every use"
+  (string_of_bool
+    (let tm = list_mk_conj
+        [concl s2n_hs_send_contract_in; concl s2n_hs_recv_contract_in;
+         concl s2n_hs_ccs_send_contract_in; concl s2n_hs_ccs_recv_contract_in]
+     in forall (fun n -> t140_has_dec n tm)
+          ["s2n_srv_inv_send_in"; "s2n_srv_inv_pend_in"])) "true";;
+
+t146_check "1.2"
+  "the send contract inside a call fixes ss' = ss unless it is the ServerHello"
+  (string_of_bool(has_sub (def_rhs s2n_hs_send_contract_in)
+                          `(~sh ==> ss' = tls_g_ss g)`)) "true";;
+
+t146_check "1.3"
+  "the invariants inside a call have the core of the internal part and the \
+   memory part of a state inside a call, not s2n_srv_int2 or s2n_srv_mem"
+  (string_of_bool(
+     forall (fun th ->
+       can (find_term (fun t -> is_const t &&
+                        fst(dest_const t) = "s2n_srv_int_core")) (concl th) &&
+       can (find_term (fun t -> is_const t &&
+                        fst(dest_const t) = "s2n_srv_mem_in")) (concl th) &&
+       not(can (find_term (fun t -> is_const t &&
+                        (fst(dest_const t) = "s2n_srv_int2" ||
+                         fst(dest_const t) = "s2n_srv_mem"))) (concl th)))
+       [s2n_srv_inv_send_in; s2n_srv_inv_pend_in])) "true";;
+
+t146_check "1.4"
+  "the fields inside a call say negotiate_in_use 1 (that between calls says 0)"
+  (string_of_bool(
+     has_sub (def_rhs s2n_srv_fields_in)
+       `read (memory :> bytes8
+               (word_add conn (word s2n_connection__negotiate_in_use))) s =
+        word 1` &&
+     has_sub (def_rhs s2n_srv_fields)
+       `read (memory :> bytes8
+               (word_add conn (word s2n_connection__negotiate_in_use))) s =
+        word 0`)) "true";;
+
+t146_check "1.5"
+  "the definitions inside a call have no hypothesis and no free variable"
+  (string_of_bool(forall (fun th -> hyp th = [] && frees(concl th) = [])
+     [s2n_srv_fields_in; s2n_srv_record_consumed; s2n_srv_pending_in_h;
+      s2n_srv_mem_in; s2n_srv_io_hmsg; s2n_srv_inv_send_in;
+      s2n_srv_inv_pend_in; s2n_hs_send_contract_in; s2n_hs_recv_contract_in;
+      s2n_hs_ccs_send_contract_in; s2n_hs_ccs_recv_contract_in])) "true";;
 
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;
