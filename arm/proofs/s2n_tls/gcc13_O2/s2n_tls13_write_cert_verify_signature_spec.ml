@@ -45,9 +45,10 @@
 (* The statement has the hypotheses of the callees' statements: the          *)
 (* contracts of AWS-LC (the digest group with the keys, the pkey contexts    *)
 (* and the other objects as its other objects) and the allocator, the        *)
-(* contract hypotheses of s2n_mldsa_init_mu_hash                             *)
-(* (s2n_pkey_init_hash_spec.ml) and of s2n_tls13_keys_from_conn and          *)
-(* s2n_tls13_keys_free                                                       *)
+(* contract hypothesis of s2n_mldsa_init_mu_hash, assumed only when sig_alg  *)
+(* is 226 (ML-DSA: val sig_alg = 226 ==> contract; see                       *)
+(* s2n_pkey_init_hash_spec.ml), the contract hypotheses of                   *)
+(* s2n_tls13_keys_from_conn and s2n_tls13_keys_free                          *)
 (* (s2n_tls13_generate_unsigned_cert_verify_content_spec.ml), the states of  *)
 (* the allocator after the two allocations (the content of 98 + HL ha bytes  *)
 (* and the signature of ksz k bytes), and the conditions of                  *)
@@ -142,9 +143,10 @@ let S2N_TLS13_WRITE_CERT_VERIFY_SIGNATURE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
        (\m. pkv m,scv m,ko m) /\
      evp_md_ctx_free_contract fcf ea el ev sk ka kl mdr
        (\m. pkv m,scv m,ko m) /\
-     s2n_mldsa_init_mu_hash_contract_gcc13_O2 pc mds mup tga msf grf mdf duf
-       szf fnf xff rsf dif sk ka kl pkv mdr (\m. pkv m,scv m,ko m) tlsb ea el
-       ev /\
+     (val sig_alg = 226
+      ==> s2n_mldsa_init_mu_hash_contract_gcc13_O2 pc mds mup tga msf grf mdf
+            duf szf fnf xff rsf dif sk ka kl pkv mdr (\m. pkv m,scv m,ko m)
+            tlsb ea el ev) /\
      s2n_tls13_keys_from_conn_contract_gcc13_O2 pc conn sec cs prf ha tga nwf
        sk ka kl mdr (\m. pkv m,scv m,ko m) tlsb ea el ev /\
      s2n_tls13_keys_free_contract_gcc13_O2 pc tga fcf sk ka kl mdr

@@ -35,6 +35,13 @@
 (* nor is the AWS-LC key epk of pkey (with the key k), and that the state is *)
 (* ready and has absorbed nothing (as after s2n_hash_init). It uses 16 bytes *)
 (* of stack for its frame on that path, and the callee sk + 2816 below it.   *)
+(*                                                                           *)
+(* The contract of s2n_mldsa_init_mu_hash is assumed only when sig_alg is    *)
+(* 226 (ML-DSA, the one algorithm for which the function calls it): the      *)
+(* antecedent of the statement is val sig_alg = 226 ==> contract. For any    *)
+(* other algorithm the statement needs no contract, so that a caller that    *)
+(* knows that its algorithm is not ML-DSA (the signature scheme chosen from  *)
+(* the security policy) does not depend on a function not verified here.     *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -164,8 +171,9 @@ let S2N_PKEY_INIT_HASH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    (ko:num->K) tlsb ea el ev.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
-     s2n_mldsa_init_mu_hash_contract_gcc13_O2 pc mds mup tga msf grf mdf duf
-       szf fnf xff rsf dif sk ka kl pkv mdr ko tlsb ea el ev /\
+     (val sig_alg = 226
+      ==> s2n_mldsa_init_mu_hash_contract_gcc13_O2 pc mds mup tga msf grf mdf
+            duf szf fnf xff rsf dif sk ka kl pkv mdr ko tlsb ea el ev) /\
      (val sig_alg = 226
       ==> ALL (nonoverlapping (word_sub stackpointer (word(sk + 2832)),
                                sk + 2832))

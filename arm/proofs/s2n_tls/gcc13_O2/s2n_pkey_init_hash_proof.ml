@@ -180,6 +180,14 @@ let S2N_PKEY_INIT_HASH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     S2N_PC_TAC[VAL_EQ_0; WORD_SUB_EQ_0] THEN
     ARM_STEPS_TAC ex (3--4) THEN
     ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[]] THEN
+  (* ML-DSA: the guard of the contract holds *)
+  FIRST_X_ASSUM(fun th ->
+    if is_imp(concl th) && lhand(concl th) = `val(sig_alg:int32) = 226` &&
+       can (find_term (fun t -> match t with
+           Const("s2n_mldsa_init_mu_hash_contract_gcc13_O2",_) -> true
+         | _ -> false)) (concl th)
+    then ASSUME_TAC(MP th (ASSUME `val(sig_alg:int32) = 226`))
+    else NO_TAC) THEN
   (* ML-DSA: the call of s2n_mldsa_init_mu_hash *)
   FIRST_X_ASSUM(MP_TAC o check (fun th -> is_imp(concl th) &&
     lhand(concl th) = `val(sig_alg:int32) = 226`)) THEN

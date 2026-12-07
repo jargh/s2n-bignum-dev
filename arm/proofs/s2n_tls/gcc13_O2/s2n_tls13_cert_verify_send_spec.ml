@@ -36,6 +36,11 @@
 (* s2n_tls13_write_cert_verify_signature_spec.ml for the scheme of the role  *)
 (* (they are stated whatever st0 is). The function uses 16 bytes of stack    *)
 (* for its frame and sk + 2976 below it.                                     *)
+(*                                                                           *)
+(* Among those hypotheses, the contract of s2n_mldsa_init_mu_hash is assumed *)
+(* only when the signature algorithm sig_alg of the scheme is 226 (ML-DSA):  *)
+(* val sig_alg = 226 ==> contract. For any other scheme the statement needs  *)
+(* no contract of a function that is not verified.                           *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -92,9 +97,10 @@ let S2N_TLS13_CERT_VERIFY_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
        (\m. pkv m,scv m,ko m) /\
      evp_md_ctx_free_contract fcf ea el ev sk ka kl mdr
        (\m. pkv m,scv m,ko m) /\
-     s2n_mldsa_init_mu_hash_contract_gcc13_O2 pc mds mup tga msf grf mdf duf
-       szf fnf xff rsf dif sk ka kl pkv mdr (\m. pkv m,scv m,ko m) tlsb ea el
-       ev /\
+     (val sig_alg = 226
+      ==> s2n_mldsa_init_mu_hash_contract_gcc13_O2 pc mds mup tga msf grf mdf
+            duf szf fnf xff rsf dif sk ka kl pkv mdr (\m. pkv m,scv m,ko m)
+            tlsb ea el ev) /\
      s2n_tls13_keys_from_conn_contract_gcc13_O2 pc conn sec cs prf ha tga nwf
        sk ka kl mdr (\m. pkv m,scv m,ko m) tlsb ea el ev /\
      s2n_tls13_keys_free_contract_gcc13_O2 pc tga fcf sk ka kl mdr

@@ -979,6 +979,8 @@ let s2n_wcv_is_frame name tm =
 (* signature algorithms: the hash state has absorbed the prefix of ML-DSA    *)
 (* (226) or nothing, and the contents of AWS-LC's region changed in a frame  *)
 (* at the context of the state (for other algorithms, they do not change).   *)
+(* The contract of s2n_mldsa_init_mu_hash is assumed only for ML-DSA, as in  *)
+(* the theorem: val sig_alg = 226 ==> contract.                              *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_WCV_IH_COR = prove
@@ -988,8 +990,9 @@ let S2N_WCV_IH_COR = prove
     (ko:num->K) tlsb ea el ev.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
-     s2n_mldsa_init_mu_hash_contract_gcc13_O2 pc mds mup tga msf grf mdf duf
-       szf fnf xff rsf dif sk ka kl pkv mdr ko tlsb ea el ev /\
+     (val sig_alg = 226
+      ==> s2n_mldsa_init_mu_hash_contract_gcc13_O2 pc mds mup tga msf grf mdf
+            duf szf fnf xff rsf dif sk ka kl pkv mdr ko tlsb ea el ev) /\
      (val sig_alg = 226
       ==> ALL (nonoverlapping (word_sub stackpointer (word(sk + 2832)),
                                sk + 2832))
