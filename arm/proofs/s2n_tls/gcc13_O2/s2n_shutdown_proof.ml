@@ -6,7 +6,8 @@
 (* ========================================================================= *)
 (* Proof of the theorem of s2n_shutdown_spec.ml: the error reports for NULL  *)
 (* arguments, s2n_shutdown_send (by S2N_SD_SEND, a corollary of its theorem  *)
-(* with its failures merged), the tests that close the connection without    *)
+(* with its failures merged and, on success, the AEAD context of the peer    *)
+(* kept in AWS-LC's region), the tests that close the connection without     *)
 (* waiting (s2n_atomic_flag_test, the 16-bit load of the pending alerts,     *)
 (* s2n_handshake_is_complete, the QUIC flag and the delay) and               *)
 (* s2n_connection_set_closed, and the loop, by S2N_SD_LOOP: a lemma from the *)
@@ -22,9 +23,15 @@
 (* cr9 are recovered from those regions (S2N_SD_RELS_TAC at the head and     *)
 (* S2N_SD_FIELDS_TAC after the read); the hypothesis is applied with the     *)
 (* fields that the iteration may change given by their reads at the head.    *)
+(* For the call of s2n_shutdown_send the facts that the contract of          *)
+(* s2n_record_writev gives about the fields of the writing side in the       *)
+(* crypto parameters are those of s2n_record_write_helpers.ml, and the       *)
+(* region of AWS-LC after the call, with the AEAD context of the peer as it  *)
+(* was, is the one at which the loop is started.                             *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_shutdown_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_write_helpers.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/common.ml";;
 
 let S2N_SHUTDOWN_GCC13_O2_EXEC =
@@ -81,10 +88,14 @@ let S2N_SD_JOIN0 = prove
        x = word 0 /\ y = word 0)`,
   REPEAT CONJ_TAC THEN CONV_TAC WORD_BLAST);;
 
+
 (* ------------------------------------------------------------------------- *)
 (* s2n_shutdown_send for a connection and a status that are not NULL, with a *)
 (* send callback, with its failures merged into one outcome: the result is  *)
-(* -1 after some prefix of the bytes due has been sent.                      *)
+(* -1 after some prefix of the bytes due has been sent. On success AWS-LC's  *)
+(* region has changed only at the AEAD context actx of the writing side: the *)
+(* context pactx of the peer (another one, which holds the algorithm pa and  *)
+(* the key pk in the region before) holds them still.                        *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_SD_SEND_POST =
@@ -102,7 +113,10 @@ let S2N_SD_SEND_POST =
             (nxt:num->byte->byte list->num) (sv:num)
             (s2n_shutdown_send_fragments_gcc13_O2
               (bit 2 cfl \/ bit 1 (fflags:byte)) (ear:int32) (asent:byte)
-              (wrn:byte) (w:byte) (r:byte)))) \/
+              (wrn:byte) (w:byte) (r:byte)))) /\
+       (?am2. read (memory :> bytes(ka:int64,kl:num)) s = am2 /\
+              (aeadv:num->int64->(num#byte list)option) am2 (pactx:int64) =
+              SOME(pa:num,pk:byte list)) \/
        read X0 s = word 0xffffffff /\
        (?m. m <= LENGTH p +
                  LENGTH(s2n_records_gcc13_O2 rcd nxt sv
@@ -122,13 +136,29 @@ let S2N_SD_SEND_STMT =
   let hyp,ens = dest_imp bod in
   let hyp' = list_mk_conj [hyp; `~(conn:int64 = word 0)`;
                            `~(blocked:int64 = word 0)`;
-                           `~(sendf:int64 = word 0)`] in
+                           `~(sendf:int64 = word 0)`;
+                           `~(pactx:int64 = actx)`;
+                           `(aeadv:num->int64->(num#byte list)option) mst
+                             pactx = SOME(pa:num,pk:byte list)`] in
   let f,args = strip_comb ens in
   let ens' = list_mk_comb(f,[el 0 args; el 1 args; S2N_SD_SEND_POST;
                              el 3 args]) in
-  list_mk_forall(vs,mk_imp(hyp',ens'));;
+  list_mk_forall(vs @ [`pactx:int64`; `pa:num`; `pk:byte list`],
+                 mk_imp(hyp',ens'));;
 
 let () = if frees S2N_SD_SEND_STMT <> [] then failwith "S2N_SD_SEND_STMT";;
+
+(* The context pactx of the peer, which is not the context actx of the      *)
+(* writing side, keeps its algorithm and key through the change of the      *)
+(* region.                                                                  *)
+
+let S2N_SD_AEAD_KEEP_TAC =
+  FIRST_ASSUM(fun th ->
+    match strip_comb(concl th) with
+      (Const("aead_frame",_),_) ->
+        MP_TAC(CONJUNCT1(SPEC `pactx:int64` (MATCH_MP AEAD_FRAME_OTHER th)))
+    | _ -> failwith "S2N_SD_AEAD_KEEP_TAC") THEN
+  ASM_REWRITE_TAC[IN_SING];;
 
 let S2N_SD_SEND = prove
  (S2N_SD_SEND_STMT,
@@ -139,18 +169,22 @@ let S2N_SD_SEND = prove
   MATCH_MP_TAC S2N_SD_POST_MONO THEN
   FIRST_X_ASSUM(STRIP_ASSUME_TAC o CONJUNCT2) THEN
   X_GEN_TAC `s:armstate` THEN ASM_REWRITE_TAC[] THEN
-  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[] THEN DISJ2_TAC THEN
-  TRY(EXISTS_TAC `m:num` THEN ASM_REWRITE_TAC[] THEN NO_TAC) THEN
-  W(fun (asl,w) ->
-    let _,bod = dest_exists w in
-    let x = rand(rand(lhs(rand bod))) in
-    EXISTS_TAC (mk_binop `(+):num->num->num` `LENGTH(p:byte list)`
-                 (mk_comb(`LENGTH:byte list->num`,x)))) THEN
-  REWRITE_TAC[s2n_shutdown_send_fragments_gcc13_O2; S2N_SD_RECORDS_APPEND;
-              LENGTH_APPEND] THEN
-  (CONJ_TAC THENL [ARITH_TAC; ALL_TAC]) THEN
-  AP_TERM_TAC THEN REWRITE_TAC[APPEND_ASSOC; GSYM LENGTH_APPEND] THEN
-  REWRITE_TAC[S2N_SD_SUB_LIST_APPEND_LEN]);;
+  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
+  FIRST
+   [DISJ1_TAC THEN EXISTS_TAC `m':num` THEN REWRITE_TAC[] THEN
+    S2N_SD_AEAD_KEEP_TAC THEN NO_TAC;
+    DISJ2_TAC THEN
+    TRY(EXISTS_TAC `m:num` THEN ASM_REWRITE_TAC[] THEN NO_TAC) THEN
+    W(fun (asl,w) ->
+      let _,bod = dest_exists w in
+      let x = rand(rand(lhand(rand bod))) in
+      EXISTS_TAC (mk_binop `(+):num->num->num` `LENGTH(p:byte list)`
+                   (mk_comb(`LENGTH:byte list->num`,x)))) THEN
+    REWRITE_TAC[s2n_shutdown_send_fragments_gcc13_O2; S2N_SD_RECORDS_APPEND;
+                LENGTH_APPEND] THEN
+    (CONJ_TAC THENL [ARITH_TAC; ALL_TAC]) THEN
+    AP_TERM_TAC THEN REWRITE_TAC[APPEND_ASSOC; GSYM LENGTH_APPEND] THEN
+    REWRITE_TAC[S2N_SD_SUB_LIST_APPEND_LEN]]);;
 
 (* ------------------------------------------------------------------------- *)
 (* Lists: the stream after a whole record at its front.                      *)
@@ -1920,20 +1954,20 @@ let S2N_SD_LOOP = prove
  (S2N_SD_LOOP_STMT,
   LIST_INDUCT_TAC THENL [S2N_SD_LOOP_BASE_TAC; S2N_SD_LOOP_STEP_TAC]);;
 
+
 (* For the paths that do not enter the loop: the facts that only the loop  *)
 (* needs (about the read side: buffer_in, header_in, in, alert_in, the     *)
-(* crypto parameters, AWS-LC's region and the receive callback) are        *)
-(* dropped after the start, as each store is checked against them          *)
+(* fields of the peer in the crypto parameters and the receive callback)   *)
+(* are dropped after the start, as each store is checked against them      *)
 
 let S2N_SD_PRUNE_TAC =
-  let bases = [`bdata:int64`; `prm:int64`; `cs:int64`; `ra:int64`;
-               `c:int64`; `ka:int64`; `rio:int64`; `cb:int64`; `ivp:int64`;
+  let bases = [`bdata:int64`; `rio:int64`; `cb:int64`; `ivp:int64`;
                `seqp:int64`; `key:int64`; `mac:int64`; `idata:int64`;
                `cw:int64`] in
-  let offs = [72; 92; 160; 161; 162; 163; 165; 168; 576; 584; 1616; 1620;
-              1624; 1632; 1640; 1656; 1660; 1664; 1668; 1672; 1680; 1696;
-              1700; 1704; 1708; 1712; 1720; 1736; 1740; 1748; 1792; 1816;
-              1824; 1840; 1844; 1848; 1852; 2096; 2120; 4120] in
+  let offs = [72; 160; 161; 165; 1616; 1620; 1624; 1632; 1640; 1656; 1660;
+              1664; 1668; 1672; 1680; 1696; 1700; 1704; 1708; 1712; 1720;
+              1736; 1740; 1748; 1792; 1816; 1824; 1840; 1844; 1848; 1852;
+              2096; 2120; 4120] in
   let loopaddr t =
     exists (fun b -> free_in b t) bases ||
     exists (fun k -> can (find_term ((=)
@@ -1976,7 +2010,8 @@ let s2n_sd_main_loop_specl s =
    ["x29v",`x29_init:int64`; "x30v",`returnaddress:int64`;
     "x19v",`x19_init:int64`; "x20v",`x20_init:int64`;
     "x21v",`x21_init:int64`; "x22v",`x22_init:int64`;
-    "x23v",`x23_init:int64`] in
+    "x23v",`x23_init:int64`; "am",`am2:num`; "apv",`word 34:byte`;
+    "sl",`8`] in
   SPECL (map (fun v -> try assoc (fst(dest_var v)) alist
                        with Failure _ -> v) vs) S2N_SD_LOOP;;
 
@@ -2037,13 +2072,24 @@ let S2N_SD_FIELDS_GEN_TAC fields =
       then ALL_TAC else ASSUME_TAC th' in
     MAP_EVERY one fields);;
 
+(* The fields of the writing side in the crypto parameters (the sequence    *)
+(* number at sa, the IV at ivp_o and the AEAD context pointer at key_o + 8)  *)
+(* are apart from the stack and from *blocked, which the code writes before  *)
+(* the call: they are inside prm, which is apart from them                   *)
+
+let S2N_SD_OWN_FIELDS_TAC =
+  MAP_EVERY (fun x -> MAP_EVERY (s2n_rwh_field_fact_gen `prm:int64` x)
+   [`(word_sub (stackpointer:int64) (word 4704):int64),4704`;
+    `(blocked:int64),4`])
+   [`(sa:int64),8`; `(ivp_o:int64),12`;
+    `(word_add (key_o:int64) (word 8):int64),8`];;
+
 let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
  (S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT,
   let ex = S2N_SHUTDOWN_GCC13_O2_EXEC in
   let sim th = S2N_SUBROUTINE_SIM_TAC
                 (LENGTH_S2N_TLS_LIBS2N_GCC13_O2_MC, ex, th) in
   let cs = sim S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-  and ss = sim S2N_SD_SEND
   and ft = sim S2N_ATOMIC_FLAG_TEST_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
   and hc = sim S2N_HANDSHAKE_IS_COMPLETE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
   and sc = sim S2N_CONNECTION_SET_CLOSED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT in
@@ -2052,18 +2098,14 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     rhs(concl(snd(find (fun (_,th) -> is_eq(concl th) &&
                                       lhand(concl th) = t) asl))) in
   let sscall k =
-    ss [`conn:int64`; `blocked:int64`; `cfl:int32`; `cfg:int64`;
-        `fflags:byte`; `clk:int64`; `cctx:int64`; `sendf:int64`;
-        `recvf:int64`; `ctx:int64`; `wrn:byte`; `w:byte`; `r:byte`;
-        `asent:byte`; `ear:int32`; `time0:int64`; `delay:int64`;
-        `odata:int64`; `osize:int32`; `orc:int32`; `owc:int32`;
-        `p:byte list`; `wbo:int64`; `cv1:num`; `cv2:num`; `cv3a:num`;
-        `cv3b:num`; `mx:num`; `rcd:num->byte->byte list->byte list`;
-        `nxt:num->byte->byte list->num`; `sa:int64`; `sl:num`; `sv:num`;
-        `st:num`; `fr:int64`; `frl:num`; `pc:num`; `read X30 s`;
-        `read SP s`; `tga:int64`; `errf:int64`; `eloc:int64`; `mmf:int64`;
-        `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`;
-        `io:int64`; `iol:num`; `outp:num->byte list`; `intr:num->num`] k
+    S2N_SD_NSIM S2N_SD_SEND
+     ["cpar",`prm:int64`; "cty",`word 2:int32`; "fiv",`word 12:byte`;
+      "riv",`word 0:byte`; "tag",`word 16:byte`; "ivp",`ivp_o:int64`;
+      "ivb",`ivb_o:byte list`; "keyp",`key_o:int64`;
+      "actx",`actx_o:int64`; "encf",`encf_o:int64`; "a",`a_o:num`;
+      "k",`k_o:byte list`; "mst",`am:num`; "sl",`8`; "pactx",`actx:int64`;
+      "pa",`a:num`; "pk",`k:byte list`; "returnaddress",`read X30 s`;
+      "stackpointer",`read SP s`] k
     THEN TRY(S2N_SD_FIELDS_GEN_TAC s2n_sd_cv1_fields)
   and ftcall k =
     W(fun (asl,w) ->
@@ -2141,9 +2183,16 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     let spal,rest = CONJ_PAIR rest in
     let spb,rest = CONJ_PAIR rest in
     let contract,rest = CONJ_PAIR rest in
+    let cjs = CONJUNCTS rest in
+    let wvc = find (fun c ->
+      match strip_comb(concl c) with
+        (Const("s2n_record_write_writev_contract2_gcc13_O2",_),_) -> true
+      | _ -> false) cjs in
+    let facts,sl8,_ = s2n_rwh_assume_all wvc in
     ASSUME_TAC aligned THEN ASSUME_TAC size THEN ASSUME_TAC spal THEN
     ASSUME_TAC spb THEN ASSUME_TAC contract THEN
-    S2N_TLS_CONTRACTS_TAC contract THEN MAP_EVERY ASSUME_TAC (CONJUNCTS rest))
+    S2N_TLS_CONTRACTS_TAC contract THEN MAP_EVERY ASSUME_TAC cjs THEN
+    facts THEN sl8)
   THEN
   SUBGOAL_THEN `4400 <= val(stackpointer:int64) /\
                 4320 <= val(word_sub stackpointer (word 80):int64) /\
@@ -2161,6 +2210,7 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
     lhand(lhand(concl th)) = `~(conn:int64 = word 0)`)) THEN
   ASM_REWRITE_TAC[] THEN
   DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  S2N_SD_OWN_FIELDS_TAC THEN
   (ASM_CASES_TAC `ear:int32 = word 0` THENL [ALL_TAC; path false 4]) THEN
   (ASM_CASES_TAC `w:byte = word 0` THENL [ALL_TAC; path false 4]) THEN
   (ASM_CASES_TAC `r:byte = word 0` THENL [ALL_TAC; path false 4]) THEN

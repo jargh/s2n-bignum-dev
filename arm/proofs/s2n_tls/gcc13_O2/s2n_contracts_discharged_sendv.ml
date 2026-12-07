@@ -46,12 +46,25 @@
 (*   s2n_post_handshake_send_spec.ml, which are not proved) as hypotheses,   *)
 (*   for a connection that is not NULL, and the window of the contract is    *)
 (*   32 bytes more than theirs (the frame of the function).                  *)
+(* - s2n_sendv_writev_contract2_gcc13_O2: the contract of s2n_record_writev  *)
+(*   for the array of iovecs of the statement: the shape of contract2 of     *)
+(*   s2n_record_write_spec.ml, with the array in place of its single iovec   *)
+(*   (and the data of the iovecs not described). The lemma proves it for an  *)
+(*   array of ONE iovec, from the context of contract2 (s2n_record_write_    *)
+(*   writev_ctx2_gcc13_O2: what the record layer needs of the connection)    *)
+(*   and from the lemma of s2n_contracts_discharged_writev.ml (the theorem   *)
+(*   of s2n_record_writev meets contract2): the data of the iovec are the    *)
+(*   bytes at its base, and MIN len mx of them are written. For an array of  *)
+(*   more iovecs there is no theorem of s2n_record_writev: the contract      *)
+(*   stays an assumption of the statement, which the lemma does not          *)
+(*   discharge.                                                              *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_sendv_with_offset_impl_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_sendv_with_offset_total_size_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_validate_send_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_post_handshake_send_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_writev.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/common.ml";;
 
 (* The array of words, the total and the validity of the offset, as a108's *)
@@ -385,3 +398,215 @@ let S2N_SENDV_PSEND_CONTRACT_DISCHARGED = prove
   MAP_EVERY EXISTS_TAC [`cv1a':num`; `cv1b':num`; `cv2a':num`; `cv2b':num`;
                         `cv3':num`; `orc':int32`; `owc':int32`] THEN
   ASM_REWRITE_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The contract of s2n_record_writev for an array of iovecs (s2n_sendv_      *)
+(* writev_contract2_gcc13_O2 of s2n_sendv_with_offset_impl_spec.ml) for an   *)
+(* array of one iovec: from contract2 of s2n_record_write_spec.ml, whose     *)
+(* data are the bytes at the base of the iovec (a ghost for the state, whose *)
+(* length is the length of the iovec), and then from the lemma of s2n_       *)
+(* contracts_discharged_writev.ml.                                           *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_SCD_LENGTH_BYTELIST = prove
+ (`!(a:int64) n (s:armstate). LENGTH(read (memory :> bytelist(a,n)) s) = n`,
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; bytelist; through; read;
+              LENGTH_BYTELIST_OF_NUM]);;
+
+let S2N_SCD_BYTES64_VAL = prove
+ (`!(a:int64) (s:armstate).
+     read (memory :> bytes(a,8)) s = val(read (memory :> bytes64 a) s)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; bytes64; asword; through; read] THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
+  CONV_TAC SYM_CONV THEN MATCH_MP_TAC MOD_LT THEN
+  REWRITE_TAC[ARITH_RULE `2 EXP 64 = 2 EXP (8 * 8)`; READ_BYTES_BOUND]);;
+
+(* A number with two digits in base 2^64 determines the digits *)
+let S2N_SCD_DIGITS = prove
+ (`!x1 y1 x2 y2. x1 < 2 EXP 64 /\ x2 < 2 EXP 64 /\
+                 x1 + 2 EXP 64 * y1 = x2 + 2 EXP 64 * y2
+                 ==> x1 = x2 /\ y1 = y2`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPECL [`x1 + 2 EXP 64 * y1`; `2 EXP 64`; `y1:num`; `x1:num`]
+    DIVMOD_UNIQ) THEN
+  ANTS_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+  MP_TAC(SPECL [`x1 + 2 EXP 64 * y1`; `2 EXP 64`; `y2:num`; `x2:num`]
+    DIVMOD_UNIQ) THEN
+  ANTS_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+  ASM_MESON_TAC[]);;
+
+(* The two words of an array of one iovec in memory: base and length *)
+let S2N_SCD_IOVEC = prove
+ (`!(a:int64) (b:int64) (l:int64) (s:armstate).
+     read (memory :> bytes(a,16)) s = s2n_sendv_words_gcc13_O2 [(b,l)]
+     ==> read (memory :> bytes64 a) s = b /\
+         read (memory :> bytes64(word_add a (word 8))) s = l`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_sendv_words_gcc13_O2] THEN
+  REWRITE_TAC[ARITH_RULE `16 = 8 + 8`; READ_COMPONENT_COMPOSE;
+              READ_BYTES_COMBINE] THEN
+  REWRITE_TAC[GSYM READ_COMPONENT_COMPOSE; S2N_SCD_BYTES64_VAL] THEN
+  REWRITE_TAC[ARITH_RULE `8 * 8 = 64`; MULT_CLAUSES; ADD_CLAUSES] THEN
+  DISCH_TAC THEN
+  MP_TAC(SPECL [`val(read (memory :> bytes64 (a:int64)) (s:armstate))`;
+       `val(read (memory :> bytes64 (word_add a (word 8))) (s:armstate))`;
+       `val(b:int64)`; `val(l:int64)`] S2N_SCD_DIGITS) THEN
+  ANTS_TAC THENL
+   [CONJ_TAC THENL
+     [MP_TAC(ISPEC `read (memory :> bytes64 (a:int64)) (s:armstate)`
+                   VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_64];
+      CONJ_TAC THENL
+       [MP_TAC(ISPEC `b:int64` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_64];
+        FIRST_ASSUM ACCEPT_TAC]];
+    REWRITE_TAC[VAL_EQ]]);;
+
+(* A ghost for a list of known length that is read from the state *)
+let S2N_SCD_GHOST = prove
+ (`!(f:A->B) (g:B->num) (n:num) (P:A->bool) step Q C.
+     (!s. P s ==> g(f s) = n) /\
+     (!a. g a = n ==> ensures step (\s. P s /\ f s = a) Q C)
+     ==> ensures step P Q C`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[ensures] THEN
+  ASM_MESON_TAC[]);;
+
+let S2N_SCD_LEN1 = prove
+ (`!iovs:(int64#int64)list.
+     LENGTH iovs = 1 <=> ?ib il. iovs = [(ib,il)]`,
+  GEN_TAC THEN EQ_TAC THENL
+   [REWRITE_TAC[ARITH_RULE `1 = SUC 0`; LENGTH_EQ_CONS; LENGTH_EQ_NIL] THEN
+    STRIP_TAC THEN
+    MAP_EVERY EXISTS_TAC [`FST(h:int64#int64)`; `SND(h:int64#int64)`] THEN
+    ASM_REWRITE_TAC[PAIR];
+    STRIP_TAC THEN ASM_REWRITE_TAC[LENGTH] THEN ARITH_TAC]);;
+
+let S2N_SCD_LENGTH1 = prove
+ (`!(ib:int64) (il:int64). LENGTH [(ib,il)] = 1`,
+  REWRITE_TAC[LENGTH] THEN ARITH_TAC);;
+
+(* Whether a theorem is an application of the constant of that name *)
+let s2n_scd_head_is name th =
+  try fst(dest_const(fst(strip_comb(concl th)))) = name
+  with Failure _ -> false;;
+
+(* The contract for an array of one iovec from contract2 for a single one *)
+let S2N_SCD_FROM_STMT =
+ `!f pc tga mmf slf tlsb ea el ev ka kl
+   (aeadv:num->int64->(num#byte list)option)
+   (blkv:num->int64->num option) (cipv:num->int64->C option) (ko:num->K)
+   (SEAL:num->byte list->byte list->byte list->byte list->byte list)
+   conn ct cfg ovr mfl htype mode spv ip cp spp p cs ra c flg cty fiv riv
+   tag ivp ivb keyp actx encf a kk cv1 mx
+   (rcd:num->byte->byte list->byte list) (nxt:num->byte->byte list->num)
+   sa sl bufs (iovs:(int64#int64)list).
+     LENGTH iovs = 1 /\
+     s2n_record_write_writev_contract2_gcc13_O2 f pc tga mmf slf tlsb ea el
+      ev ka kl aeadv blkv cipv ko SEAL conn ct cfg ovr mfl htype mode spv ip
+      cp spp p cs ra c flg cty fiv riv tag ivp ivb keyp actx encf a kk cv1 mx
+      rcd nxt sa sl
+     ==> s2n_sendv_writev_contract2_gcc13_O2 f pc tga mmf slf tlsb ea el ev
+          ka kl aeadv blkv cipv ko SEAL conn ct cfg ovr mfl htype mode spv ip
+          cp spp p cs ra c flg cty fiv riv tag ivp ivb keyp actx encf a kk
+          cv1 mx rcd nxt sa sl bufs iovs`;;
+
+
+let S2N_SENDV_WRITEV_CONTRACT2_FROM = prove
+ (S2N_SCD_FROM_STMT,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  FIRST_X_ASSUM(STRIP_ASSUME_TAC o GEN_REWRITE_RULE I [S2N_SCD_LEN1]) THEN
+  FIRST_X_ASSUM SUBST_ALL_TAC THEN
+  REWRITE_TAC[s2n_sendv_writev_contract2_gcc13_O2] THEN
+  FIRST_X_ASSUM(MP_TAC o REWRITE_RULE
+    [s2n_record_write_writev_contract2_gcc13_O2]) THEN
+  STRIP_TAC THEN
+  CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  MAP_EVERY X_GEN_TAC
+   [`offs:num`; `len:num`; `cfl:int32`; `odata:int64`; `osize:int32`;
+    `orc:int32`; `owc:int32`; `sv:num`; `m:num`; `returnaddress:int64`;
+    `stackpointer:int64`] THEN
+  REWRITE_TAC[S2N_SCD_LENGTH1; MULT_CLAUSES; ALL; s2n_sendv_data_gcc13_O2;
+              s2n_sendv_iovs_ok_gcc13_O2; s2n_sendv_total_gcc13_O2;
+              ADD_CLAUSES] THEN
+  STRIP_TAC THEN
+  MATCH_MP_TAC(ISPECL
+    [`\s:armstate. read (memory :> bytelist(ib:int64,val(il:int64))) s`;
+     `LENGTH:byte list->num`; `val(il:int64)`] S2N_SCD_GHOST) THEN
+  CONJ_TAC THENL
+   [GEN_TAC THEN DISCH_TAC THEN REWRITE_TAC[S2N_SCD_LENGTH_BYTELIST];
+    X_GEN_TAC `x:byte list` THEN DISCH_TAC THEN
+    CONV_TAC(DEPTH_CONV BETA_CONV) THEN
+    FIRST_ASSUM(MP_TAC o SPECL
+     [`bufs:int64`; `ib:int64`; `x:byte list`; `offs:num`; `len:num`;
+      `cfl:int32`; `odata:int64`; `osize:int32`; `orc:int32`; `owc:int32`;
+      `sv:num`; `m:num`; `returnaddress:int64`; `stackpointer:int64`] o
+      check (fun th -> can (find_term (fun t -> is_const t &&
+                       fst(dest_const t) = "ensures")) (concl th))) THEN
+    ANTS_TAC THENL
+     [REWRITE_TAC[ALL] THEN ASM_REWRITE_TAC[] THEN
+      REPEAT CONJ_TAC THEN TRY(FIRST_ASSUM ACCEPT_TAC) THEN
+      DISCH_TAC THEN
+      FIRST_X_ASSUM(MP_TAC o check (fun th ->
+        concl th = `~(il:int64 = word 0) ==> ~(ib:int64 = word 0)`)) THEN
+      DISCH_THEN MATCH_MP_TAC THEN
+      UNDISCH_TAC `offs < val(il:int64)` THEN
+      REWRITE_TAC[GSYM VAL_EQ_0] THEN ARITH_TAC;
+      DISCH_THEN(fun th -> ASSUME_TAC th)] THEN
+    FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP S2N_SCD_ENSURES_PREPOST) THEN
+    CONJ_TAC THENL
+     [X_GEN_TAC `s:armstate` THEN REWRITE_TAC[] THEN STRIP_TAC THEN
+      FIRST_ASSUM(STRIP_ASSUME_TAC o MATCH_MP S2N_SCD_IOVEC) THEN
+      ASM_REWRITE_TAC[WORD_VAL];
+      X_GEN_TAC `s:armstate` THEN REWRITE_TAC[] THEN
+      SUBGOAL_THEN `0 < mx` ASSUME_TAC THENL
+       [FIRST_ASSUM(MP_TAC o check
+          (s2n_scd_head_is "s2n_record_write_writev_ctx2_gcc13_O2")) THEN
+        REWRITE_TAC[s2n_record_write_writev_ctx2_gcc13_O2] THEN
+        STRIP_TAC THEN FIRST_ASSUM ACCEPT_TAC;
+        ALL_TAC] THEN
+      STRIP_TAC THENL
+       [ASM_REWRITE_TAC[];
+        CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+        DISJ2_TAC THEN
+        MAP_EVERY EXISTS_TAC
+         [`MIN len mx`;
+          `LENGTH((rcd:num->byte->byte list->byte list) (sv:num) (ct:byte)
+                   (SUB_LIST(offs:num,MIN len mx) (x:byte list)))`] THEN
+        REPEAT CONJ_TAC THEN TRY(FIRST_ASSUM ACCEPT_TAC) THENL
+         [REWRITE_TAC[MIN] THEN COND_CASES_TAC THEN FIRST_ASSUM ACCEPT_TAC;
+          REWRITE_TAC[MIN] THEN COND_CASES_TAC THENL
+           [REWRITE_TAC[LE_REFL]; UNDISCH_TAC `~(len <= mx)` THEN ARITH_TAC];
+          EXISTS_TAC `m':num` THEN REPEAT CONJ_TAC THEN
+          FIRST_ASSUM ACCEPT_TAC]]]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The lemma: for an array of one iovec, the contract holds for the          *)
+(* function at s2n_record_writev (the theorem of s2n_record_writev through   *)
+(* S2N_RECORD_WRITEV_CONTRACT2_DISCHARGED), given the context of contract2.  *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_SCD_WRV_DISCHARGE_STMT =
+ `!pc tga mmf slf tlsb ea el ev ka kl
+   (aeadv:num->int64->(num#byte list)option)
+   (blkv:num->int64->num option) (cipv:num->int64->C option) (ko:num->K)
+   (SEAL:num->byte list->byte list->byte list->byte list->byte list)
+   conn ct cfg ovr mfl htype mode spv ip cp spp p cs ra c flg cty fiv riv
+   tag ivp ivb keyp actx encf a kk cv1 mx
+   (rcd:num->byte->byte list->byte list) (nxt:num->byte->byte list->num)
+   sa sl bufs (iovs:(int64#int64)list).
+     LENGTH iovs = 1 /\
+     s2n_record_write_writev_ctx2_gcc13_O2 pc tga slf tlsb ea el ev ka kl
+      aeadv blkv cipv ko SEAL ct ovr mfl htype mode spv ip cp spp p cs ra c
+      flg cty fiv riv tag ivp ivb keyp encf a kk mx rcd nxt sa sl
+     ==> s2n_sendv_writev_contract2_gcc13_O2
+          (word(pc + s2n_record_writev)) pc tga mmf slf tlsb ea el ev ka kl
+          aeadv blkv cipv ko SEAL conn ct cfg ovr mfl htype mode spv ip cp
+          spp p cs ra c flg cty fiv riv tag ivp ivb keyp actx encf a kk cv1
+          mx rcd nxt sa sl bufs iovs`;;
+
+let S2N_SENDV_WRITEV_CONTRACT2_DISCHARGED = prove
+ (S2N_SCD_WRV_DISCHARGE_STMT,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MATCH_MP_TAC S2N_SENDV_WRITEV_CONTRACT2_FROM THEN
+  ASM_REWRITE_TAC[] THEN
+  MATCH_MP_TAC S2N_RECORD_WRITEV_CONTRACT2_DISCHARGED THEN
+  FIRST_ASSUM ACCEPT_TAC);;

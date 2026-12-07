@@ -8,17 +8,17 @@
 (*                                                                           *)
 (* The paths with small frames (the connection is closed, QUIC is enabled,   *)
 (* the pointer blocked is NULL) and those with a NULL configuration (the     *)
-(* first call of s2n_flush fails, kernel TLS takes over, or the largest      *)
-(* payload of a record cannot be computed) are run through the code with     *)
-(* the handlers of the calls (S2N_SVO_SUBS). With a configuration, the loop  *)
-(* is proved by lemmas whose statements are generated from the state of the  *)
-(* loop (the first part of the generators below): the tail of an iteration   *)
-(* (tailIT; from s2n_record_writev to the next round or the return, in the   *)
-(* frame without the regions ws; tailIT2 is the same lemma without the       *)
-(* loaded program in the post), the merge point after the choice of the      *)
-(* length of the record (mp: the post-handshake messages, the tail, and the  *)
-(* induction hypothesis), the loop head (lhm: by induction on the data left, *)
-(* the choice of the length) and the loop entry (tc). The main path of the   *)
+(* first call of s2n_flush fails, or the largest payload of a record cannot  *)
+(* be computed) are run through the code with the handlers of the calls      *)
+(* (S2N_SVO_SUBS). With a configuration, the loop is proved by lemmas whose  *)
+(* statements are generated from the state of the loop (the first part of    *)
+(* the generators below): the tail of an iteration (tailIT; from             *)
+(* s2n_record_writev to the next round or the return, in the frame without   *)
+(* the regions ws; tailIT2 is the same lemma without the loaded program in   *)
+(* the post), the merge point after the choice of the length of the record   *)
+(* (mp: the post-handshake messages, the tail, and the induction             *)
+(* hypothesis), the loop head (lhm: by induction on the data left, the       *)
+(* choice of the length) and the loop entry (tc). The main path of the       *)
 (* function is run to the loop entry, with the case splits on the branches   *)
 (* that the facts do not decide, and uses tc.                                *)
 (*                                                                           *)
@@ -28,7 +28,7 @@
 (* the path since the base state is then shown to be subsumed by the frame   *)
 (* of the statement at each exit (S2N_SVO_FRAME_TAC). The contracts are the  *)
 (* hypotheses of the statement and keep their labels (tsz, eds, mpl, psd,    *)
-(* ktl) in the assumptions.                                                  *)
+(* wvl) in the assumptions.                                                  *)
 (*                                                                           *)
 (* The contracts tsz, eds and psd are the corrected ones of the spec (the    *)
 (* forms contract2, which the proofs of the callees meet). What they need    *)
@@ -40,10 +40,29 @@
 (* (S2N_SVO_WS_FACT, from the window of the statement). Both facts are       *)
 (* assumed at the start of the main path (S2N_SVO_NZ_PURE). The antecedent   *)
 (* of psd mentions the regions ws, which S2N_SUBROUTINE_SIM_TAC cannot take  *)
-(* from the assumptions: S2N_SVO_CALL_ANT proves it before the call.         *)
+(* from the assumptions: S2N_SVO_CALL_ANT proves it before the call (as it   *)
+(* does for the antecedent of the contract of s2n_record_writev, whose       *)
+(* conjunct about the data of the iovecs mentions a list).                   *)
+(*                                                                           *)
+(* The record layer. The version byte is 34 and the flags have kernel TLS    *)
+(* off (the statement), so that the calls of s2n_flush and s2n_record_writev *)
+(* are those of the theorems of the record layer. Their ghosts (the crypto   *)
+(* parameters, the cipher suite, the record algorithm, the cipher, the key   *)
+(* and the IV, AWS-LC's region) are constants of the loop: facts about them  *)
+(* are in the state of every lemma (svo_rl_facts), and the regions ws of     *)
+(* the post-handshake step are apart from them (the statement), except for   *)
+(* AWS-LC's region (ka,kl), whose contents mst change with each record:      *)
+(* its facts are carried with the ghost mst. The pointers client and server  *)
+(* of the connection are swapped and restored by s2n_record_writev for a     *)
+(* change_cipher_spec: the facts about them are recovered from the view of   *)
+(* the record layer that the contracts restore (S2N_SVO_VIEW_BACK). The room *)
+(* for the next record in the output buffer comes from the post of           *)
+(* s2n_should_flush (its result 0) or from the empty buffer after a flush    *)
+(* (S2N_SVO_ROOM_STEP).                                                      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_sendv_with_offset_impl_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_write_helpers.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/common.ml";;
 needs "arm/proofs/utils/alloc_call.ml";;
 
@@ -213,6 +232,49 @@ let S2N_SVO_WS_FACT = prove
                 word_sub sp (word(144 + nn))` SUBST1_TAC THENL
    [CONV_TAC WORD_RULE; ALL_TAC] THEN
   REWRITE_TAC[WORD_SUB_REFL; VAL_WORD_0] THEN ARITH_TAC);;
+
+let S2N_SVO_CONT_SUB = prove
+ (`!(sp:int64) k1 m k2 n.
+     k1 <= k2 /\ (k2 - k1) + m <= n /\ k2 < 2 EXP 64
+     ==> contained (word_sub sp (word k1),m) (word_sub sp (word k2),n)`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC CONTAINED_VAL_SUB THEN
+  SUBGOAL_THEN `word_sub (word_sub sp (word k1)) (word_sub sp (word k2)) =
+                (word(k2 - k1):int64)` SUBST1_TAC THENL
+   [REWRITE_TAC[WORD_RULE
+     `word_sub (word_sub sp (word k1)) (word_sub sp (word k2)):int64 =
+      word_sub (word k2) (word k1)`] THEN
+    ASM_SIMP_TAC[WORD_SUB];
+    ALL_TAC] THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
+  SUBGOAL_THEN `(k2 - k1) MOD 2 EXP 64 = k2 - k1` SUBST1_TAC THENL
+   [MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC; ASM_ARITH_TAC]);;
+
+(* the regions apart from the window of the statement are apart from a
+   window of m <= nn bytes below the frame of the function *)
+let S2N_SVO_WS_FACT2 = prove
+ (`!(sp:int64) nn m (ws:(int64#num)list).
+     m <= nn /\ 144 + nn < 2 EXP 64 /\
+     ALL (nonoverlapping (word_sub sp (word(144 + nn)),144 + nn)) ws
+     ==> ALL (nonoverlapping (word_sub (word_sub sp (word 144)) (word m),m))
+             ws`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC S2N_SVO_WS_SUB THEN
+  MAP_EVERY EXISTS_TAC [`word_sub (sp:int64) (word(144 + nn))`;
+                        `144 + nn`] THEN
+  ASM_REWRITE_TAC[] THEN
+  SUBGOAL_THEN `word_sub (word_sub (sp:int64) (word 144)) (word m) =
+                word_sub sp (word(144 + m))` SUBST1_TAC THENL
+   [CONV_TAC WORD_RULE; ALL_TAC] THEN
+  MATCH_MP_TAC S2N_SVO_CONT_SUB THEN ASM_ARITH_TAC);;
+
+(* a region inside a region that is apart from r is apart from r *)
+let S2N_SVO_NOV_SUBFIELD = prove
+ (`!(x:int64#num) (y:int64#num) (r:int64#num).
+     contained x y /\ nonoverlapping y r ==> nonoverlapping x r`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
+  EXISTS_TAC `y:int64#num` THEN
+  CONJ_TAC THENL
+   [ASM_REWRITE_TAC[];
+    ONCE_REWRITE_TAC[S2N_SVO_NOV_SYM] THEN ASM_REWRITE_TAC[]]);;
 
 let S2N_SVO_SP_RESTORE = prove
  (`!(x:int64) k. word_add (word_sub x (word k)) (word k) = x`,
@@ -419,6 +481,65 @@ let S2N_SVO_PAY_BOUNDS = prove
   REWRITE_TAC[s2n_record_max_write_payload_gcc13_O2; GSYM VAL_EQ_0] THEN
   STRIP_TAC THEN COND_CASES_TAC THEN ASM_ARITH_TAC);;
 
+(* the bytes that a record adds, at most, are at least 22 (the header, the
+   type and the tag of an AEAD record) *)
+let S2N_SVO_EXTRA_GE = prove
+ (`!htype:int32 v:byte. 22 <= s2n_record_max_write_extra_gcc13_O2 htype v`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_record_max_write_extra_gcc13_O2] THEN
+  COND_CASES_TAC THEN ARITH_TAC);;
+
+(* the value of a subtraction of a word *)
+let S2N_SVO_VWSUB_A = prove
+ (`!(a:int64) x. x <= val a ==> val(word_sub a (word x:int64)) = val a - x`,
+  REPEAT STRIP_TAC THEN
+  SUBGOAL_THEN `x < 2 EXP 64` ASSUME_TAC THENL
+   [MP_TAC(ISPEC `a:int64` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_64] THEN
+    ASM_ARITH_TAC; ALL_TAC] THEN
+  MP_TAC(ISPECL [`a:int64`; `word x:int64`] VAL_WORD_SUB_CASES) THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
+  ASM_SIMP_TAC[MOD_LT] THEN
+  COND_CASES_TAC THEN ASM_ARITH_TAC);;
+let S2N_SVO_VWSUB_A32 = prove
+ (`!(a:int32) x. x <= val a ==> val(word_sub a (word x:int32)) = val a - x`,
+  REPEAT STRIP_TAC THEN
+  SUBGOAL_THEN `x < 2 EXP 32` ASSUME_TAC THENL
+   [MP_TAC(ISPEC `a:int32` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_32] THEN
+    ASM_ARITH_TAC; ALL_TAC] THEN
+  MP_TAC(ISPECL [`a:int32`; `word x:int32`] VAL_WORD_SUB_CASES) THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_32] THEN
+  ASM_SIMP_TAC[MOD_LT] THEN
+  COND_CASES_TAC THEN ASM_ARITH_TAC);;
+
+(* the room for the next record, from the result 0 of s2n_should_flush: the
+   record of the rest of the data (at most mx bytes) and the bytes e that it
+   adds fit after the write cursor ow + l *)
+let S2N_SVO_ROOM_NEXT = prove
+ (`!(osize:int32) (ow:num) (l:num) (cw:int64) (k:num) (tot:num) (mx:num)
+    (e:num).
+     ow + l <= val osize /\ val cw + k <= tot /\ tot < 2 EXP 63 /\ 22 <= e /\
+     MIN mx (val(word_sub (word tot:int64) (word_add cw (word k)))) + e <=
+     val(word_sub osize (word(ow + l):int32))
+     ==> (ow + l) + MIN mx (tot - (val cw + k)) + 22 <= val osize`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN `val(cw:int64) + k < 2 EXP 64` ASSUME_TAC THENL
+   [ASM_ARITH_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN `tot < 2 EXP 64` ASSUME_TAC THENL
+   [ASM_ARITH_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN `word_add (cw:int64) (word k) = word(val cw + k)`
+    ASSUME_TAC THENL
+   [REWRITE_TAC[WORD_ADD; WORD_VAL]; ALL_TAC] THEN
+  SUBGOAL_THEN `val(word tot:int64) = tot` ASSUME_TAC THENL
+   [REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN ASM_SIMP_TAC[MOD_LT]; ALL_TAC] THEN
+  MP_TAC(ISPECL [`word tot:int64`; `val(cw:int64) + k`] S2N_SVO_VWSUB_A) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  MP_TAC(ISPECL [`osize:int32`; `ow + l`] S2N_SVO_VWSUB_A32) THEN
+  ANTS_TAC THENL [ASM_ARITH_TAC; DISCH_TAC] THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th ->
+    can (find_term (fun t -> t = `MIN`)) (concl th))) THEN
+  ASM_REWRITE_TAC[] THEN
+  ABBREV_TAC `m = MIN mx (tot - (val(cw:int64) + k))` THEN
+  ASM_ARITH_TAC);;
+
 (* ------------------------------------------------------------------------- *)
 (* Basic tactics: the unfolding of the hypotheses, the calls, the values of  *)
 (* the facts about states, the resolution of the program counter.            *)
@@ -446,8 +567,6 @@ let S2N_SVO_INTRO_TAC =
                        "s2n_sendv_min_payload_contract_gcc13_O2") THEN
     LABEL_TAC "psd" (unf s2n_sendv_psend_contract2_gcc13_O2
                        "s2n_sendv_psend_contract2_gcc13_O2") THEN
-    LABEL_TAC "ktl" (unf s2n_sendv_ktls_contract_gcc13_O2
-                       "s2n_sendv_ktls_contract_gcc13_O2") THEN
     MAP_EVERY ASSUME_TAC ths) THEN
   FIRST_X_ASSUM(SUBST_ALL_TAC o SYM o
     check (fun th -> concl th = `LENGTH (iovs:(int64#int64)list) = n`));;
@@ -526,9 +645,13 @@ let S2N_SVO_CALL_ANT name ilist0 k =
       ALL_TAC] THEN
     S2N_SVO_SIM cth ilist0 k);;
 
+(* the version byte of the connection: the variable actual before it is known
+   to be that of TLS 1.3 (on the open paths), and then the byte 34 *)
+let s2n_svo_actual = ref `actual:byte`;;
+
 let S2N_SVO_IO k =
   S2N_SVO_SIM S2N_CONNECTION_CHECK_IO_STATUS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-   [`conn:int64`; `word 0:int32`; `rc:int32`; `wc:int32`; `actual:byte`;
+   [`conn:int64`; `word 0:int32`; `rc:int32`; `wc:int32`; !s2n_svo_actual;
     `mode:int32`; `cpv:byte`; `spv:byte`; `pc:num`; `read X30 s`;
     `read SP s`] k;;
 
@@ -778,6 +901,9 @@ let S2N_SVO_MAPCALL2 name ilist0 k ths =
     SUBGOAL_THEN ant ASSUME_TAC THENL
      [REWRITE_TAC[ALL; ALLPAIRS; PAIRWISE; NONOVERLAPPING_CLAUSES] THEN
       ASM_REWRITE_TAC[] THEN
+      W(fun (_,w) ->
+        Printf.printf "S2N_SVO_MAPCALL2 antecedent left: %s\n%!"
+          (string_of_term w); ALL_TAC) THEN
       CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
       ALIGNED_WORD_TAC THEN REPEAT CONJ_TAC THEN
       TRY(CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN NO_TAC) THEN
@@ -788,6 +914,9 @@ let S2N_SVO_MAPCALL2 name ilist0 k ths =
              MODIFIABLE_UPPER_SIMD_REGS] @ ths) (MP th2 (ASSUME ant)))) THEN
   MATCH_MP_TAC ALLOC_BIGSTEP THEN CONJ_TAC THENL
    [BETA_TAC THEN ASM_REWRITE_TAC[S2N_SVO_SP_RESTORE] THEN
+    W(fun (_,w) ->
+      Printf.printf "S2N_SVO_MAPCALL2 precondition left: %s\n%!"
+        (string_of_term w); ALL_TAC) THEN
     FAIL_TAC "S2N_SVO_MAPCALL2: precondition";
     ALL_TAC] THEN
   X_GEN_TAC sv' THEN BETA_TAC THEN
@@ -802,11 +931,6 @@ let S2N_SVO_MAPCALL2 name ilist0 k ths =
 
 
 let S2N_SVO_MAPCALL name ilist k = S2N_SVO_MAPCALL2 name ilist k [];;
-
-let S2N_SVO_KTLS k =
-  S2N_SVO_MAPCALL "ktl"
-   [`read X0 s`; `read X1 s`; `read X2 s`; `read X3 s`; `read X4 s`;
-    `read X30 s`; `read SP s`] k;;
 
 (* ------------------------------------------------------------------------- *)
 (* The handlers of the calls of the function, for the run of the code.       *)
@@ -825,35 +949,84 @@ let S2N_SVO_QUIC k =
    [`conn:int64`; `word_zx(cfl:int32):byte`; !s2n_svo_cfg; `fflags:byte`;
     `pc:num`; `read X30 s`] k;;
 
-(* the first call of flush, with the views of the records of the connection
-   joined; afterwards the piece of the first view that the call forgets *)
+(* the arguments of a call of s2n_flush, in the order of the variables of its
+   statement: the values of the facts about the call state (the term s stands
+   for the state before the call), the contents of the flags cfl, the byte
+   fflags of the configuration, the byte w, the cursors orc and owc, the
+   pending bytes p, the counter wbo, the view cv1 of the record layer and the
+   state mst of AWS-LC's region *)
+let svo_flush_ilist cfl cfgt fflags w orc owc p wbo cv1 mst =
+  [`conn:int64`; `blocked:int64`; cfl; cfgt; fflags; w; `odata:int64`;
+   `osize:int32`; orc; owc; p; wbo; `sendf:int64`; `ctx:int64`; cv1;
+   `mx:num`; `rcd:num->byte->byte list->byte list`;
+   `nxt:num->byte->byte list->num`; `sa:int64`; `8`;
+   `read (memory :> bytes((sa:int64),8)) s`;
+   `read (memory :> bytes((io:int64),(iol:num))) s`;
+   `override:int32`; `mfl:int16`; `htype:int32`; `mode:int32`; `spv:byte`;
+   `ip:int64`; `cp:int64`; `spp:int64`; `cpar:int64`; `cs:int64`; `ra:int64`;
+   `cip:int64`; `flg:int32`; `cty:int32`; `fiv:byte`; `riv:byte`; `tag:byte`;
+   `ivp:int64`; `ivb:byte list`; `keyp:int64`; `actx:int64`; `encf:int64`;
+   `aal:num`; `akey:byte list`; mst; `ka:int64`; `kl:num`;
+   `aeadv:num->int64->(num#byte list)option`;
+   `blkv:num->int64->num option`; `cipv:num->int64->C option`;
+   `ko:num->K`;
+   `SEAL:num->byte list->byte list->byte list->byte list->byte list`;
+   `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `errf:int64`;
+   `eloc:int64`; `mmf:int64`; `slf:int64`; `tlsb:int64`; `ea:int64`;
+   `el:num`; `ev:num`; `io:int64`; `iol:num`; `outp:num->byte list`;
+   `intr:num->num`];;
+
+(* the facts that the call of s2n_flush needs about the record layer, from the
+   hypotheses of the statement: the instance of the contract of s2n_record_
+   writev for the content type of an alert, at the view cv1 *)
+let S2N_SVO_FLUSH_HYP cv1 =
+  W(fun (asl,_) ->
+    let th = snd(find (fun (_,th) -> is_forall(concl th) &&
+      can (find_term (fun t -> match t with
+        Const("s2n_record_write_writev_contract2_gcc13_O2",_) -> true
+      | _ -> false)) (concl th)) asl) in
+    ASSUME_TAC(SPEC cv1 th));;
+
+(* the first call of flush, with the view of the records of the connection
+   joined from its pieces; afterwards the pointers client and server and the
+   piece of the view that the call forgets *)
+let S2N_SVO_VIEW_BACK =
+  W(fun (asl,w) ->
+    let s = rand w in
+    let view_at s' = vsubst [s',`s:armstate`]
+      `read (memory :> bytes(word_add conn (word 4),1748)) s` in
+    let vf = snd(find (fun (_,th) ->
+      let c = concl th in is_eq c && lhand c = view_at s) asl) in
+    let cv = rand(concl vf) in
+    let vp = snd(find (fun (_,th) ->
+      let c = concl th in
+      try fst(dest_const(fst(strip_comb c))) = "s2n_rwh_view_pointers" &&
+          el 0 (snd(strip_comb c)) = cv
+      with Failure _ -> false) asl) in
+    STRIP_ASSUME_TAC(MATCH_MP S2N_RWH_VIEW_BACK (CONJ vp vf)));;
+
 let S2N_SVO_FLUSH1 k =
   let sv = mk_var("s"^string_of_int (k-1),`:armstate`) in
+  let cv1 = `s2n_sendv_view1_gcc13_O2 cv1a lwe cv1b` in
   MP_TAC(SPECL [`conn:int64`; `cv1a:num`; `lwe:int64`; `cv1b:num`; sv]
                S2N_SVO_VIEW1_JOIN) THEN
   ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_TAC] THEN
-  MP_TAC(SPECL [`conn:int64`; `cv2a:num`; `act:int64`; `cv2b:num`; sv]
-               S2N_SVO_VIEW2_JOIN) THEN
+  MP_TAC(SPECL [`conn:int64`; cv1; `cp:int64`; `spp:int64`; sv]
+               S2N_RWH_VIEW_GHOST) THEN
   ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_TAC] THEN
+  S2N_SVO_FLUSH_HYP cv1 THEN
   S2N_SVO_SIM S2N_FLUSH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-   [`conn:int64`; `blocked:int64`; `cfl:int32`; !s2n_svo_cfg; `fflags:byte`;
-    `read (memory :> bytes8(word_add conn
-       (word s2n_connection__reader_warning_out))) s`;
-    `odata:int64`; `osize:int32`; `orc:int32`; `owc:int32`;
-    `read (memory :> bytelist(word_add (odata:int64) (word(val(orc:int32))),
-       val(owc:int32) - val(orc:int32))) s`;
-    `read (memory :> bytes64(word_add conn
-       (word s2n_connection__wire_bytes_out))) s`;
-    `sendf:int64`; `ctx:int64`;
-    `s2n_sendv_view1_gcc13_O2 cv1a lwe cv1b`;
-    `s2n_sendv_view2_gcc13_O2 cv2a act cv2b`; `cv3:num`; `mx:num`;
-    `rcd:num->byte->byte list->byte list`; `nxt:num->byte->byte list->num`;
-    `sa:int64`; `sl:num`; `read (memory :> bytes(sa,sl)) s`;
-    `read (memory :> bytes(io,iol)) s`; `pc:num`; `read X30 s`; `read SP s`;
-    `tga:int64`; `errf:int64`; `eloc:int64`; `mmf:int64`; `msf:int64`;
-    `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `io:int64`; `iol:num`;
-    `outp:num->byte list`; `intr:num->num`] k THEN
+   (svo_flush_ilist `cfl:int32` !s2n_svo_cfg `fflags:byte`
+     `read (memory :> bytes8(word_add conn
+        (word s2n_connection__reader_warning_out))) s`
+     `orc:int32` `owc:int32`
+     `read (memory :> bytelist(word_add (odata:int64) (word(val(orc:int32))),
+        val(owc:int32) - val(orc:int32))) s`
+     `read (memory :> bytes64(word_add conn
+        (word s2n_connection__wire_bytes_out))) s`
+     cv1 `mst:num`) k THEN
   TRY(let sk = mk_var("s"^string_of_int k,`:armstate`) in
+      S2N_SVO_VIEW_BACK THEN
       MP_TAC(SPECL [`conn:int64`; `cv1a:num`; `lwe:int64`; `cv1b:num`; sk]
                    S2N_SVO_VIEW1_PIECE_B) THEN
       ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN NO_TAC; DISCH_TAC]);;
@@ -862,7 +1035,7 @@ let S2N_SVO_MAXP k =
   S2N_SVO_SIM
     S2N_RECORD_MAX_WRITE_PAYLOAD_SIZE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
    [`conn:int64`; `word_add (read SP s) (word 126):int64`; !s2n_svo_cfg;
-    `mfl:int16`; `override:int32`; `htype:int32`; `actual:byte`; `pc:num`;
+    `mfl:int16`; `override:int32`; `htype:int32`; `word 34:byte`; `pc:num`;
     `read X30 s`; `read SP s`; `tga:int64`; `tlsb:int64`; `ea:int64`;
     `el:num`; `ev:num`] k;;
 
@@ -872,7 +1045,7 @@ let S2N_SVO_MAXP_NZ k =
    [S2N_SVO_MAXP k;
     ASM_CASES_TAC `~(override:int32 = word 0) /\
                    val override <= s2n_record_max_write_extra_gcc13_O2
-                                    htype actual` THENL
+                                    htype (word 34)` THENL
      [S2N_SVO_MAXP k; S2N_SVO_MAXP k]];;
 
 let S2N_SVO_TSZ k =
@@ -976,7 +1149,6 @@ let S2N_SVO_SUBS =
    S2N_SVO_CHK "io" (fun k -> S2N_SVO_W (k-1) 1 THEN S2N_SVO_IO k);
    layout "s2n_connection_is_quic_enabled", S2N_SVO_CHK "quic" S2N_SVO_QUIC;
    layout "s2n_flush", S2N_SVO_CHK "flush1" S2N_SVO_FLUSH1;
-   layout "s2n_ktls_sendv_with_offset", S2N_SVO_CHK "ktls" S2N_SVO_KTLS;
    layout "s2n_record_max_write_payload_size",
    S2N_SVO_CHK "maxp" S2N_SVO_MAXP_NZ;
    layout "s2n_sendv_with_offset_total_size", S2N_SVO_CHK "tsz" S2N_SVO_TSZ;
@@ -1028,13 +1200,16 @@ let S2N_SVO_GOS ts = S2N_SVO_GOS_GEN false ts;;
 
 
 (* the small-frame paths: closed, quic, blocked = 0 *)
-let t_open = `s2n_sendv_open_gcc13_O2 conn rc wc actual mode cpv spv`;;
+let t_open0 = `s2n_sendv_open_gcc13_O2 conn rc wc actual mode cpv spv`;;
+(* the same, once the version byte is known to be that of TLS 1.3 *)
+let t_open = `s2n_sendv_open_gcc13_O2 conn rc wc (word 34:byte) mode cpv spv`;;
 let S2N_SVO_PATH n =
   REWRITE_TAC[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
   S2N_SVO_START_TAC THEN S2N_SVO_GO n THEN S2N_SVO_FINAL;;
 (* closed: not open *)
 let S2N_SVO_CLOSED_TAC =
-  S2N_SVO_RW [mk_neg t_open] THEN
+  W(fun _ -> s2n_svo_actual := `actual:byte`; ALL_TAC) THEN
+  S2N_SVO_RW [mk_neg t_open0] THEN
   ASM_CASES_TAC `conn:int64 = word 0` THENL
    [S2N_SVO_PATH 3;
     SUBGOAL_THEN `~(s2n_io_status_gcc13_O2 (word 0) (~(rc:int32 = word 0))
@@ -1046,10 +1221,70 @@ let S2N_SVO_CLOSED_TAC =
       ASM_REWRITE_TAC[s2n_sendv_open_gcc13_O2]; ALL_TAC] THEN
     S2N_SVO_USE `~(conn:int64 = word 0)` THEN S2N_SVO_PATH 3];;
 
+(* the contract of s2n_record_writev for an alert among the assumptions *)
+let s2n_svo_has_const name th =
+  can (find_term (fun t -> match t with
+        Const(n,_) -> n = name | _ -> false)) (concl th);;
+let s2n_svo_contract2_hyp asl =
+  snd(find (fun (_,th) -> is_forall(concl th) &&
+    s2n_svo_has_const "s2n_record_write_writev_contract2_gcc13_O2" th) asl);;
+
+(* the equation of the largest payload (mx = ..., not an assumption: it would
+   rewrite mx in the contracts) *)
+let s2n_svo_mx_eq = ref TRUTH;;
+
+(* the facts about the record layer that the contract gives: 0 < mx and mx <
+   2^16, the length 8 of the sequence number (substituted), the fields of the
+   crypto parameters *)
+let S2N_SVO_CTX_TAC =
+  W(fun (asl,_) ->
+    let th = SPEC `0` (s2n_svo_contract2_hyp asl) in
+    let ctxparts,_,_ = s2n_rwh_parts th in
+    s2n_svo_mx_eq := find (fun th -> let c = concl th in
+                             is_eq c && lhand c = `mx:num`) ctxparts;
+    let asm,sub,_ = s2n_rwh_assume_all th in
+    asm THEN sub);;
+
+(* the fields of the crypto parameters (the sequence number at sa, the IV at
+   ivp, the AEAD context pointer at keyp + 8) are apart from what the
+   crypto parameters are apart from *)
+let S2N_SVO_FIELD_FACTS =
+  W(fun (asl,_) ->
+    let cpar_reg r =
+      (try fst(dest_pair r) = `cpar:int64` with Failure _ -> false) in
+    let fields = filter_map (fun (_,th) ->
+      let c = concl th in
+      match c with
+        Comb(Comb(Const("contained",_),x),y) when cpar_reg y &&
+          rand y = mk_small_numeral 952 -> Some(x,y,th)
+      | _ -> None) asl in
+    let novs = filter_map (fun (_,th) ->
+      let c = concl th in
+      match c with
+        Comb(Comb(Const("nonoverlapping",_),a),b) -> Some(a,b,th)
+      | _ -> None) asl in
+    let have c = exists (fun (_,th) -> concl th = c) asl in
+    let nov x r = list_mk_icomb "nonoverlapping" [x;r] in
+    let tacs = flat(map (fun (x,y,cth) ->
+      filter_map (fun (a,b,nth) ->
+        if aconv a y && not (aconv b y) then
+          (if have (nov x b) then None else
+           Some(ASSUME_TAC(MATCH_MP S2N_SVO_NOV_SUBFIELD (CONJ cth nth))))
+        else if aconv b y && not (aconv a y) then
+          (if have (nov x a) then None else
+           Some(ASSUME_TAC(MATCH_MP S2N_SVO_NOV_SUBFIELD
+            (CONJ cth (EQ_MP (ISPECL [a;b] S2N_SVO_NOV_SYM) nth)))))
+        else None) novs) fields) in
+    MAP_EVERY (fun tac -> tac) tacs);;
+
 (* the open branch: conn <> 0, io status fine; split on cfg *)
 let S2N_SVO_OPEN_PRE =
+  W(fun _ -> s2n_svo_actual := `word 34:byte`; ALL_TAC) THEN
   FIRST_ASSUM(STRIP_ASSUME_TAC o REWRITE_RULE[s2n_sendv_open_gcc13_O2]) THEN
-  S2N_SVO_USE `~(conn:int64 = word 0)`;;
+  S2N_SVO_USE `~(conn:int64 = word 0)` THEN
+  FIRST_X_ASSUM(SUBST_ALL_TAC o
+    check (fun th -> concl th = `actual = word 34:byte`)) THEN
+  S2N_SVO_CTX_TAC THEN S2N_SVO_FIELD_FACTS;;
 let S2N_SVO_CFG0 =
   W(fun _ -> s2n_svo_cfg := `word 0:int64`; ALL_TAC) THEN
   FIRST_ASSUM(SUBST_ALL_TAC o
@@ -1063,12 +1298,14 @@ let t_quic0 = `bit 2 (cfl:int32)`;;
 let t_quic1 = `bit 2 (cfl:int32) \/ bit 1 (fflags:byte)`;;
 (* the quic path, with the case term q *)
 let S2N_SVO_QUIC_PATH q =
+  W(fun _ -> s2n_svo_actual := `word 34:byte`; ALL_TAC) THEN
   S2N_SVO_RW [t_open; q] THEN S2N_SVO_PATH 4;;
 (* blocked = 0: the first flush reports NULL *)
 let S2N_SVO_BLK0_PATH q =
-  S2N_SVO_RW [t_open; mk_neg q; `blocked:int64 = word 0`] THEN S2N_SVO_PATH 4;;
-(* facts used by every path that calls flush: the stack pointer, and the
-   instance of the contract of s2n_record_writev for the initial view *)
+  W(fun _ -> s2n_svo_actual := `word 34:byte`; ALL_TAC) THEN
+  S2N_SVO_RW [t_open; mk_neg q; `blocked:int64 = word 0`] THEN
+  S2N_SVO_PATH 4;;
+(* facts used by every path that calls flush: the stack pointer *)
 let S2N_SVO_FLUSH_PURE =
   ASSUME_TAC(MATCH_MP S2N_SVO_OUT_NZ
               (ASSUME `aligned 16 (stackpointer:int64)`)) THEN
@@ -1081,22 +1318,7 @@ let S2N_SVO_FLUSH_PURE =
     UNDISCH_TAC `144 + nn <= val(stackpointer:int64)` THEN ARITH_TAC;
     ALL_TAC] THEN
   MP_TAC(SPECL [`stackpointer:int64`; `nn:num`] S2N_SVO_SP_LEMMA) THEN
-  ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_TAC] THEN
-  FIRST_ASSUM(fun th ->
-    let c = concl th in
-    if is_forall c &&
-       can (find_term (fun t -> match t with
-         Const("s2n_record_write_writev_contract_gcc13_O2",_) -> true
-       | _ -> false)) c
-    then
-      MP_TAC(SPECL [`cv1a:num`; `cv1b:num`; `cv2a:num`; `cv2b:num`;
-                    `cv3:num`] th)
-    else failwith "hv1") THEN
-  ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
-  DISCH_THEN(X_CHOOSE_THEN `mx:num` (X_CHOOSE_THEN
-    `rcd:num->byte->byte list->byte list` (X_CHOOSE_THEN
-    `nxt:num->byte->byte list->num` (fun th ->
-      ASSUME_TAC(SPECL [`lwe:int64`; `act:int64`] th)))));;
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_TAC];;
 
 (* the facts about the frame of the main path that the contracts of the
    callees need: the output address of total_size is not NULL, and the
@@ -1109,7 +1331,48 @@ let S2N_SVO_NZ_PURE =
     if concl th = `ALL (nonoverlapping (word_sub (stackpointer:int64)
                          (word(144 + nn)),144 + nn)) ws`
     then ASSUME_TAC(MATCH_MP S2N_SVO_WS_FACT th)
-    else failwith "S2N_SVO_NZ_PURE");;
+    else failwith "S2N_SVO_NZ_PURE") THEN
+  SUBGOAL_THEN `144 + nn < 2 EXP 64` ASSUME_TAC THENL
+   [MP_TAC(ISPEC `stackpointer:int64` VAL_BOUND) THEN
+    REWRITE_TAC[DIMINDEX_64] THEN
+    UNDISCH_TAC `144 + nn <= val(stackpointer:int64)` THEN ARITH_TAC;
+    ALL_TAC] THEN
+  SUBGOAL_THEN `4096 <= nn` ASSUME_TAC THENL
+   [UNDISCH_TAC `4272 <= nn` THEN ARITH_TAC; ALL_TAC] THEN
+  FIRST_ASSUM(fun th ->
+    if concl th = `ALL (nonoverlapping (word_sub (stackpointer:int64)
+                         (word(144 + nn)),144 + nn))
+                    (s2n_sendv_data_gcc13_O2 iovs)`
+    then ASSUME_TAC(MATCH_MP
+      (SPECL [`stackpointer:int64`; `nn:num`; `4096`;
+              `s2n_sendv_data_gcc13_O2 iovs`] S2N_SVO_WS_FACT2)
+      (CONJ (ASSUME `4096 <= nn`) (CONJ (ASSUME `144 + nn < 2 EXP 64`) th)))
+    else failwith "S2N_SVO_NZ_PURE: data") THEN
+  (* the fields of the crypto parameters are apart from the regions ws, like
+     the crypto parameters *)
+  W(fun (asl,_) ->
+    let cpws = snd(find (fun (_,th) ->
+      concl th = list_mk_icomb "ALL"
+        [mk_comb(`nonoverlapping:int64#num->int64#num->bool`,
+                 mk_pair(`cpar:int64`,mk_small_numeral 952));
+         `ws:(int64#num)list`])
+      asl) in
+    let conts = filter_map (fun (_,th) ->
+      match concl th with
+        Comb(Comb(Const("contained",_),_),y)
+          when (try fst(dest_pair y) = `cpar:int64` with Failure _ -> false)
+          -> Some th
+      | _ -> None) asl in
+    MAP_EVERY (fun cth ->
+      ASSUME_TAC(MATCH_MP S2N_SVO_WS_SUB (CONJ cth cpws))) conts);;
+
+(* the facts that the call of s2n_flush needs, with the output stuffer that
+   has a buffer and room for an alert *)
+let S2N_SVO_B2_PURE =
+  SUBGOAL_THEN `val(odata:int64) + 5 < 2 EXP 64` ASSUME_TAC THENL
+   [S2N_SVO_USING [`24 <= val(osize:int32)`;
+                   `val(odata:int64) + val(osize:int32) <= 2 EXP 64`]
+      ARITH_TAC; ALL_TAC];;
 
 let S2N_SVO_FIN_IF_DONE =
   W(fun (asl,w) ->
@@ -1117,13 +1380,10 @@ let S2N_SVO_FIN_IF_DONE =
     if S2N_SVO_VALUE asl pct = `returnaddress:int64`
     then S2N_SVO_FINAL_BIG else ALL_TAC);;
 
-let t_k = `bit 17 (cfl:int32)`;;
-let S2N_SVO_CFG0_NOKTLS =
-  S2N_SVO_GO 3 THEN S2N_SVO_FIN_IF_DONE;;
-let S2N_SVO_CFG0_BIG ktls_tac =
+let S2N_SVO_CFG0_BIG =
+  W(fun _ -> s2n_svo_actual := `word 34:byte`; ALL_TAC) THEN
   S2N_SVO_RW [t_open; mk_neg t_quic0; mk_neg `blocked:int64 = word 0`] THEN
-  S2N_SVO_START_BIG THEN S2N_SVO_GO 1 THEN S2N_SVO_FIN_IF_DONE THEN
-  ASM_CASES_TAC t_k THEN S2N_SVO_PCRES THENL [ktls_tac; S2N_SVO_CFG0_NOKTLS];;
+  S2N_SVO_START_BIG THEN S2N_SVO_GO 6 THEN S2N_SVO_FIN_IF_DONE;;
 
 (* ------------------------------------------------------------------------- *)
 (* The statements of the lemmas of the loop, generated as strings from the   *)
@@ -1137,6 +1397,8 @@ let svo_slot k = if k = 0 then svo_sp
 let svo_tot = "(s2n_sendv_total_gcc13_O2 iovs - val offs)";;
 let svo_mem64 a v = Printf.sprintf "read (memory :> bytes64 %s) s = %s" a v;;
 let svo_mem32 a v = Printf.sprintf "read (memory :> bytes32 %s) s = %s" a v;;
+let svo_mem16 a v = Printf.sprintf "read (memory :> bytes16 %s) s = %s" a v;;
+let svo_mem8 a v = Printf.sprintf "read (memory :> bytes8 %s) s = %s" a v;;
 let svo_conn off = Printf.sprintf "(word_add conn (word %d))" off;;
 let svo_conj fs = String.concat " /\\ " fs;;
 
@@ -1149,12 +1411,44 @@ let svo_saved_facts =
    svo_mem64 (svo_slot 64) "x25_init"; svo_mem64 (svo_slot 72) "x26_init";
    svo_mem64 (svo_slot 80) "x27_init"; svo_mem64 (svo_slot 88) "x28_init"];;
 
+(* the facts about the record layer that nothing in the function changes (the
+   regions of the callees that write are apart from them): the fields of the
+   connection, the crypto parameters, the cipher suite, the record
+   algorithm and the cipher, the null cipher and the GOT slots of the
+   record layer *)
+let svo_rl_facts =
+  [svo_mem32 "conn" "cfl";
+   svo_mem32 "(word_add cfg (word 500))" "override";
+   svo_mem16 (svo_conn 2064) "mfl"; svo_mem32 (svo_conn 2028) "htype";
+   svo_mem32 (svo_conn 92) "mode"; svo_mem8 (svo_conn 162) "spv";
+   svo_mem64 (svo_conn 168) "ip"; svo_mem64 (svo_conn 576) "cp";
+   svo_mem64 (svo_conn 584) "spp";
+   svo_mem64 "cpar" "cs"; svo_mem64 "(word_add cs (word 48))" "ra";
+   svo_mem64 "ra" "cip";
+   svo_mem32 "(word_add ra (word 8))" "word 0";
+   svo_mem32 "(word_add ra (word 12))" "flg";
+   svo_mem64 "(word(pc + got_s2n_null_cipher))"
+     "word(pc + data_s2n_null_cipher)";
+   svo_mem32 "(word(pc + data_s2n_null_cipher))" "word 0";
+   svo_mem64 "(word_add (word(pc + data_s2n_null_cipher)) (word 16))"
+     "word(pc + s2n_stream_cipher_null_endecrypt)";
+   svo_mem64 "(word(pc + got_s2n_unknown_protocol_version))"
+     "word(pc + data_s2n_unknown_protocol_version)";
+   svo_mem8 "(word(pc + data_s2n_unknown_protocol_version))" "word 0";
+   svo_mem32 "cip" "cty";
+   svo_mem8 "(word_add cip (word 8))" "fiv";
+   svo_mem8 "(word_add cip (word 9))" "riv";
+   svo_mem8 "(word_add cip (word 10))" "tag";
+   svo_mem64 "(word_add cip (word 24))" "encf";
+   "read (memory :> bytelist(ivp,12)) s = ivb";
+   svo_mem64 "(word_add keyp (word 8))" "actx";
+   svo_mem64 "(word(pc + got_EVP_AEAD_CTX_seal))" "slf"];;
+
 (* facts about the memory of the environment that no callee changes *)
 let svo_env_facts =
   ["read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga";
    "read (memory :> bytes64(word(pc + got_errno_location))) s = errf";
    "read (memory :> bytes64(word(pc + got_memmove))) s = mmf";
-   "read (memory :> bytes64(word(pc + got_memset))) s = msf";
    "read (memory :> bytes8" ^
    "(word(pc + data_s_s2n_stack_traces_enabled))) s = word 0";
    "read (memory :> bytes(ea,el)) s = ev";
@@ -1163,9 +1457,18 @@ let svo_env_facts =
    svo_mem64 (svo_conn 8) "cfg";
    svo_mem64 (svo_conn 48) "sendf"; svo_mem64 (svo_conn 64) "ctx";
    svo_mem64 (svo_conn 1752) "odata"; svo_mem32 (svo_conn 1760) "osize";
-   Printf.sprintf "read (memory :> bytes8 %s) s = actual" (svo_conn 163);
+   svo_mem8 (svo_conn 163) "word 34";
    svo_mem32 (svo_conn 2068) "rth";
-   "read (memory :> bytes (word_add conn (word 2112),2168)) s = v3"];;
+   "read (memory :> bytes (word_add conn (word 2112),2168)) s = v3"] @
+  svo_rl_facts;;
+
+(* the state of AWS-LC's region, and the fact about it that the contracts of
+   s2n_record_writev need *)
+let svo_mst_fact mst = "read (memory :> bytes(ka,kl)) s = " ^ mst;;
+let svo_aead_fact mst =
+  "(~(cip:int64 = word(pc + data_s2n_null_cipher)) ==> " ^
+  "(aeadv:num->int64->(num#byte list)option) " ^ mst ^ " (actx:int64) = " ^
+  "SOME((aal:num),(akey:byte list)))";;
 
 (* the registers common to the loop and its tail, and the locals *)
 let svo_loop_regs ~cw ~dw ~aw =
@@ -1174,7 +1477,7 @@ let svo_loop_regs ~cw ~dw ~aw =
    "read X23 s = offs"; "read X24 s = " ^ dw; "read X25 s = x25v";
    "read X26 s = x26v"; "read X28 s = conn";
    "read X29 s = " ^ svo_sp; "read SP s = " ^ svo_sp;
-   Printf.sprintf "read (memory :> bytes16 %s) s = word pay" (svo_slot 126);
+   Printf.sprintf "read (memory :> bytes16 %s) s = word mx" (svo_slot 126);
    svo_mem64 (svo_slot 128) ("word " ^ svo_tot);
    svo_mem64 (svo_slot 104) (Printf.sprintf "word_add %s (word 136)" svo_sp)];;
 let svo_loop_regs0 ~cw ~dw ~aw =
@@ -1226,9 +1529,16 @@ and svo_tc_pc = 544168;;
 
 let svo_ghost_decl =
   "!(cw:int64) (dw:int64) (aw:int64) (lw:int64) (orcl:int32) (owcl:int32) \
-   (v1a:num) (v1b:num) (v2a:num) (v2b:num) (v3:num) (ln:num) (pay:num) \
+   (v1a:num) (v1b:num) (v2a:num) (v2b:num) (v3:num) (ln:num) (ms:num) \
    (x25v:int64) (x26v:int64)";;
 let svo_tot_n = "(s2n_sendv_total_gcc13_O2 iovs - val offs)";;
+
+(* the pure facts about the record layer of every lemma: the pointers client
+   and server in the view of the connection, the AEAD context *)
+let svo_rl_pure =
+  svo_conj
+   ["s2n_rwh_view_pointers (s2n_sendv_view1_gcc13_O2 v1a lw v1b) cp spp";
+    svo_aead_fact "ms"];;
 
 (* the state of an iteration at the pc pcv, with the length ln in X27 *)
 let svo_pre_at pcv =
@@ -1238,11 +1548,12 @@ let svo_pre_at pcv =
   svo_conj (svo_loop_regs ~cw:"cw" ~dw:"dw" ~aw:"aw" @ svo_saved_facts @
             svo_env_facts @
             svo_conn_facts ~cw:"cw" ~aw:"aw" ~lw:"lw" ~orc:"orcl" ~owc:"owcl"
-              ~v1a:"v1a" ~v1b:"v1b" ~v2a:"v2a" ~v2b:"v2b");;
+              ~v1a:"v1a" ~v1b:"v1b" ~v2a:"v2a" ~v2b:"v2b" @
+            [svo_mst_fact "ms"]);;
 
 (* the state at the loop head, with the ghosts of the next round; with or
    without the program loaded (the call tactic takes it for the old state) *)
-let svo_head_facts_gen abl ~cw ~dw ~aw ~orc ~owc =
+let svo_head_facts_gen abl ~cw ~dw ~aw ~orc ~owc ~mst =
   Printf.sprintf "read PC s = word(pc + %d) /\\ read X0 s = %s /\\ "
     svo_head_pc cw ^
   (if abl then
@@ -1250,25 +1561,31 @@ let svo_head_facts_gen abl ~cw ~dw ~aw ~orc ~owc =
    else "") ^
   svo_conj (svo_loop_regs ~cw ~dw ~aw @ svo_saved_facts @ svo_env_facts @
             svo_conn_facts ~cw ~aw ~lw:"lw" ~orc ~owc ~v1a:"v1a" ~v1b:"v1b"
-              ~v2a:"v2a" ~v2b:"v2b");;
+              ~v2a:"v2a" ~v2b:"v2b" @
+            [svo_mst_fact mst]);;
 
 let svo_it_pure =
   svo_conj
    ["vw v1a v1b v2a v2b v3";
     "val orcl <= val owcl /\\ val owcl <= val osize";
-    "0 < ln /\\ ln <= pay /\\ 0 < pay /\\ pay <= 16384";
+    "0 < ln /\\ ln <= mx /\\ 0 < mx /\\ mx <= 16384";
     "val cw + ln <= " ^ svo_tot; "val dw <= val cw";
-    "s2n_sendv_total_valid_gcc13_O2 bufs iovs offs"];;
+    "s2n_sendv_total_valid_gcc13_O2 bufs iovs offs";
+    "val owcl + ln + 22 <= val osize"; svo_rl_pure];;
 
 (* the tail of the iteration: exit, or the head of the next round *)
 let svo_it_loopback abl =
-  "?(k:num) (l:num) (fl:bool). 0 < k /\\ k <= ln /\\ " ^
+  "?(k:num) (l:num) (fl:bool) (mst2:num). 0 < k /\\ k <= ln /\\ " ^
   "val owcl + l <= val osize /\\ val cw + k < " ^ svo_tot ^ " /\\ " ^
+  svo_aead_fact "mst2" ^ " /\\ " ^
+  "(if fl then 0 else val owcl + l) + " ^
+  "MIN mx (" ^ svo_tot_n ^ " - (val cw + k)) + 22 <= val osize /\\ " ^
   svo_head_facts_gen abl ~cw:"word_add cw (word k)"
     ~dw:"(if fl then word_add cw (word k) else dw)"
     ~aw:"word_add aw (word k)"
     ~orc:"(if fl then word 0 else orcl)"
-    ~owc:"(if fl then word 0 else word(val owcl + l))";;
+    ~owc:"(if fl then word 0 else word(val owcl + l))"
+    ~mst:"mst2";;
 let svo_it_stmt abl =
   svo_ghost_decl ^ ". " ^ svo_it_pure ^ " ==> ensures arm (\\s. " ^
   svo_pre_at svo_it_pc ^ ") (\\s. (" ^ svo_exit_post ^ ") \\/ (" ^
@@ -1287,20 +1604,22 @@ let svo_mp_tm = parse_term svo_mp_stmt;;
 (* the loop head *)
 let svo_lh_ghost_decl =
   "!(cw:int64) (dw:int64) (aw:int64) (lw:int64) (orcl:int32) (owcl:int32) \
-   (v1a:num) (v1b:num) (v2a:num) (v2b:num) (v3:num) (pay:num) \
+   (v1a:num) (v1b:num) (v2a:num) (v2b:num) (v3:num) (ms:num) \
    (x25v:int64) (x26v:int64)";;
 let svo_lh_pure =
   svo_conj
    ["vw v1a v1b v2a v2b v3";
     "val orcl <= val owcl /\\ val owcl <= val osize";
-    "0 < pay /\\ pay <= 16384";
+    "0 < mx /\\ mx <= 16384";
     "val cw < " ^ svo_tot_n; "val dw <= val cw";
-    "s2n_sendv_total_valid_gcc13_O2 bufs iovs offs"];;
+    "s2n_sendv_total_valid_gcc13_O2 bufs iovs offs";
+    "val owcl + MIN mx (" ^ svo_tot_n ^ " - val cw) + 22 <= val osize";
+    svo_rl_pure];;
 let svo_lh_stmt =
   "!(m:num). " ^ svo_lh_ghost_decl ^ ". (" ^ svo_tot_n ^
   " - val cw <= m /\\ " ^ svo_lh_pure ^ ") ==> ensures arm (\\s. " ^
   svo_head_facts_gen true ~cw:"cw" ~dw:"dw" ~aw:"aw" ~orc:"orcl"
-    ~owc:"owcl" ^ ") (\\s. " ^ svo_exit_post ^
+    ~owc:"owcl" ~mst:"ms" ^ ") (\\s. " ^ svo_exit_post ^
   ") (C:armstate->armstate->bool)";;
 let svo_lh_tm = parse_term svo_lh_stmt;;
 
@@ -1311,14 +1630,17 @@ let svo_tc_pre =
   svo_conj (svo_loop_regs0 ~cw:"cw" ~dw:"dw" ~aw:"aw" @ svo_saved_facts @
             svo_env_facts @
             svo_conn_facts ~cw:"cw" ~aw:"aw" ~lw:"lw" ~orc:"orcl" ~owc:"owcl"
-              ~v1a:"v1a" ~v1b:"v1b" ~v2a:"v2a" ~v2b:"v2b");;
+              ~v1a:"v1a" ~v1b:"v1b" ~v2a:"v2a" ~v2b:"v2b" @
+            [svo_mst_fact "ms"]);;
 let svo_tc_pure =
   svo_conj
    ["vw v1a v1b v2a v2b v3";
     "val orcl <= val owcl /\\ val owcl <= val osize";
-    "0 < pay /\\ pay <= 16384";
+    "0 < mx /\\ mx <= 16384";
     "val cw <= " ^ svo_tot_n; "val dw <= val cw";
-    "s2n_sendv_total_valid_gcc13_O2 bufs iovs offs"];;
+    "s2n_sendv_total_valid_gcc13_O2 bufs iovs offs";
+    "val owcl + MIN mx (" ^ svo_tot_n ^ " - val cw) + 22 <= val osize";
+    svo_rl_pure];;
 let svo_tc_stmt =
   svo_lh_ghost_decl ^ ". " ^ svo_tc_pure ^ " ==> ensures arm (\\s. " ^
   svo_tc_pre ^ ") (\\s. " ^ svo_exit_post ^ ") (C:armstate->armstate->bool)";;
@@ -1360,35 +1682,56 @@ let S2N_SVO_LEMMA name stm_tm ~concrete tac =
 (* The corollary of the spec of s2n_should_flush used by the loop.         *)
 (* ----------------------------------------------------------------------- *)
 
-(* corollary of the spec of s2n_should_flush: the outcome 1 or 0 (no matter
-   which), and the union frame (the TLS block is written in some cases) *)
+(* corollary of the spec of s2n_should_flush: the outcome 1, or 0 with the
+   room for the record of the rest of the data (the connection has a buffer),
+   and the union frame (the TLS block is written in some cases) *)
 let S2N_SVO_SF_COR =
   let th0 = S2N_SHOULD_FLUSH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT in
   let vs,_ = strip_forall (concl th0) in
   let th = SPEC_ALL th0 in
   let hyps,ens = dest_imp (concl th) in
   let hd,args = strip_comb ens in
-  let [arm;pre;post;frame] = args in
+  let arm = el 0 args and pre = el 1 args and post = el 2 args
+  and frame = el 3 args in
   let post' = `\s. read PC s = returnaddress /\
-                   (read X0 s = word 1 \/ read X0 s = word 0)` in
+                   (read X0 s = word 1 \/
+                    read X0 s = word 0 /\
+                    MIN (s2n_record_max_write_payload_gcc13_O2 (mfl:int16)
+                           (override:int32)
+                           (s2n_record_max_write_extra_gcc13_O2
+                             (htype:int32) (version:byte)))
+                        (val(word_sub (len:int64) (consumed:int64))) +
+                    s2n_record_max_write_extra_gcc13_O2 htype version <=
+                    val(word_sub (osize:int32) (owc:int32)))` in
   let frame' = `MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
                 MAYCHANGE [X18] ,,
                 MAYCHANGE [memory :> bytes(word_sub stackpointer (word 144),
                                            144);
                            memory :> bytes(tlsb,libs2n_tls_size)]` in
   let ens' = list_mk_comb(hd,[arm;pre;post';frame']) in
-  GENL vs (prove(mk_imp(hyps,ens'),
-    DISCH_TAC THEN
-    MATCH_MP_TAC ENSURES_FRAME_SUBSUMED THEN EXISTS_TAC frame THEN
-    CONJ_TAC THENL
-     [COND_CASES_TAC THEN
-       REWRITE_TAC[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
-       SUBSUMED_MAYCHANGE_TAC; ALL_TAC] THEN
-    MATCH_MP_TAC ENSURES_POSTCONDITION_THM THEN EXISTS_TAC post THEN
-    CONJ_TAC THENL
-     [X_GEN_TAC `s:armstate` THEN BETA_TAC THEN STRIP_TAC THEN
-      ASM_REWRITE_TAC[] THEN COND_CASES_TAC THEN REWRITE_TAC[];
-      ACCEPT_TAC (MP th (ASSUME hyps))]));;
+  GENL vs (prove(mk_imp(mk_conj(hyps,`~(odata:int64 = word 0)`),ens'),
+    DISCH_THEN(fun th2 ->
+      let h1,h2 = CONJ_PAIR th2 in ASSUME_TAC h2 THEN
+      MATCH_MP_TAC ENSURES_FRAME_SUBSUMED THEN EXISTS_TAC frame THEN
+      CONJ_TAC THENL
+       [COND_CASES_TAC THEN
+         REWRITE_TAC[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
+         SUBSUMED_MAYCHANGE_TAC; ALL_TAC] THEN
+      MATCH_MP_TAC ENSURES_POSTCONDITION_THM THEN EXISTS_TAC post THEN
+      CONJ_TAC THENL
+       [X_GEN_TAC `s:armstate` THEN BETA_TAC THEN STRIP_TAC THEN
+        ASM_REWRITE_TAC[] THEN COND_CASES_TAC THENL
+         [REWRITE_TAC[]; ALL_TAC] THEN
+        DISJ2_TAC THEN REWRITE_TAC[] THEN
+        FIRST_X_ASSUM(MP_TAC o check (fun th ->
+          is_neg(concl th) && can (find_term (fun t ->
+            t = `s2n_should_flush_gcc13_O2`)) (concl th))) THEN
+        REWRITE_TAC[s2n_should_flush_gcc13_O2] THEN
+        FIRST_X_ASSUM(MP_TAC o check (fun th ->
+          concl th = `~(odata:int64 = word 0)`)) THEN
+        REWRITE_TAC[DE_MORGAN_THM; NOT_LT] THEN
+        CONV_TAC TAUT;
+        ACCEPT_TAC (MP th h1)])));;
 
 
 (* ----------------------------------------------------------------------- *)
@@ -1401,25 +1744,18 @@ let svo_find_hv cname (asl,_) =
     can (find_term (fun t -> match t with Const(n,_) -> n = cname
                                         | _ -> false)) c) asl);;
 
-(* the contracts for the views of the tail, as assumptions: hv1 gives
-   mx rcd nxt, wvl is the unfolded contract of s2n_record_writev for the
-   views (lw, aw) *)
+(* the contracts for the view of the tail, as assumptions: wvl is the
+   unfolded contract of s2n_record_writev for the view (v1a, lw, v1b), and
+   the contract for an alert at the same view (for the call of s2n_flush) *)
 let S2N_SVO_HV_TAC =
-  W(fun g ->
-    let hv1 = svo_find_hv "s2n_record_write_writev_contract_gcc13_O2" g
-    and hv2 = svo_find_hv "s2n_sendv_writev_contract_gcc13_O2" g in
-    MP_TAC(SPECL [`v1a:num`; `v1b:num`; `v2a:num`; `v2b:num`; `v3:num`]
-                 hv1) THEN
-    ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
-    DISCH_THEN(X_CHOOSE_THEN `mx2:num` (X_CHOOSE_THEN
-      `rcd2:num->byte->byte list->byte list` (X_CHOOSE_THEN
-      `nxt2:num->byte->byte list->num` ASSUME_TAC))) THEN
-    MP_TAC(SPECL [`v1a:num`; `v1b:num`; `v2a:num`; `v2b:num`; `v3:num`]
-                 hv2) THEN
-    ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
-    DISCH_THEN(fun th ->
-      LABEL_TAC "wvl" (REWRITE_RULE[s2n_sendv_writev_contract_gcc13_O2]
-                         (SPECL [`lw:int64`; `aw:int64`] th))));;
+  W(fun (asl,_) ->
+    let cv1 = `s2n_sendv_view1_gcc13_O2 v1a lw v1b` in
+    let mvh = snd(find (fun (_,th) -> is_forall(concl th) &&
+      s2n_svo_has_const "s2n_sendv_writev_contract2_gcc13_O2" th) asl) in
+    let th = REWRITE_RULE[s2n_sendv_writev_contract2_gcc13_O2]
+               (SPEC cv1 mvh) in
+    LABEL_TAC "wvl" (CONJUNCT2(CONJUNCT2 th)) THEN
+    S2N_SVO_FLUSH_HYP cv1);;
 
 let S2N_SVO_IT_INTRO =
   REPEAT GEN_TAC THEN
@@ -1548,7 +1884,31 @@ let S2N_SVO_IT_W3 =
       else failwith "no") THEN
     S2N_SVO_USING
      [`val(cw:int64) + ln <= s2n_sendv_total_gcc13_O2 iovs - val(offs:int64)`]
-     ARITH_TAC; ALL_TAC];;
+     ARITH_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN `~(iovs:(int64#int64)list = [])` ASSUME_TAC THENL
+   [DISCH_TAC THEN
+    UNDISCH_TAC `(val(offs:int64) + val(cw:int64)) + ln <=
+                 s2n_sendv_total_gcc13_O2 iovs` THEN
+    ASM_REWRITE_TAC[s2n_sendv_total_gcc13_O2] THEN
+    UNDISCH_TAC `0 < ln` THEN ARITH_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN `~(bufs:int64 = word 0)` ASSUME_TAC THENL
+   [FIRST_ASSUM(fun th ->
+      if S2N_SVO_HEAD "s2n_sendv_total_valid_gcc13_O2" (concl th)
+      then MP_TAC(CONJUNCT1(REWRITE_RULE[s2n_sendv_total_valid_gcc13_O2] th))
+      else failwith "no") THEN
+    ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `val(owcl:int32) + MIN ln mx +
+                (if cip:int64 = word(pc + data_s2n_null_cipher)
+                 then 5 else 22) <= val(osize:int32)` ASSUME_TAC THENL
+   [COND_CASES_TAC THEN
+    S2N_SVO_USING [`val(owcl:int32) + ln + 22 <= val(osize:int32)`;
+                   `ln <= mx`] ARITH_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN `val(odata:int64) + val(owcl:int32) + 5 < 2 EXP 64`
+    ASSUME_TAC THENL
+   [S2N_SVO_USING [`val(owcl:int32) + ln + 22 <= val(osize:int32)`;
+                   `0 < ln`;
+                   `val(odata:int64) + val(osize:int32) <= 2 EXP 64`]
+      ARITH_TAC; ALL_TAC];;
 
 (* ---- the proof of the tail IT ---- *)
 let S2N_SVO_SPLIT_RHS =
@@ -1562,14 +1922,23 @@ let S2N_SVO_SPLIT_RHS =
         ASSUME_TAC(REWRITE_RULE[ASSUME (mk_neg b)] th)]
     else failwith "S2N_SVO_SPLIT_RHS");;
 
+(* the state of AWS-LC's region at the end of a path *)
+let S2N_SVO_MST2 =
+  W(fun (asl,w) ->
+    let sv = hd(filter (fun v -> type_of v = `:armstate`) (frees w)) in
+    let tm = vsubst [sv,`s:armstate`] `read (memory :> bytes(ka,kl)) s` in
+    EXISTS_TAC (S2N_SVO_VALUE asl tm));;
+
 let S2N_SVO_LOOPBACK_TAC fl =
   S2N_SVO_FRAME_TAC THEN
   DISJ2_TAC THEN EXISTS_TAC `k:num` THEN EXISTS_TAC `l:num` THEN
-  EXISTS_TAC fl THEN REPEAT CONJ_TAC THEN ASM_REWRITE_TAC[] THEN
+  EXISTS_TAC fl THEN S2N_SVO_MST2 THEN
+  REPEAT CONJ_TAC THEN ASM_REWRITE_TAC[] THEN
   TRY(S2N_SVO_USING
    [`val(cw:int64) + k <= s2n_sendv_total_gcc13_O2 iovs - val(offs:int64)`;
     `~(val(cw:int64) + k = s2n_sendv_total_gcc13_O2 iovs - val(offs:int64))`]
-   ARITH_TAC);;
+   ARITH_TAC) THEN
+  TRY(S2N_SVO_USING [`22 + mx <= val(osize:int32)`] ARITH_TAC);;
 
 (* the end of the data test after the iteration (at the cmp, x19 with the
    counter): exit with success, or loop back with the flag fl *)
@@ -1602,27 +1971,18 @@ let S2N_SVO_IT_FLUSH =
                    val(word(val(owcl:int32) + l):int32) <= val(osize:int32)`
     then MAP_EVERY ASSUME_TAC (CONJUNCTS th) else failwith "no") THEN
   S2N_SVO_SIM S2N_FLUSH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-    [`conn:int64`; `blocked:int64`; `read (memory :> bytes32 conn) s`;
-     `cfg:int64`; `read (memory :> bytes8 cfg) s`;
-     `read (memory :> bytes8(word_add conn
-        (word s2n_connection__reader_warning_out))) s`;
-     `odata:int64`; `osize:int32`; `orcl:int32`;
-     `word(val(owcl:int32) + l):int32`;
-     `read (memory :> bytelist(word_add (odata:int64) (word(val(orcl:int32))),
-        val(word(val(owcl:int32) + l):int32) - val(orcl:int32))) s`;
-     `read (memory :> bytes64(word_add conn
-        (word s2n_connection__wire_bytes_out))) s`;
-     `sendf:int64`; `ctx:int64`;
-     `s2n_sendv_view1_gcc13_O2 v1a lw v1b`;
-     `s2n_sendv_view2_gcc13_O2 v2a (word_add aw (word k)) v2b`; `v3:num`;
-     `mx2:num`; `rcd2:num->byte->byte list->byte list`;
-     `nxt2:num->byte->byte list->num`;
-     `sa:int64`; `sl:num`; `read (memory :> bytes(sa,sl)) s`;
-     `read (memory :> bytes(io,iol)) s`; `pc:num`; `read X30 s`; `read SP s`;
-     `tga:int64`; `errf:int64`; `eloc:int64`; `mmf:int64`; `msf:int64`;
-     `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `io:int64`; `iol:num`;
-     `outp:num->byte list`; `intr:num->num`] 26 THENL
+    (svo_flush_ilist `cfl:int32` `cfg:int64` `read (memory :> bytes8 cfg) s`
+      `read (memory :> bytes8(word_add conn
+         (word s2n_connection__reader_warning_out))) s`
+      `orcl:int32` `word(val(owcl:int32) + l):int32`
+      `read (memory :> bytelist(word_add (odata:int64) (word(val(orcl:int32))),
+         val(word(val(owcl:int32) + l):int32) - val(orcl:int32))) s`
+      `read (memory :> bytes64(word_add conn
+         (word s2n_connection__wire_bytes_out))) s`
+      `s2n_sendv_view1_gcc13_O2 v1a lw v1b`
+      `read (memory :> bytes(ka,kl)) s`) 26 THENL
    [(* the flush succeeded *)
+    S2N_SVO_VIEW_BACK THEN
     ARM_STEPS_TAC S2N_SVO_EXEC [27] THEN S2N_SVO_PCRES THEN
     ARM_STEPS_TAC S2N_SVO_EXEC (28--32) THEN S2N_SVO_IT_END `T`;
     (* it failed, with errno from errno of the callback *)
@@ -1640,16 +2000,42 @@ let S2N_SVO_IT_FLUSH =
     S2N_SVO_GOS [`&0 < ival(dw:int64)`; `e = word 201326592:int32`] THEN
     S2N_SVO_EXIT_DISPATCH];;
 
+(* the room for the record of the data left, from the result 0 of
+   s2n_should_flush *)
+let S2N_SVO_ROOM_STEP =
+  S2N_SVO_TOT_FACTS THEN
+  W(fun (asl,_) ->
+    let tot = `s2n_sendv_total_gcc13_O2 iovs - val(offs:int64)` in
+    let e = `s2n_record_max_write_extra_gcc13_O2 htype (word 34:byte)` in
+    let payload_eq =
+      REWRITE_RULE[s2n_record_writev_payload_gcc13_O2] !s2n_svo_mx_eq in
+    let (_,sf) = find (fun (_,th) -> let c = concl th in
+      can (find_term (fun t -> t = `s2n_record_max_write_payload_gcc13_O2`))
+        c &&
+      (match c with Comb(Comb(Const("<=",_),_),_) -> true | _ -> false))
+      asl in
+    let sf' = REWRITE_RULE[GSYM payload_eq] sf in
+    let ge = ISPECL [`htype:int32`; `word 34:byte`] S2N_SVO_EXTRA_GE in
+    let rn = SPECL [`osize:int32`; `val(owcl:int32)`; `l:num`; `cw:int64`;
+                    `k:num`; tot; `mx:num`; e] S2N_SVO_ROOM_NEXT in
+    MP_TAC rn THEN
+    ANTS_TAC THENL
+     [REPEAT CONJ_TAC THEN
+      FIRST [ACCEPT_TAC sf'; FIRST_ASSUM ACCEPT_TAC; ACCEPT_TAC ge];
+      DISCH_TAC]);;
+
 (* no flush after the iteration: PC 544348 with X0 = 0 *)
 let S2N_SVO_IT_NOFLUSH =
   ARM_STEPS_TAC S2N_SVO_EXEC [22] THEN S2N_SVO_PCRES THEN
-  ARM_STEPS_TAC S2N_SVO_EXEC (23--25) THEN S2N_SVO_IT_END `F`;;
+  ARM_STEPS_TAC S2N_SVO_EXEC (23--25) THEN
+  S2N_SVO_ROOM_STEP THEN S2N_SVO_IT_END `F`;;
 
 (* after the call of writev: it succeeded with k bytes *)
 let S2N_SVO_IT_SUCC =
+  S2N_SVO_VIEW_BACK THEN
   ARM_STEPS_TAC S2N_SVO_EXEC [10] THEN
   SUBGOAL_THEN `k < 2 EXP 31` ASSUME_TAC THENL
-   [S2N_SVO_USING [`k <= ln`; `ln <= pay`; `pay <= 16384`] ARITH_TAC;
+   [S2N_SVO_USING [`k <= ln`; `ln <= mx`; `mx <= 16384`] ARITH_TAC;
     ALL_TAC] THEN
   FIRST_ASSUM(fun th ->
     if concl th = `k < 2 EXP 31`
@@ -1663,11 +2049,9 @@ let S2N_SVO_IT_SUCC =
   S2N_SVO_SIM S2N_SVO_SF_COR
     [`conn:int64`;
      `word(s2n_sendv_total_gcc13_O2 iovs - val(offs:int64)):int64`;
-     `read (memory :> bytes32 conn) s`; `word_add cw (word k):int64`;
-     `cfg:int64`; `read (memory :> bytes16 (word_add conn (word 2064))) s`;
-     `read (memory :> bytes32 (word_add cfg (word 500))) s`;
-     `read (memory :> bytes32 (word_add conn (word 2028))) s`;
-     `actual:byte`; `osize:int32`; `word(val(owcl:int32) + l):int32`;
+     `cfl:int32`; `word_add cw (word k):int64`;
+     `cfg:int64`; `mfl:int16`; `override:int32`; `htype:int32`;
+     `word 34:byte`; `osize:int32`; `word(val(owcl:int32) + l):int32`;
      `odata:int64`; `pc:num`; `read X30 s`; `read SP s`; `tga:int64`;
      `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`] 21 THEN
   (MP_TAC(SPECL [`conn:int64`; `v2a:num`; `word_add aw (word k):int64`;
@@ -1680,10 +2064,12 @@ let S2N_SVO_IT_TAC =
   ENSURES_INIT_TAC "s0" THEN S2N_PCREL_MEMORY_TAC THEN
   ARM_STEPS_TAC S2N_SVO_EXEC (1--8) THEN
   S2N_SVO_IT_W3 THEN
-  S2N_SVO_CALL "wvl"
-   [`val(offs:int64) + val(cw:int64)`; `ln:num`; `odata:int64`;
+  S2N_SVO_CALL_ANT "wvl"
+   [`val(offs:int64) + val(cw:int64)`; `ln:num`;
+    `read (memory :> bytes32 conn) s`; `odata:int64`;
     `osize:int32`; `orcl:int32`; `owcl:int32`;
-    `read (memory :> bytes(sa,sl)) s`; `read X30 s`; `read SP s`] 9 THENL
+    `read (memory :> bytes((sa:int64),8)) s`; `ms:num`;
+    `read X30 s`; `read SP s`] 9 THENL
    [REWRITE_TAC[WORD_ADD; WORD_VAL];
     S2N_SVO_GOS [] THEN S2N_SVO_FAIL_TAC; S2N_SVO_IT_SUCC];;
 
@@ -1699,7 +2085,8 @@ let S2N_SVO_IT2_TAC =
     DISCH_THEN(DISJ_CASES_THEN2 ASSUME_TAC STRIP_ASSUME_TAC) THENL
      [DISJ1_TAC THEN FIRST_ASSUM ACCEPT_TAC;
       DISJ2_TAC THEN EXISTS_TAC `k:num` THEN EXISTS_TAC `l:num` THEN
-      EXISTS_TAC `fl:bool` THEN ASM_REWRITE_TAC[]]);;
+      EXISTS_TAC `fl:bool` THEN EXISTS_TAC `mst2:num` THEN
+      ASM_REWRITE_TAC[]]);;
 
 
 
@@ -1781,7 +2168,7 @@ let S2N_SVO_LOOP_IH_G sub =
     [`word_add cw (word k):int64`; dw; `word_add aw (word k):int64`;
      t `lw:int64`; orc; owc;
      t `v1a:num`; t `v1b:num`; t `v2a:num`; t `v2b:num`; t `v3:num`;
-     `pay:num`; `x25v:int64`; `x26v:int64`] in
+     `mst2:num`; `x25v:int64`; `x26v:int64`] in
   let fl_t =
     FIRST_X_ASSUM(SUBST_ALL_TAC o EQT_INTRO o
                   check (fun th -> concl th = `fl:bool`)) THEN
@@ -1791,6 +2178,13 @@ let S2N_SVO_LOOP_IH_G sub =
      [`val(word 0:int32) <= val(word 0:int32)`;
       `val(word 0:int32) <= val(osize:int32)`;
       `val(word_add (cw:int64) (word k)) <= val(word_add cw (word k))`] THEN
+    SUBGOAL_THEN
+     `val(word 0:int32) +
+      MIN mx (s2n_sendv_total_gcc13_O2 iovs - val(offs:int64) -
+              val(word_add (cw:int64) (word k))) + 22 <= val(osize:int32)`
+      ASSUME_TAC THENL
+     [ASM_REWRITE_TAC[VAL_WORD_0] THEN
+      S2N_SVO_USING [`22 + mx <= val(osize:int32)`] ARITH_TAC; ALL_TAC] THEN
     S2N_SVO_MAPCALL "ih"
      (args `word_add cw (word k):int64` `word 0:int32` `word 0:int32`) 10 in
   let fl_f =
@@ -1828,14 +2222,26 @@ let S2N_SVO_LOOP_IH_G sub =
     FIRST_ASSUM(fun th ->
       if concl th = c2 then MAP_EVERY ASSUME_TAC (CONJUNCTS th)
       else failwith "no") THEN
+    SUBGOAL_THEN
+     (mk_binop `(<=):num->num->bool`
+        (mk_binop `(+):num->num->num` (mk_comb(`val:int32->num`,wv))
+           (mk_binop `(+):num->num->num`
+              (mk_binop `MIN` `mx:num`
+                 (mk_binop `(-):num->num->num`
+                    `s2n_sendv_total_gcc13_O2 iovs - val(offs:int64)`
+                    `val(word_add (cw:int64) (word k))`))
+              `22`))
+        `val(osize:int32)`) ASSUME_TAC THENL
+     [MP_TAC(SPECL [`cw:int64`; `k:num`] S2N_SVO_VAL_ADD) THEN
+      ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+      DISCH_THEN(fun th -> ASM_REWRITE_TAC[th]); ALL_TAC] THEN
     S2N_SVO_MAPCALL "ih" (args `dw:int64` orcl wv) 10 in
   facts THEN ASM_CASES_TAC `fl:bool` THENL [fl_t; fl_f];;
 
 (* ---- the merge point lemma mp: after the choice of the payload length ----
    the post-handshake messages, then the tail of the iteration *)
 let svo_sub_new =
-  [`lw2:int64`,`lw:int64`; `orc':int32`,`orcl:int32`;
-    `owc':int32`,`owcl:int32`;
+  [`lw2:int64`,`lw:int64`;
    `cv1a':num`,`v1a:num`; `cv1b':num`,`v1b:num`; `cv2a':num`,`v2a:num`;
    `cv2b':num`,`v2b:num`; `cv3':num`,`v3:num`];;
 
@@ -1851,7 +2257,7 @@ let S2N_SVO_PSEND_FAIL =
   S2N_SVO_GOS [] THEN S2N_SVO_EXIT_LEAF;;
 
 let S2N_SVO_PSEND_ARGS =
-  [`actual:byte`; `v1a:num`; `lw:int64`; `v1b:num`; `v2a:num`;
+  [`word 34:byte`; `v1a:num`; `lw:int64`; `v1b:num`; `v2a:num`;
    `aw:int64`; `v2b:num`; `v3:num`; `osize:int32`; `orcl:int32`;
    `owcl:int32`; `read X30 s`; `read SP s`];;
 
@@ -1860,25 +2266,36 @@ let S2N_SVO_PIECE_B =
                 `s6:armstate`] S2N_SVO_VIEW1_PIECE_B) THEN
   ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_TAC];;
 
-(* version at most 33: nothing is sent *)
-let S2N_SVO_MP_OLD =
-  SUBGOAL_THEN `~(33 < val(actual:byte))` ASSUME_TAC THENL
-   [S2N_SVO_USING [`val(actual:byte) <= 33`] ARITH_TAC; ALL_TAC] THEN
-  S2N_SVO_PIECE_B THEN
-  S2N_SVO_CALL_ANT "psd" S2N_SVO_PSEND_ARGS 7 THEN
-  ARM_STEPS_TAC S2N_SVO_EXEC [8] THEN S2N_SVO_PCRES THEN
-  S2N_SVO_MP_IT []
-   [`cw:int64`; `dw:int64`; `aw:int64`; `lw:int64`; `orcl:int32`;
-    `owcl:int32`; `v1a:num`; `v1b:num`; `v2a:num`; `v2b:num`; `v3:num`;
-    `ln:num`; `pay:num`; `x25v:int64`; `x26v:int64`];;
+(* the version byte 34 (TLS 1.3): the post-handshake messages *)
+let S2N_SVO_V34A = prove
+ (`(val(word 34:byte) <= 33) <=> F`,
+  REWRITE_TAC[VAL_WORD; DIMINDEX_8] THEN CONV_TAC NUM_REDUCE_CONV);;
+let S2N_SVO_V34B = prove
+ (`(33 < val(word 34:byte)) <=> T`,
+  REWRITE_TAC[VAL_WORD; DIMINDEX_8] THEN CONV_TAC NUM_REDUCE_CONV);;
 
-(* version at least 34: the call may change the view of the records *)
+(* the call of s2n_post_handshake_send leaves the cursors of out alone (they
+   are among the regions that its frame avoids): the ghost v of the
+   postcondition is the value that the fact before the call had *)
+let S2N_SVO_MERGE_GHOST v =
+  W(fun (asl,_) ->
+    let ths = map snd asl in
+    let th1 = find (fun th -> let c = concl th in
+                      is_eq c && rand c = v && is_comb(lhand c) &&
+                      (match lhand c with
+                         Comb(Comb(Const("read",_),_),_) -> true
+                       | _ -> false)) ths in
+    let l = lhand(concl th1) in
+    let th2 = find (fun th -> let c = concl th in
+                      is_eq c && lhand c = l && not (rand c = v)) ths in
+    SUBST_ALL_TAC(TRANS (SYM th1) th2));;
+
+(* the call of s2n_post_handshake_send: the call may change the view of the
+   records (the version is 34) *)
 let S2N_SVO_MP_NEW =
-  SUBGOAL_THEN `33 < val(actual:byte)` ASSUME_TAC THENL
-   [S2N_SVO_USING [`~(val(actual:byte) <= 33)`] ARITH_TAC; ALL_TAC] THEN
   S2N_SVO_PIECE_B THEN
   S2N_SVO_MAPCALL2 "psd" S2N_SVO_PSEND_ARGS 7
-   [ASSUME `~(val(actual:byte) <= 33)`; ASSUME `33 < val(actual:byte)`] THENL
+   [S2N_SVO_V34A; S2N_SVO_V34B] THENL
    [S2N_SVO_PSEND_FAIL;
     S2N_SVO_GHOST_X0 "s7" THEN
     ASM_CASES_TAC `bit 31 (x0n:int64)` THENL
@@ -1895,10 +2312,16 @@ let S2N_SVO_MP_NEW =
       MP_TAC(SPECL [`conn:int64`; `cv2a':num`; `aw:int64`; `cv2b':num`;
                     `s8:armstate`] S2N_SVO_VIEW2_JOIN) THEN
       ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_TAC] THEN
+      MP_TAC(SPECL [`conn:int64`;
+                    `s2n_sendv_view1_gcc13_O2 cv1a' lw2 cv1b'`; `cp:int64`;
+                    `spp:int64`; `s8:armstate`] S2N_RWH_VIEW_GHOST) THEN
+      ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_TAC] THEN
+      S2N_SVO_MERGE_GHOST `orc':int32` THEN
+      S2N_SVO_MERGE_GHOST `owc':int32` THEN
       S2N_SVO_MP_IT svo_sub_new
-       [`cw:int64`; `dw:int64`; `aw:int64`; `lw2:int64`; `orc':int32`;
-        `owc':int32`; `cv1a':num`; `cv1b':num`; `cv2a':num`; `cv2b':num`;
-        `cv3':num`; `ln:num`; `pay:num`; `x25v:int64`; `x26v:int64`]]];;
+       [`cw:int64`; `dw:int64`; `aw:int64`; `lw2:int64`; `orcl:int32`;
+        `owcl:int32`; `cv1a':num`; `cv1b':num`; `cv2a':num`; `cv2b':num`;
+        `cv3':num`; `ln:num`; `ms:num`; `x25v:int64`; `x26v:int64`]]];;
 
 let S2N_SVO_MP_TAC =
   REPEAT GEN_TAC THEN
@@ -1906,15 +2329,14 @@ let S2N_SVO_MP_TAC =
   ENSURES_INIT_TAC "s0" THEN S2N_PCREL_MEMORY_TAC THEN
   ARM_STEPS_TAC S2N_SVO_EXEC (1--3) THEN S2N_SVO_PCRES THEN
   ARM_STEPS_TAC S2N_SVO_EXEC (4--6) THEN
-  ASM_CASES_TAC `val(actual:byte) <= 33` THENL
-   [S2N_SVO_MP_OLD; S2N_SVO_MP_NEW];;
+  S2N_SVO_MP_NEW;;
 
 
 (* ----------------------------------------------------------------------- *)
 (* The loop head.                                                          *)
 (* ----------------------------------------------------------------------- *)
 
-(* the length ln = min(pay, data left) in X27 after the first eight steps of
+(* the length ln = min(mx, data left) in X27 after the first eight steps of
    the loop head (state s8) *)
 let svo_tn = `s2n_sendv_total_gcc13_O2 iovs - val(offs:int64)`;;
 let S2N_SVO_LH_LN =
@@ -1930,9 +2352,9 @@ let S2N_SVO_LH_LN =
    [S2N_SVO_USING [`val(cw:int64) < s2n_sendv_total_gcc13_O2 iovs -
      val(offs:int64)`]
       ARITH_TAC; ALL_TAC] THEN
-  SUBGOAL_THEN `pay < 65536` ASSUME_TAC THENL
-   [S2N_SVO_USING [`pay <= 16384`] ARITH_TAC; ALL_TAC] THEN
-  SUBGOAL_THEN `ival(word_zx(word_zx(word pay:int16):int32):int64) = &pay`
+  SUBGOAL_THEN `mx < 65536` ASSUME_TAC THENL
+   [S2N_SVO_USING [`mx <= 16384`] ARITH_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN `ival(word_zx(word_zx(word mx:int16):int32):int64) = &mx`
     ASSUME_TAC THENL
    [MATCH_MP_TAC S2N_SVO_IVAL_PAY THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
   SUBGOAL_THEN
@@ -1941,7 +2363,7 @@ let S2N_SVO_LH_LN =
     &(s2n_sendv_total_gcc13_O2 iovs - val offs - val cw)` ASSUME_TAC THENL
    [MATCH_MP_TAC S2N_SVO_IVAL_REM THEN
     CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
-  SUBGOAL_THEN `word_zx(word_zx(word pay:int16):int32):int64 = word pay`
+  SUBGOAL_THEN `word_zx(word_zx(word mx:int16):int32):int64 = word mx`
     ASSUME_TAC THENL
    [MATCH_MP_TAC S2N_SVO_ZXPAY THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
   SUBGOAL_THEN
@@ -1952,56 +2374,64 @@ let S2N_SVO_LH_LN =
     let fact t = snd(find (fun (_,th) -> concl th = t) asl) in
     let x27 = snd(find (fun (_,th) -> let c = concl th in
                   is_eq c && lhand c = `read X27 (s8:armstate)`) asl) in
-    let ivp = fact `ival(word_zx(word_zx(word pay:int16):int32):int64) = &pay`
+    let ivp = fact `ival(word_zx(word_zx(word mx:int16):int32):int64) = &mx`
     and ivr = fact `ival(word_sub (word(s2n_sendv_total_gcc13_O2 iovs -
                                         val(offs:int64)):int64) cw) =
                     &(s2n_sendv_total_gcc13_O2 iovs - val offs - val cw)`
-    and eqp = fact `word_zx(word_zx(word pay:int16):int32):int64 = word pay`
+    and eqp = fact `word_zx(word_zx(word mx:int16):int32):int64 = word mx`
     and eqr = fact `word_sub (word(s2n_sendv_total_gcc13_O2 iovs -
                                    val(offs:int64)):int64) cw =
                     word(s2n_sendv_total_gcc13_O2 iovs - val offs - val cw)` in
     SUBGOAL_THEN
      `read X27 (s8:armstate) =
-      (if pay <= s2n_sendv_total_gcc13_O2 iovs - val(offs:int64) -
+      (if mx <= s2n_sendv_total_gcc13_O2 iovs - val(offs:int64) -
         val(cw:int64)
-       then word pay
+       then word mx
        else word(s2n_sendv_total_gcc13_O2 iovs - val offs - val cw)):int64`
      ASSUME_TAC THENL
      [REWRITE_TAC[x27] THEN
       REWRITE_TAC[S2N_SVO_GT; ivp; ivr; INT_OF_NUM_LT; NOT_LT; eqp; eqr];
       ALL_TAC] THEN
     FIRST_X_ASSUM(K ALL_TAC o check (fun th -> concl th = concl x27)) THEN
-    SUBGOAL_THEN `?ln. read X27 (s8:armstate) = word ln /\ 0 < ln /\ ln <= pay
+    SUBGOAL_THEN `?ln. read X27 (s8:armstate) = word ln /\ 0 < ln /\ ln <= mx
       /\
                        val(cw:int64) + ln <=
                        s2n_sendv_total_gcc13_O2 iovs - val(offs:int64)`
       STRIP_ASSUME_TAC THENL
-     [ASM_CASES_TAC `pay <= s2n_sendv_total_gcc13_O2 iovs - val(offs:int64) -
+     [ASM_CASES_TAC `mx <= s2n_sendv_total_gcc13_O2 iovs - val(offs:int64) -
                      val(cw:int64)` THENL
-       [EXISTS_TAC `pay:num` THEN
+       [EXISTS_TAC `mx:num` THEN
         ASM_REWRITE_TAC[] THEN
         TRY(S2N_SVO_USING
-         [`pay <= s2n_sendv_total_gcc13_O2 iovs - val(offs:int64) -
-                  val(cw:int64)`; `0 < pay`] ARITH_TAC);
+         [`mx <= s2n_sendv_total_gcc13_O2 iovs - val(offs:int64) -
+                  val(cw:int64)`; `0 < mx`] ARITH_TAC);
         EXISTS_TAC `s2n_sendv_total_gcc13_O2 iovs - val(offs:int64) -
                     val(cw:int64)` THEN
         ASM_REWRITE_TAC[] THEN
         TRY(S2N_SVO_USING
-         [`~(pay <= s2n_sendv_total_gcc13_O2 iovs - val(offs:int64) -
+         [`~(mx <= s2n_sendv_total_gcc13_O2 iovs - val(offs:int64) -
                      val(cw:int64))`;
           `val(cw:int64) < s2n_sendv_total_gcc13_O2 iovs - val(offs:int64)`;
-          `0 < pay`] ARITH_TAC)];
+          `0 < mx`] ARITH_TAC)];
       ALL_TAC] THEN
     FIRST_X_ASSUM(K ALL_TAC o check (fun th -> is_eq(concl th) &&
       lhand(concl th) = `read X27 (s8:armstate)` && is_cond(rand(concl
-        th)))));;
+        th))))) THEN
+  SUBGOAL_THEN `val(owcl:int32) + ln + 22 <= val(osize:int32)` ASSUME_TAC THENL
+   [S2N_SVO_USING
+     [`val(owcl:int32) + MIN mx (s2n_sendv_total_gcc13_O2 iovs -
+                                 val(offs:int64) - val(cw:int64)) + 22 <=
+       val(osize:int32)`;
+      `ln <= mx`;
+      `val(cw:int64) + ln <= s2n_sendv_total_gcc13_O2 iovs - val(offs:int64)`]
+     ARITH_TAC; ALL_TAC];;
 
 (* ---- the loop head, after the lemma mp for the merge point ---- *)
 let S2N_SVO_LH_MPCALL lnt k =
   S2N_SVO_MAPCALL "mp"
    [`cw:int64`; `dw:int64`; `aw:int64`; `lw:int64`; `orcl:int32`;
     `owcl:int32`; `v1a:num`; `v1b:num`; `v2a:num`; `v2b:num`; `v3:num`;
-    lnt; `pay:num`; `x25v:int64`; `x26v:int64`] k THEN
+    lnt; `ms:num`; `x25v:int64`; `x26v:int64`] k THEN
   S2N_SVO_EXIT_LEAF;;
 
 (* the length after the minimum with the payload size of the record: ln' *)
@@ -2009,7 +2439,7 @@ let S2N_SVO_LH_LN2 =
   SUBGOAL_THEN `v < 65536` ASSUME_TAC THENL
    [S2N_SVO_USING [`v <= 1500`] ARITH_TAC; ALL_TAC] THEN
   SUBGOAL_THEN `ln < 2 EXP 63` ASSUME_TAC THENL
-   [S2N_SVO_USING [`ln <= pay`; `pay <= 16384`] ARITH_TAC; ALL_TAC] THEN
+   [S2N_SVO_USING [`ln <= mx`; `mx <= 16384`] ARITH_TAC; ALL_TAC] THEN
   SUBGOAL_THEN `ival(word_zx(word_zx(word v:int16):int32):int64) = &v`
     ASSUME_TAC THENL
    [MATCH_MP_TAC S2N_SVO_IVAL_PAY THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
@@ -2033,25 +2463,31 @@ let S2N_SVO_LH_LN2 =
       ALL_TAC] THEN
     FIRST_X_ASSUM(K ALL_TAC o check (fun th -> concl th = concl x27)) THEN
     SUBGOAL_THEN `?ln2. read X27 (s18:armstate) = word ln2 /\ 0 < ln2 /\
-                        ln2 <= pay /\
+                        ln2 <= ln /\ ln2 <= mx /\
                         val(cw:int64) + ln2 <=
                         s2n_sendv_total_gcc13_O2 iovs - val(offs:int64)`
       STRIP_ASSUME_TAC THENL
      [ASM_CASES_TAC `ln <= v` THENL
        [EXISTS_TAC `ln:num` THEN ASM_REWRITE_TAC[] THEN
-        TRY(S2N_SVO_USING [`0 < ln`; `ln <= pay`;
+        TRY(S2N_SVO_USING [`0 < ln`; `ln <= mx`;
          `val(cw:int64) + ln <= s2n_sendv_total_gcc13_O2 iovs -
            val(offs:int64)`]
           ARITH_TAC);
         EXISTS_TAC `v:num` THEN ASM_REWRITE_TAC[] THEN
-        TRY(S2N_SVO_USING [`0 < v`; `~(ln <= v)`; `ln <= pay`;
+        TRY(S2N_SVO_USING [`0 < v`; `~(ln <= v)`; `ln <= mx`;
          `val(cw:int64) + ln <= s2n_sendv_total_gcc13_O2 iovs -
            val(offs:int64)`]
           ARITH_TAC)];
       ALL_TAC] THEN
     FIRST_X_ASSUM(K ALL_TAC o check (fun th -> is_eq(concl th) &&
       lhand(concl th) = `read X27 (s18:armstate)` && is_cond(rand(concl
-        th)))));;
+        th))))) THEN
+  SUBGOAL_THEN `val(owcl:int32) + ln2 + 22 <= val(osize:int32)` ASSUME_TAC
+    THENL
+   [S2N_SVO_USING
+     [`val(owcl:int32) + ln + 22 <= val(osize:int32)`; `ln2 <= mx`;
+      `ln2 <= ln`]
+     ARITH_TAC; ALL_TAC];;
 
 (* branch: the output buffer is below the resize threshold: the minimum
    payload size of the record is taken into account *)
@@ -2157,7 +2593,7 @@ let S2N_SVO_TC_TAC =
        [`s2n_sendv_total_gcc13_O2 iovs - val(offs:int64) - val(cw:int64)`;
         `cw:int64`; `dw:int64`; `aw:int64`; `lw:int64`; `orcl:int32`;
         `owcl:int32`; `v1a:num`; `v1b:num`; `v2a:num`; `v2b:num`; `v3:num`;
-        `pay:num`; `x25v:int64`; `x26v:int64`] 6 THEN
+        `ms:num`; `x25v:int64`; `x26v:int64`] 6 THEN
       S2N_SVO_EXIT_LEAF]);;
 
 (* ------------------------------------------------------------------------- *)
@@ -2230,6 +2666,10 @@ let S2N_SVO_LEAF_C0 =
 let S2N_SVO_LEAF_TC =
   W(fun (asl,w) ->
     let sv = rand w in
+    let payload_eq =
+      REWRITE_RULE[s2n_record_writev_payload_gcc13_O2] !s2n_svo_mx_eq in
+    RULE_ASSUM_TAC(REWRITE_RULE[GSYM payload_eq]) THEN
+    W(fun (asl,w) ->
     let value t = S2N_SVO_VALUE asl (mk_comb(t,sv)) in
     let cw = value (svo_rt64 1800) and aw = value (svo_rt64 2080)
     and lw = value (svo_rt64 112)
@@ -2238,12 +2678,9 @@ let S2N_SVO_LEAF_TC =
     and v1a = value (svo_rtb 4 108) and v1b = value (svo_rtb 120 1632)
     and v2a = value (svo_rtb 1912 168) and v2b = value (svo_rtb 2088 16)
     and v3 = value (svo_rtb 2112 2168)
-    and x25v = `x25n:int64`
-    and x26v = value `read X26:armstate->int64`
-    and payf = value
-      `read (memory :> bytes16 (word_add (word_sub (stackpointer:int64)
-                                                   (word 144)) (word 126)))` in
-    let pay = rand payf in
+    and mst = value `read (memory :> bytes(ka,kl)):armstate->num`
+    and x25v = value `read X25:armstate->int64`
+    and x26v = value `read X26:armstate->int64` in
     let k = int_of_string(String.sub (fst(dest_var sv)) 1
                 (String.length (fst(dest_var sv)) - 1)) + 1 in
     let le64 a b = mk_binop `(<=):num->num->bool`
@@ -2252,31 +2689,46 @@ let S2N_SVO_LEAF_TC =
     and le32 a b = mk_binop `(<=):num->num->bool`
                      (mk_comb(`val:int32->num`,a))
                        (mk_comb(`val:int32->num`,b)) in
-    SUBGOAL_THEN (mk_exists(`x25n:int64`,
-                     mk_eq(mk_comb(`read X25:armstate->int64`,sv),
-                           `x25n:int64`))) STRIP_ASSUME_TAC THENL
-     [EXISTS_TAC (mk_comb(`read X25:armstate->int64`,sv)) THEN REFL_TAC;
-      ALL_TAC] THEN
+    let view1 = list_mk_icomb "s2n_sendv_view1_gcc13_O2" [v1a; lw; v1b] in
+    let room =
+      mk_binop `(<=):num->num->bool`
+        (mk_binop `(+):num->num->num`
+           (mk_comb(`val:int32->num`,owcl))
+           (mk_binop `(+):num->num->num`
+              (mk_binop `MIN` `mx:num`
+                 (mk_binop `(-):num->num->num`
+                    `s2n_sendv_total_gcc13_O2 iovs - val(offs:int64)`
+                    (mk_comb(`val:int64->num`,cw))))
+              `22`))
+        `val(osize:int32)` in
     MP_TAC(SPECL [`conn:int64`; v1a; lw; v1b; sv] S2N_SVO_VIEW1_JOIN) THEN
     ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_TAC] THEN
     MP_TAC(SPECL [`conn:int64`; v2a; aw; v2b; sv] S2N_SVO_VIEW2_JOIN) THEN
     ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_TAC] THEN
+    MP_TAC(SPECL [`conn:int64`; view1; `cp:int64`; `spp:int64`; sv]
+                 S2N_RWH_VIEW_GHOST) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_TAC] THEN
     MP_TAC(SPECL [`mfl:int16`; `override:int32`;
-                  `s2n_record_max_write_extra_gcc13_O2 htype actual`]
+                  `s2n_record_max_write_extra_gcc13_O2 htype (word 34:byte)`]
                  S2N_SVO_PAY_BOUNDS) THEN
-    ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_THEN STRIP_ASSUME_TAC] THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[];
+                    DISCH_THEN(STRIP_ASSUME_TAC o
+                               REWRITE_RULE[GSYM payload_eq])] THEN
     S2N_SVO_LEAF_C0 THEN
     MAP_EVERY (fun tm -> SUBGOAL_THEN tm ASSUME_TAC THENL
                 [REWRITE_TAC[VAL_WORD_0; LE_0; LE_REFL] THEN
                  TRY(ASM_REWRITE_TAC[]); ALL_TAC])
       [le32 orcl owcl; le32 owcl `osize:int32`; le64 dw cw] THEN
-    S2N_SVO_MAPCALL "tc" [cw;dw;aw;lw;orcl;owcl;v1a;v1b;v2a;v2b;v3;pay;
+    SUBGOAL_THEN room ASSUME_TAC THENL
+     [ASM_REWRITE_TAC[VAL_WORD_0] THEN
+      S2N_SVO_USING [`22 + mx <= val(osize:int32)`] ARITH_TAC; ALL_TAC] THEN
+    S2N_SVO_MAPCALL "tc" [cw;dw;aw;lw;orcl;owcl;v1a;v1b;v2a;v2b;v3;mst;
                           x25v;x26v] k THEN
-    S2N_SVO_MAIN_LEAF);;
+    S2N_SVO_MAIN_LEAF));;
 
 (* the case terms of the prefix, in the order of the branches *)
 let svo_main_cases =
-  [`bit 17 (cfl:int32)`; `mode:int32 = word 1`;
+  [`mode:int32 = word 1`;
    `ival (word (s2n_sendv_total_gcc13_O2 iovs - val(offs:int64)):int64) <
     ival(c0:int64)`;
    `~(word_zx(tth:int16):int32 = word 0)`;
@@ -2292,6 +2744,7 @@ let S2N_SVO_MAIN_DISPATCH =
     else S2N_SVO_LEAF_TC);;
 
 let S2N_SVO_MAIN_BODY =
+  W(fun _ -> s2n_svo_actual := `word 34:byte`; ALL_TAC) THEN
   ENSURES_INIT_TAC "s0" THEN S2N_PCREL_MEMORY_TAC THEN
   W(fun _ -> s2n_svo_stop := 544168; ALL_TAC) THEN
   S2N_SVO_GOS_GEN true svo_main_cases THEN S2N_SVO_MAIN_DISPATCH;;
@@ -2299,9 +2752,9 @@ let S2N_SVO_MAIN_BODY =
 (* ------------------------------------------------------------------------- *)
 (* The proof. The paths with small frames (the connection is closed, QUIC is *)
 (* enabled, the pointer blocked is NULL) and the paths with a NULL           *)
-(* configuration (which fail in s2n_record_max_write_payload_size, or hand   *)
-(* over to kernel TLS) are run; with a configuration the lemmas of the loop  *)
-(* are proved and used by the main path.                                     *)
+(* configuration (which fail in s2n_record_max_write_payload_size) are run;  *)
+(* with a configuration the lemmas of the loop are proved and used by the    *)
+(* main path.                                                                *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_SVO_PROOF_NZ =
@@ -2314,20 +2767,22 @@ let S2N_SVO_PROOF_NZ =
 
 let S2N_SVO_PROOF =
   S2N_SVO_INTRO_TAC THEN
-  ASM_CASES_TAC t_open THENL [S2N_SVO_OPEN_PRE; S2N_SVO_CLOSED_TAC] THEN
+  ASM_CASES_TAC t_open0 THENL [S2N_SVO_OPEN_PRE; S2N_SVO_CLOSED_TAC] THEN
   ASM_CASES_TAC `cfg:int64 = word 0` THENL
    [S2N_SVO_CFG0 THEN
     ASM_CASES_TAC t_quic0 THENL [S2N_SVO_QUIC_PATH t_quic0; ALL_TAC] THEN
     ASM_CASES_TAC `blocked:int64 = word 0` THENL
      [S2N_SVO_FLUSH_PURE THEN S2N_SVO_BLK0_PATH t_quic0; ALL_TAC] THEN
     S2N_SVO_USE `~(conn:int64 = word 0) /\ ~(blocked:int64 = word 0)` THEN
-    S2N_SVO_FLUSH_PURE THEN S2N_SVO_CFG0_BIG S2N_SVO_CFG0_NOKTLS;
+    S2N_SVO_B2_PURE THEN S2N_SVO_FIELD_FACTS THEN
+    S2N_SVO_FLUSH_PURE THEN S2N_SVO_CFG0_BIG;
     S2N_SVO_CFGNZ THEN
     ASM_CASES_TAC t_quic1 THENL [S2N_SVO_QUIC_PATH t_quic1; ALL_TAC] THEN
     ASM_CASES_TAC `blocked:int64 = word 0` THENL
      [S2N_SVO_FLUSH_PURE THEN S2N_SVO_BLK0_PATH t_quic1; ALL_TAC] THEN
     S2N_SVO_USE `~(conn:int64 = word 0) /\ ~(blocked:int64 = word 0)` THEN
     S2N_SVO_USE `~(cfg:int64 = word 0)` THEN
+    S2N_SVO_B2_PURE THEN S2N_SVO_FIELD_FACTS THEN
     S2N_SVO_FLUSH_PURE THEN
     S2N_SVO_RW [t_open; mk_neg t_quic1; mk_neg `blocked:int64 = word 0`] THEN
     S2N_SVO_PRES_BIG THEN S2N_SVO_PROOF_NZ];;

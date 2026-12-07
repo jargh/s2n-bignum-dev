@@ -57,22 +57,57 @@
 (* s2n_stuffer_shift is never called; with no whole record to read,          *)
 (* recv_buffering may be on.                                                 *)
 (*                                                                           *)
-(* On all the paths after s2n_shutdown_send succeeds, the output of the     *)
-(* send callback has the pending bytes p and the records of the fragments of *)
+(* On all the paths after s2n_shutdown_send succeeds, the output of the send *)
+(* callback has the pending bytes p and the records of the fragments of      *)
 (* s2n_shutdown_send_spec.ml appended (the closing alert, close_notify if no *)
 (* error alert is pending, unless an error alert was received or an alert    *)
-(* was sent before); when it fails, a prefix of those bytes. The statement   *)
-(* takes the assumptions of the specs of its callees, with the regions of    *)
-(* the send and the receive callbacks separate, and assumes that the         *)
-(* connection has a send callback and that the record layer of the write     *)
-(* side that the contract of s2n_record_writev may change, (sa,sl), is       *)
-(* separate from the state of the read side (the fields of the peer in prm   *)
-(* and AWS-LC's region (ka,kl); that contract is too coarse to tell what it  *)
-(* leaves of them), and that the blob of in, which the error blinding of     *)
-(* s2n_read_full_record may change, is separate from the configuration, the *)
-(* crypto parameters, the cipher structures and the code of the cache        *)
-(* callback. It uses 80 bytes of stack for its frame and 4624 more for its   *)
-(* callees (s2n_read_full_record), below a stack pointer of at least 4704.   *)
+(* was sent before); when it fails, a prefix of those bytes.                 *)
+(*                                                                           *)
+(* The write side is that of s2n_shutdown_send_spec.ml, whose conditions the *)
+(* statement takes: TLS 1.3 (the byte actual_protocol_version is 34), kernel *)
+(* TLS off for sending (bit 17 of cfl clear), room in out for the closing    *)
+(* alert (at least 24 bytes in its buffer), an AEAD cipher for the writing   *)
+(* direction with its context actx_o in AWS-LC's state am (the one of the    *)
+(* key key_o, with the algorithm a_o and the key k_o), which is not the      *)
+(* context actx of the peer's key, and the contract                          *)
+(* s2n_record_write_writev_contract2_gcc13_O2 of s2n_record_writev for the   *)
+(* content type alert (its theorem meets it,                                 *)
+(* s2n_contracts_discharged_writev.ml). The two directions have the same     *)
+(* crypto parameters prm (the client and the server parameters are the same, *)
+(* as after the handshake of TLS 1.3): the sequence number at sa (8 bytes),  *)
+(* the implicit IV ivp_o and the key key_o of the writing side are the       *)
+(* fields of prm of the other direction than the peer's (ivp, seqp and key). *)
+(* The send changes AWS-LC's region (ka,kl) only at the context actx_o       *)
+(* (aead_frame), so that the AEAD context actx of the peer keeps its         *)
+(* algorithm a and its key k, and the loop reads the records under it.       *)
+(*                                                                           *)
+(* The statement takes the assumptions of the specs of its callees, with the *)
+(* regions of the send and the receive callbacks separate, and assumes that  *)
+(* the connection has a send callback, that the region (sa,sl) is separate   *)
+(* from the state of the read side (the fields of the peer in prm and        *)
+(* AWS-LC's region (ka,kl)) and that the blob of in, which the error         *)
+(* blinding of s2n_read_full_record may change, is separate from the         *)
+(* configuration, the crypto parameters, the cipher structures and the code  *)
+(* of the cache callback. The error blinding of s2n_read_full_record is      *)
+(* given by the contract of s2n_read_full_record_spec.ml, as before (the     *)
+(* corrected contract of s2n_connection_apply_error_blinding_spec.ml can be  *)
+(* used once the statement of s2n_read_full_record is restated with it). As  *)
+(* the statements of s2n_flush and of s2n_shutdown_send do, it also asks     *)
+(* that the cipher suite, the record algorithm and the cipher (cs, ra, c)    *)
+(* are apart from NULL, the code of the image and errno, and from the        *)
+(* regions that the function writes; not from the data of the image, in      *)
+(* which the library's own cipher suites are (a first version of the         *)
+(* restated statements asked it and was false for them).                     *)
+(*                                                                           *)
+(* Compared with the statement before the record layer was restated, it no   *)
+(* longer covers a connection that is not TLS 1.3, one with kernel TLS on    *)
+(* for sending, one with less than 24 bytes in the buffer of out, crypto     *)
+(* parameters that differ between the two directions, and the null cipher on *)
+(* the writing side (the read side was already restricted to an AEAD         *)
+(* cipher); it needs a send callback, as before, and a different context for *)
+(* each direction. It uses 80 bytes of stack for its frame and 4624 more for *)
+(* its callees (s2n_read_full_record), below a stack pointer of at least     *)
+(* 4704.                                                                     *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -81,6 +116,7 @@ needs "arm/proofs/utils/s2n_tls.ml";;
 needs "arm/proofs/s2n_tls/contracts.ml";;
 needs "common/tls13.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_calculate_stacktrace_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_write_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_shutdown_send_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_atomic_flag_test_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_set_closed_spec.ml";;
@@ -124,6 +160,11 @@ let () = List.iter (fun n -> ignore(layout n))
    "data_state_machine"; "libs2n_data"; "libs2n_data_size";
    "got_errno_location"; "got_memmove"; "got_memset"; "TLS_ALERT";
    "TLS_APPLICATION_DATA"; "S2N_SERVER"; "APPLICATION_DATA"; "S2N_ERR_NULL";
+   "s2n_record_writev"; "s2n_config__send_buffer_size_override";
+   "s2n_connection__max_outgoing_fragment_length";
+   "s2n_record_algorithm__hmac_alg"; "s2n_cipher__io__aead__encrypt";
+   "s2n_cipher__io__stream__encrypt"; "got_EVP_AEAD_CTX_seal";
+   "got_s2n_unknown_protocol_version"; "data_s2n_unknown_protocol_version";
    "s2n_process_alert_fragment"; "s2n_record_wipe";
    "s2n_connection__header_in__high_water_mark";
    "s2n_connection__header_in__alloced";
@@ -180,18 +221,19 @@ let s2n_shutdown_tail_gcc13_O2 = new_definition
 
 let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
  `!conn blocked cfl cfg fflags clk cctx sendf recvf ctx rctx wrn w r asent
-   ear cnr time0 delay odata osize orc owc p wbo cv1 cv2 cv3a cv3b mx rcd
-   nxt sa sl sv st fr frl sm htype mn hs12 sm12 isv hwc hhwm hfl hb bdata
-   bsize brc bwc bhwm bfl ub idata isize ic ifl wb rcl est apv eds mode cpv
-   spv sidlen cov ctype arc awc ahwm afl cdel cdata fov ftype beh cb cbl
-   cbv cw cwl ip cp spp prm cs ra c flg ivp mac seqp key ivb seq actx decf
-   a k (aeadv:num->int64->(num#byte list)option)
+   ear cnr time0 delay odata osize orc owc p wbo cv1 mx rcd nxt sa sl sv st
+   fr frl sm htype mn hs12 sm12 isv hwc hhwm hfl hb bdata bsize brc bwc bhwm
+   bfl ub idata isize ic ifl wb rcl est eds mode cpv spv sidlen cov ctype
+   arc awc ahwm afl cdel cdata fov ftype beh cb cbl cbv cw cwl ip cp spp prm
+   cs ra c flg ivp mac seqp key ivb seq actx decf a k ovr mfl ivp_o ivb_o
+   key_o actx_o encf_o a_o k_o (aeadv:num->int64->(num#byte list)option)
    (blkv:num->int64->num option) (cipv:num->int64->C option) (ko:num->K)
    (OPEN:num->byte list->byte list->byte list->byte list->
          (byte list)option)
+   (SEAL:num->byte list->byte list->byte list->byte list->byte list)
    am ka kl recs tl rst pc returnaddress stackpointer tga errf eloc mmf msf
-   mdf szf fnf xff cpf duf opf tlsb ea el ev io iol outp intr rio riol inp
-   rintr.
+   slf mdf szf fnf xff cpf duf opf tlsb ea el ev io iol outp intr rio riol
+   inp rintr.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\ 4704 <= val stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
@@ -202,10 +244,11 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(recvf = word 0)
       ==> s2n_connection_recv_stuffer_recv_contract_gcc13_O2 recvf 256 pc
            tga tlsb ea el ev eloc rctx rio riol inp rintr) /\
-     s2n_record_write_writev_contract_gcc13_O2
-      (word(pc + s2n_record_writev)) 4096 pc tga mmf msf tlsb ea el ev
-      conn cv1 cv2 (s2n_shutdown_send_view3_gcc13_O2 cv3a cv3b) mx rcd nxt
-      sa sl /\
+     s2n_record_write_writev_contract2_gcc13_O2
+      (word(pc + s2n_record_writev)) pc tga mmf slf tlsb ea el ev ka kl
+      aeadv blkv cipv ko SEAL conn (word TLS_ALERT) cfg ovr mfl htype mode
+      spv ip cp spp prm cs ra c flg (word 2) (word 12) (word 0) (word 16)
+      ivp_o ivb_o key_o actx_o encf_o a_o k_o cv1 mx rcd nxt sa sl /\
      s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx /\
      s2n_read_full_record_blinding_contract_gcc13_O2
       (word(pc + s2n_connection_apply_error_blinding)) 4096 pc tga mmf msf
@@ -227,6 +270,7 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           val conn + s2n_connection_size <= 2 EXP 64 /\
           val orc <= val owc /\ val owc <= val osize /\
           val odata + val osize <= 2 EXP 64 /\
+          24 <= val osize /\ val odata + 5 < 2 EXP 64 /\ ~bit 17 cfl /\
           val htype < 256 /\ val mn < 32 /\
           (~(sm = word 2)
            ==> s2n_conn_tls12_handshake_entry_gcc13_O2 hs12 (val htype)
@@ -240,6 +284,7 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           ~bit 1 afl /\
           ~(c = word(pc + data_s2n_null_cipher)) /\
           bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k) /\ ~(a = 0) /\
+          aeadv am actx_o = SOME(a_o,k_o) /\ ~(actx = actx_o) /\
           (if mode = word 1 then spp else cp) = prm /\
           s2n_record_parse_peer_gcc13_O2 mode prm
             s2n_crypto_parameters__client_implicit_iv
@@ -286,10 +331,22 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           ALLPAIRS nonoverlapping
            [word_sub stackpointer (word 4704),4704; tlsb,libs2n_tls_size;
             conn,s2n_connection_size; odata,val osize; sa,sl; io,iol;
-            eloc,4; blocked,4; fr,frl; bdata,val bsize; rio,riol;
-            idata,val isize; prm,s2n_crypto_parameters_size; ka,kl; cw,cwl]
+            eloc,4; blocked,4; cfg,s2n_config_size; fr,frl; bdata,val bsize;
+            rio,riol; idata,val isize; prm,s2n_crypto_parameters_size; ka,kl;
+            cw,cwl]
            [cs,s2n_cipher_suite_size; ra,s2n_record_algorithm_size;
             c,s2n_cipher_size] /\
+          PAIRWISE nonoverlapping
+           [cs,s2n_cipher_suite_size; ra,s2n_record_algorithm_size;
+            c,s2n_cipher_size] /\
+          ALLPAIRS nonoverlapping
+           [cs,s2n_cipher_suite_size; ra,s2n_record_algorithm_size;
+            c,s2n_cipher_size]
+           [word 0,1; word pc,libs2n_size; ea,el] /\
+          ALLPAIRS nonoverlapping
+           [tlsb,libs2n_tls_size; odata,val osize; io,iol; eloc,4;
+            blocked,4; cfg,s2n_config_size; fr,frl; ka,kl]
+           [word 0,1] /\
           nonoverlapping (conn,s2n_connection_size) (word 0,1) /\
           nonoverlapping (prm,s2n_crypto_parameters_size) (word 0,1) /\
           ALL (nonoverlapping (idata,val isize))
@@ -307,6 +364,9 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       (word s2n_connection__config))) s = cfg /\
                (~(cfg = word 0)
                 ==> read (memory :> bytes8 cfg) s = fflags /\
+                    read (memory :> bytes32(word_add cfg
+                           (word s2n_config__send_buffer_size_override))) s =
+                    ovr /\
                     read (memory :> bytes64(word_add cfg
                            (word s2n_config__monotonic_clock))) s = clk /\
                     read (memory :> bytes64(word_add cfg
@@ -350,12 +410,9 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes64(word_add conn
                       (word s2n_connection__delay))) s = delay /\
                read (memory :> bytes(word_add conn (word 4),1748)) s = cv1 /\
-               read (memory :> bytes(word_add conn (word 1912),192)) s =
-               cv2 /\
-               read (memory :> bytes(word_add conn (word 2112),12)) s =
-               cv3a /\
-               read (memory :> bytes(word_add conn (word 2128),2152)) s =
-               cv3b /\
+               read (memory :> bytes16(word_add conn
+                 (word s2n_connection__max_outgoing_fragment_length))) s =
+               mfl /\
                read (memory :> bytes64(word_add conn
                       (word s2n_connection__out))) s = odata /\
                read (memory :> bytes32(word_add conn
@@ -433,7 +490,7 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                     s = est /\
                read (memory :> bytes8(word_add conn
                       (word s2n_connection__actual_protocol_version))) s =
-               apv /\
+               word 34 /\
                read (memory :> bytes8(word_add conn
                       (word s2n_connection__client_protocol_version))) s =
                cpv /\
@@ -490,6 +547,8 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       (word s2n_cipher_suite__record_alg))) s = ra /\
                read (memory :> bytes64 ra) s = c /\
                read (memory :> bytes32(word_add ra
+                      (word s2n_record_algorithm__hmac_alg))) s = word 0 /\
+               read (memory :> bytes32(word_add ra
                       (word s2n_record_algorithm__flags))) s = flg /\
                read (memory :> bytes64(word(pc + got_s2n_null_cipher))) s =
                word(pc + data_s2n_null_cipher) /\
@@ -498,6 +557,16 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes64(word(pc + data_s2n_null_cipher +
                       s2n_cipher__io__stream__decrypt))) s =
                word(pc + s2n_stream_cipher_null_endecrypt) /\
+               read (memory :> bytes64(word_add
+                      (word(pc + data_s2n_null_cipher))
+                      (word s2n_cipher__io__stream__encrypt))) s =
+               word(pc + s2n_stream_cipher_null_endecrypt) /\
+               read (memory :> bytes64
+                      (word(pc + got_s2n_unknown_protocol_version))) s =
+               word(pc + data_s2n_unknown_protocol_version) /\
+               read (memory :> bytes8
+                      (word(pc + data_s2n_unknown_protocol_version))) s =
+               word 0 /\
                read (memory :> bytes32 c) s = word 2 /\
                read (memory :> bytes8(word_add c
                       (word s2n_cipher__io__aead__fixed_iv_size))) s =
@@ -509,10 +578,15 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       (word s2n_cipher__io__aead__tag_size))) s = word 16 /\
                read (memory :> bytes64(word_add c
                       (word s2n_cipher__io__aead__decrypt))) s = decf /\
+               read (memory :> bytes64(word_add c
+                      (word s2n_cipher__io__aead__encrypt))) s = encf_o /\
                read (memory :> bytelist(ivp,12)) s = ivb /\
                read (memory :> bytelist(seqp,8)) s = seq /\
                read (memory :> bytes64(word_add key
                       (word s2n_session_key__evp_aead_ctx))) s = actx /\
+               read (memory :> bytelist(ivp_o,12)) s = ivb_o /\
+               read (memory :> bytes64(word_add key_o
+                      (word s2n_session_key__evp_aead_ctx))) s = actx_o /\
                read (memory :> bytes64
                       (word(pc + data_s2n_evp_hash + s2n_hash__copy))) s =
                word(pc + s2n_evp_hash_copy) /\
@@ -532,6 +606,8 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                errf /\
                read (memory :> bytes64(word(pc + got_memmove))) s = mmf /\
                read (memory :> bytes64(word(pc + got_memset))) s = msf /\
+               read (memory :> bytes64(word(pc + got_EVP_AEAD_CTX_seal))) s =
+               slf /\
                read (memory :> bytes64(word(pc + got_EVP_MD_CTX_md))) s =
                mdf /\
                read (memory :> bytes64(word(pc + got_EVP_MD_CTX_size))) s =
