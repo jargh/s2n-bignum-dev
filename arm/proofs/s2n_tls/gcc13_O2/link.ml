@@ -521,6 +521,11 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_early_data_indiction_recv_proof.ml
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_pq_kem_recv_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_renegotiation_recv_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_kexrecv.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_decode.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_suite.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_group.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_cert.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_exit.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
