@@ -6,32 +6,45 @@
 (* ========================================================================= *)
 (* The statements of the top-level theorem and the abstract run lemma: the   *)
 (* invariant between two calls of s2n_negotiate (s2n_srv_inv: the abstract   *)
-(* part, the callbacks' region, the memory part, the heap), the step theorem *)
+(* part, the callbacks' region, the memory part, the internal part, the      *)
+(* heap), the step theorem                                                   *)
 (* S2N_NEGOTIATE_STEP_STMT (one call: the postcondition of s2n_neg_post),    *)
 (* the contracts of the handlers of the handshake (s2n_hs_send_contract,     *)
 (* s2n_hs_recv_contract), the runs of calls (s2n_runs), the statement that   *)
 (* the invariant gives conformance and the proved lemmas that the step       *)
 (* theorem implies the run lemma (S2N_RUNS_LEMMA, S2N_RUNS_CLOSED). The step *)
 (* theorem itself is a statement only (TOPLEVEL_DESIGN.md, 6.5 and 7.3).     *)
+(* The theorem is about a deployment in which AWS-LC has an allocator of its *)
+(* own (H-AWSLC, toplevel_env.ml: the region (ka,kl) of AWS-LC's objects is  *)
+(* apart from the blocks of s2n-tls); for the default build, where both      *)
+(* allocate from one heap, its hypotheses cannot be met and it says nothing. *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_env.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_internal.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* THE INVARIANT between two calls, in its parts: the abstract part (a view  *)
 (* of the ghost state g that conforms, tls_inv_abs), the callbacks' region   *)
 (* (the input still to be delivered, the output sent), the memory part       *)
 (* (s2n_srv_mem: the fields, the pending input, the configuration with its   *)
-(* certificates, the flags of the scope, the image's data) and the heap part.*)
-(* NOT YET IN IT (section 7.3): the internal state of the handshake (the     *)
-(* hash states, the secrets at their slots, handshake.io, the stored         *)
-(* choices) with its ties to the ghosts of part 7 (s2n_rel_secrets,          *)
-(* s2n_rel_hash, s2n_rel_choice).                                            *)
+(* certificates, the flags of the scope, the image's data), the internal     *)
+(* part (s2n_srv_int2 of toplevel_internal.ml: the buffers, the record       *)
+(* layer, the hash states, the secrets at their slots, handshake.io, the     *)
+(* stored choices, the session keys and the key objects of AWS-LC, tied to   *)
+(* the ghosts of part 7) and the heap part. The six decoders of the          *)
+(* library's contracts (mds, mdr, blkv, aeadv, cipv, kv: the contents of     *)
+(* the region (ka,kl) of AWS-LC as digest contexts, blocks, AEAD and cipher  *)
+(* contexts and key objects) are parameters of the invariant, as they are    *)
+(* of the environment s2n_srv_env_hyp.                                       *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_srv_inv = new_definition
  `s2n_srv_inv (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
-    (pkv:num->int64->num option) (ka:int64) (kl:num) (P:tls_prims)
+    (pkv:num->int64->num option) (ka:int64) (kl:num) (mds:num->int64)
+    (mdr:num->int64->num->byte list->bool) (blkv:num->int64->num option)
+    (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+    (kv:num->int64->kex_obj option) (P:tls_prims)
     (cfg:tls_cfg) (conn:int64) (recvf:int64) (sendf:int64) (rctx:int64)
     (sctx:int64) (io:int64) (iol:num)
     (inpf:num->byte list) (outpf:num->byte list) (live:H->(int64#num)list)
@@ -41,7 +54,7 @@ let s2n_srv_inv = new_definition
     outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g /\
     s2n_srv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
       (tls_g_tr g) (tls_g_rest g) s /\
-    s2n_srv_int P conn g s /\
+    s2n_srv_int2 pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g s /\
     s2n_srv_heap conn live h s`;;
 
 (* THE POSTCONDITION of one call of s2n_negotiate, relative to the ghost     *)
@@ -56,8 +69,10 @@ let s2n_srv_inv = new_definition
 
 let s2n_neg_post = new_definition
  `s2n_neg_post (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
-    (pkv:num->int64->num option) (ka:int64) (kl:num)
-    (aeadv:num->int64->(num#byte list)option) (P:tls_prims) (cfg:tls_cfg)
+    (pkv:num->int64->num option) (ka:int64) (kl:num) (mds:num->int64)
+    (mdr:num->int64->num->byte list->bool) (blkv:num->int64->num option)
+    (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+    (kv:num->int64->kex_obj option) (P:tls_prims) (cfg:tls_cfg)
     (fair_r:bool) (fair_w:bool) (conn:int64) (recvf:int64) (sendf:int64)
       (rctx:int64)
     (sctx:int64) (blocked:int64) (tlsb:int64) (eloc:int64) (io:int64)
@@ -72,7 +87,8 @@ let s2n_neg_post = new_definition
      ==> read X0 s = word 0 /\ read (memory :> bytes32 blocked) s = word 0 /\
          s2n_srv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
            (tls_g_tr g') (tls_g_rest g') s /\
-         s2n_srv_int P conn g' s /\
+         s2n_srv_int2 pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h'
+           g' s /\
          s2n_srv_heap conn live h' s /\
          s2n_rel_keys P aeadv ka kl conn (tls_ev_msgs (tls_g_tr g'))
            (tls_g_ss g') s) /\
@@ -84,7 +100,8 @@ let s2n_neg_post = new_definition
          read (memory :> bytes32 blocked) s = word 1 /\
          s2n_srv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
            (tls_g_tr g') (tls_g_rest g') s /\
-         s2n_srv_int P conn g' s /\
+         s2n_srv_int2 pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h'
+           g' s /\
          s2n_srv_heap conn live h' s) /\
     (oc = OcBlockedWrite
      ==> read X0 s = word 0xffffffff /\
@@ -94,7 +111,8 @@ let s2n_neg_post = new_definition
          read (memory :> bytes32 blocked) s = word 2 /\
          s2n_srv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
            (tls_g_tr g') (tls_g_rest g') s /\
-         s2n_srv_int P conn g' s /\
+         s2n_srv_int2 pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h'
+           g' s /\
          s2n_srv_heap conn live h' s) /\
     (oc = OcFailed
      ==> read X0 s = word 0xffffffff /\
@@ -148,7 +166,10 @@ let s2n_srv_io_body = new_definition
 
 let s2n_srv_inv_pend = new_definition
  `s2n_srv_inv_pend (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
-    (pkv:num->int64->num option) (ka:int64) (kl:num) (P:tls_prims)
+    (pkv:num->int64->num option) (ka:int64) (kl:num) (mds:num->int64)
+    (mdr:num->int64->num->byte list->bool) (blkv:num->int64->num option)
+    (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+    (kv:num->int64->kex_obj option) (P:tls_prims)
     (cfg:tls_cfg) (conn:int64) (recvf:int64) (sendf:int64) (rctx:int64)
     (sctx:int64) (io:int64) (iol:num)
     (inpf:num->byte list) (outpf:num->byte list) (live:H->(int64#num)list)
@@ -160,8 +181,8 @@ let s2n_srv_inv_pend = new_definition
     outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g /\
     s2n_srv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
       (tls_g_tr g) (tls_g_rest g) s /\
-    s2n_srv_out conn (tls_g_out P g) s /\
-    s2n_rel_rec P conn (tls_g_tr g) (tls_g_ri g) (tls_g_ro g) (tls_g_ss g) s /\
+    s2n_srv_int_core pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g
+      s /\
     s2n_srv_heap conn live h s`;;
 
 (* ------------------------------------------------------------------------- *)
@@ -208,14 +229,15 @@ let S2N_NEGOTIATE_STEP_STMT =
                read X0 s = conn /\ read X1 s = blocked /\
                read (memory :> bytes(ea,el)) s = ev /\
                heap_repr h s /\
-               s2n_srv_inv pc imp hs12 sm12 pkv ka kl P cfg conn recvf sendf
-                 rctx sctx io iol inpf outpf live h g s)
+               s2n_srv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
+                 kv P cfg conn recvf sendf rctx sctx io iol inpf outpf live h
+                 g s)
           (\s. read PC s = returnaddress /\
                ?h' g' oc.
-                 s2n_neg_post pc imp hs12 sm12 pkv ka kl aeadv P cfg fair_r
-                   fair_w conn
-                   recvf sendf rctx sctx blocked tlsb eloc io iol inpf outpf
-                   heap_repr live h' g g' oc s)
+                 s2n_neg_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
+                   cipv kv P cfg fair_r fair_w conn recvf sendf rctx sctx
+                   blocked tlsb eloc io iol inpf outpf heap_repr live h' g g'
+                   oc s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer
                                         (word(sk + 131072)),sk + 131072);
@@ -287,8 +309,9 @@ let s2n_hs_send_contract = new_definition
                read X0 s = conn /\
                read (memory :> bytes(ea,el)) s = ev /\
                heap_repr h s /\
-               s2n_srv_inv pc imp hs12 sm12 pkv ka kl P cfg conn recvf sendf
-                 rctx sctx io iol inpf outpf live h g s /\
+               s2n_srv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
+                 kv P cfg conn recvf sendf rctx sctx io iol inpf outpf live h
+                 g s /\
                s2n_srv_io_msg conn [mt; word 0; word 0; word 0] s)
           (\s. read PC s = returnaddress /\
                ?h'. heap_repr h' s /\
@@ -298,8 +321,9 @@ let s2n_hs_send_contract = new_definition
                      ?ss' m.
                        (~sh ==> ss' = tls_g_ss g) /\
                        s2n_srv_io_msg conn m s /\
-                       s2n_srv_inv pc imp hs12 sm12 pkv ka kl P cfg conn recvf
-                         sendf rctx sctx io iol inpf outpf live h'
+                       s2n_srv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv
+                         aeadv cipv kv P cfg conn recvf sendf rctx sctx io iol
+                         inpf outpf live h'
                          (TlsGhost ss' (tls_g_tr g) [EvMsg F m] (tls_g_ri g)
                                    (tls_g_ro g) (tls_g_R g) (tls_g_rest g)
                                    (tls_g_S g) (tls_g_inp g)) s))
@@ -349,9 +373,9 @@ let s2n_hs_recv_contract = new_definition
                read X0 s = conn /\
                read (memory :> bytes(ea,el)) s = ev /\
                heap_repr h s /\
-               s2n_srv_inv_pend pc imp hs12 sm12 pkv ka kl P cfg conn recvf
-                 sendf rctx sctx io iol inpf outpf live h g
-                 (tls_handshake (mt,body)) s /\
+               s2n_srv_inv_pend pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
+                 cipv kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
+                 live h g (tls_handshake (mt,body)) s /\
                s2n_srv_io_body conn body s)
           (\s. read PC s = returnaddress /\
                ?h'. heap_repr h' s /\
@@ -360,8 +384,9 @@ let s2n_hs_recv_contract = new_definition
                      tls_exit_msg P cfg (tls_ev_msgs (tls_g_tr g))
                        (tls_handshake (mt,body)) \/
                      read X0 s = word 0 /\
-                     s2n_srv_inv pc imp hs12 sm12 pkv ka kl P cfg conn recvf
-                       sendf rctx sctx io iol inpf outpf live h'
+                     s2n_srv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
+                       cipv kv P cfg conn recvf sendf rctx sctx io iol inpf
+                       outpf live h'
                        (TlsGhost (tls_g_ss g) (tls_g_tr g)
                                  [EvMsg T (tls_handshake (mt,body))]
                                  (tls_g_ri g) (tls_g_ro g) (tls_g_R g)
@@ -390,13 +415,17 @@ let s2n_hs_recv_contract = new_definition
 
 let s2n_srv_init = new_definition
  `s2n_srv_init (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
-    (pkv:num->int64->num option) (ka:int64) (kl:num) (P:tls_prims)
+    (pkv:num->int64->num option) (ka:int64) (kl:num) (mds:num->int64)
+    (mdr:num->int64->num->byte list->bool) (blkv:num->int64->num option)
+    (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+    (kv:num->int64->kex_obj option) (P:tls_prims)
     (cfg:tls_cfg) (conn:int64) (recvf:int64) (sendf:int64) (rctx:int64)
     (sctx:int64) (io:int64) (iol:num)
     (inpf:num->byte list) (outpf:num->byte list) (live:H->(int64#num)list)
     (h:H) (ss:byte list) (inp:byte list) (s:armstate) <=>
-    s2n_srv_inv pc imp hs12 sm12 pkv ka kl P cfg conn recvf sendf rctx sctx io
-      iol inpf outpf live h (TlsGhost ss [] [] [] [] [] [] [] inp) s`;;
+    s2n_srv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+      conn recvf sendf rctx sctx io iol inpf outpf live h
+      (TlsGhost ss [] [] [] [] [] [] [] inp) s`;;
 
 (* ------------------------------------------------------------------------- *)
 (* THE RUNS (the run lemma, as a term): the states at the boundaries of the  *)
@@ -423,56 +452,62 @@ let s2n_srv_init = new_definition
 
 let s2n_runs_RULES,s2n_runs_INDUCT,s2n_runs_CASES = new_inductive_definition
  `(!pc imp hs12 sm12 (pkv:num->int64->num option) ka kl
-    (aeadv:num->int64->(num#byte list)option) (P:tls_prims) (cfg:tls_cfg)
+    (mds:num->int64) (mdr:num->int64->num->byte list->bool)
+    (blkv:num->int64->num option)
+    (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+    (kv:num->int64->kex_obj option) (P:tls_prims) (cfg:tls_cfg)
     (fair_r:bool) (fair_w:bool) conn recvf sendf rctx sctx tlsb eloc io iol
     (inpf:num->byte list) (outpf:num->byte list)
     (heap_repr:H->armstate->bool) (live:H->(int64#num)list) (env:bool)
     ss inp (h:H) (s:armstate).
      env /\ heap_repr h s /\
-     s2n_srv_init pc imp hs12 sm12 pkv ka kl P cfg conn recvf sendf rctx sctx
-       io iol inpf outpf live h ss inp s
-     ==> s2n_runs pc imp hs12 sm12 pkv ka kl aeadv P cfg fair_r fair_w conn
-       recvf sendf
-           rctx sctx tlsb eloc io iol inpf outpf heap_repr live env
+     s2n_srv_init pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       conn recvf sendf rctx sctx io iol inpf outpf live h ss inp s
+     ==> s2n_runs pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+           fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol inpf
+           outpf heap_repr live env
            OcBlockedRead (TlsGhost ss [] [] [] [] [] [] [] inp) h s) /\
   (!pc imp hs12 sm12 (pkv:num->int64->num option) ka kl
-    (aeadv:num->int64->(num#byte list)option) (P:tls_prims) (cfg:tls_cfg)
+    (mds:num->int64) (mdr:num->int64->num->byte list->bool)
+    (blkv:num->int64->num option)
+    (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+    (kv:num->int64->kex_obj option) (P:tls_prims) (cfg:tls_cfg)
     (fair_r:bool) (fair_w:bool) conn recvf sendf rctx sctx tlsb eloc io iol
     (inpf:num->byte list) (outpf:num->byte list)
     (heap_repr:H->armstate->bool) (live:H->(int64#num)list) (env:bool)
     oc g g' (h:H) (h':H) (s:armstate) (s':armstate).
-     s2n_runs pc imp hs12 sm12 pkv ka kl aeadv P cfg fair_r fair_w conn recvf
-       sendf
-       rctx sctx tlsb eloc io iol inpf outpf heap_repr live env oc g
-       h s /\
+     s2n_runs pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol inpf outpf
+       heap_repr live env oc g h s /\
      (oc = OcBlockedRead \/ oc = OcBlockedWrite) /\
      tls_world g g' /\ heap_repr h' s' /\
-     s2n_srv_inv pc imp hs12 sm12 pkv ka kl P cfg conn recvf sendf rctx sctx
-       io iol inpf outpf live h' g' s'
-     ==> s2n_runs pc imp hs12 sm12 pkv ka kl aeadv P cfg fair_r fair_w conn
-       recvf sendf
-           rctx sctx tlsb eloc io iol inpf outpf heap_repr live env
+     s2n_srv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       conn recvf sendf rctx sctx io iol inpf outpf live h' g' s'
+     ==> s2n_runs pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+           fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol inpf
+           outpf heap_repr live env
            oc g' h' s') /\
   (!pc imp hs12 sm12 (pkv:num->int64->num option) ka kl
-    (aeadv:num->int64->(num#byte list)option) (P:tls_prims) (cfg:tls_cfg)
+    (mds:num->int64) (mdr:num->int64->num->byte list->bool)
+    (blkv:num->int64->num option)
+    (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+    (kv:num->int64->kex_obj option) (P:tls_prims) (cfg:tls_cfg)
     (fair_r:bool) (fair_w:bool) conn recvf sendf rctx sctx blocked tlsb eloc io
       iol
     (inpf:num->byte list) (outpf:num->byte list)
     (heap_repr:H->armstate->bool) (live:H->(int64#num)list) (env:bool)
     oc oc' g g' (h:H) (h':H) (s:armstate) (s':armstate).
-     s2n_runs pc imp hs12 sm12 pkv ka kl aeadv P cfg fair_r fair_w conn recvf
-       sendf
-       rctx sctx tlsb eloc io iol inpf outpf heap_repr live env oc g
-       h s /\
+     s2n_runs pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol inpf outpf
+       heap_repr live env oc g h s /\
      (oc = OcBlockedRead \/ oc = OcBlockedWrite) /\
-     s2n_neg_post pc imp hs12 sm12 pkv ka kl aeadv P cfg fair_r fair_w conn
-       recvf
-       sendf rctx sctx blocked tlsb eloc io iol inpf outpf heap_repr live h'
-       g g' oc' s' /\
+     s2n_neg_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       fair_r fair_w conn recvf sendf rctx sctx blocked tlsb eloc io iol inpf
+       outpf heap_repr live h' g g' oc' s' /\
      (oc' = OcDone \/ oc' = OcBlockedRead \/ oc' = OcBlockedWrite)
-     ==> s2n_runs pc imp hs12 sm12 pkv ka kl aeadv P cfg fair_r fair_w conn
-       recvf sendf
-           rctx sctx tlsb eloc io iol inpf outpf heap_repr live env
+     ==> s2n_runs pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+           fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol inpf
+           outpf heap_repr live env
            oc' g' h' s')`;;
 
 (* ------------------------------------------------------------------------- *)
@@ -484,18 +519,20 @@ let s2n_runs_RULES,s2n_runs_INDUCT,s2n_runs_CASES = new_inductive_definition
 
 let S2N_RUNS_LEMMA_STMT =
  `!pc imp hs12 sm12 (pkv:num->int64->num option) ka kl
-   (aeadv:num->int64->(num#byte list)option) (P:tls_prims) (cfg:tls_cfg)
+   (mds:num->int64) (mdr:num->int64->num->byte list->bool)
+   (blkv:num->int64->num option)
+   (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+   (kv:num->int64->kex_obj option) (P:tls_prims) (cfg:tls_cfg)
    (fair_r:bool) (fair_w:bool) conn recvf sendf rctx sctx tlsb eloc io iol
    (inpf:num->byte list) (outpf:num->byte list)
    (heap_repr:H->armstate->bool) (live:H->(int64#num)list) (env:bool)
    oc g (h:H) (s:armstate).
-     s2n_runs pc imp hs12 sm12 pkv ka kl aeadv P cfg fair_r fair_w conn recvf
-       sendf
-       rctx sctx tlsb eloc io iol inpf outpf heap_repr live env oc g
-       h s
+     s2n_runs pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol inpf outpf
+       heap_repr live env oc g h s
      ==> env /\ heap_repr h s /\ tls_runs P cfg fair_r fair_w g /\
-         s2n_srv_inv pc imp hs12 sm12 pkv ka kl P cfg conn recvf sendf rctx
-           sctx io iol inpf outpf live h g s /\
+         s2n_srv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P
+           cfg conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
          tls_srv_conforms P cfg (tls_g_R g) (tls_g_rest g)
            (outpf (read (memory :> bytes(io,iol)) s)) /\
          (oc = OcDone
@@ -505,11 +542,15 @@ let S2N_RUNS_LEMMA_STMT =
 (* The invariant gives conformance (the one-call statement of the design).   *)
 
 let S2N_INV_CONFORMS_STMT =
- `!pc imp hs12 sm12 (pkv:num->int64->num option) ka kl (P:tls_prims)
+ `!pc imp hs12 sm12 (pkv:num->int64->num option) ka kl
+   (mds:num->int64) (mdr:num->int64->num->byte list->bool)
+   (blkv:num->int64->num option)
+   (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+   (kv:num->int64->kex_obj option) (P:tls_prims)
    (cfg:tls_cfg) conn recvf sendf rctx sctx io iol (inpf:num->byte list)
    (outpf:num->byte list) (live:H->(int64#num)list) (h:H) g (s:armstate).
-     s2n_srv_inv pc imp hs12 sm12 pkv ka kl P cfg conn recvf sendf rctx sctx
-       io iol inpf outpf live h g s
+     s2n_srv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       conn recvf sendf rctx sctx io iol inpf outpf live h g s
      ==> tls_srv_conforms P cfg (tls_g_R g) (tls_g_rest g)
            (outpf (read (memory :> bytes(io,iol)) s))`;;
 
@@ -633,9 +674,9 @@ let S2N_RUNS_CLOSED_STMT =
      s2n_srv_env_stack pc sk 131072 stackpointer tlsb ea el ka kl blocked io
        iol eloc regions /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
-     s2n_runs pc imp hs12 sm12 pkv ka kl aeadv P cfg fair_r fair_w conn recvf
-       sendf
-       rctx sctx tlsb eloc io iol inpf outpf heap_repr live
+     s2n_runs pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol inpf outpf
+       heap_repr live
        (s2n_srv_env_lib pc imp sk 131072 cbw tlsb ea el ev ka kl conn
           io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr
             regions align
@@ -653,14 +694,14 @@ let S2N_RUNS_CLOSED_STMT =
      ==> eventually arm
           (\s'. read PC s' = returnaddress /\
                 ?h' g' oc'.
-                  s2n_neg_post pc imp hs12 sm12 pkv ka kl aeadv P cfg fair_r
-                    fair_w conn
-                    recvf sendf rctx sctx blocked tlsb eloc io iol inpf outpf
-                    heap_repr live h' g g' oc' s' /\
+                  s2n_neg_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
+                    cipv kv P cfg fair_r fair_w conn recvf sendf rctx sctx
+                    blocked tlsb eloc io iol inpf outpf heap_repr live h' g g'
+                    oc' s' /\
                   ((oc' = OcDone \/ oc' = OcBlockedRead \/
                     oc' = OcBlockedWrite)
-                   ==> s2n_runs pc imp hs12 sm12 pkv ka kl aeadv P cfg fair_r
-                     fair_w
+                   ==> s2n_runs pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
+                     cipv kv P cfg fair_r fair_w
                          conn recvf sendf rctx sctx tlsb eloc io iol
                          inpf outpf heap_repr live
                          (s2n_srv_env_lib pc imp sk 131072 cbw tlsb ea el ev ka

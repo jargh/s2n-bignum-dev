@@ -678,14 +678,11 @@ let s2n_rel_rec = new_definition
                     (tls_c_ap_secret H c ss (tls_ms_to_sfin ms)) /\
          sseq = tls_uint 8 0 /\ cseq = tls_uint 8 0)`;;
 
-(* What the invariant says of the buffers and the record layer, between      *)
-(* the parts of memory that s2n_srv_mem has.                                 *)
-
-let s2n_srv_int = new_definition
- `s2n_srv_int P (conn:int64) (g:tls_ghost) (s:armstate) <=>
-    s2n_srv_io_state conn (tls_g_fl g) (tls_g_hb g) s /\
-    s2n_srv_out conn (tls_g_out P g) s /\
-    s2n_rel_rec P conn (tls_g_tr g) (tls_g_ri g) (tls_g_ro g) (tls_g_ss g) s`;;
+(* What the invariant says of the buffers, the record layer, the hash        *)
+(* states, the secrets, the stored choices and the objects of AWS-LC, beyond *)
+(* the parts of memory that s2n_srv_mem has, is s2n_srv_int2 of              *)
+(* toplevel_internal.ml: it has s2n_srv_io_state, s2n_srv_out and            *)
+(* s2n_rel_rec above as its first parts.                                     *)
 
 (* The writable data of the image, as the loader leaves it and as the code   *)
 (* of s2n_negotiate and its callees need it: the relocated slots (the GOT    *)
