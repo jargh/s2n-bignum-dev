@@ -185,6 +185,31 @@ let s2n_srv_inv_pend = new_definition
       s /\
     s2n_srv_heap conn live h s`;;
 
+(* The invariant at a send handler: handshake.io holds the 4-byte header of  *)
+(* the message that the driver has just written (s2n_srv_io_msg), and not    *)
+(* the bytes of the handshake data read that s2n_srv_io_state of             *)
+(* s2n_srv_int2 describes (the two contradict each other unless those        *)
+(* bytes are the header); everything else is the invariant between calls.    *)
+
+let s2n_srv_inv_send = new_definition
+ `s2n_srv_inv_send (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
+    (pkv:num->int64->num option) (ka:int64) (kl:num) (mds:num->int64)
+    (mdr:num->int64->num->byte list->bool) (blkv:num->int64->num option)
+    (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+    (kv:num->int64->kex_obj option) (P:tls_prims)
+    (cfg:tls_cfg) (conn:int64) (recvf:int64) (sendf:int64) (rctx:int64)
+    (sctx:int64) (io:int64) (iol:num)
+    (inpf:num->byte list) (outpf:num->byte list) (live:H->(int64#num)list)
+    (h:H) (g:tls_ghost) (s:armstate) <=>
+    tls_inv_abs P cfg g /\
+    inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g /\
+    outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g /\
+    s2n_srv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
+      (tls_g_tr g) (tls_g_rest g) s /\
+    s2n_srv_int_core pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g
+      s /\
+    s2n_srv_heap conn live h s`;;
+
 (* ------------------------------------------------------------------------- *)
 (* THE STEP THEOREM (the statement): one call of s2n_negotiate(conn,blocked) *)
 (* on a server connection that satisfies the invariant for the ghost state   *)
@@ -309,9 +334,9 @@ let s2n_hs_send_contract = new_definition
                read X0 s = conn /\
                read (memory :> bytes(ea,el)) s = ev /\
                heap_repr h s /\
-               s2n_srv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
-                 kv P cfg conn recvf sendf rctx sctx io iol inpf outpf live h
-                 g s /\
+               s2n_srv_inv_send pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
+                 cipv kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
+                 live h g s /\
                s2n_srv_io_msg conn [mt; word 0; word 0; word 0] s)
           (\s. read PC s = returnaddress /\
                ?h'. heap_repr h' s /\
