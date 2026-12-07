@@ -78,7 +78,10 @@
 (*    flight, the server's key object is a key pair (g,k) of the group of    *)
 (*    the message whose public value is its key share, the client's is the   *)
 (*    public key of its share, and the shared secret is dh g k of them;      *)
-(*    otherwise both pointers are NULL.                                      *)
+(*    otherwise the server's pointer is NULL and so is the client's, except  *)
+(*    while the last message processed is a ClientHello (its key share       *)
+(*    handler has stored the client's public key: the states inside a call,  *)
+(*    between the processing of the hello and the ServerHello);              *)
 (*                                                                           *)
 (* s2n_srv_int_core is the conjunction of these with s2n_srv_out and         *)
 (* s2n_rel_rec (the part of the invariant at a receive handler too, where    *)
@@ -448,7 +451,11 @@ let s2n_int_misc = new_definition
 
 (* ------------------------------------------------------------------------- *)
 (* The key objects of the ephemeral key exchange: the private key of a key   *)
-(* pair and the public key of a peer, as the decoder kv gives them.          *)
+(* pair and the public key of a peer, as the decoder kv gives them. The      *)
+(* messages that the parts s2n_int_sid, _ch, _choice and _kex see are those  *)
+(* PROCESSED: the trace and the received message in flight (the handlers of  *)
+(* the ClientHello store the hello, the choices and the client's key before  *)
+(* the driver puts the hello in the trace).                                  *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_kex_priv = define
@@ -510,7 +517,18 @@ let s2n_int_kex = new_definition
                     tls_ext_key_share))
           shm) /\
     (~tls_opt_all (\sh. ~tls_sh_is_hrr sh) shm
-     ==> own = word 0 /\ peer = word 0)`;;
+     ==> own = word 0 /\
+         (peer = word 0 \/
+          (~(ms = []) /\ ~(LAST ms = []) /\
+           HD(LAST ms) = tls_msg_client_hello /\ ~tls_sent_sh ms /\
+           tls_opt_all
+            (\ch. tls_opt_all
+                   (\ks. EX (\(h,cx).
+                               kp = SOME(Kex_pkey(Evp_pkey_public
+                                                    (tls_group_nid h) pp)) /\
+                               pp = tls_p_pt P (tls_group_nid h) cx) ks)
+                   (tls_ch_shares ch))
+            (tls_ms_ch ms))))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* THE INTERNAL PART. s2n_srv_int_core is what holds between calls and at a  *)
@@ -531,16 +549,19 @@ let s2n_srv_int_core = new_definition
     s2n_rel_rec P conn (tls_g_tr g) (tls_g_ri g) (tls_g_ro g) (tls_g_ss g)
       s /\
     s2n_int_bufs conn live h s /\
-    s2n_int_sid conn (tls_ev_msgs (tls_g_tr g)) s /\
-    s2n_int_ch conn live h (tls_ev_msgs (tls_g_tr g)) s /\
+    s2n_int_sid conn (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
+    s2n_int_ch conn live h (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g)))
+      s /\
     s2n_int_misc conn g s /\
     s2n_int_hashes pc mds mdr ka kl P conn (tls_ev_msgs (tls_g_tr g))
       (tls_g_fl g) s /\
     s2n_int_secrets P conn (tls_g_ss g) (tls_ev_msgs (tls_g_tr g)) s /\
-    s2n_int_choice cfg conn (tls_ev_msgs (tls_g_tr g)) s /\
+    s2n_int_choice cfg conn (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g)))
+      s /\
     s2n_int_aead P ka kl aeadv blkv cipv conn (tls_ev_msgs (tls_g_tr g))
       (tls_g_ss g) s /\
-    s2n_int_kex P ka kl kv conn (tls_ev_msgs (tls_g_tr g)) (tls_g_fl g)
+    s2n_int_kex P ka kl kv conn
+      (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) (tls_g_fl g)
       (tls_g_ss g) s`;;
 
 let s2n_srv_int2 = new_definition
