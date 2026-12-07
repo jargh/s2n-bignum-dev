@@ -103,7 +103,11 @@
 (*                                                                           *)
 (* The result is 0 on success and -1 with the error in s2n_errno otherwise;  *)
 (* the postcondition has one case for each of the places above where the     *)
-(* function can end, in the order of the code. The statement uses the        *)
+(* function can end, in the order of the code. After the checks of step 5    *)
+(* it also gives, for every end of the function, the contents that most of   *)
+(* the connection has (s2n_prch_pieces_gcc13_O2: the bytes that the steps 6  *)
+(* to 9 do not write are those that step 4 leaves), so that a caller knows   *)
+(* the fields that the function does not choose. The statement uses the      *)
 (* statements of the callees, and takes as hypotheses the contracts of the   *)
 (* callbacks that they use (the receive and is-missing callbacks of the      *)
 (* extension types, those of the key exchange methods, the lookups of the    *)
@@ -320,6 +324,27 @@ let s2n_prch_splice_gcc13_O2 = new_recursive_definition list_RECURSION
      ((SND(SND w)) MOD 2 EXP (8 * FST(SND w)) +
       2 EXP (8 * FST(SND w)) *
       s2n_prch_splice_gcc13_O2 c (FST w + FST(SND w)) n rest))`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The parts of the connection that the steps after the choice of the key    *)
+(* exchange group leave as they are: the bytes 4 to 903 (a number c1, as the *)
+(* region of 900 bytes at conn + 4), and the bytes 912 to 1415, 1440 to 1856 *)
+(* and 1858 to 4279, which are those of the region of 3368 bytes at conn +   *)
+(* 912 (a number c2). The function writes the other bytes of the connection  *)
+(* (the first word, the 8 bytes at 904, the 24 bytes at 1416 and the byte at *)
+(* 1857) only in steps 7 and 9, which s2n_set_cipher_as_tls_server,          *)
+(* s2n_signature_algorithm_select and s2n_select_certs_for_server_auth       *)
+(* describe.                                                                 *)
+(* ------------------------------------------------------------------------- *)
+let s2n_prch_pieces_gcc13_O2 = new_definition
+ `s2n_prch_pieces_gcc13_O2 (conn:int64) (c1:num) (c2:num) (s:armstate) <=>
+    read (memory :> bytes(word_add conn (word 4),900)) s = c1 /\
+    read (memory :> bytes(word_add conn (word 912),504)) s =
+    s2n_elp_bytes_gcc13_O2 c2 0 504 /\
+    read (memory :> bytes(word_add conn (word 1440),417)) s =
+    s2n_elp_bytes_gcc13_O2 c2 528 417 /\
+    read (memory :> bytes(word_add conn (word 1858),2422)) s =
+    s2n_elp_bytes_gcc13_O2 c2 946 2422`;;
 
 (* ------------------------------------------------------------------------- *)
 (* QUIC is enabled for the connection (s2n_connection_is_quic_enabled): bit  *)
@@ -1274,7 +1299,9 @@ let S2N_PROCESS_CLIENT_HELLO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                  S2N_ERR_PROTOCOL_VERSION_UNSUPPORTED else (read PC s =
                  returnaddress /\ read SP s = word_add stackpointer (word 64)
                  /\ read X30 s = returnaddress /\ read X19 s = x19_init /\ read
-                 X20 s = x20_init /\ read X29 s = x29_init) /\ (if val cv1 <
+                 X20 s = x20_init /\ read X29 s = x29_init) /\
+                 s2n_prch_pieces_gcc13_O2 conn (s2n_prch_splice_gcc13_O2 c1 0
+                 900 [159,1,val vmin]) c2 s /\ (if val cv1 <
                  val sv1 /\ s2n_sca_listed_gcc13_O2 e (val ((word_subword csz
                  (1,16):int16))) (word 22016) then read X0 s = word 4294967295
                  /\ read (memory :> bytes32 (word_add tlsb (word
@@ -1349,7 +1376,19 @@ let S2N_PROCESS_CLIENT_HELLO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                  S2N_ERR_PROTOCOL_VERSION_UNSUPPORTED else (read PC s =
                  returnaddress /\ read SP s = word_add stackpointer (word 64)
                  /\ read X30 s = returnaddress /\ read X19 s = x19_init /\ read
-                 X20 s = x20_init /\ read X29 s = x29_init) /\ (if val cv1 <
+                 X20 s = x20_init /\ read X29 s = x29_init) /\
+                 s2n_prch_pieces_gcc13_O2 conn (s2n_prch_splice_gcc13_O2 c1 0
+                 900 [596,8,val (if kd = 1 \/ kd = 2 then word 0 else if kd = 3
+                 then cc else if kd = 4 then x2 else sc); 660,16,val (if kd = 1
+                 then ckg else if kd = 3 \/ kd = 4 then word 0 else skg) + 2
+                 EXP 64 * val (if kd = 1 then ckm else if kd = 3 then word 0
+                 else skm); 748,8,val (if kd = 1 then ckc else if kd = 3 then
+                 word 0 else scv)]) (s2n_prch_splice_gcc13_O2 c2 0 3368
+                 [1116,4,val (if ~(kd = 0 \/ kd = 1 \/ kd = 3) then word_or
+                 htype2 (word 16) else htype2); 1148,4,val (if ~(kd = 0 \/ kd
+                 = 1 \/ kd = 3) then word 2 else sm); 3208,4,val (if ~(kd = 0
+                 \/ kd = 1 \/ kd = 3) then if eds = word 1 then word 4 else
+                 eds else eds)]) s /\ (if val cv1 <
                  val sv1 /\ s2n_sca_listed_gcc13_O2 e (val ((word_subword csz
                  (1,16):int16))) (word 22016) then read X0 s = word 4294967295
                  /\ read (memory :> bytes32 (word_add tlsb (word

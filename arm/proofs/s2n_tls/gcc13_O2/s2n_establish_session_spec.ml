@@ -64,22 +64,24 @@
 (* the connection, and the callback results r and e as witnesses.            *)
 (*                                                                           *)
 (* s2n_client_hello_recv has its own statement                               *)
-(* (s2n_client_hello_recv_spec.ml), which does not say what the connection   *)
-(* contains after the call (the fields that the callees of steps 2 to 4      *)
-(* read), so the call is taken as a contract of a fixed form,                *)
-(* s2n_es_chr_contract_gcc13_O2: for any stack pointer, it returns with a    *)
-(* state satisfying Q r (r the result in w0) from one satisfying P, changing *)
-(* only what the ABI allows, x18, x30, 4976 bytes of stack below the stack   *)
-(* pointer, the connection, the 8 bytes at secure and the thread-local       *)
-(* block. P and Q are parameters: P is kept by the changes that the function *)
-(* itself makes around the call (its registers and its 32-byte frame) and Q  *)
-(* r is kept by those of the exit with -1 (s2n_es_kept_gcc13_O2), and for a  *)
-(* result that is not negative Q r gives the facts about the connection that *)
-(* steps 2 to 4 read (s2n_es_atoms_gcc13_O2). The contract is a hypothesis   *)
-(* of the theorem, to be discharged by a theorem of s2n_client_hello_recv    *)
-(* whose postcondition gives these facts. If the flag is set at the entry    *)
-(* the contract is not used and the precondition gives the facts             *)
-(* (s2n_es_atoms_gcc13_O2).                                                  *)
+(* (s2n_client_hello_recv_spec.ml), whose postcondition gives the contents   *)
+(* of the connection after the call (the fields that the callees of steps 2  *)
+(* to 4 read) in terms of the ghosts of that statement. The call is taken as *)
+(* a contract of a fixed form, s2n_es_chr_contract_gcc13_O2, so that this    *)
+(* statement does not depend on them: for any 16-byte aligned stack pointer  *)
+(* that satisfies the condition W (the facts that the theorem of the callee  *)
+(* needs about its window of stack), it returns with a state satisfying Q r  *)
+(* (r the result in w0) from one satisfying P, changing only what the ABI    *)
+(* allows, x18, x30, 4976 bytes of stack below the stack pointer, the        *)
+(* connection, the 8 bytes at secure and the thread-local block. W, P and Q  *)
+(* are parameters: P is kept by the changes that the function itself makes   *)
+(* around the call (its registers and its 32-byte frame) and Q r is kept by  *)
+(* those of the exit with -1 (s2n_es_kept_gcc13_O2), and for a result that   *)
+(* is not negative Q r gives the facts about the connection that steps 2 to  *)
+(* 4 read (s2n_es_atoms_gcc13_O2). The contract is a hypothesis of the       *)
+(* theorem, which s2n_contracts_discharged_es.ml discharges for the theorem  *)
+(* of s2n_client_hello_recv. If the flag is set at the entry the contract is *)
+(* not used and the precondition gives the facts (s2n_es_atoms_gcc13_O2).    *)
 (*                                                                           *)
 (* The function uses 32 bytes of stack for its frame, 288, 160 and 80 below  *)
 (* it for the callees of steps 2 to 4 and 4976 for s2n_client_hello_recv; it *)
@@ -239,20 +241,20 @@ let s2n_es_atoms_gcc13_O2 = new_definition
 (* ------------------------------------------------------------------------- *)
 (* The contract of s2n_client_hello_recv for the connection conn, with       *)
 (* pointer sec to the crypto parameters, and the thread-local block tlsb:    *)
-(* for any 16-byte aligned stack pointer whose window of 4976 bytes below it *)
-(* is apart from the regions nl, called with conn in x0 in a state with P,   *)
-(* it returns with Q r for its result r in w0, having changed only the       *)
-(* registers that the ABI allows, x18, x30, the window, the connection, the  *)
-(* 8 bytes at sec and the thread-local block.                                *)
+(* for any 16-byte aligned stack pointer that satisfies W (the condition on  *)
+(* the stack pointer of the callee: its window of 4976 bytes below it is     *)
+(* apart from the regions that its theorem names), called with conn in x0 in *)
+(* a state with P, it returns with Q r for its result r in w0, having        *)
+(* changed only the registers that the ABI allows, x18, x30, the window, the *)
+(* connection, the 8 bytes at sec and the thread-local block.                *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_es_chr_contract_gcc13_O2 = new_definition
  `s2n_es_chr_contract_gcc13_O2 (pc:num) (conn:int64) (sec:int64)
-    (tlsb:int64) (nl:(int64#num)list) (P:armstate->bool)
+    (tlsb:int64) (W:int64->bool) (P:armstate->bool)
     (Q:int32->armstate->bool) <=>
   !returnaddress stackpointer.
-     aligned 16 stackpointer /\
-     ALL (nonoverlapping (word_sub stackpointer (word 4976),4976)) nl
+     aligned 16 stackpointer /\ W stackpointer
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_client_hello_recv) /\
@@ -325,11 +327,11 @@ let s2n_es_code_gcc13_O2 = define
 (* ------------------------------------------------------------------------- *)
 (* The statement. The variables: conn (the connection), fl56 (the byte at    *)
 (* conn + 2056) and the other fields of the connection that the callees read *)
-(* (see s2n_es_atoms_gcc13_O2), nl (regions apart from the stack window of   *)
-(* s2n_client_hello_recv), P and Q (the contract of s2n_client_hello_recv,   *)
-(* see above), the addresses pc, tga, slf and the environment (tlsb, ea, el, *)
-(* ev) of the library functions that the callees use, and the stack pointer  *)
-(* and the callee-saved registers x19, x20, x29 at the entry.                *)
+(* (see s2n_es_atoms_gcc13_O2), W, P and Q (the contract of                  *)
+(* s2n_client_hello_recv, see above), the addresses pc, tga, slf and the     *)
+(* environment (tlsb, ea, el, ev) of the library functions that the callees  *)
+(* use, and the stack pointer and the callee-saved registers x19, x20, x29   *)
+(* at the entry.                                                             *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_ESTABLISH_SESSION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
@@ -339,7 +341,7 @@ let S2N_ESTABLISH_SESSION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    (psz:int32) (pal:(byte)list) (fl:int32) (cfg:int64) (cb:int64)
    (sm:int32) (htype:int32) (cov:byte) (ctype:int32) (fov:byte)
    (ftype:int32) (fflags:byte) (prf:int32) (hs12:num)
-   (nl:(int64#num)list) (P:armstate->bool) (Q:int32->armstate->bool)
+   (W:int64->bool) (P:armstate->bool) (Q:int32->armstate->bool)
    (pc:num) (returnaddress:int64) (stackpointer:int64) (tga:int64)
    (slf:int64) (tlsb:int64) (ea:int64) (el:num) (ev:num) (x19_init:int64)
    (x20_init:int64) (x29_init:int64).
@@ -352,14 +354,14 @@ let S2N_ESTABLISH_SESSION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
       ==> s2n_early_data_cb_contract_gcc13_O2 cb 256 pc tga tlsb ea el ev
            conn) /\
      (~bit 0 fl56
-      ==> s2n_es_chr_contract_gcc13_O2 pc conn secure tlsb nl P Q /\
+      ==> s2n_es_chr_contract_gcc13_O2 pc conn secure tlsb W P Q /\
           s2n_es_kept_gcc13_O2 stackpointer P /\
           (!r. s2n_es_kept_gcc13_O2 stackpointer (Q r)) /\
           (!r s. Q r s /\ ~bit 31 r
                  ==> s2n_es_atoms_gcc13_O2 pc conn eds async secure psk widx
                       mode cv sv ap scs maxed pv cs pdata psz pal fl cfg cb sm
                       htype cov ctype fov ftype fflags prf hs12 fle s) /\
-          ALL (nonoverlapping (word_sub stackpointer (word 5008),4976)) nl) /\
+          W (word_sub stackpointer (word 32))) /\
      ALL (s2n_es_apart_gcc13_O2 stackpointer)
          [word 0,1; word pc,libs2n_size;
           word(pc + libs2n_data),libs2n_data_size; tlsb,libs2n_tls_size;

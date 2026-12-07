@@ -1273,7 +1273,7 @@ let s2n_chr_epi_imp_stmt =
   mk_forall(s1, mk_imp(b1, vsubst [s1,s2] b2));;
 
 let s2n_chr_epi_leaf =
-  STRIP_TAC THEN s2n_chr_witness_tac THEN
+  STRIP_TAC THEN REPEAT CONJ_TAC THEN TRY s2n_chr_witness_tac THEN
   TRY(FIRST_X_ASSUM(fun th -> if is_cond(concl th) then MP_TAC th else NO_TAC)
     THEN
       REPEAT (COND_CASES_TAC THEN ASM_REWRITE_TAC[]) THEN STRIP_TAC) THEN
@@ -1307,8 +1307,11 @@ let S2N_CHR_EPI = prove(S2N_CHR_EPI_STMT_FN(),
      [MAP_EVERY X_GEN_TAC [`s:armstate`; `s':armstate`] THEN STRIP_TAC THEN
       MP_TAC(SPECL [`s:armstate`; `s':armstate`] S2N_CHR_EPI_MEM) THEN
         ASM_REWRITE_TAC[] THEN
-      DISCH_TAC THEN RULE_ASSUM_TAC(REWRITE_RULE[READ_COMPONENT_COMPOSE]) THEN
-      REWRITE_TAC[READ_COMPONENT_COMPOSE] THEN ASM_REWRITE_TAC[];
+      DISCH_TAC THEN
+      RULE_ASSUM_TAC(REWRITE_RULE[s2n_prch_pieces_gcc13_O2;
+                                  READ_COMPONENT_COMPOSE]) THEN
+      REWRITE_TAC[s2n_prch_pieces_gcc13_O2; READ_COMPONENT_COMPOSE] THEN
+      ASM_REWRITE_TAC[];
       FIRST_ASSUM(fun th ->
         MATCH_MP_TAC(SPECL s2n_chr_epi_vars S2N_CHR_EPC) THEN
           ASM_REWRITE_TAC[])]]);;

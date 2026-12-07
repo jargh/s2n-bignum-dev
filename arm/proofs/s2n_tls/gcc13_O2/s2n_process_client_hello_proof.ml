@@ -17,9 +17,9 @@
 (* (the memory facts that the tail needs), the postcondition and the frame,  *)
 (* because of its size. The tails and their labels are A2 (0x51828), A1      *)
 (* (0x5181c), B (0x51794), C (0x5177c), D (0x5175c), E (0x51738), F          *)
-(* (0x5172c), G (0x51704), H (0x516e4, with H_A for an actual protocol       *)
-(* version of at most TLS 1.2 and H_B above it), I (0x516cc), P3 (0x516a4)   *)
-(* and P1 (the entry 0x51640).                                               *)
+(* (0x5172c), G (0x51704; G' adds the unchanged parts of the connection), H *)
+(* (0x516e4, with H_A for an actual protocol version of at most TLS 1.2 and  *)
+(* H_B above it), I (0x516cc), P3 (0x516a4) and P1 (the entry 0x51640).      *)
 (*                                                                           *)
 (* A tail is proved by the initial state, a segment S_X (the code from L_X   *)
 (* to the next call or label, proved for the variables of the tail, and in a *)
@@ -4001,6 +4001,99 @@ let S2N_PRCH_TAIL_G = prove(S2N_PRCH_TAIL_G_STMT_FN(),
       THEN S2N_PRCH_TG_FIN;
       S2N_PRCH_TG_FIN]]);;
 (* ------------------------------------------------------------------------- *)
+(* The tail G' of G with the parts of the connection that the code from      *)
+(* 0x51704 leaves as they are (s2n_prch_pieces_gcc13_O2). The frame of G     *)
+(* writes in the connection only the first word, the 8 bytes at 904, the 24  *)
+(* bytes at 1416 and the byte at 1857, so that the region of c1 (900 bytes   *)
+(* at conn + 4) and the rest of the region of c2 (3368 bytes at conn + 912)  *)
+(* keep the contents that the atoms of the precondition give, on every path  *)
+(* to the return: the frame invariance of the pieces. The postcondition of   *)
+(* G' has them after the registers, in the case that follows the checks of   *)
+(* the version and of QUIC.                                                  *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_PRCH_PIECES_OF = prove
+ (`!(conn:int64) (c1:num) (c2:num) (s:armstate).
+     read (memory :> bytes (word_add conn (word 4),900)) s = c1 /\
+     read (memory :> bytes (word_add conn (word 912),3368)) s = c2
+     ==> s2n_prch_pieces_gcc13_O2 conn c1 c2 s`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[s2n_prch_pieces_gcc13_O2] THEN
+  ASM_REWRITE_TAC[] THEN
+  MP_TAC(ISPECL [`word_add conn (word 912):int64`; `3368`; `c2:num`;
+                 `0`; `504`; `s:armstate`] S2N_PRCH_SCA_READ_FIELD) THEN
+  MP_TAC(ISPECL [`word_add conn (word 912):int64`; `3368`; `c2:num`;
+                 `528`; `417`; `s:armstate`] S2N_PRCH_SCA_READ_FIELD) THEN
+  MP_TAC(ISPECL [`word_add conn (word 912):int64`; `3368`; `c2:num`;
+                 `946`; `2422`; `s:armstate`] S2N_PRCH_SCA_READ_FIELD) THEN
+  ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  CONV_TAC(DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  REWRITE_TAC[s2n_sca_field_gcc13_O2; s2n_elp_bytes_gcc13_O2] THEN
+  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+
+let s2n_prch_tg_pcs =
+ `s2n_prch_pieces_gcc13_O2 (conn:int64) (c1:num) (c2:num) (s:armstate)`;;
+
+let s2n_prch_tg_qg_body' =
+  let qf = snd(dest_abs (s2n_prch_te_sub s2n_prch_td_qD)) in
+  let (qa,qb) = dest_conj qf in
+  let qf' = mk_conj(qa, mk_conj(s2n_prch_tg_pcs, qb)) in
+  subst [s2n_prch_tg_errbody,`ERR:bool`; s2n_prch_tg_cond_q,`CQ:bool`;
+    qf',`QF:bool`]
+ `if val (cv1:byte) < val (minb:byte) then (ERR:bool)
+  else if (CQ:bool) then ERR else (QF:bool)`;;
+
+let s2n_prch_tg_qg' = mk_abs(s2n_prch_td_s, s2n_prch_tg_qg_body');;
+
+let S2N_PRCH_TAIL_G'_STMT_FN =
+  let t =
+    let ens = list_mk_comb(s2n_prch_ens_const, [`arm:armstate->armstate->bool`;
+      s2n_prch_tg_pre; s2n_prch_tg_qg'; s2n_prch_tg_c_g]) in
+    list_mk_forall(s2n_prch_tg_vars, mk_imp(list_mk_conj s2n_prch_tg_pure_all,
+      ens)) in
+  fun () -> t;;
+
+let s2n_prch_tg_Jp = mk_abs(s2n_prch_td_s, s2n_prch_tg_pcs);;
+
+let s2n_prch_tg_Pj =
+  mk_abs(s2n_prch_td_s, mk_conj(snd(dest_abs s2n_prch_tg_pre),
+                                s2n_prch_tg_pcs));;
+
+let s2n_prch_tg_Qj =
+  mk_abs(s2n_prch_td_s, mk_conj(snd(dest_abs s2n_prch_tg_qg),
+                                s2n_prch_tg_pcs));;
+
+let S2N_PRCH_TG_KEEPS = s2n_prch_mk_keep_lemmas s2n_prch_tg_c_g;;
+
+let S2N_PRCH_TG_KEPT_TAC keeps vars frame =
+  FIRST_X_ASSUM STRIP_ASSUME_TAC THEN
+  S2N_PRCH_EXPAND_COPIES THEN S2N_PRCH_UNGUARD THEN
+  MAP_EVERY X_GEN_TAC [`s:armstate`; `s':armstate`] THEN
+  REWRITE_TAC[s2n_prch_pieces_gcc13_O2] THEN STRIP_TAC THEN
+  REPEAT CONJ_TAC THEN S2N_PRCH_ATOM_TAC keeps vars frame;;
+
+let S2N_PRCH_TAIL_G' = prove(S2N_PRCH_TAIL_G'_STMT_FN(),
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  MATCH_MP_TAC ENSURES_PREPOSTCONDITION_THM THEN
+  EXISTS_TAC s2n_prch_tg_Pj THEN EXISTS_TAC s2n_prch_tg_Qj THEN
+  CONJ_TAC THENL
+   [GEN_TAC THEN BETA_TAC THEN STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
+    MATCH_MP_TAC S2N_PRCH_PIECES_OF THEN CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;
+    ALL_TAC] THEN
+  CONJ_TAC THENL
+   [GEN_TAC THEN BETA_TAC THEN
+    DISCH_THEN(CONJUNCTS_THEN2 MP_TAC ASSUME_TAC) THEN
+    ASM_CASES_TAC `val (cv1:byte) < val (minb:byte)` THEN ASM_REWRITE_TAC[]
+    THEN ASM_CASES_TAC s2n_prch_tg_cond_q THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  MATCH_MP_TAC (BETA_RULE(ISPECL [`arm:armstate->armstate->bool`;
+    s2n_prch_tg_pre; s2n_prch_tg_qg; s2n_prch_tg_c_g; s2n_prch_tg_Jp]
+    ENSURES_FRAME_INVARIANT)) THEN
+  CONJ_TAC THENL
+   [S2N_PRCH_TG_KEPT_TAC S2N_PRCH_TG_KEEPS s2n_prch_tg_vars s2n_prch_tg_c_g;
+    FIRST_ASSUM(fun th ->
+      ACCEPT_TAC(MP (SPECL s2n_prch_tg_vars S2N_PRCH_TAIL_G) th))]);;
+
+(* ------------------------------------------------------------------------- *)
 (* Contents of regions after writes (splices), and facts about their parts.  *)
 (* ------------------------------------------------------------------------- *)
 
@@ -4269,7 +4362,7 @@ let s2n_prch_th_pre_Ta = mk_abs(s2n_prch_td_s, list_mk_conj (conjuncts
   s2n_prch_th_regs_text @ s2n_prch_th_new_atoms @ s2n_prch_th_J_a));;
 
 let s2n_prch_th_qg_a = mk_abs(s2n_prch_td_s, s2n_prch_th_sub_a (snd(dest_abs
-  s2n_prch_tg_qg)));;
+  s2n_prch_tg_qg')));;
 
 let s2n_prch_th_c_h_a =
  `MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
@@ -4314,7 +4407,7 @@ let s2n_prch_th_ilist_G =
   map (fun v -> match fst(dest_var v) with
         "a_v" -> s2n_prch_th_v'
       | "c1" -> s2n_prch_th_c1'
-      | _ -> v) (S2N_PRCH_ILIST S2N_PRCH_TAIL_G);;
+      | _ -> v) (S2N_PRCH_ILIST S2N_PRCH_TAIL_G');;
 
 let S2N_PRCH_TAIL_H_A = prove(S2N_PRCH_TAIL_H_A_STMT_FN(),
   REPEAT GEN_TAC THEN REWRITE_TAC[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI]
@@ -4327,7 +4420,7 @@ let S2N_PRCH_TAIL_H_A = prove(S2N_PRCH_TAIL_H_A_STMT_FN(),
   S2N_CONTRACT_SIM_TAC S2N_PRCH_TH_EX S2N_PRCH_SEG_H_A' (S2N_PRCH_ILIST
     S2N_PRCH_SEG_H_A') 1 THEN
   S2N_PRCH_UNGUARD THEN
-  S2N_CONTRACT_SIM_TAC S2N_PRCH_TH_EX S2N_PRCH_TAIL_G s2n_prch_th_ilist_G 2
+  S2N_CONTRACT_SIM_TAC S2N_PRCH_TH_EX S2N_PRCH_TAIL_G' s2n_prch_th_ilist_G 2
     THEN
   S2N_FINAL_TAC THEN ASM_REWRITE_TAC[s2n_prch_quic_gcc13_O2]);;
 (* ------------------------------------------------------------------------- *)
@@ -4616,7 +4709,7 @@ let s2n_prch_thb_pre_T = mk_abs(s2n_prch_td_s, list_mk_conj (conjuncts
   s2n_prch_thb_regs_text @ s2n_prch_thb_nonreg));;
 
 let s2n_prch_thb_post_T =
-  let qg = s2n_prch_thb_sub (snd(dest_abs s2n_prch_tg_qg)) in
+  let qg = s2n_prch_thb_sub (snd(dest_abs s2n_prch_tg_qg')) in
   mk_abs(s2n_prch_td_s, subst [s2n_prch_thb_ok_cond,`OK:bool`; qg,`QG:bool`;
     s2n_prch_thb_errs,`ERRS:bool`]
    `if (OK:bool) then (QG:bool)
@@ -4811,7 +4904,7 @@ let s2n_prch_thb_ilist_G =
   map (fun v -> match fst(dest_var v) with
         "a_v" -> `av0:byte` | "htype2" -> s2n_prch_thb_htype' | "c1" ->
           s2n_prch_thb_c1'
-      | "c2" -> s2n_prch_thb_c2' | _ -> v) (S2N_PRCH_ILIST S2N_PRCH_TAIL_G);;
+      | "c2" -> s2n_prch_thb_c2' | _ -> v) (S2N_PRCH_ILIST S2N_PRCH_TAIL_G');;
 
 let S2N_PRCH_THB_FIN_T = S2N_FINAL_TAC THEN
   ASM_REWRITE_TAC[s2n_prch_quic_gcc13_O2; s2n_prch_sel_ok_gcc13_O2; ARITH_EQ];;
@@ -4829,7 +4922,7 @@ let S2N_PRCH_TAIL_H_B = prove(S2N_PRCH_TAIL_H_B_STMT_FN(),
     S2N_PRCH_SEG_H_B') 1
   THENL
    [S2N_PRCH_UNGUARD THEN
-    S2N_CONTRACT_SIM_TAC S2N_PRCH_TH_EX S2N_PRCH_TAIL_G s2n_prch_thb_ilist_G 2
+    S2N_CONTRACT_SIM_TAC S2N_PRCH_TH_EX S2N_PRCH_TAIL_G' s2n_prch_thb_ilist_G 2
       THEN S2N_PRCH_THB_FIN_T;
     S2N_PRCH_THB_FIN_T]));;
 
@@ -4837,7 +4930,7 @@ let s2n_prch_thb_ilist_G =
   map (fun v -> match fst(dest_var v) with
         "a_v" -> `av0:byte` | "htype2" -> s2n_prch_thb_htype' | "c1" ->
           s2n_prch_thb_c1'
-      | "c2" -> s2n_prch_thb_c2' | _ -> v) (S2N_PRCH_ILIST S2N_PRCH_TAIL_G);;
+      | "c2" -> s2n_prch_thb_c2' | _ -> v) (S2N_PRCH_ILIST S2N_PRCH_TAIL_G');;
 
 let S2N_PRCH_THB_FIN_T = S2N_FINAL_TAC THEN
   ASM_REWRITE_TAC[s2n_prch_quic_gcc13_O2; s2n_prch_sel_ok_gcc13_O2; ARITH_EQ];;
@@ -4855,7 +4948,7 @@ let S2N_PRCH_TAIL_H_B = prove(S2N_PRCH_TAIL_H_B_STMT_FN(),
     S2N_PRCH_SEG_H_B') 1
   THENL
    [S2N_PRCH_UNGUARD THEN
-    S2N_CONTRACT_SIM_TAC S2N_PRCH_TH_EX S2N_PRCH_TAIL_G s2n_prch_thb_ilist_G 2
+    S2N_CONTRACT_SIM_TAC S2N_PRCH_TH_EX S2N_PRCH_TAIL_G' s2n_prch_thb_ilist_G 2
       THEN S2N_PRCH_THB_FIN_T;
     S2N_PRCH_THB_FIN_T]));;
 (* ------------------------------------------------------------------------- *)

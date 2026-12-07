@@ -1153,7 +1153,9 @@ let S2N_CLIENT_HELLO_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                  S2N_ERR_PROTOCOL_VERSION_UNSUPPORTED else (read PC s =
                  returnaddress /\ read SP s = word_add stackpointer (word 96)
                  /\ read X30 s = returnaddress /\ read X19 s = x19_init /\ read
-                 X20 s = x20_init /\ read X29 s = x29_init) /\ (if val cv1 <
+                 X20 s = x20_init /\ read X29 s = x29_init) /\
+                 s2n_prch_pieces_gcc13_O2 conn (s2n_prch_splice_gcc13_O2 c1 0
+                 900 [159,1,val vmin]) c2 s /\ (if val cv1 <
                  val sv1 /\ s2n_sca_listed_gcc13_O2 e (val ((word_subword csz
                  (1,16):int16))) (word 22016) then read X0 s = word 4294967295
                  /\ read (memory :> bytes32 (word_add tlsb (word
@@ -1228,7 +1230,19 @@ let S2N_CLIENT_HELLO_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                  S2N_ERR_PROTOCOL_VERSION_UNSUPPORTED else (read PC s =
                  returnaddress /\ read SP s = word_add stackpointer (word 96)
                  /\ read X30 s = returnaddress /\ read X19 s = x19_init /\ read
-                 X20 s = x20_init /\ read X29 s = x29_init) /\ (if val cv1 <
+                 X20 s = x20_init /\ read X29 s = x29_init) /\
+                 s2n_prch_pieces_gcc13_O2 conn (s2n_prch_splice_gcc13_O2 c1 0
+                 900 [596,8,val (if kd = 1 \/ kd = 2 then word 0 else if kd = 3
+                 then cc else if kd = 4 then x2 else sc); 660,16,val (if kd = 1
+                 then ckg else if kd = 3 \/ kd = 4 then word 0 else skg) + 2
+                 EXP 64 * val (if kd = 1 then ckm else if kd = 3 then word 0
+                 else skm); 748,8,val (if kd = 1 then ckc else if kd = 3 then
+                 word 0 else scv)]) (s2n_prch_splice_gcc13_O2 c2 0 3368
+                 [1116,4,val (if ~(kd = 0 \/ kd = 1 \/ kd = 3) then word_or
+                 htype2 (word 16) else htype2); 1148,4,val (if ~(kd = 0 \/ kd
+                 = 1 \/ kd = 3) then word 2 else sm); 3208,4,val (if ~(kd = 0
+                 \/ kd = 1 \/ kd = 3) then if eds = word 1 then word 4 else
+                 eds else eds)]) s /\ (if val cv1 <
                  val sv1 /\ s2n_sca_listed_gcc13_O2 e (val ((word_subword csz
                  (1,16):int16))) (word 22016) then read X0 s = word 4294967295
                  /\ read (memory :> bytes32 (word_add tlsb (word

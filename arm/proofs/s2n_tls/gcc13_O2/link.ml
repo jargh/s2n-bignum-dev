@@ -486,6 +486,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extensions_server_key_share_select_proof.
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_process_client_hello_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_hello_recv_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_establish_session_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_es.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_sendv_with_offset_impl_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_sendv.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stream_cipher_null_endecrypt_proof.ml";;
