@@ -148,6 +148,10 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__buffer_in__write_cursor";
    "data_tls13_handshakes"; "data_tls13_state_machine"; "data_handshakes";
    "data_state_machine"; "data_s_s2n_stack_traces_enabled";
+   "s2n_connection__handshake__paused";
+   "s2n_connection__handshake__end_of_messages";
+   "s2n_connection__deserialized_conn";
+   "s2n_connection__handshake__io__high_water_mark"; "APPLICATION_DATA";
    "S2N_ERR_IO_BLOCKED"];;
 
 (* ------------------------------------------------------------------------- *)
@@ -432,6 +436,13 @@ let s2n_cfg_ok = new_definition
               (word_add conn
                 (word s2n_connection__server_max_early_data_size_overridden)))
             s) /\
+    ~bit 1 (read (memory :> bytes8
+              (word_add conn (word s2n_connection__handshake__paused))) s) /\
+    read (memory :> bytes32
+           (word_add conn (word s2n_connection__handshake__end_of_messages))) s
+    = word APPLICATION_DATA /\
+    ~bit 4 (read (memory :> bytes8
+              (word_add conn (word s2n_connection__deserialized_conn))) s) /\
     (let map = read (memory :> bytes64
                 (word_add config (word s2n_config__domain_name_to_cert_map))) s
      in map = word 0 \/
@@ -572,8 +583,12 @@ let s2n_srv_hs_in = new_definition
                   (word s2n_connection__handshake__io__read_cursor))) s)
     and wc = val(read (memory :> bytes32
                 (word_add conn
-                  (word s2n_connection__handshake__io__write_cursor))) s) in
-    rc <= wc /\
+                  (word s2n_connection__handshake__io__write_cursor))) s)
+    and hwm = val(read (memory :> bytes32
+                (word_add conn
+                  (word s2n_connection__handshake__io__high_water_mark))) s)
+    in
+    rc = 0 /\ wc = hwm /\
     read (memory :> bytelist(word_add data (word rc),wc - rc)) s = hb`;;
 
 let s2n_srv_io_sending = new_definition

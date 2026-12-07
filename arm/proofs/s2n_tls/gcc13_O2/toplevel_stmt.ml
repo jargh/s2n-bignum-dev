@@ -22,6 +22,7 @@
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_env.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_internal.ml";;
+needs "common/tls13_server_iter.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* THE INVARIANT between two calls, in its parts: the abstract part (a view  *)
@@ -37,6 +38,15 @@ needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_internal.ml";;
 (* the region (ka,kl) of AWS-LC as digest contexts, blocks, AEAD and cipher  *)
 (* contexts and key objects) are parameters of the invariant, as they are    *)
 (* of the environment s2n_srv_env_hyp.                                       *)
+(* tls_head_ok (tls13_server_iter.ml) is a conjunct of the abstract part:    *)
+(* what is in flight is one message or change_cipher_spec record of the      *)
+(* server, and the handshake bytes that the client has sent beyond the       *)
+(* messages of the trace are there only while the server reads, or in an     *)
+(* exit class. A state in which they are there while the server owes a       *)
+(* message would be an invariant state that the code does not reach, from    *)
+(* which it sends those bytes (handshake.io is not empty: the loop resumes   *)
+(* a message); every reachable state has it (the first draft left it out and *)
+(* the statements of the drivers were false of those states).                *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_srv_inv = new_definition
@@ -50,6 +60,7 @@ let s2n_srv_inv = new_definition
     (inpf:num->byte list) (outpf:num->byte list) (live:H->(int64#num)list)
     (h:H) (g:tls_ghost) (s:armstate) <=>
     tls_inv_abs P cfg g /\
+    tls_head_ok P cfg g /\
     inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g /\
     outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g /\
     s2n_srv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
@@ -65,7 +76,14 @@ let s2n_srv_inv = new_definition
 (* read and blocked on write keep the invariant (done: with the application  *)
 (* keys installed); failed and exit keep nothing but the consistency of the  *)
 (* allocator (a call after an error is outside the theorem, H-APP of         *)
-(* section 8: the connection is not always closed, finding 57).              *)
+(* section 8: the connection is not always closed, finding 57). A failed     *)
+(* call has s2n_errno of another type than "blocked", or the flag            *)
+(* negotiate_in_use still set: s2n_negotiate leaves the flag set when its    *)
+(* own clock or event fails, and then returns -1 with the s2n_errno that the *)
+(* driver left, IO_BLOCKED after a blocked call (the outcome is a failure:   *)
+(* the next call fails with S2N_ERR_REENTRANCY). The outcomes done, blocked  *)
+(* on read and blocked on write have the new ghost state in tls_head_ok (the *)
+(* part of the invariant that is about the ghost state alone).               *)
 
 let s2n_neg_post = new_definition
  `s2n_neg_post (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
@@ -83,6 +101,8 @@ let s2n_neg_post = new_definition
     heap_repr h' s /\ MEM (conn,s2n_connection_size) (live h') /\
     inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g' /\
     outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g' /\
+    ((oc = OcDone \/ oc = OcBlockedRead \/ oc = OcBlockedWrite)
+     ==> tls_head_ok P cfg g') /\
     (oc = OcDone
      ==> read X0 s = word 0 /\ read (memory :> bytes32 blocked) s = word 0 /\
          s2n_srv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
@@ -116,8 +136,11 @@ let s2n_neg_post = new_definition
          s2n_srv_heap conn live h' s) /\
     (oc = OcFailed
      ==> read X0 s = word 0xffffffff /\
-         ~(read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s =
-           word S2N_ERR_IO_BLOCKED))`;;
+         (~(read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s =
+            word S2N_ERR_IO_BLOCKED) \/
+          read (memory :> bytes8
+                 (word_add conn (word s2n_connection__negotiate_in_use))) s =
+          word 1))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The handshake stuffer (handshake.io) at the points between the driver     *)

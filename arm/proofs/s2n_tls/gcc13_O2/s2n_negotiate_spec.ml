@@ -1,0 +1,136 @@
+(*
+ * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
+ *)
+
+(* ========================================================================= *)
+(* s2n_negotiate(conn, blocked) in the image is the wrapper that the         *)
+(* application calls to drive the handshake of a connection. If conn is NULL *)
+(* the error S2N_ERR_NULL is reported and the result is -1. If the flag      *)
+(* negotiate_in_use (the byte at conn+4114) is set, the error                *)
+(* S2N_ERR_REENTRANCY is reported and the result is -1. Otherwise it sets    *)
+(* the flag, reads the clock (s2n_default_monotonic_clock; a failure of it   *)
+(* is the result -1, with the flag still set, and s2n_errno as it was), and  *)
+(* on the first call (start_time at conn+4256 is 0) stores the reading as    *)
+(* the start time and sends the event checkpoint. It calls                   *)
+(* s2n_negotiate_impl(conn, blocked) and keeps its result r. Then it frees   *)
+(* the buffers in and out if they are dynamic                                *)
+(* (s2n_connection_dynamic_free_in_buffer and _out_buffer: nothing for the   *)
+(* configuration of the statements, whose buffers are not dynamic), reads    *)
+(* the clock again and adds the time since the first reading to the total    *)
+(* (conn+4248); if any of these fails the result is -1 (with the flag still  *)
+(* set). If r is not 0 (the handshake failed or is blocked) and the error    *)
+(* s2n_errno is not of the type blocked and the connection has a             *)
+(* configuration, it stores the end time (conn+4264) and the error           *)
+(* (conn+4272) in the handshake event that is embedded in the connection     *)
+(* (conn+4216), fills the event (s2n_event_handshake_populate) and sends it  *)
+(* (s2n_event_handshake_send), keeping the thread-local copies of the error  *)
+(* and of the debug information; if r is 0 it stores the end time, fills and *)
+(* sends the event and sends the event checkpoint. Then it clears the flag   *)
+(* and returns r. The events do nothing when the configuration has no        *)
+(* callback (s2n_cfg_ok).                                                    *)
+(*                                                                           *)
+(* The statement is S2N_NEGOTIATE_STEP_STMT of toplevel_stmt.ml (one call    *)
+(* from the invariant between calls, s2n_srv_inv, to the postcondition       *)
+(* s2n_neg_post: the step tls_step of the ghost state with its outcome done, *)
+(* blocked, failed or exit) with the following differences, which are        *)
+(* repairs and are explained in the report that comes with these files: (1)  *)
+(* the postcondition of the failed outcome of s2n_neg_post also holds of the *)
+(* exits of the wrapper itself (the flag still set: the result -1 with       *)
+(* s2n_errno IO_BLOCKED, left by a blocked call of the driver, is a failure  *)
+(* when the clock fails after it), see toplevel_stmt.ml; (2) the exit        *)
+(* classes leave the statement through s2n_drv_escape (toplevel_drivers.ml): *)
+(* the state in which the exit predicate holds of the bytes read and sent    *)
+(* satisfies the postcondition at any PC, since the code goes on in a way    *)
+(* that no spec of this image describes (a TLS 1.2 handshake, or the echo of *)
+(* bytes of the client); (3) the callbacks use at most 120000 of the 131072  *)
+(* bytes of the stack window, and the first message of the TLS 1.2 tables is *)
+(* the ClientHello (s2n_drv_t12); (4) the handlers appear as hypotheses      *)
+(* (s2n_drv_hyps_impl: the contracts of toplevel_handlers.ml): the statement *)
+(* is proved from that of s2n_negotiate_impl (s2n_negotiate_impl_spec.ml)    *)
+(* and the callees of the wrapper, and the contracts are discharged by the   *)
+(* proofs of the handlers.                                                   *)
+(*                                                                           *)
+(* The wrapper writes the flag, the timing fields and the event of the       *)
+(* connection (conn+4114, conn+4216 to conn+4280), which no part of the      *)
+(* invariant reads except the flag: s2n_srv_inv has it 0, s2n_drv_inv        *)
+(* (toplevel_drivers.ml, the invariant that s2n_negotiate_impl has at its    *)
+(* call) has it 1.                                                           *)
+(* ========================================================================= *)
+
+needs "arm/proofs/s2n_tls/relative.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/libs2n.ml";;
+needs "arm/proofs/utils/s2n_tls.ml";;
+needs "arm/proofs/s2n_tls/contracts.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_drivers.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_spec.ml";;
+
+let () = List.iter (fun n -> ignore(layout n))
+  ["s2n_negotiate"; "libs2n_tls_size"];;
+
+let S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
+ `!pc imp hs12 sm12 sk cbw stackpointer returnaddress tlsb ea el ev ka kl
+   conn blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr
+     regions
+   align (heap_repr:H->armstate->bool) live alloc free (h:H)
+   mdr (mo:num->K) mds H HL aeadv blkv (cipv:num->int64->C option) (ao:num->L)
+   aeads SEAL OPEN kv (kko:num->M) pub pt dh ptv kct kss pkv scv mpc ksz
+   (sko:num->N) SIGN dps xv (xo:num->X) dhv (dho:num->D) (rko:num->R)
+   (ro:num->Q) tl tt
+   P cfg g.
+     s2n_srv_env_hyp pc imp sk 131072 cbw stackpointer tlsb ea el ev ka kl conn
+            blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
+              intr
+              regions
+            align heap_repr live alloc free mdr mo mds H HL aeadv blkv cipv ao
+            aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko
+              SIGN
+            dps xv xo dhv dho rko ro tl tt /\
+     P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
+     cbw <= 120000 /\ s2n_drv_t12 hs12 sm12 /\
+     s2n_drv_hyps_impl 130624 cbw pc imp hs12 sm12 sk tlsb ea el ev ka kl conn
+           blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
+           intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
+           blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv
+           mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+     ==> ensures arm
+          (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
+               read PC s = word(pc + s2n_negotiate) /\
+               read X30 s = returnaddress /\
+               read SP s = stackpointer /\
+               read X0 s = conn /\ read X1 s = blocked /\ read (memory :>
+                 bytes(ea,el)) s = ev /\
+               heap_repr h s /\
+               s2n_srv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
+                 kv P cfg conn recvf sendf rctx sctx io iol inpf outpf live h g
+                   s)
+          (\s. (read PC s = returnaddress /\
+                ?h' g' oc.
+                  s2n_neg_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
+                    cipv kv P cfg fair_r fair_w conn recvf sendf rctx sctx
+                    blocked tlsb eloc io iol inpf outpf heap_repr live h' g g'
+                    oc s) \/
+               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s)
+          (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
+           MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk +
+             131072)),sk + 131072);
+                      memory :> bytes(blocked,4);
+                      memory :> bytes(tlsb,libs2n_tls_size);
+                      memory :> bytes(ka,kl);
+                      memory :> bytes(io,iol);
+                      memory :> bytes(eloc,4)] ,,
+           MAYCHANGE (MAP (\r. memory :> bytes r) regions))`;;
+
+
+let () =
+  List.iter (fun (n,t) ->
+      if frees t <> [] then failwith ("s2n_negotiate: " ^ n ^ " has frees");
+      let tvs = map dest_vartype (type_vars_in_term t) in
+      if subtract tvs ["K"; "L"; "M"; "N"; "C"; "H"; "X"; "D"; "R"; "Q"]
+         <> [] then
+        failwith ("s2n_negotiate: " ^ n ^ " has invented type variables"))
+   ["S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT",
+     S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT];;
+
+let S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  assume_spec S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
