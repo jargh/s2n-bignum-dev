@@ -495,6 +495,12 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_apply_error_blinding_proof.ml"
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_blinding.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_keep_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_impl_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_cert_status_should_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_sct_list_should_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_cert_status_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_sct_list_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stream_cipher_null_destroy_key_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_certcb.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1635,6 +1641,20 @@ let S2N_CLIENT_HELLO_RECV_NULL_CONFIG_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_ESTABLISH_SESSION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_ESTABLISH_SESSION_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+
+let S2N_CERT_STATUS_SHOULD_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CERT_STATUS_SHOULD_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SERVER_SCT_LIST_SHOULD_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_SERVER_SCT_LIST_SHOULD_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_CERT_STATUS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_CERT_STATUS_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_SERVER_SCT_LIST_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_SERVER_SCT_LIST_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_STREAM_CIPHER_NULL_DESTROY_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_STREAM_CIPHER_NULL_DESTROY_KEY_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
 
