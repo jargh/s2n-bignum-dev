@@ -591,6 +591,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_keptp_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_entry_event_lib.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_mp_entry_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_entry_event_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_kt_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_hsee.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_es_gen.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_send_jgen_proof.ml";;
