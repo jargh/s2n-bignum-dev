@@ -144,7 +144,12 @@
 (* values at the entry of X19 to X28 and X29, SP is the stack pointer of the *)
 (* call and X30 the return address. That is what the preservation of the     *)
 (* callee-saved registers means for a statement with unclaimed states; at    *)
-(* the states that are not returns nothing is claimed about them.            *)
+(* the states that are not returns nothing is claimed about them. The        *)
+(* statement of the loop (the label at offset 80) has the same ghosts,       *)
+(* x19_0 to x28_0 and x29_0, and the same frame: the code never writes X27   *)
+(* and X28, so that at the label they are still x27_0 and x28_0 (the         *)
+(* precondition) and at the return they are (the postcondition); the         *)
+(* others are saved at the entry and restored at the return.                 *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -244,7 +249,7 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT =
    (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
    (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
    g (hb:byte list) (d:byte list) (ri':tls_rec list) (p:bool) x29_0 x19_0
-     x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 (n:num).
+     x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 x28_0 (n:num).
      s2n_srv_env_hyp pc imp sk 130720 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -272,6 +277,7 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT =
                read X22 s = word(pc + 1073152) /\
                read X23 s = word(pc + data_tls13_state_machine) /\
                read X24 s = word(pc + 1138688) /\
+               read X27 s = x27_0 /\ read X28 s = x28_0 /\
                read W2 s = read (memory :> bytes32 (word_add conn
                  (word s2n_connection__in__write_cursor))) s /\
                read W3 s = read (memory :> bytes32 (word_add conn
@@ -313,6 +319,7 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT =
                 read X21 s = x21_0 /\ read X22 s = x22_0 /\
                 read X23 s = x23_0 /\ read X24 s = x24_0 /\
                 read X25 s = x25_0 /\ read X26 s = x26_0 /\
+                read X27 s = x27_0 /\ read X28 s = x28_0 /\
                 ?g'. s2n_drv_mp_post pc imp hs12 sm12 pkv ka kl mds mdr blkv
                        aeadv cipv kv P cfg fair_r fair_w conn recvf sendf rctx
                        sctx tlsb io iol inpf outpf heap_repr live g
@@ -320,8 +327,8 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT =
                s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
                s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X29;
-                      X30; SP] ,,
+           MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28;
+                      X29; X30; SP] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk +
              130720)),sk + 130720);
                       memory :> bytes(tlsb,libs2n_tls_size);

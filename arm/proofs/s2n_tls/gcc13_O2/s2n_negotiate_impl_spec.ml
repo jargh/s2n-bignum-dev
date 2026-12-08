@@ -127,7 +127,11 @@
 (* values at the entry of X19 to X28 and X29, SP is the stack pointer of the *)
 (* call and X30 the return address. That is what the preservation of the     *)
 (* callee-saved registers means for a statement with unclaimed states; at    *)
-(* the states that are not returns nothing is claimed about them.            *)
+(* the states that are not returns nothing is claimed about them. The        *)
+(* statements between labels have the same ghosts and the same frame; the    *)
+(* code never writes X28, so that at the labels it is still x28_0 (the       *)
+(* precondition) and at the return it is (the postcondition); X19 to X27     *)
+(* and X29 are saved at the entry and restored at the return.                *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -240,7 +244,7 @@ let S2N_NEGOTIATE_IMPL_LOOP_GCC13_O2_STMT =
    (ft_cert:int64->H->tls_ghost->armstate->bool)
    (ft_cv:int64->H->tls_ghost->armstate->bool)
    (ft_fin:int64->H->tls_ghost->armstate->bool)
-   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 (n:num).
+   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 x28_0 (n:num).
      s2n_srv_env_hyp pc imp sk 130960 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -294,6 +298,7 @@ let S2N_NEGOTIATE_IMPL_LOOP_GCC13_O2_STMT =
                read (memory :> bytes64 (word_sub stackpointer (word 48))) s =
                  x27_0 /\
                ~bit 0 (read X0 s) /\
+               read X28 s = x28_0 /\
                read (memory :> bytes(ea,el)) s = ev /\
                heap_repr h s /\
                s2n_drv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
@@ -306,7 +311,7 @@ let S2N_NEGOTIATE_IMPL_LOOP_GCC13_O2_STMT =
                 read X21 s = x21_0 /\ read X22 s = x22_0 /\
                 read X23 s = x23_0 /\ read X24 s = x24_0 /\
                 read X25 s = x25_0 /\ read X26 s = x26_0 /\
-                read X27 s = x27_0 /\
+                read X27 s = x27_0 /\ read X28 s = x28_0 /\
                 ?h' g' oc.
                   s2n_drv_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
                     cipv kv P
@@ -317,8 +322,8 @@ let S2N_NEGOTIATE_IMPL_LOOP_GCC13_O2_STMT =
                  g s \/
                s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X29;
-                      X30; SP] ,,
+           MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28;
+                      X29; X30; SP] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk +
              130960)),sk + 130960);
                       memory :> bytes(blocked,4);
@@ -346,7 +351,7 @@ let S2N_NEGOTIATE_IMPL_WRITE_GCC13_O2_STMT =
    (ft_cert:int64->H->tls_ghost->armstate->bool)
    (ft_cv:int64->H->tls_ghost->armstate->bool)
    (ft_fin:int64->H->tls_ghost->armstate->bool)
-   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 (n:num).
+   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 x28_0 (n:num).
      s2n_srv_env_hyp pc imp sk 130960 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -400,6 +405,7 @@ let S2N_NEGOTIATE_IMPL_WRITE_GCC13_O2_STMT =
                read (memory :> bytes64 (word_sub stackpointer (word 48))) s =
                  x27_0 /\
                ~bit 0 (read X0 s) /\
+               read X28 s = x28_0 /\
                read (memory :> bytes(ea,el)) s = ev /\
                heap_repr h s /\
                s2n_drv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
@@ -418,6 +424,7 @@ let S2N_NEGOTIATE_IMPL_WRITE_GCC13_O2_STMT =
                   s2n_drv_measure conn g1 s < n /\
                   read SP s = word_sub stackpointer (word 128) /\
                   read X29 s = word_sub stackpointer (word 128) /\
+                  read X28 s = x28_0 /\
                   read X19 s = conn /\ read X21 s = blocked /\
                   read X22 s = word(pc + data_tls13_handshakes) /\
                   read X23 s = word(pc + 1138688) /\
@@ -474,7 +481,7 @@ let S2N_NEGOTIATE_IMPL_WRITE_GCC13_O2_STMT =
                 read X21 s = x21_0 /\ read X22 s = x22_0 /\
                 read X23 s = x23_0 /\ read X24 s = x24_0 /\
                 read X25 s = x25_0 /\ read X26 s = x26_0 /\
-                read X27 s = x27_0 /\
+                read X27 s = x27_0 /\ read X28 s = x28_0 /\
                 ?h' g' oc.
                   s2n_drv_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
                     cipv kv P
@@ -486,8 +493,8 @@ let S2N_NEGOTIATE_IMPL_WRITE_GCC13_O2_STMT =
                  g s \/
                s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X29;
-                      X30; SP] ,,
+           MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28;
+                      X29; X30; SP] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk +
              130960)),sk + 130960);
                       memory :> bytes(blocked,4);
@@ -515,7 +522,7 @@ let S2N_NEGOTIATE_IMPL_READ_GCC13_O2_STMT =
    (ft_cert:int64->H->tls_ghost->armstate->bool)
    (ft_cv:int64->H->tls_ghost->armstate->bool)
    (ft_fin:int64->H->tls_ghost->armstate->bool)
-   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 (n:num).
+   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 x28_0 (n:num).
      s2n_srv_env_hyp pc imp sk 130960 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -569,6 +576,7 @@ let S2N_NEGOTIATE_IMPL_READ_GCC13_O2_STMT =
                read (memory :> bytes64 (word_sub stackpointer (word 48))) s =
                  x27_0 /\
                ~bit 0 (read X0 s) /\
+               read X28 s = x28_0 /\
                read (memory :> bytes(ea,el)) s = ev /\
                heap_repr h s /\
                s2n_drv_head pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
@@ -587,6 +595,7 @@ let S2N_NEGOTIATE_IMPL_READ_GCC13_O2_STMT =
                   s2n_drv_measure conn g1 s < n /\
                   read SP s = word_sub stackpointer (word 128) /\
                   read X29 s = word_sub stackpointer (word 128) /\
+                  read X28 s = x28_0 /\
                   read X19 s = conn /\ read X21 s = blocked /\
                   read X22 s = word(pc + data_tls13_handshakes) /\
                   read X23 s = word(pc + 1138688) /\
@@ -643,7 +652,7 @@ let S2N_NEGOTIATE_IMPL_READ_GCC13_O2_STMT =
                 read X21 s = x21_0 /\ read X22 s = x22_0 /\
                 read X23 s = x23_0 /\ read X24 s = x24_0 /\
                 read X25 s = x25_0 /\ read X26 s = x26_0 /\
-                read X27 s = x27_0 /\
+                read X27 s = x27_0 /\ read X28 s = x28_0 /\
                 ?h' g' oc.
                   s2n_drv_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
                     cipv kv P
@@ -653,8 +662,8 @@ let S2N_NEGOTIATE_IMPL_READ_GCC13_O2_STMT =
                s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
                s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X29;
-                      X30; SP] ,,
+           MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28;
+                      X29; X30; SP] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk +
              130960)),sk + 130960);
                       memory :> bytes(blocked,4);
@@ -682,7 +691,7 @@ let S2N_NEGOTIATE_IMPL_TAIL_GCC13_O2_STMT =
    (ft_cert:int64->H->tls_ghost->armstate->bool)
    (ft_cv:int64->H->tls_ghost->armstate->bool)
    (ft_fin:int64->H->tls_ghost->armstate->bool)
-   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 (n:num).
+   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 x28_0 (n:num).
      s2n_srv_env_hyp pc imp sk 130960 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -736,6 +745,7 @@ let S2N_NEGOTIATE_IMPL_TAIL_GCC13_O2_STMT =
                read (memory :> bytes64 (word_sub stackpointer (word 48))) s =
                  x27_0 /\
                bit 0 (read X0 s) /\
+               read X28 s = x28_0 /\
                read (memory :> bytes(ea,el)) s = ev /\
                heap_repr h s /\
                s2n_drv_head pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
@@ -748,7 +758,7 @@ let S2N_NEGOTIATE_IMPL_TAIL_GCC13_O2_STMT =
                 read X21 s = x21_0 /\ read X22 s = x22_0 /\
                 read X23 s = x23_0 /\ read X24 s = x24_0 /\
                 read X25 s = x25_0 /\ read X26 s = x26_0 /\
-                read X27 s = x27_0 /\
+                read X27 s = x27_0 /\ read X28 s = x28_0 /\
                 ?h' g' oc.
                   s2n_drv_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
                     cipv kv P
@@ -757,8 +767,8 @@ let S2N_NEGOTIATE_IMPL_TAIL_GCC13_O2_STMT =
                   (oc = OcDone \/ oc = OcBlockedWrite \/ oc = OcFailed)) \/
                s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X29;
-                      X30; SP] ,,
+           MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28;
+                      X29; X30; SP] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk +
              130960)),sk + 130960);
                       memory :> bytes(blocked,4);
