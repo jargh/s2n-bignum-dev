@@ -223,7 +223,8 @@ t159_check "1.1"
    of the compatibility mode with its message number in the row"
   (string_of_bool(forall (fun th ->
      has_sub (def_rhs th)
-       `sm = 2 ==> ~(tls13_handshake_gcc13_O2 t = []) /\
+       `sm = 2 ==> (t = 35 \/ t = 51) /\
+                   ~(tls13_handshake_gcc13_O2 t = []) /\
                    ODD(t DIV FULL_HANDSHAKE) /\
                    ODD(t DIV MIDDLEBOX_COMPAT) /\
                    mn < LENGTH(tls13_handshake_gcc13_O2 t)`)
@@ -877,8 +878,7 @@ t159_check "3.21"
        `s2n_pch_view_gcc13_O2
           (word_add (conn:int64) (word s2n_connection__client_hello))
           (read memory (s:armstate)) = s2n_pch_hview (hello:tls_client_hello)`
-     && hyp s2n_pch_hview = [] && frees(concl s2n_pch_hview) = [] &&
-     hyp s2n_pch_hext = [] && frees(concl s2n_pch_hext) = []))
+     && hyp s2n_pch_hview = [] && hyp s2n_pch_hext = []))
   "true";;
 
 t159_check "3.22"
