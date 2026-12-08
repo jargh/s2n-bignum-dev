@@ -240,7 +240,8 @@ let S2N_MP_HEAD_SPLIT = prove
   REPEAT GEN_TAC THEN
   REWRITE_TAC[s2n_drv_head; s2n_drv_inv; s2n_drv_core; s2n_drv_mem;
               s2n_drv_int_core; S2N_MP_INT_HEAP_SPLIT; s2n_mp_K] THEN
-  EQ_TAC THEN DISCH_TAC THEN ASM_REWRITE_TAC[NIL_NOT_CCS]);;
+  EQ_TAC THEN DISCH_TAC THEN
+  ASM_REWRITE_TAC[NIL_NOT_CCS; S2N_SRV_FL_POS_NIL]);;
 
 let S2N_MP_MID_SPLIT = prove
  (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
