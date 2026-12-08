@@ -305,6 +305,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_set_blocked_error_from_errno_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_send_stuffer_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_flush_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_message_send_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_message_send_alloc_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_check_ecdhe_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecc_evp_generate_key_x25519_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecc_evp_generate_key_nist_curves_proof.ml";;
