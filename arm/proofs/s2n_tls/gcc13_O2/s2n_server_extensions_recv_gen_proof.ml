@@ -633,9 +633,10 @@ let S2N_SGRP_CALL_STMT =
            msf tlsb ea el ev xa xl xv dv ka kl ko regions heap_repr live conn
            c d R E) /\
      (s2n_elp_pdata_gcc13_O2 t (s2n_extension_id_gcc13_O2 iana) = word 0
-      ==> s2n_extension_is_missing_if_missing_contract_gcc13_O2 mfn 256 pc
-           tga mmf msf tlsb ea el ev conn c (word_add conn (word wo)) wl
-           (s2n_elp_bytes_gcc13_O2 c wo wl) mb mw' merr) /\
+      ==> s2n_extension_is_missing_if_missing_gcontract_gcc13_O2 mfn 256 pc
+           tga mmf msf tlsb ea el ev xa xl xv dv conn c
+           (word_add conn (word wo)) wl (s2n_elp_bytes_gcc13_O2 c wo wl) mb
+           mw' merr) /\
      ~(ext = word 0) /\ ~(recvf = word 0) /\ ~(mfn = word 0) /\
      ~(conn = word 0) /\ ~(parsed = word 0) /\
      val conn + s2n_connection_size <= 2 EXP 64 /\
@@ -2008,9 +2009,9 @@ let S2N_SGR_PROCESS_STMT =
                         ko regions heap_repr live conn c
                         (s2n_elr_data_gcc13_O2 (iana i) es) (R i c) (E i c)) /\
                   (~(MEM (iana i) (MAP FST es))
-                   ==> s2n_extension_is_missing_if_missing_contract_gcc13_O2
-                        (mfn i) 256 pc tga mmf msf tlsb ea el ev conn c
-                        (word_add conn (word(wo i))) (wl i)
+                   ==> s2n_extension_is_missing_if_missing_gcontract_gcc13_O2
+                        (mfn i) 256 pc tga mmf msf tlsb ea el ev xa xl xv dv
+                        conn c (word_add conn (word(wo i))) (wl i)
                         (s2n_elp_bytes_gcc13_O2 c (wo i) (wl i))
                         (mb i c) (mw' i c) (merr i c))) /\
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\
@@ -2807,8 +2808,9 @@ let S2N_SGR_SVCALL_STMT =
            msf tlsb ea el ev xa xl xv dv ka kl ko regions heap_repr live conn
            cc (s2n_elr_data_gcc13_O2 iana0 es) R0 E0) /\
      (~(MEM iana0 (MAP FST es))
-      ==> s2n_extension_is_missing_if_missing_contract_gcc13_O2 mfn0 256 pc
-           tga mmf msf tlsb ea el ev conn cc (word_add conn (word wo0)) wl0
+      ==> s2n_extension_is_missing_if_missing_gcontract_gcc13_O2 mfn0 256 pc
+           tga mmf msf tlsb ea el ev xa xl xv dv conn cc
+           (word_add conn (word wo0)) wl0
            (s2n_elp_bytes_gcc13_O2 cc wo0 wl0) mb0 mw0' merr0) /\
      MEM iana0 s2n_supported_extensions_gcc13_O2 /\
      ~(svx = word 0) /\ ~(recvf0 = word 0) /\ ~(mfn0 = word 0) /\

@@ -28,33 +28,31 @@
 (*                                                                           *)
 (* As in s2n_extension_list_process_gen_spec.ml and                          *)
 (* s2n_extension_list_recv_gen_spec.ml the outcome of a callback is not a    *)
-(* function of the state: the statement threads the states (m,c) of          *)
-(* AWS-LC's region and of the bytes of the connection that the calls can     *)
-(* leave. The supported_versions extension has the type at svx (the IANA     *)
-(* value iana0, response flag resp0, minimum version minv0, callbacks recvf0 *)
-(* and mfn0, which are not NULL, and the contracts and the outcome relations *)
-(* R0 and E0 and the results mb0, mw0' and merr0 of the generalized contract *)
-(* and of s2n_extension_is_missing_spec.ml for the bytes cc of the           *)
+(* function of the state: the statement threads the states (m,c) of AWS-LC's *)
+(* region and of the bytes of the connection that the calls can leave. The   *)
+(* supported_versions extension has the type at svx (the IANA value iana0,   *)
+(* response flag resp0, minimum version minv0, callbacks recvf0 and mfn0,    *)
+(* which are not NULL, and the contracts and the outcome relations R0 and E0 *)
+(* and the results mb0, mw0' and merr0 of the generalized contract and of    *)
+(* s2n_extension_is_missing_gcontract_spec.ml for the bytes cc of the        *)
 (* connection and the contents ma of AWS-LC's region at the call, as for any *)
 (* call of s2n_extension_process_gen_spec.ml with its entry of the table not *)
 (* processed and received if iana0 is a type of the extensions es, with the  *)
 (* data s2n_elr_data_gcc13_O2): s2n_sgr_ok_gcc13_O2 is the relation of its   *)
 (* success (the state m1, c1 afterwards) and s2n_sgr_err_gcc13_O2 that of    *)
-(* its failure. The list is the value of s2n_sgr_list_gcc13_O2 for the       *)
-(* bytes c1                                                                  *)
-(* of the connection after that call (and the TLS 1.2 handshakes hs12), and  *)
-(* is one of the three lists of the library, whose data (the array arrk of   *)
-(* the nk types tysk j with their fields and callbacks, for k = 1 for the    *)
+(* its failure. The list is the value of s2n_sgr_list_gcc13_O2 for the bytes *)
+(* c1 of the connection after that call (and the TLS 1.2 handshakes hs12),   *)
+(* and is one of the three lists of the library, whose data (the array arrk  *)
+(* of the nk types tysk j with their fields and callbacks, for k = 1 for the *)
 (* HelloRetryRequest, 2 for the default list and 3 for TLS 1.3) are the      *)
 (* constant data of the image, given as preconditions of the state for all   *)
 (* three. The processing of the list is that of                              *)
 (* s2n_extension_list_recv_gen_spec.ml (the relations s2n_elrg_reach and     *)
-(* s2n_elrg_error) with the                                                  *)
-(* type iana0 processed before (its entry of the table is marked): the       *)
-(* callbacks of the types of the list k are given for every state that can   *)
-(* be reached from m1, c1 when the list is the one chosen, and the           *)
-(* handshake type and message number after the first call are in the range   *)
-(* of the table of handshakes (the precondition of                           *)
+(* s2n_elrg_error) with the type iana0 processed before (its entry of the    *)
+(* table is marked): the callbacks of the types of the list k are given for  *)
+(* every state that can be reached from m1, c1 when the list is the one      *)
+(* chosen, and the handshake type and message number after the first call    *)
+(* are in the range of the table of handshakes (the precondition of          *)
 (* s2n_is_hello_retry_message_spec.ml).                                      *)
 (*                                                                           *)
 (* The result is -1 with S2N_ERR_NULL for a NULL in, with                    *)
@@ -217,8 +215,8 @@ let S2N_SERVER_EXTENSIONS_RECV_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                 mmf msf tlsb ea el ev xa xl xv dv ka kl ko regions heap_repr
                 live conn cc (s2n_elr_data_gcc13_O2 iana0 es) R0 E0) /\
           (~(MEM iana0 (MAP FST es))
-           ==> s2n_extension_is_missing_if_missing_contract_gcc13_O2 mfn0 256
-                pc tga mmf msf tlsb ea el ev conn cc
+           ==> s2n_extension_is_missing_if_missing_gcontract_gcc13_O2 mfn0
+                256 pc tga mmf msf tlsb ea el ev xa xl xv dv conn cc
                 (word_add conn (word wo0)) wl0
                 (s2n_elp_bytes_gcc13_O2 cc wo0 wl0) mb0 mw0' merr0)) /\
      (!m1 c1.
@@ -244,9 +242,9 @@ let S2N_SERVER_EXTENSIONS_RECV_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                         (s2n_elr_data_gcc13_O2 (iana1 i) es) (R1 i c)
                         (E1 i c)) /\
                   (~(MEM (iana1 i) (MAP FST es))
-                   ==> s2n_extension_is_missing_if_missing_contract_gcc13_O2
-                        (mfn1 i) 256 pc tga mmf msf tlsb ea el ev conn c
-                        (word_add conn (word(wo1 i))) (wl1 i)
+                   ==> s2n_extension_is_missing_if_missing_gcontract_gcc13_O2
+                        (mfn1 i) 256 pc tga mmf msf tlsb ea el ev xa xl xv dv
+                        conn c (word_add conn (word(wo1 i))) (wl1 i)
                         (s2n_elp_bytes_gcc13_O2 c (wo1 i) (wl1 i))
                         (mb1 i c) (mw1 i c) (merr1 i c))) /\
      (!m1 c1.
@@ -264,9 +262,9 @@ let S2N_SERVER_EXTENSIONS_RECV_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                         (s2n_elr_data_gcc13_O2 (iana2 i) es) (R2 i c)
                         (E2 i c)) /\
                   (~(MEM (iana2 i) (MAP FST es))
-                   ==> s2n_extension_is_missing_if_missing_contract_gcc13_O2
-                        (mfn2 i) 256 pc tga mmf msf tlsb ea el ev conn c
-                        (word_add conn (word(wo2 i))) (wl2 i)
+                   ==> s2n_extension_is_missing_if_missing_gcontract_gcc13_O2
+                        (mfn2 i) 256 pc tga mmf msf tlsb ea el ev xa xl xv dv
+                        conn c (word_add conn (word(wo2 i))) (wl2 i)
                         (s2n_elp_bytes_gcc13_O2 c (wo2 i) (wl2 i))
                         (mb2 i c) (mw2 i c) (merr2 i c))) /\
      (!m1 c1.
@@ -284,9 +282,9 @@ let S2N_SERVER_EXTENSIONS_RECV_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                         (s2n_elr_data_gcc13_O2 (iana3 i) es) (R3 i c)
                         (E3 i c)) /\
                   (~(MEM (iana3 i) (MAP FST es))
-                   ==> s2n_extension_is_missing_if_missing_contract_gcc13_O2
-                        (mfn3 i) 256 pc tga mmf msf tlsb ea el ev conn c
-                        (word_add conn (word(wo3 i))) (wl3 i)
+                   ==> s2n_extension_is_missing_if_missing_gcontract_gcc13_O2
+                        (mfn3 i) 256 pc tga mmf msf tlsb ea el ev xa xl xv dv
+                        conn c (word_add conn (word(wo3 i))) (wl3 i)
                         (s2n_elp_bytes_gcc13_O2 c (wo3 i) (wl3 i))
                         (mb3 i c) (mw3 i c) (merr3 i c))) /\
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\

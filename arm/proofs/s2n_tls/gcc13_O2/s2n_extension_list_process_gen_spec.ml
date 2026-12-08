@@ -26,16 +26,18 @@
 (* ins, which is part of the bytes c, s2n_erg_same_gcc13_O2 says so). The    *)
 (* callbacks of the type i are given for every state that can be reached:    *)
 (* for the bytes c of the connection, the recv callback (for an entry with   *)
-(* data) has the generalized contract with the outcome relations R i c and   *)
-(* E i c (a relation of the contents of AWS-LC's region, the bytes of the    *)
+(* data) has the generalized contract with the outcome relations R i c and E *)
+(* i c (a relation of the contents of AWS-LC's region, the bytes of the      *)
 (* connection and the error code, for that state), and the if_missing        *)
-(* callback (for an entry without data) the contract of                      *)
-(* s2n_extension_is_missing_spec.ml for a region (conn + wo i,wl i) of the   *)
-(* connection that it may write (outside the bitmaps, 9 bytes, and the       *)
-(* table of the ClientHello, 704 bytes), with the results mb i c, mw' i c    *)
-(* and merr i c for that state; the data d i are those of the entry of the   *)
-(* type in the table. The contracts are needed only for the states that are  *)
-(* reached (all the calls before the type succeed).                          *)
+(* callback (for an entry without data) the generalized contract of          *)
+(* s2n_extension_is_missing_gcontract_spec.ml (with the second region        *)
+(* (xa,xl) and the data segment of the library that it reads) for a region   *)
+(* (conn + wo i,wl i) of the connection that it may write (outside the       *)
+(* bitmaps, 9 bytes, and the table of the ClientHello, 704 bytes), with the  *)
+(* results mb i c, mw' i c and merr i c for that state; the data d i are     *)
+(* those of the entry of the type in the table. The contracts are needed     *)
+(* only for the states that are reached (all the calls before the type       *)
+(* succeed).                                                                 *)
 (*                                                                           *)
 (* The result: -1 with S2N_ERR_NULL for a NULL parsed, with S2N_ERR_SAFETY   *)
 (* if list_type is not below 10, and, after the calls, either -1 with the    *)
@@ -174,9 +176,9 @@ let S2N_EXTENSION_LIST_PROCESS_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                         (E i c)) /\
                   (s2n_elp_pdata_gcc13_O2 (s2n_elp_table_gcc13_O2 iana pt i)
                     (s2n_extension_id_gcc13_O2(iana i)) = word 0
-                   ==> s2n_extension_is_missing_if_missing_contract_gcc13_O2
-                        (mfn i) 256 pc tga mmf msf tlsb ea el ev conn c
-                        (word_add conn (word(wo i))) (wl i)
+                   ==> s2n_extension_is_missing_if_missing_gcontract_gcc13_O2
+                        (mfn i) 256 pc tga mmf msf tlsb ea el ev xa xl xv dv
+                        conn c (word_add conn (word(wo i))) (wl i)
                         (s2n_elp_bytes_gcc13_O2 c (wo i) (wl i))
                         (mb i c) (mw' i c) (merr i c))) /\
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\

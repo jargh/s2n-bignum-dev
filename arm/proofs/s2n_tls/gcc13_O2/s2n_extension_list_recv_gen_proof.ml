@@ -1140,9 +1140,9 @@ let S2N_ELRG_PROCESS_STMT =
                         ko regions heap_repr live conn c
                         (s2n_elr_data_gcc13_O2 (iana i) es) (R i c) (E i c)) /\
                   (~(MEM (iana i) (MAP FST es))
-                   ==> s2n_extension_is_missing_if_missing_contract_gcc13_O2
-                        (mfn i) 256 pc tga mmf msf tlsb ea el ev conn c
-                        (word_add conn (word(wo i))) (wl i)
+                   ==> s2n_extension_is_missing_if_missing_gcontract_gcc13_O2
+                        (mfn i) 256 pc tga mmf msf tlsb ea el ev xa xl xv dv
+                        conn c (word_add conn (word(wo i))) (wl i)
                         (s2n_elp_bytes_gcc13_O2 c (wo i) (wl i))
                         (mb i c) (mw' i c) (merr i c))) /\
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\

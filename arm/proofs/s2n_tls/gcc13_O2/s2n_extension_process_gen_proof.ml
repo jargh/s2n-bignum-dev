@@ -12,8 +12,10 @@
 (* type is computed by s2n_extension_supported_iana_value_to_id and the      *)
 (* entry of its id is read; an entry already processed has its flag set      *)
 (* again; for an entry that was not received the callback if_missing of the  *)
-(* type is called (by s2n_extension_is_missing) unless the type is skipped;  *)
-(* for one that was received the type of the entry is compared, a stuffer is *)
+(* type is called (by s2n_extension_is_missing, with the generalized         *)
+(* contract of its callback: the theorem of                                  *)
+(* s2n_extension_is_missing_gen_proof.ml) unless the type is skipped; for    *)
+(* one that was received the type of the entry is compared, a stuffer is     *)
 (* made over its data in the frame (s2n_stuffer_init with the blob of the    *)
 (* entry, then s2n_stuffer_skip_write of its size) and s2n_extension_recv is *)
 (* called with the generalized contract of the callback (the theorem of      *)
@@ -906,18 +908,20 @@ let S2N_EPG_MISSING_CONTRACT_TAC =
   FIRST_ASSUM(fun th ->
     if is_imp(concl th) && lhand(concl th) = `pdata:int64 = word 0` &&
        can (find_term (fun t -> match t with
-         Const("s2n_extension_is_missing_if_missing_contract_gcc13_O2",_) ->
+         Const("s2n_extension_is_missing_if_missing_gcontract_gcc13_O2",_) ->
            true | _ -> false)) (concl th)
     then ASSUME_TAC(MP th (ASSUME `pdata:int64 = word 0`)) else NO_TAC);;
 
 let S2N_EPG_MISSING_CALL_TAC =
-  S2N_EPG_SIM_TAC S2N_EXTENSION_IS_MISSING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT []
+  S2N_EPG_SIM_TAC
+   S2N_EXTENSION_IS_MISSING_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT []
    [`ext:int64`; `conn:int64`; `iana:int16`; `resp:byte`; `minv:int16`;
     `mfn:int64`; `cc:num`; `av:byte`; `snt:num`;
     `word_add conn (word wo):int64`; `wl:num`;
     `s2n_elp_bytes_gcc13_O2 cc wo wl`; `mb:bool`; `mw':num`; `merr:num`;
     `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `mmf:int64`;
-    `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`];;
+    `msf:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`;
+    `xa:int64`; `xl:num`; `xv:num`; `dv:num`];;
 
 (* Resolve the conditional of the result of the callback by the case p on mb *)
 

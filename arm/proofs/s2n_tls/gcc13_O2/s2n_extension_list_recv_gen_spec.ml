@@ -19,15 +19,17 @@
 (* calls can leave (s2n_elrg_reach_gcc13_O2 ... i m c: the contents m of     *)
 (* AWS-LC's region and the bytes c of the connection, from ma and cc at the  *)
 (* call), where the call for the type i is that of s2n_epg_ok_gcc13_O2 for   *)
-(* an entry processed already if the IANA value of the type is in a list     *)
-(* pre of types processed before (empty here; s2n_server_extensions_recv     *)
+(* an entry processed already if the IANA value of the type is in a list pre *)
+(* of types processed before (empty here; s2n_server_extensions_recv         *)
 (* processes one type before its list) or is that of an earlier type of the  *)
 (* list, for an extension received if the value is the type of one of es,    *)
 (* with the data s2n_elr_data_gcc13_O2, and for an entry of the right type.  *)
 (* The callbacks of the type i are given for every state that can be         *)
 (* reached, as in s2n_extension_list_process_gen_spec.ml (the recv callback  *)
 (* with the generalized contract and the relations R i c and E i c, the      *)
-(* if_missing callback with the results mb i c, mw' i c and merr i c).       *)
+(* if_missing callback with the generalized contract of                      *)
+(* s2n_extension_is_missing_gcontract_spec.ml and the results mb i c, mw' i  *)
+(* c and merr i c).                                                          *)
 (*                                                                           *)
 (* The result is -1 with S2N_ERR_NULL for a NULL in, with                    *)
 (* S2N_ERR_DUPLICATE_EXTENSION or S2N_ERR_BAD_MESSAGE if the bytes are not   *)
@@ -150,9 +152,9 @@ let S2N_EXTENSION_LIST_RECV_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                             (E i c)) /\
                       (~(MEM (iana i) (MAP FST es))
                        ==>
-                       s2n_extension_is_missing_if_missing_contract_gcc13_O2
-                        (mfn i) 256 pc tga mmf msf tlsb ea el ev conn c
-                        (word_add conn (word(wo i))) (wl i)
+                       s2n_extension_is_missing_if_missing_gcontract_gcc13_O2
+                        (mfn i) 256 pc tga mmf msf tlsb ea el ev xa xl xv dv
+                        conn c (word_add conn (word(wo i))) (wl i)
                         (s2n_elp_bytes_gcc13_O2 c (wo i) (wl i))
                         (mb i c) (mw' i c) (merr i c))) /\
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\

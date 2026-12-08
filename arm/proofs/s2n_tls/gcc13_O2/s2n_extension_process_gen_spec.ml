@@ -19,17 +19,19 @@
 (* and of the tables of types, whose pointers are not NULL).                 *)
 (*                                                                           *)
 (* The recv callback has the generalized contract: it may allocate, call     *)
-(* AWS-LC and use 65536 bytes of stack, and its outcome is not a function    *)
-(* of the data: it succeeds leaving the bytes c' of the connection and the   *)
+(* AWS-LC and use 65536 bytes of stack, and its outcome is not a function of *)
+(* the data: it succeeds leaving the bytes c' of the connection and the      *)
 (* contents m' of AWS-LC's region that the relation R allows (R m c' m', for *)
 (* the contents m at the call), or fails with an error code e and contents   *)
 (* m' that E allows (E m e m'); R and E are the relations of the contract    *)
 (* for the bytes cc of the connection at the call. The if_missing callbacks  *)
-(* are those of s2n_extension_is_missing_                                    *)
-(* spec.ml (they do not allocate), for the region (conn + wo,wl) of the      *)
-(* connection that they may write, which lies outside the 9 bytes of the     *)
-(* bitmaps of the extensions and outside the table of the parsed             *)
-(* extensions; their results are mb, mw' and merr for the bytes cc.          *)
+(* have the generalized contract of                                          *)
+(* s2n_extension_is_missing_gcontract_spec.ml (they do not allocate; they    *)
+(* may read a second region (xa,xl) and the data segment of the library),    *)
+(* for the region (conn + wo,wl) of the connection that they may write,      *)
+(* which lies outside the 9 bytes of the bitmaps of the extensions and       *)
+(* outside the table of the parsed extensions; their results are mb, mw' and *)
+(* merr for the bytes cc.                                                    *)
 (*                                                                           *)
 (* The outcomes are given by the relations s2n_epg_ok_gcc13_O2 and           *)
 (* s2n_epg_err_gcc13_O2 below, which are those of s2n_elp_type_conn_gcc13_O2 *)
@@ -59,6 +61,7 @@
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_recv_gen_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_process_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_is_missing_gen_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_extension_process"; "s2n_extension_type__if_missing";
@@ -71,18 +74,18 @@ let () = List.iter (fun n -> ignore(layout n))
 (* succeeds, from the bytes c of the connection to the bytes c1, or fails    *)
 (* with the error code e.                                                    *)
 (*                                                                           *)
-(* The type is described by its IANA value iana, response flag resp,         *)
-(* minimum version minv and its callbacks; the entry of its id in the table  *)
-(* of the parsed extensions by the processed flag pproc, whether the data    *)
-(* pointer is not NULL (recd) and whether the type of the entry is iana      *)
-(* (tyok); the connection by the actual protocol version av and the bitmaps  *)
-(* snt, rcv and rsp (the requests sent, the requests received and the        *)
-(* responses received) at the call. The recv callback (not NULL) has the     *)
-(* outcome relations R (the bytes of the connection that it may leave) and   *)
-(* E (its error codes) of the generalized contract, for the bytes c; the     *)
-(* if_missing callback (not NULL) is that of the narrow contract of          *)
-(* s2n_extension_is_missing_spec.ml: it succeeds as mb says, writes the      *)
-(* region (conn + wo,wl) with mw' and fails with merr.                       *)
+(* The type is described by its IANA value iana, response flag resp, minimum *)
+(* version minv and its callbacks; the entry of its id in the table of the   *)
+(* parsed extensions by the processed flag pproc, whether the data pointer   *)
+(* is not NULL (recd) and whether the type of the entry is iana (tyok); the  *)
+(* connection by the actual protocol version av and the bitmaps snt, rcv and *)
+(* rsp (the requests sent, the requests received and the responses received) *)
+(* at the call. The recv callback (not NULL) has the outcome relations R     *)
+(* (the bytes of the connection that it may leave) and E (its error codes)   *)
+(* of the generalized contract, for the bytes c; the if_missing callback     *)
+(* (not NULL) is that of the generalized contract of                         *)
+(* s2n_extension_is_missing_gcontract_spec.ml: it succeeds as mb says,       *)
+(* writes the region (conn + wo,wl) with mw' and fails with merr.            *)
 (*                                                                           *)
 (* The bytes of the connection after a success include the processed flag    *)
 (* of the entry when the table is inside the connection (ins): the byte at   *)
@@ -174,9 +177,10 @@ let S2N_EXTENSION_PROCESS_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
            msf tlsb ea el ev xa xl xv dv ka kl ko regions heap_repr live
            conn cc d R E) /\
      (pdata = word 0
-      ==> s2n_extension_is_missing_if_missing_contract_gcc13_O2 mfn 256 pc
-           tga mmf msf tlsb ea el ev conn cc (word_add conn (word wo)) wl
-           (s2n_elp_bytes_gcc13_O2 cc wo wl) mb mw' merr) /\
+      ==> s2n_extension_is_missing_if_missing_gcontract_gcc13_O2 mfn 256 pc
+           tga mmf msf tlsb ea el ev xa xl xv dv conn cc
+           (word_add conn (word wo)) wl (s2n_elp_bytes_gcc13_O2 cc wo wl) mb
+           mw' merr) /\
      wo + wl <= s2n_connection_size /\
      (wo + wl <= 80 \/ 89 <= wo) /\ (wo + wl <= 2808 \/ 3512 <= wo) /\
      (if ins then parsed = word_add conn
