@@ -39,17 +39,22 @@
 (*    section 3.3 of the design: the handler of a ClientHello that is in a   *)
 (*    class X1 to X6, a record that starts with a byte of 128 or more (X0),  *)
 (*    a change_cipher_spec record after a fragment of a ClientHello (X8) and *)
-(*    the echo of the bytes that follow a ClientHello in its record (X7)     *)
-(*    leave the code in a state that no spec of this image describes (a TLS  *)
-(*    1.2 handshake goes on), so that the statements cannot ask for the      *)
-(*    return of the call there. A state in which the bytes read and sent     *)
-(*    (the contents of the callbacks' region) satisfy the exit predicate     *)
-(*    tls_srv_exit (outcome OcExit of tls_step) satisfies the postcondition  *)
-(*    at any PC: the exit predicate does not change when more bytes are      *)
-(*    read and sent, so that nothing more is claimed after it. If the escape *)
-(*    is replaced by F the statements are those with the outcome OcExit at   *)
-(*    the return (S2N_DRV_ESCAPE_CONT, S2N_DRV_ESCAPE_NOT_AT_ENTRY say how   *)
-(*    it composes and when it is not trivially true).                        *)
+(*    the echo of the bytes that follow a ClientHello in its record (X7), a  *)
+(*    message followed by more bytes of its record (X9) and a message larger *)
+(*    than the buffer of handshake.io (X10: the copies of its body would     *)
+(*    grow the stuffer, which the statements of the stuffer functions        *)
+(*    exclude) and a record whose length field is above the size of          *)
+(*    buffer_in (X11: the receive path would grow it) leave the code in a    *)
+(*    state that no spec of this image describes (a TLS 1.2 handshake goes   *)
+(*    on), so that the statements cannot ask for the return of the call      *)
+(*    there. A state in which the bytes read and sent (the contents of the   *)
+(*    callbacks' region) satisfy the exit predicate tls_srv_exit (outcome    *)
+(*    OcExit of tls_step) satisfies the postcondition at any PC: the exit    *)
+(*    predicate does not change when more bytes are read and sent, so that   *)
+(*    nothing more is claimed after it. If the escape is replaced by F the   *)
+(*    statements are those with the outcome OcExit at the return             *)
+(*    (S2N_DRV_ESCAPE_CONT, S2N_DRV_ESCAPE_NOT_AT_ENTRY say how it composes  *)
+(*    and when it is not trivially true).                                    *)
 (*  - s2n_drv_wfail, s2n_drv_wfail2: two more states that no statement      *)
 (*    describes after them (the unclaimed continuations of a failure of the  *)
 (*    write path, below): the state at which s2n_negotiate_impl has found    *)
@@ -93,7 +98,8 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__in__blob__data"; "s2n_connection__in__alloced";
    "s2n_connection__in__read_cursor"; "s2n_connection__in__write_cursor";
    "s2n_connection__buffer_in__read_cursor";
-   "s2n_connection__buffer_in__write_cursor"];;
+   "s2n_connection__buffer_in__write_cursor";
+   "s2n_connection__handshake__io__blob__size"];;
 
 (* ------------------------------------------------------------------------- *)
 (* The TLS 1.2 tables, which the invariant has as ghosts (hs12: the table of *)
@@ -213,6 +219,27 @@ let s2n_drv_int_core = new_definition
     s2n_int_scheme pc conn (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g)))
       s /\
     s2n_int_out pc conn live h g s`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The capacity of the class X10 (tls_hio_cap of tls13_server_machine.ml) is *)
+(* the size that the invariant of the image gives handshake.io until the     *)
+(* handshake is complete (s2n_int_hio): the proofs of the drivers get the    *)
+(* room for the copies of a message into it from TLS_HS_FITS_OF_MID and this *)
+(* lemma. The numeral is in the definition of s2n_int_hio and in             *)
+(* tls_hio_cap: the proof of the lemma unfolds both, so that they cannot     *)
+(* diverge.                                                                  *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_INT_HIO_CAP = prove
+ (`!(conn:int64) (live:H->(int64#num)list) (h:H) (ms:(byte list)list)
+    (s:armstate).
+     s2n_int_hio conn live h ms s /\ ~(tls_nfin ms = 2)
+     ==> tls_hio_cap <=
+         val(read (memory :> bytes32 (word_add conn
+               (word s2n_connection__handshake__io__blob__size))) s)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_int_hio; tls_hio_cap; LET_DEF; LET_END_DEF] THEN
+  STRIP_TAC THEN ASM_MESON_TAC[]);;
 
 (* the invariant without the state of handshake.io (which differs from that  *)
 (* of a boundary while a message is being written: the header, the body)     *)
