@@ -94,11 +94,16 @@
 (* receive buffering is off in scope (s2n_cfg_ok of toplevel_mem.ml pins the *)
 (* bit 5 of s2n_connection__recv_buffering to 0): the callback is asked for  *)
 (* the bytes that the record lacks and no more. The statement of the entry   *)
-(* has, in addition, the shape of the record read: it is the last of         *)
-(* tls_g_ri g, a handshake record (type 22) with the content d (ri' are the  *)
-(* earlier records, p the protection), and the read cursor of `in` is 0 (the *)
-(* write cursor of `in` is then the length of d). The statement of the loop  *)
-(* has what is left of the record from the read cursor of `in`.              *)
+(* and that of the loop (the label at offset 80) have, in addition, the      *)
+(* shape of the record read: it is the last of tls_g_ri g, a handshake       *)
+(* record (type 22) with the content d, the whole of it (ri' are the earlier *)
+(* records, p the protection), and the read cursor of `in` is 0, so that the *)
+(* write cursor of `in` is the length of d: the argument of the class X9     *)
+(* (TLS_X9_OF_MID, TLS_X9_OF_PEND) needs the view with that record and d its *)
+(* whole content, which the invariant alone does not give at a head with a   *)
+(* read cursor above 0 (it ties d only to the bytes of `in` from the read    *)
+(* cursor); such a head, that of the second message of a record, is not a    *)
+(* state of the statement of the loop.                                       *)
 (*                                                                           *)
 (* S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT is the statement of the  *)
 (* label at the head of the loop over the messages (offset 80: the registers *)
@@ -106,12 +111,13 @@
 (* d left in in and the bytes hb in handshake.io): each pass takes one       *)
 (* complete message from hb ++ d (or all of it into handshake.io when it is  *)
 (* incomplete) and ends the call or comes back to the head with the rest. It *)
-(* keeps the form of a statement of a loop (the bound n on the length of d,  *)
-(* which an induction would use), but under ~tls_srv_exit a pass never comes *)
-(* back to the head (the precondition above, (1)): the proof of the main     *)
-(* statement uses it as the statement of the label at offset 80, with the    *)
-(* same hypotheses of the server reading (tls_srv_reads, tls_g_S g =         *)
-(* tls_g_wire P g).                                                          *)
+(* has the hypotheses of the main statement (the server reads, S = wire, the *)
+(* shape of the record read: the binders ri' and p, the read cursor 0) and   *)
+(* keeps the bound n on the length of d, which an induction would use. Under *)
+(* ~tls_srv_exit a pass never comes back to the head (the precondition       *)
+(* above, (1)), so that this head is reached once, from the entry of the     *)
+(* function, and the proof of the main statement uses the statement as that  *)
+(* of the label at offset 80.                                                *)
 (*                                                                           *)
 (* The window of the statement is 130720 bytes (the frame of                 *)
 (* s2n_handshake_read_io, 112 bytes, below its 130832) and the handlers are  *)
@@ -233,8 +239,8 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT =
    P cfg
    (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
    (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
-   g (hb:byte list) (d:byte list) x29_0 x19_0 x20_0 x21_0 x22_0 x23_0
-     x24_0 x25_0 x26_0 (n:num).
+   g (hb:byte list) (d:byte list) (ri':tls_rec list) (p:bool) x29_0 x19_0
+     x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 (n:num).
      s2n_srv_env_hyp pc imp sk 130720 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -293,6 +299,9 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT =
                  conn recvf sendf rctx sctx io iol inpf outpf live h g hb d s
                    /\
                tls_srv_reads P cfg g /\ tls_g_S g = tls_g_wire P g /\
+               tls_g_ri g = APPEND ri' [TlsRec (word 22) d p] /\
+               val(read (memory :> bytes32 (word_add conn
+                 (word s2n_connection__in__read_cursor))) s) = 0 /\
                LENGTH d <= n)
           (\s. (read PC s = returnaddress /\ read SP s = stackpointer /\
                 read X29 s = x29_0 /\ read X30 s = returnaddress /\
