@@ -13,14 +13,19 @@
 (* s2n_neg_post (the step of the abstract machine, tls_step, with its        *)
 (* outcome) or a state of the escape of the exit classes (s2n_drv_escape of  *)
 (* toplevel_drivers.ml: the bytes read and sent are in a class that the      *)
-(* model leaves out, and the statement claims nothing more).                 *)
+(* model leaves out, and the statement claims nothing more), or one of the  *)
+(* two states after a failure that no statement describes (s2n_drv_wfail:   *)
+(* the driver has found that the error of its write path is not of the type *)
+(* blocked, and goes on with one more read; s2n_drv_wfail2: the state right *)
+(* after the call of the driver when it has returned a failure).            *)
 (*                                                                           *)
 (* S2N_RUNS_CLOSED_NEG_STMT says what that makes of the runs (s2n_runs of    *)
 (* toplevel_stmt.ml): from a state of a run, at which the application has    *)
 (* set up a call and the last call was blocked, every execution of the       *)
 (* machine reaches either the return of the call with the postcondition and, *)
 (* if the outcome is done or blocked, again a state of the run, or an escape *)
-(* state, at which the run ends (no claim is made about any later return).   *)
+(* state, or one of the two states after a failure (wfail, wfail2), at which *)
+(* the run ends (no claim is made about any later return).                   *)
 (* A failed call ends the run too. S2N_RUNS_CLOSED_NEG proves it from the    *)
 (* statement of the function: the claim about executions is that statement   *)
 (* (proved from its callees, TOPLEVEL_DESIGN.md) with H-APP and H-INIT (the  *)
@@ -107,7 +112,11 @@ let S2N_RUNS_CLOSED_NEG_STMT =
                              kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv
                              dho rko ro tl tt)
                           oc' g' h' s')) \/
-                s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s')
+                s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s' \/
+                s2n_drv_wfail pc tlsb P cfg fair_r fair_w io iol inpf outpf
+                  g s' \/
+                s2n_drv_wfail2 pc tlsb P cfg fair_r fair_w io iol inpf outpf
+                  g s')
           s`;;
 
 let () =

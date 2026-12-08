@@ -83,7 +83,12 @@ let s2n_srv_inv = new_definition
 (* driver left, IO_BLOCKED after a blocked call (the outcome is a failure:   *)
 (* the next call fails with S2N_ERR_REENTRANCY). The outcomes done, blocked  *)
 (* on read and blocked on write have the new ghost state in tls_head_ok (the *)
-(* part of the invariant that is about the ghost state alone).               *)
+(* part of the invariant that is about the ghost state alone). The libc      *)
+(* errno (eloc) is not claimed by the blocked outcomes: s2n_negotiate reads  *)
+(* the clock again after the driver, and the contract of the clock says      *)
+(* nothing of errno on success (the application reads s2n_errno);            *)
+(* s2n_drv_post, the postcondition of the driver, which does not call the    *)
+(* clock, keeps the clause (errno 11).                                       *)
 
 let s2n_neg_post = new_definition
  `s2n_neg_post (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
@@ -116,7 +121,6 @@ let s2n_neg_post = new_definition
      ==> read X0 s = word 0xffffffff /\
          read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s =
          word S2N_ERR_IO_BLOCKED /\
-         read (memory :> bytes32 eloc) s = word 11 /\
          read (memory :> bytes32 blocked) s = word 1 /\
          s2n_srv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
            (tls_g_tr g') (tls_g_rest g') s /\
@@ -127,7 +131,6 @@ let s2n_neg_post = new_definition
      ==> read X0 s = word 0xffffffff /\
          read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s =
          word S2N_ERR_IO_BLOCKED /\
-         read (memory :> bytes32 eloc) s = word 11 /\
          read (memory :> bytes32 blocked) s = word 2 /\
          s2n_srv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
            (tls_g_tr g') (tls_g_rest g') s /\

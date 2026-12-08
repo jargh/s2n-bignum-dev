@@ -42,7 +42,11 @@
 (* An error of the write path whose s2n_errno is not of the type blocked     *)
 (* makes the driver try one more s2n_handshake_read_io (to find an alert of  *)
 (* the peer) and then return -1 with the error as it was (or the alert       *)
-(* error). An error of the read path of the type blocked, or any error of    *)
+(* error): the statements stop at the instruction (offset 1076) at which the *)
+(* driver has found that the error is not of the type blocked, with          *)
+(* s2n_drv_wfail (toplevel_drivers.ml; the extra read is from a state that   *)
+(* the invariant does not describe, and nothing is claimed after it, not the *)
+(* result). An error of the read path of the type blocked, or any error of   *)
 (* the write path of that type, ends the call with                           *)
 (* s2n_set_blocked_error_from_errno and the result -1; other errors of the   *)
 (* read path also delete the session from the cache if the connection has a  *)
@@ -85,7 +89,8 @@
 (* the invariant with nothing in flight, tls_cont: the next head of the loop *)
 (* is a continuation of this one), at the end of the loop if the exchange is *)
 (* complete, with the return of the function (blocked or failed outcomes),   *)
-(* or in an exit.                                                            *)
+(* in an exit, or (the write and loop statements) at the instruction of      *)
+(* offset 1076 after an error of the write path (s2n_drv_wfail).             *)
 (*                                                                           *)
 (* The window of the statements (stack below the stack pointer) is 130960    *)
 (* bytes: the 131072 of the statement of s2n_negotiate less its frame of 112 *)
@@ -153,7 +158,9 @@ let S2N_NEGOTIATE_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                   cfg fair_r fair_w conn recvf sendf rctx sctx blocked tlsb
                     eloc io iol
                   inpf outpf heap_repr live h' g g' oc s) \/
-               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s)
+               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
+               s2n_drv_wfail pc tlsb P cfg fair_r fair_w io iol inpf outpf
+                 g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk +
              130960)),sk + 130960);
@@ -244,7 +251,9 @@ let S2N_NEGOTIATE_IMPL_LOOP_GCC13_O2_STMT =
                     cipv kv P
         cfg fair_r fair_w conn recvf sendf rctx sctx blocked tlsb eloc io iol
         inpf outpf heap_repr live h' g g' oc s) \/
-               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s)
+               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
+               s2n_drv_wfail pc tlsb P cfg fair_r fair_w io iol inpf outpf
+                 g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X29;
                       X30; SP] ,,
@@ -400,7 +409,9 @@ let S2N_NEGOTIATE_IMPL_WRITE_GCC13_O2_STMT =
         cfg fair_r fair_w conn recvf sendf rctx sctx blocked tlsb eloc io iol
         inpf outpf heap_repr live h' g g' oc s /\
                   (oc = OcBlockedWrite \/ oc = OcFailed)) \/
-               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s)
+               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
+               s2n_drv_wfail pc tlsb P cfg fair_r fair_w io iol inpf outpf
+                 g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X29;
                       X30; SP] ,,

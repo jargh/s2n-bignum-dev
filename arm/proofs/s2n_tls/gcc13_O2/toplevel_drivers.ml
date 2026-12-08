@@ -50,6 +50,17 @@
 (*    is replaced by F the statements are those with the outcome OcExit at   *)
 (*    the return (S2N_DRV_ESCAPE_CONT, S2N_DRV_ESCAPE_NOT_AT_ENTRY say how   *)
 (*    it composes and when it is not trivially true).                        *)
+(*  - s2n_drv_wfail, s2n_drv_wfail2: two more states that no statement      *)
+(*    describes after them (the unclaimed continuations of a failure of the  *)
+(*    write path, below): the state at which s2n_negotiate_impl has found    *)
+(*    that the error of its pass is not of the type blocked (the code goes   *)
+(*    on with one more s2n_handshake_read_io from a state that does not      *)
+(*    satisfy the invariant), and the state right after the call of that     *)
+(*    function in s2n_negotiate when it has returned a failure (the          *)
+(*    connection is not described: the wrapper's frees and events follow     *)
+(*    pointers in it). They hold when the step of the abstract machine from  *)
+(*    the entry ghost state to a failed state agrees with the bytes read     *)
+(*    and sent so far; nothing is claimed after them.                        *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_stmt.ml";;
@@ -362,6 +373,137 @@ let S2N_DRV_ESCAPE_NOT_AT_ENTRY = prove
   UNDISCH_TAC `tls_oc_post P cfg fr fw OcExit g'` THEN
   REWRITE_TAC[tls_oc_post] THEN
   ASM_REWRITE_TAC[SUB_LIST_CLAUSES; APPEND_NIL]);;
+
+(* ------------------------------------------------------------------------- *)
+(* THE UNCLAIMED CONTINUATIONS AFTER A FAILURE (the write path of            *)
+(* s2n_negotiate_impl, and the wrapper after a failed call of it). An error  *)
+(* of the pass of the loop that writes (a handler, s2n_flush or              *)
+(* s2n_handshake_message_send fails, the key schedule fails) goes to one     *)
+(* block of the driver: it reads s2n_errno, and if it is of the type blocked *)
+(* the call returns -1 after s2n_set_blocked_error_from_errno (the blocked   *)
+(* outcomes); otherwise (offset 1076 = 0x434 of s2n_negotiate_impl, the      *)
+(* instruction after that test) the code calls s2n_handshake_read_io ONE     *)
+(* MORE TIME, to find an alert of the peer, from a state that does not       *)
+(* satisfy the invariant (a handler has failed halfway: no contract of a     *)
+(* handler tells what it left), and returns -1 with the error as it was (or  *)
+(* the alert error). No statement describes that read, nor the return value  *)
+(* after it: the statements stop at the instruction of offset 1076, where    *)
+(* s2n_drv_wfail holds.                                                      *)
+(* ------------------------------------------------------------------------- *)
+
+(* s2n_drv_wfail pc tlsb P cfg fair_r fair_w io iol inpf outpf g s: s is the *)
+(* state at offset 1076 of s2n_negotiate_impl, s2n_errno is not of the type  *)
+(* blocked (s2n_drv_blocked_type: the 6 bits above the 26 low ones are 3),   *)
+(* and the bytes read and sent so far (the contents of the callbacks'        *)
+(* region, as in s2n_drv_escape) are those of a ghost state g' that the      *)
+(* entry ghost state g reaches by a step with the outcome failed: the        *)
+(* messages accepted are legal, what has been sent conforms to them, at most *)
+(* one record of input is not yet read into a record (rest), and the ties of *)
+(* the region hold. It is false at the entry of every statement (the PC      *)
+(* differs, S2N_DRV_WFAIL_NOT_AT_ENTRY) and at the heads of the loop (the    *)
+(* state of an iteration that has not failed is at another instruction).     *)
+
+let s2n_drv_wfail = new_definition
+ `s2n_drv_wfail (pc:num) (tlsb:int64) (P:tls_prims) (cfg:tls_cfg)
+    (fair_r:bool) (fair_w:bool) (io:int64) (iol:num)
+    (inpf:num->byte list) (outpf:num->byte list) (g:tls_ghost)
+    (s:armstate) <=>
+    read PC s = word(pc + s2n_negotiate_impl + 1076) /\
+    ~s2n_drv_blocked_type
+       (read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s) /\
+    ?g'. tls_step P cfg fair_r fair_w g g' OcFailed /\
+         inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g' /\
+         outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g'`;;
+
+(* s2n_drv_wfail2: the same for the state right after the call of            *)
+(* s2n_negotiate_impl in s2n_negotiate (offset 88 = 0x58 of s2n_negotiate,   *)
+(* the address that the call returns to), when the driver has returned a     *)
+(* failure: the result is -1, s2n_errno is not S2N_ERR_IO_BLOCKED and the    *)
+(* ghost state has a failed step with the ties. That is the failed clause of *)
+(* s2n_drv_post (the postcondition of s2n_negotiate_impl: it says no more of *)
+(* the error than that it is not IO_BLOCKED, and the wrapper knows no more), *)
+(* stated at the return address inside the wrapper: the failure of the       *)
+(* driver leaves the connection in a state that its postcondition does not   *)
+(* describe (a handler may have failed halfway), and the code of the wrapper *)
+(* after it (the frees of the buffers, the event populate and send) follows  *)
+(* pointers in it, so that the wrapper's own return after such a call is not *)
+(* claimed. The failures of the wrapper itself (its clock readings, the      *)
+(* frees and the events after a call of the driver that returned done or     *)
+(* blocked) stay claimed as returns with -1 and the flag set (the failed     *)
+(* clause of s2n_neg_post).                                                  *)
+
+let s2n_drv_wfail2 = new_definition
+ `s2n_drv_wfail2 (pc:num) (tlsb:int64) (P:tls_prims) (cfg:tls_cfg)
+    (fair_r:bool) (fair_w:bool) (io:int64) (iol:num)
+    (inpf:num->byte list) (outpf:num->byte list) (g:tls_ghost)
+    (s:armstate) <=>
+    read PC s = word(pc + s2n_negotiate + 88) /\
+    read X0 s = word 0xffffffff /\
+    ~(read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s =
+      word S2N_ERR_IO_BLOCKED) /\
+    ?g'. tls_step P cfg fair_r fair_w g g' OcFailed /\
+         inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g' /\
+         outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g'`;;
+
+(* What the continuations are and are not. S2N_DRV_WFAIL_CONT,               *)
+(* S2N_DRV_WFAIL2_CONT: a continuation g1 of g (tls_cont: a head of the      *)
+(* loop) whose continuation holds is one of g, as for the escape, so that    *)
+(* the statements of the iterations compose with those that contain them.    *)
+(* S2N_DRV_WFAIL_NOT_AT_ENTRY, S2N_DRV_WFAIL2_NOT_AT_ENTRY: at a state whose *)
+(* PC is not the one of the continuation (the entry of a statement: offset   *)
+(* 0, 84 and 328 of s2n_negotiate_impl, offset 0 of s2n_negotiate) the       *)
+(* continuation is false, so that it does not make a statement trivially     *)
+(* true.                                                                     *)
+
+let S2N_DRV_WFAIL_CONT = prove
+ (`!pc tlsb P cfg fr fw io iol inpf outpf g g1 s.
+     tls_cont P cfg g g1 /\
+     s2n_drv_wfail pc tlsb P cfg fr fw io iol inpf outpf g1 s
+     ==> s2n_drv_wfail pc tlsb P cfg fr fw io iol inpf outpf g s`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_drv_wfail] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC (CONJUNCTS_THEN2 ASSUME_TAC
+    (CONJUNCTS_THEN2 ASSUME_TAC (X_CHOOSE_THEN `g':tls_ghost`
+       STRIP_ASSUME_TAC)))) THEN
+  ASM_REWRITE_TAC[] THEN EXISTS_TAC `g':tls_ghost` THEN ASM_REWRITE_TAC[] THEN
+  MATCH_MP_TAC TLS_CONT_STEP THEN EXISTS_TAC `g1:tls_ghost` THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_DRV_WFAIL2_CONT = prove
+ (`!pc tlsb P cfg fr fw io iol inpf outpf g g1 s.
+     tls_cont P cfg g g1 /\
+     s2n_drv_wfail2 pc tlsb P cfg fr fw io iol inpf outpf g1 s
+     ==> s2n_drv_wfail2 pc tlsb P cfg fr fw io iol inpf outpf g s`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_drv_wfail2] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC (CONJUNCTS_THEN2 ASSUME_TAC
+    (CONJUNCTS_THEN2 ASSUME_TAC (CONJUNCTS_THEN2 ASSUME_TAC
+       (X_CHOOSE_THEN `g':tls_ghost` STRIP_ASSUME_TAC))))) THEN
+  ASM_REWRITE_TAC[] THEN EXISTS_TAC `g':tls_ghost` THEN ASM_REWRITE_TAC[] THEN
+  MATCH_MP_TAC TLS_CONT_STEP THEN EXISTS_TAC `g1:tls_ghost` THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_DRV_WFAIL_NOT_AT_ENTRY = prove
+ (`!pc tlsb P cfg fr fw io iol inpf outpf g s a.
+     read PC s = word a /\ a < 2 EXP 64 /\
+     pc + s2n_negotiate_impl + 1076 < 2 EXP 64 /\
+     ~(a = pc + s2n_negotiate_impl + 1076)
+     ==> ~s2n_drv_wfail pc tlsb P cfg fr fw io iol inpf outpf g s`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[s2n_drv_wfail] THEN
+  DISCH_THEN(MP_TAC o CONJUNCT1) THEN ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(MP_TAC o AP_TERM `val:int64->num`) THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
+  ASM_SIMP_TAC[MOD_LT]);;
+
+let S2N_DRV_WFAIL2_NOT_AT_ENTRY = prove
+ (`!pc tlsb P cfg fr fw io iol inpf outpf g s a.
+     read PC s = word a /\ a < 2 EXP 64 /\
+     pc + s2n_negotiate + 88 < 2 EXP 64 /\
+     ~(a = pc + s2n_negotiate + 88)
+     ==> ~s2n_drv_wfail2 pc tlsb P cfg fr fw io iol inpf outpf g s`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[s2n_drv_wfail2] THEN
+  DISCH_THEN(MP_TAC o CONJUNCT1) THEN ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(MP_TAC o AP_TERM `val:int64->num`) THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
+  ASM_SIMP_TAC[MOD_LT]);;
 
 (* ------------------------------------------------------------------------- *)
 (* The postcondition of s2n_negotiate_impl: that of s2n_negotiate            *)

@@ -51,6 +51,21 @@
 (* and the callees of the wrapper, and the contracts are discharged by the   *)
 (* proofs of the handlers.                                                   *)
 (*                                                                           *)
+(* Two more states leave the statement without a claim after them            *)
+(* (toplevel_drivers.ml): s2n_drv_wfail, the instruction of                  *)
+(* s2n_negotiate_impl at which it has found that the error of a pass of its  *)
+(* write path is not of the type blocked (the extra s2n_handshake_read_io    *)
+(* that follows is from a state that the invariant does not describe), and   *)
+(* s2n_drv_wfail2, the state right after the call of the driver when it has  *)
+(* returned a failure (the connection is not described: the frees of the     *)
+(* buffers and the events of the wrapper follow pointers in it), so that the *)
+(* return of the wrapper after a failed driver is not claimed. The failures  *)
+(* of the wrapper itself (its clock readings, the frees and the events after *)
+(* a driver that returned done or blocked) stay claimed. The blocked         *)
+(* outcomes of s2n_neg_post do not say what the libc errno is: the second    *)
+(* reading of the clock may have changed it, and the application reads       *)
+(* s2n_errno.                                                                *)
+(*                                                                           *)
 (* The wrapper writes the flag, the timing fields and the event of the       *)
 (* connection (conn+4114, conn+4216 to conn+4280), which no part of the      *)
 (* invariant reads except the flag: s2n_srv_inv has it 0, s2n_drv_inv        *)
@@ -110,7 +125,11 @@ let S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                     cipv kv P cfg fair_r fair_w conn recvf sendf rctx sctx
                     blocked tlsb eloc io iol inpf outpf heap_repr live h' g g'
                     oc s) \/
-               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s)
+               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
+               s2n_drv_wfail pc tlsb P cfg fair_r fair_w io iol inpf outpf
+                 g s \/
+               s2n_drv_wfail2 pc tlsb P cfg fair_r fair_w io iol inpf outpf
+                 g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk +
              131072)),sk + 131072);
