@@ -568,6 +568,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_in_init_free0_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_fcm_regs_kv.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_recv_gen_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_recv_gen_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_is_missing_gen_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_process_gen_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_process_gen_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_recv_gen_proof.ml";;
@@ -1899,6 +1900,8 @@ let S2N_EXTENSION_RECV_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_EXTENSION_RECV_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_CLIENT_KEY_SHARE_RECV_GEN_GCC13_O2 =
   relative_close S2N_CLIENT_KEY_SHARE_RECV_GEN_GCC13_O2;;
+let S2N_EXTENSION_IS_MISSING_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_EXTENSION_IS_MISSING_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_EXTENSION_PROCESS_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_EXTENSION_PROCESS_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_EXTENSION_LIST_PROCESS_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
