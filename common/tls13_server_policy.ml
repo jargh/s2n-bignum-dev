@@ -877,7 +877,14 @@ let tls_srv_ok = new_definition
 (*      empty at the end of the call, which is blocked on read; the rest of  *)
 (*      the message then fails: probe ccs_discard, R-158 of the oracle,      *)
 (*      so the memory is not that of the view (RFC 8446, 5.1 forbids         *)
-(*      the interleaving); see tls_x8 (part 7).                              *)
+(*      the interleaving); see tls_x8 (part 7);                              *)
+(*  X9  a handshake record that holds, after the messages of the trace, a   *)
+(*      complete message followed by at least one more byte (any bytes: a    *)
+(*      coalesced record, RFC 8446, 5.1; a Finished and a byte, a            *)
+(*      ClientHello and a second message): the library calls the handler of  *)
+(*      the first message with the bytes after it still unread, and fails    *)
+(*      on them (BAD_MESSAGE), so that nothing is claimed; see tls_x9        *)
+(*      (part 7).                                                            *)
 (* ------------------------------------------------------------------------- *)
 
 let tls_x4 = new_definition

@@ -109,6 +109,36 @@ let TLS_CMSG_COMPLETE = prove
               ARITH_RULE `1 = SUC 0`; EL; HD; TL; APPEND] THEN
   ASM_REWRITE_TAC[LENGTH; LENGTH_APPEND] THEN ARITH_TAC);;
 
+let TLS_CMSG_HS_COMPLETE = prove
+ (`!m. tls_cmsg m ==> tls_hs_complete m`,
+  GEN_TAC THEN
+  DISCH_THEN(X_CHOOSE_THEN `x:byte#byte list` STRIP_ASSUME_TAC o
+             MATCH_MP TLS_CMSG_SHAPE) THEN
+  FIRST_X_ASSUM(fun th -> if concl th = `m = tls_handshake x`
+                          then SUBST_ALL_TAC th else NO_TAC) THEN
+  MP_TAC(ISPEC `x:byte#byte list` PAIR_SURJECTIVE) THEN
+  DISCH_THEN(X_CHOOSE_THEN `t:byte`
+    (X_CHOOSE_THEN `b:byte list` SUBST_ALL_TAC)) THEN
+  UNDISCH_TAC `tls_handshake_wf (t,b)` THEN
+  REWRITE_TAC[tls_handshake_wf; tls_bounded] THEN STRIP_TAC THEN
+  MP_TAC(MATCH_MP LIST3
+    (SPECL [`3`; `LENGTH(b:byte list)`] LENGTH_TLS_UINT)) THEN
+  DISCH_THEN(X_CHOOSE_THEN `c1:byte` (X_CHOOSE_THEN `c2:byte`
+    (X_CHOOSE_THEN `c3:byte` ASSUME_TAC))) THEN
+  SUBGOAL_THEN `tls_num [c1:byte;c2;c3] = LENGTH (b:byte list)` ASSUME_TAC
+    THENL
+   [ONCE_REWRITE_TAC[GSYM(ASSUME `tls_uint 3 (LENGTH (b:byte list)) =
+                                  [c1:byte;c2;c3]`)] THEN
+    REWRITE_TAC[TLS_NUM_TLS_UINT] THEN
+    MATCH_MP_TAC MOD_LT THEN
+    UNDISCH_TAC `LENGTH (b:byte list) <= 2 EXP 24 - 1` THEN ARITH_TAC;
+    ALL_TAC] THEN
+  REWRITE_TAC[tls_hs_complete; tls_handshake; tls_vector; APPEND] THEN
+  ASM_REWRITE_TAC[APPEND] THEN
+  REWRITE_TAC[ARITH_RULE `3 = SUC 2`; ARITH_RULE `2 = SUC 1`;
+              ARITH_RULE `1 = SUC 0`; EL; HD; TL; APPEND] THEN
+  ASM_REWRITE_TAC[LENGTH; LENGTH_APPEND] THEN ARITH_TAC);;
+
 let TLS_MSGS_UNIQUE = prove
  (`!ms ms' (u:byte list) (u':byte list).
      ALL tls_cmsg ms /\ ALL tls_cmsg ms' /\

@@ -248,12 +248,15 @@ let TLS_RECORD_NE_NIL = prove
 
 let TLS_SRV_EXIT_NOT_WILD = prove
  (`!P cfg S. ~tls_srv_exit P cfg [] S`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[tls_srv_exit; tls_x0; tls_x7; tls_x8] THEN
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[tls_srv_exit; tls_x0; tls_x7; tls_x8; tls_x9] THEN
   DISCH_THEN(REPEAT_TCL DISJ_CASES_THEN
     (REPEAT_TCL CHOOSE_THEN STRIP_ASSUME_TAC)) THENL
    [ASM_MESON_TAC[TLS_VIEW_NO_INPUT_REST];
     ASM_MESON_TAC[TLS_VIEW_NO_INPUT_RI; APPEND_EQ_NIL; NOT_CONS_NIL];
     ASM_MESON_TAC[TLS_VIEW_NO_INPUT_REST; APPEND_EQ_NIL; TLS_RECORD_NE_NIL];
+    ASM_MESON_TAC[TLS_VIEW_OF_MID_ANY; TLS_VIEW_NO_INPUT_RI; APPEND_EQ_NIL;
+                  NOT_CONS_NIL];
     ASM_MESON_TAC[TLS_VIEW_NO_INPUT]]);;
 
 (* a124: regression and tests of the revised definitions. Load order, in a

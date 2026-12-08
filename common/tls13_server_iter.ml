@@ -37,13 +37,17 @@
 (*    of the bytes not yet processed; tls_wr_shape: one message or          *)
 (*    change_cipher_spec record of the server is sent in full), with the     *)
 (*    messages of a stream of bytes (tls_hs_parse) and the view with         *)
-(*    unprocessed bytes of the inside of a driver (tls_view_mid);            *)
+(*    unprocessed bytes of the inside of a driver (tls_view_mid, defined in  *)
+(*    tls13_server_machine.ml with the class of exit X9);                    *)
 (*  - tls_in_wait, tls_in_done: the state of A.2 after the trace is one in   *)
 (*    which the server waits for the client, or CONNECTED;                   *)
 (*  - tls_head_ok (with tls_srv_reads, tls_hrr_ccs_owed): the ghost part of  *)
 (*    the invariants of the drivers beyond tls_inv_abs (what is in flight;   *)
 (*    the handshake bytes of the client that no message has used are there   *)
 (*    only while the server reads, or in a class of exit);                   *)
+(*  - the pure lemmas of the drivers' proofs about the head invariant and   *)
+(*    the exit classes at the end of the file (TLS_MP_HEAD_OK, TLS_RD_OF_MP, *)
+(*    TLS_RD_SHAPE_HEAD_OK, TLS_WR_SHAPE_HEAD_OK);                           *)
 (*  - the messages of a stream of bytes, one at a time (TLS_HS_PARSE_CLAUSE, *)
 (*    TLS_HS_PARSE_APPEND_MSG, TLS_MP_SHAPE_COMPOSE), for the loop of        *)
 (*    s2n_handshake_message_process.                                         *)
@@ -763,27 +767,6 @@ let tls_wr_shape = new_definition
          ((?m. e = EvMsg F m) \/ e = EvCcs F) /\
          tls_g_tr g1 = APPEND (tls_g_tr g) [e])`;;
 
-(* THE VIEW WITH UNPROCESSED BYTES: tls_srv_view with the handshake data of  *)
-(* the records read beyond the messages of the trace any bytes u (not        *)
-(* necessarily an incomplete tail: inside the driver, between the reading of *)
-(* a record and the processing of its messages).                             *)
-
-let tls_view_mid = new_definition
- `tls_view_mid P cfg (ss:byte list) (tr:tls_ev list) (ri:tls_rec list)
-               (ro:tls_rec list) (R:byte list) (rest:byte list)
-               (S:byte list) (u:byte list) (st:tls_server_state)
-               (part:bool) <=>
-    ?R0.
-       tls_srv_trace P cfg ss tr st /\
-       R = APPEND R0 rest /\
-       tls_wire_in P (tls_ms_suite (tls_ev_msgs tr)) ss
-         (tls_sh_prefix (tls_ev_msgs tr)) 0 ri R0 /\
-       tls_ri_epochs (tls_sent_sh (tls_ev_msgs tr)) ri /\
-       tls_in_hs ri = APPEND (ITLIST APPEND (tls_ev_recv_msgs tr) []) u /\
-       tls_in_ccs_off 0 ri = tls_ev_ccs_off 0 tr /\
-       tls_ro_ok part (tls_items T [] tr) ro /\
-       tls_is_prefix S (tls_srv_wire P tr ss ro)`;;
-
 let TLS_VIEW_OF_MID = prove
  (`!P cfg ss tr ri ro R rest S u st part.
      tls_view_mid P cfg ss tr ri ro R rest S u st part /\ tls_hs_incomplete u
@@ -1101,3 +1084,519 @@ let TLS_MP_SHAPE_INCOMPLETE = prove
   ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
   DISCH_THEN SUBST1_TAC THEN
   ASM_REWRITE_TAC[MAP; APPEND_NIL]);;
+
+(* ------------------------------------------------------------------------- *)
+(* THE PURE LEMMAS OF THE EXIT CLASSES AND THE ITERATIONS (the proofs of the *)
+(* drivers use them by name). The handshake bytes that no message has used   *)
+(* (tls_hb) of a trace extended by an event and of records extended by a     *)
+(* record, the state of a trace, and the head invariant tls_head_ok through  *)
+(* an iteration of the drivers: the bytes of the client beyond the messages  *)
+(* of the trace are only there while the server reads or in a class of exit  *)
+(* (X9 of tls13_server_machine.ml for the first message of a record followed *)
+(* by more bytes; X7 is the same bytes seen from the later states, with the  *)
+(* ClientHello in the trace).                                                *)
+(* ------------------------------------------------------------------------- *)
+
+let TLS_EV_RECV_MSGS_APPEND = prove
+ (`!a c. tls_ev_recv_msgs (APPEND a c) =
+         APPEND (tls_ev_recv_msgs a) (tls_ev_recv_msgs c)`,
+  LIST_INDUCT_TAC THEN REWRITE_TAC[APPEND; tls_ev_recv_msgs] THEN
+  X_GEN_TAC `c:tls_ev list` THEN
+  STRUCT_CASES_TAC(SPEC `h:tls_ev` (cases "tls_ev")) THEN
+  ASM_REWRITE_TAC[tls_ev_recv_msgs; APPEND] THEN
+  COND_CASES_TAC THEN ASM_REWRITE_TAC[APPEND]);;
+
+let TLS_IN_HS_APPEND = prove
+ (`!ri t d p. tls_in_hs (APPEND ri [TlsRec t d p]) =
+              APPEND (tls_in_hs ri) (if t = word 22 then d else [])`,
+  LIST_INDUCT_TAC THEN REWRITE_TAC[APPEND; tls_in_hs; APPEND_NIL] THEN
+  REPEAT GEN_TAC THEN
+  STRUCT_CASES_TAC(SPEC `h:tls_rec` (cases "tls_rec")) THEN
+  REWRITE_TAC[tls_in_hs] THEN COND_CASES_TAC THEN
+  ASM_REWRITE_TAC[APPEND_ASSOC]);;
+
+let TLS_HB_APPEND_EVS = prove
+ (`!tr c ri. tls_ev_recv_msgs c = []
+             ==> tls_hb (APPEND tr c) ri = tls_hb tr ri`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  ASM_REWRITE_TAC[tls_hb; TLS_EV_RECV_MSGS_APPEND; APPEND_NIL]);;
+
+let TLS_HB_APPEND_REC = prove
+ (`!tr ri t d p. ~(t = word 22)
+                 ==> tls_hb tr (APPEND ri [TlsRec t d p]) = tls_hb tr ri`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  ASM_REWRITE_TAC[tls_hb; TLS_IN_HS_APPEND; APPEND_NIL]);;
+
+let TLS_MAP_SOME_INJ = prove
+ (`!(l1:A list) l2. MAP SOME l1 = MAP SOME l2 ==> l1 = l2`,
+  LIST_INDUCT_TAC THEN GEN_TAC THEN
+  STRUCT_CASES_TAC(ISPEC `l2:A list` list_CASES) THEN
+  REWRITE_TAC[MAP; NOT_CONS_NIL; CONS_11; option_INJ] THEN
+  ASM_MESON_TAC[]);;
+
+let TLS_SRV_TRACE_DET = prove
+ (`!P cfg ss tr st1 st2.
+     tls_srv_trace P cfg ss tr st1 /\ tls_srv_trace P cfg ss tr st2
+     ==> st1 = st2`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_srv_trace] THEN STRIP_TAC THEN
+  MP_TAC(ISPECL [`rs:tls_server_record_event list`;
+                 `rs':tls_server_record_event list`] TLS_MAP_SOME_INJ) THEN
+  ANTS_TAC THENL [ASM_MESON_TAC[]; ALL_TAC] THEN
+  DISCH_THEN SUBST_ALL_TAC THEN
+  ASM_MESON_TAC[TLS_SERVER_RUN_DETERMINISTIC]);;
+
+let TLS_SRV_TRACE_CCS = prove
+ (`!P cfg ss tr r st st1.
+     tls_srv_trace P cfg ss tr st /\
+     tls_srv_trace P cfg ss (APPEND tr [EvCcs r]) st1
+     ==> st1 = st`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_srv_trace] THEN STRIP_TAC THEN
+  SUBGOAL_THEN `MAP SOME (rs':tls_server_record_event list) =
+                APPEND (MAP SOME rs) [tls_ev_event (EvCcs r)]` ASSUME_TAC THENL
+   [FIRST_X_ASSUM(fun th ->
+      if lhand(concl th) = `MAP tls_ev_event (APPEND tr [EvCcs r])`
+      then MP_TAC(SYM th) else NO_TAC) THEN
+    REWRITE_TAC[MAP_APPEND; MAP] THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  MP_TAC(ISPECL [`SOME:tls_server_record_event->
+                       (tls_server_record_event)option`;
+                 `MAP SOME (rs:tls_server_record_event list)`;
+                 `rs':tls_server_record_event list`;
+                 `[tls_ev_event (EvCcs r)]`] TLS_MAP_SPLIT) THEN
+  ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(X_CHOOSE_THEN `ra:tls_server_record_event list`
+    (X_CHOOSE_THEN `rc:tls_server_record_event list` STRIP_ASSUME_TAC)) THEN
+  MP_TAC(ISPECL [`ra:tls_server_record_event list`;
+                 `rs:tls_server_record_event list`] TLS_MAP_SOME_INJ) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST_ALL_TAC THEN
+  FIRST_X_ASSUM(fun th ->
+    if concl th = `rs' = APPEND (rs:tls_server_record_event list) rc`
+    then SUBST_ALL_TAC th else NO_TAC) THEN
+  SUBGOAL_THEN `tls_server_handshake_events (rc:tls_server_record_event list)
+                = []` ASSUME_TAC THENL
+   [DISJ_CASES_THEN2 SUBST_ALL_TAC SUBST_ALL_TAC
+      (SPEC `r:bool` BOOL_CASES_AX) THENL
+     [SUBGOAL_THEN `rc = [RecvChangeCipherSpec]` SUBST_ALL_TAC THENL
+       [MATCH_MP_TAC TLS_MAP_SOME_INJ THEN
+        ASM_REWRITE_TAC[MAP; tls_ev_event];
+        ALL_TAC];
+      SUBGOAL_THEN `rc = [SendChangeCipherSpec]` SUBST_ALL_TAC THENL
+       [MATCH_MP_TAC TLS_MAP_SOME_INJ THEN
+        ASM_REWRITE_TAC[MAP; tls_ev_event];
+        ALL_TAC]] THEN
+    REWRITE_TAC[TLS_HEVS_CONS; tls_server_record_handshake;
+                tls_server_handshake_events; MAP; ITLIST; APPEND];
+    ALL_TAC] THEN
+  UNDISCH_TAC `tls_server_run S_START (tls_server_handshake_events
+                (APPEND (rs:tls_server_record_event list) rc)) st1` THEN
+  ASM_REWRITE_TAC[TLS_HEVS_APPEND; APPEND_NIL] THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`tls_server_handshake_events (rs:tls_server_record_event
+                  list)`; `S_START`; `st1:tls_server_state`;
+                `st:tls_server_state`] TLS_SERVER_RUN_DETERMINISTIC) THEN
+  ASM_REWRITE_TAC[]);;
+
+let TLS_HB_OF_SPLIT = prove
+ (`!tr ri hb.
+     tls_in_hs ri = APPEND (ITLIST APPEND (tls_ev_recv_msgs tr) []) hb
+     ==> tls_hb tr ri = hb`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN REWRITE_TAC[tls_hb] THEN
+  ASM_REWRITE_TAC[LENGTH_APPEND; ARITH_RULE `(a + b) - a = b`] THEN
+  MP_TAC(ISPECL [`ITLIST APPEND (tls_ev_recv_msgs tr) []:byte list`;
+                 `hb:byte list`; `0`; `LENGTH(hb:byte list)`]
+                TLS_SUB_LIST_APPEND_RIGHT) THEN
+  REWRITE_TAC[ADD_CLAUSES; SUB_LIST_LENGTH] THEN
+  DISCH_THEN(fun th -> REWRITE_TAC[th]));;
+
+let TLS_ITLIST_APPEND_SNOC = prove
+ (`!l (m:byte list).
+     ITLIST APPEND (APPEND l [m]) [] = APPEND (ITLIST APPEND l []) m`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[ITLIST_APPEND; ITLIST; APPEND_NIL] THEN
+  MATCH_ACCEPT_TAC TLS_ITLIST_APPEND_SHIFT);;
+
+let TLS_HB_OF_VIEW = prove
+ (`!P cfg g.
+     tls_inv_abs P cfg g /\ tls_g_fl g = []
+     ==> tls_hs_incomplete (tls_hb (tls_g_tr g) (tls_g_ri g)) /\
+         tls_in_hs (tls_g_ri g) =
+           APPEND (ITLIST APPEND (tls_ev_recv_msgs (tls_g_tr g)) [])
+                  (tls_hb (tls_g_tr g) (tls_g_ri g))`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_inv_abs; tls_inv_st; tls_srv_view] THEN
+  STRIP_TAC THEN
+  UNDISCH_TAC `tls_in_hs (tls_g_ri g) =
+               APPEND (ITLIST APPEND (tls_ev_recv_msgs
+                         (APPEND (tls_g_tr g) (tls_g_fl g))) [])
+                      (APPEND [] hb)` THEN
+  ASM_REWRITE_TAC[APPEND_NIL; APPEND] THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`tls_g_tr g`; `tls_g_ri g`; `hb:byte list`]
+               TLS_HB_OF_SPLIT) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST1_TAC THEN ASM_REWRITE_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
+(* THE LOOP OF s2n_handshake_message_process. From the ghost state gm at its *)
+(* entry (the record is in the records read, the unprocessed bytes are hb ++ *)
+(* d, the server waits with everything sent) the shape of its messages       *)
+(* (tls_mp_shape) has the head invariant at the exit: nothing is left over,  *)
+(* or the server still reads (no message completed), or the first message is *)
+(* followed by more bytes of the same record, which is the class X9          *)
+(* (TLS_X9_OF_MID).                                                          *)
+(*                                                                           *)
+(* Where the hypotheses come from, for the proof of s2n_handshake_read_io,   *)
+(* which applies this lemma after the call of message_process returns 0: gm  *)
+(* is the ghost state at the entry of message_process, g1 the one that       *)
+(* tls_mp_shape (s2n_drv_mp_post) gives. tls_srv_reads P cfg gm and tls_g_S  *)
+(* gm = tls_g_wire P gm are NOT in s2n_drv_inv_mid (the invariant at the     *)
+(* entry of message_process, whose statement does not repeat them): rio      *)
+(* supplies them from its own precondition (tls_in_wait, tls_g_S g =         *)
+(* tls_g_wire P g, fl empty from s2n_drv_head) and from the position of the  *)
+(* loop (the peer writes: s2n_drv_peer_writes, nothing owed). The record     *)
+(* last in tls_g_ri gm, hb incomplete and the view tls_view_mid of the       *)
+(* unprocessed bytes hb ++ d are in s2n_drv_inv_mid.                         *)
+(* ------------------------------------------------------------------------- *)
+
+let TLS_MP_HEAD_OK = prove
+ (`!P cfg gm g1 hb ri' d p.
+     tls_srv_reads P cfg gm /\ tls_g_S gm = tls_g_wire P gm /\
+     tls_g_ri gm = APPEND ri' [TlsRec (word 22) d p] /\
+     tls_hs_incomplete hb /\
+     (?st. tls_view_mid P cfg (tls_g_ss gm) (tls_g_tr gm) (tls_g_ri gm)
+             (tls_g_ro gm) (tls_g_R gm) (tls_g_rest gm) (tls_g_S gm)
+             (APPEND hb d) st F) /\
+     tls_mp_shape gm (APPEND hb d) g1
+     ==> tls_head_ok P cfg g1`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  UNDISCH_TAC `tls_mp_shape gm (APPEND hb d) g1` THEN
+  REWRITE_TAC[tls_mp_shape] THEN STRIP_TAC THEN
+  REWRITE_TAC[tls_head_ok] THEN
+  CONJ_TAC THENL [DISJ1_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISCH_TAC THEN
+  ASM_CASES_TAC `tls_hs_parse (APPEND hb d:byte list) = []` THENL
+   [DISJ1_TAC THEN UNDISCH_TAC `tls_srv_reads P cfg gm` THEN
+    REWRITE_TAC[tls_srv_reads; tls_in_wait] THEN
+    ASM_REWRITE_TAC[MAP; APPEND_NIL];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `~tls_hs_incomplete (APPEND hb d:byte list)` ASSUME_TAC THENL
+   [DISCH_TAC THEN
+    MP_TAC(SPEC `APPEND hb d:byte list` TLS_HS_PARSE_INCOMPLETE) THEN
+    ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  MP_TAC(SPEC `APPEND hb d:byte list` TLS_HS_SPLIT) THEN
+  ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISCH_THEN(X_CHOOSE_THEN `m:byte list`
+    (X_CHOOSE_THEN `junk:byte list` STRIP_ASSUME_TAC)) THEN
+  ASM_CASES_TAC `junk:byte list = []` THENL
+   [FIRST_X_ASSUM(fun th ->
+      if concl th = `junk:byte list = []` then SUBST_ALL_TAC th
+      else NO_TAC) THEN
+    SUBGOAL_THEN `tls_hs_parse (APPEND hb d:byte list) = [m]` ASSUME_TAC THENL
+     [FIRST_X_ASSUM(fun th ->
+        if concl th = `APPEND hb d = APPEND m ([]:byte list)`
+        then REWRITE_TAC[th; APPEND_NIL] else NO_TAC) THEN
+      MP_TAC(SPECL [`m:byte list`; `[]:byte list`]
+                   TLS_HS_PARSE_APPEND_MSG) THEN
+      ANTS_TAC THENL
+       [UNDISCH_TAC `tls_hs_complete m` THEN REWRITE_TAC[tls_hs_complete];
+        ALL_TAC] THEN
+      REWRITE_TAC[APPEND_NIL] THEN DISCH_THEN SUBST1_TAC THEN
+      SUBGOAL_THEN `tls_hs_parse ([]:byte list) = []` SUBST1_TAC THENL
+       [MATCH_MP_TAC TLS_HS_PARSE_INCOMPLETE THEN
+        REWRITE_TAC[tls_hs_incomplete; LENGTH; ARITH];
+        REFL_TAC];
+      ALL_TAC] THEN
+    SUBGOAL_THEN `tls_hb (tls_g_tr g1) (tls_g_ri g1) = []` MP_TAC THENL
+     [MATCH_MP_TAC TLS_HB_OF_SPLIT THEN
+      UNDISCH_TAC `tls_view_mid P cfg (tls_g_ss gm) (tls_g_tr gm)
+        (tls_g_ri gm) (tls_g_ro gm) (tls_g_R gm) (tls_g_rest gm)
+        (tls_g_S gm) (APPEND hb d) st F` THEN
+      REWRITE_TAC[tls_view_mid] THEN STRIP_TAC THEN
+      REWRITE_TAC[ASSUME `tls_g_ri g1 = tls_g_ri gm`;
+        ASSUME `tls_g_tr g1 =
+          APPEND (tls_g_tr gm)
+            (MAP (EvMsg true) (tls_hs_parse (APPEND hb d)))`;
+        ASSUME `tls_hs_parse (APPEND hb d:byte list) = [m]`;
+        ASSUME `tls_in_hs (tls_g_ri gm) =
+          APPEND (ITLIST APPEND (tls_ev_recv_msgs (tls_g_tr gm)) [])
+                 (APPEND hb d)`;
+        ASSUME `APPEND hb d = APPEND m ([]:byte list)`;
+        TLS_EV_RECV_MSGS_APPEND; MAP; tls_ev_recv_msgs; COND_CLAUSES;
+        TLS_ITLIST_APPEND_SNOC; APPEND_NIL];
+      ALL_TAC] THEN
+    DISCH_TAC THEN
+    FIRST_X_ASSUM(fun th ->
+      if concl th = `~(tls_hb (tls_g_tr g1) (tls_g_ri g1) = [])`
+      then MP_TAC th else NO_TAC) THEN
+    ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  DISJ2_TAC THEN
+  REWRITE_TAC[ASSUME `tls_g_R g1 = tls_g_R gm`;
+              ASSUME `tls_g_S g1 = tls_g_S gm`] THEN
+  SUBGOAL_THEN `tls_srv_waits st` ASSUME_TAC THENL
+   [MP_TAC(ASSUME `tls_srv_reads P cfg gm`) THEN
+    REWRITE_TAC[tls_srv_reads; tls_in_wait] THEN
+    DISCH_THEN(CONJUNCTS_THEN2 (K ALL_TAC)
+      (CONJUNCTS_THEN2 (X_CHOOSE_THEN `st0:tls_server_state`
+         STRIP_ASSUME_TAC) (K ALL_TAC))) THEN
+    MP_TAC(ASSUME `tls_view_mid P cfg (tls_g_ss gm) (tls_g_tr gm)
+      (tls_g_ri gm) (tls_g_ro gm) (tls_g_R gm) (tls_g_rest gm)
+      (tls_g_S gm) (APPEND hb d) st F`) THEN
+    REWRITE_TAC[tls_view_mid] THEN STRIP_TAC THEN
+    MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `tls_g_ss gm`;
+                  `tls_g_tr gm`; `st:tls_server_state`;
+                  `st0:tls_server_state`] TLS_SRV_TRACE_DET) THEN
+    ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST_ALL_TAC THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `tls_g_ss gm`; `tls_g_tr gm`;
+                `ri':tls_rec list`; `d:byte list`; `p:bool`; `tls_g_ro gm`;
+                `tls_g_R gm`; `tls_g_rest gm`; `tls_g_S gm`; `hb:byte list`;
+                `st:tls_server_state`; `m:byte list`; `junk:byte list`]
+               TLS_X9_OF_MID) THEN
+  ANTS_TAC THENL
+   [REPEAT CONJ_TAC THENL
+     [MP_TAC(ASSUME `tls_view_mid P cfg (tls_g_ss gm) (tls_g_tr gm)
+        (tls_g_ri gm) (tls_g_ro gm) (tls_g_R gm) (tls_g_rest gm)
+        (tls_g_S gm) (APPEND hb d) st F`) THEN
+      REWRITE_TAC[ASSUME `tls_g_ri gm = APPEND ri' [TlsRec (word 22) d p]`];
+      FIRST_ASSUM ACCEPT_TAC;
+      FIRST_ASSUM ACCEPT_TAC;
+      MP_TAC(ASSUME `tls_g_S gm = tls_g_wire P gm`) THEN
+      REWRITE_TAC[tls_g_wire; ASSUME `tls_g_fl gm = []`; APPEND_NIL];
+      FIRST_ASSUM ACCEPT_TAC;
+      FIRST_ASSUM ACCEPT_TAC;
+      FIRST_ASSUM ACCEPT_TAC];
+    DISCH_THEN ACCEPT_TAC]);;
+
+(* ------------------------------------------------------------------------- *)
+(* THE ITERATIONS. tls_rd_shape from the shape of the messages of the record *)
+(* (TLS_RD_OF_MP); tls_head_ok through a read iteration                      *)
+(* (TLS_RD_SHAPE_HEAD_OK: a handshake record, for which the view before its  *)
+(* messages is given, a change_cipher_spec record, or another record: the    *)
+(* trace changes by the messages, by the event of the change_cipher_spec     *)
+(* record, or not at all) and through a write iteration                      *)
+(* (TLS_WR_SHAPE_HEAD_OK: the bytes read are the same, the exit predicate is *)
+(* monotone in the bytes sent).                                              *)
+(*                                                                           *)
+(* Where the hypotheses come from (the proof of s2n_handshake_read_io):      *)
+(* TLS_RD_OF_MP: tls_mp_shape from s2n_drv_mp_post of message_process; the   *)
+(* equations between gm and g are how rio builds gm (g with the record       *)
+(* appended to the records read and its bytes consumed), hb = tls_hb of the  *)
+(* trace and records of g. TLS_RD_SHAPE_HEAD_OK: tls_srv_reads g and S =     *)
+(* wire as for TLS_MP_HEAD_OK, tls_inv_abs g1 from the invariant at the new  *)
+(* head, the tls_view_mid of the record read from s2n_drv_inv_mid at the     *)
+(* entry of message_process. TLS_WR_SHAPE_HEAD_OK (the proof of the write    *)
+(* iteration): tls_head_ok g and ~tls_srv_reads g from the head invariant    *)
+(* and the position (this side writes), tls_adv and tls_wr_shape from the    *)
+(* postcondition of the write iteration.                                     *)
+(* ------------------------------------------------------------------------- *)
+
+let TLS_RD_OF_MP = prove
+ (`!g gm g1 hb d p.
+     tls_mp_shape gm (APPEND hb d) g1 /\
+     tls_g_fl g = [] /\ tls_g_ss gm = tls_g_ss g /\
+     tls_g_tr gm = tls_g_tr g /\
+     tls_g_ri gm = APPEND (tls_g_ri g) [TlsRec (word 22) d p] /\
+     tls_g_ro gm = tls_g_ro g /\ tls_g_S gm = tls_g_S g /\
+     LENGTH (tls_g_inp gm) < LENGTH (tls_g_inp g) /\
+     hb = tls_hb (tls_g_tr g) (tls_g_ri g)
+     ==> tls_rd_shape g g1`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_mp_shape; tls_rd_shape] THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
+  EXISTS_TAC `TlsRec (word 22) d p` THEN
+  ASM_REWRITE_TAC[tls_rec_evs]);;
+
+let TLS_WR_SHAPE_FIELDS = prove
+ (`!P g g1.
+     tls_wr_shape P g g1
+     ==> tls_g_fl g1 = [] /\ tls_g_ri g1 = tls_g_ri g /\
+         tls_g_R g1 = tls_g_R g /\
+         (?c. tls_g_tr g1 = APPEND (tls_g_tr g) c /\
+              tls_ev_recv_msgs c = [])`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_wr_shape] THEN
+  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
+  EXISTS_TAC `[e:tls_ev]` THEN
+  ASM_REWRITE_TAC[tls_ev_recv_msgs]);;
+
+let TLS_WR_SHAPE_HEAD_OK = prove
+ (`!P cfg g g1.
+     tls_head_ok P cfg g /\ ~tls_srv_reads P cfg g /\
+     tls_adv g g1 /\ tls_wr_shape P g g1
+     ==> tls_head_ok P cfg g1`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  FIRST_ASSUM(MP_TAC o MATCH_MP TLS_WR_SHAPE_FIELDS) THEN
+  DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC (CONJUNCTS_THEN2 ASSUME_TAC
+    (CONJUNCTS_THEN2 ASSUME_TAC (X_CHOOSE_THEN `c:tls_ev list`
+       STRIP_ASSUME_TAC)))) THEN
+  REWRITE_TAC[tls_head_ok] THEN
+  CONJ_TAC THENL [DISJ1_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISCH_TAC THEN
+  SUBGOAL_THEN `tls_hb (tls_g_tr g1) (tls_g_ri g1) =
+                tls_hb (tls_g_tr g) (tls_g_ri g)` ASSUME_TAC THENL
+   [ASM_REWRITE_TAC[] THEN MATCH_MP_TAC TLS_HB_APPEND_EVS THEN
+    FIRST_ASSUM ACCEPT_TAC;
+    ALL_TAC] THEN
+  DISJ2_TAC THEN
+  UNDISCH_TAC `tls_head_ok P cfg g` THEN REWRITE_TAC[tls_head_ok] THEN
+  DISCH_THEN(MP_TAC o CONJUNCT2) THEN
+  ANTS_TAC THENL
+   [UNDISCH_TAC `~(tls_hb (tls_g_tr g1) (tls_g_ri g1) = [])` THEN
+    ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  MATCH_MP_TAC TLS_SRV_EXIT_MONO_PREFIX THEN
+  MAP_EVERY EXISTS_TAC [`tls_g_R g`; `tls_g_S g`] THEN
+  ASM_REWRITE_TAC[] THEN
+  CONJ_TAC THENL
+   [REWRITE_TAC[tls_is_prefix] THEN EXISTS_TAC `[]:byte list` THEN
+    REWRITE_TAC[APPEND_NIL];
+    UNDISCH_TAC `tls_adv g g1` THEN REWRITE_TAC[tls_adv] THEN
+    STRIP_TAC THEN ASM_REWRITE_TAC[]]);;
+
+let TLS_W20_NE_W22 = prove
+ (`~(word 20:byte = word 22)`, CONV_TAC WORD_REDUCE_CONV);;
+
+let TLS_SRV_READS_EQ = prove
+ (`!P cfg g g1.
+     tls_g_fl g1 = tls_g_fl g /\ tls_g_ss g1 = tls_g_ss g /\
+     tls_g_tr g1 = tls_g_tr g
+     ==> (tls_srv_reads P cfg g1 <=> tls_srv_reads P cfg g)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[tls_srv_reads; tls_in_wait] THEN ASM_REWRITE_TAC[]);;
+
+let TLS_RD_SHAPE_HEAD_OK_NOEV = prove
+ (`!P cfg g g1 t d p.
+     tls_srv_reads P cfg g /\ tls_g_fl g = [] /\
+     tls_g_fl g1 = [] /\ tls_g_ss g1 = tls_g_ss g /\
+     tls_g_ri g1 = APPEND (tls_g_ri g) [TlsRec t d p] /\
+     tls_g_tr g1 = tls_g_tr g /\ ~(t = word 22)
+     ==> tls_head_ok P cfg g1`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[tls_head_ok] THEN
+  CONJ_TAC THENL [DISJ1_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISCH_TAC THEN DISJ1_TAC THEN
+  MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `g:tls_ghost`; `g1:tls_ghost`]
+               TLS_SRV_READS_EQ) THEN
+  ASM_REWRITE_TAC[]);;
+
+let TLS_RD_SHAPE_HEAD_OK_CCS = prove
+ (`!P cfg g g1 d p.
+     tls_srv_reads P cfg g /\ tls_inv_abs P cfg g1 /\
+     tls_g_fl g1 = [] /\ tls_g_ss g1 = tls_g_ss g /\
+     tls_g_ri g1 = APPEND (tls_g_ri g) [TlsRec (word 20) d p] /\
+     tls_g_tr g1 = APPEND (tls_g_tr g) [EvCcs T]
+     ==> tls_head_ok P cfg g1`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[tls_head_ok] THEN
+  CONJ_TAC THENL [DISJ1_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISCH_TAC THEN DISJ1_TAC THEN
+  MP_TAC(ASSUME `tls_srv_reads P cfg g`) THEN
+  REWRITE_TAC[tls_srv_reads; tls_in_wait] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC (CONJUNCTS_THEN2
+    (X_CHOOSE_THEN `st0:tls_server_state` STRIP_ASSUME_TAC) ASSUME_TAC)) THEN
+  MP_TAC(ASSUME `tls_inv_abs P cfg g1`) THEN
+  REWRITE_TAC[tls_inv_abs; tls_inv_st; tls_srv_view] THEN
+  DISCH_THEN(X_CHOOSE_THEN `st1:tls_server_state`
+    (CONJUNCTS_THEN2 (X_CHOOSE_THEN `R0:byte list`
+      (X_CHOOSE_THEN `hb1:byte list` STRIP_ASSUME_TAC)) (K ALL_TAC))) THEN
+  SUBGOAL_THEN `tls_srv_trace P cfg (tls_g_ss g)
+      (APPEND (tls_g_tr g) [EvCcs T]) st1` ASSUME_TAC THENL
+   [UNDISCH_TAC `tls_srv_trace P cfg (tls_g_ss g1)
+      (APPEND (tls_g_tr g1) (tls_g_fl g1)) st1` THEN
+    ASM_REWRITE_TAC[APPEND_NIL];
+    ALL_TAC] THEN
+  MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `tls_g_ss g`; `tls_g_tr g`;
+                `T`; `st0:tls_server_state`; `st1:tls_server_state`]
+               TLS_SRV_TRACE_CCS) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST_ALL_TAC THEN
+  ASM_REWRITE_TAC[] THEN
+  CONJ_TAC THENL
+   [EXISTS_TAC `st0:tls_server_state` THEN ASM_REWRITE_TAC[];
+    UNDISCH_TAC `~tls_hrr_ccs_owed (tls_g_tr g)` THEN
+    REWRITE_TAC[tls_hrr_ccs_owed; TLS_EV_MSGS_APPEND; tls_ev_msgs;
+                APPEND_NIL; MEM_APPEND; MEM; injectivity "tls_ev"] THEN
+    CONV_TAC TAUT]);;
+
+let TLS_RD_SHAPE_HEAD_OK = prove
+ (`!P cfg g g1.
+     tls_inv_abs P cfg g /\ tls_srv_reads P cfg g /\
+     tls_g_S g = tls_g_wire P g /\
+     tls_rd_shape g g1 /\ tls_inv_abs P cfg g1 /\
+     (!d p. tls_g_ri g1 = APPEND (tls_g_ri g) [TlsRec (word 22) d p]
+            ==> ?st. tls_view_mid P cfg (tls_g_ss g) (tls_g_tr g)
+                       (tls_g_ri g1) (tls_g_ro g) (tls_g_R g1)
+                       (tls_g_rest g1) (tls_g_S g)
+                       (APPEND (tls_hb (tls_g_tr g) (tls_g_ri g)) d) st F)
+     ==> tls_head_ok P cfg g1`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  UNDISCH_TAC `tls_rd_shape g g1` THEN REWRITE_TAC[tls_rd_shape] THEN
+  STRIP_TAC THEN
+  MP_TAC(SPEC `rc:tls_rec` (cases "tls_rec")) THEN
+  DISCH_THEN(X_CHOOSE_THEN `t:byte` (X_CHOOSE_THEN `d:byte list`
+    (X_CHOOSE_THEN `p:bool` SUBST_ALL_TAC))) THEN
+  ASM_CASES_TAC `t = word 22:byte` THENL
+   [FIRST_X_ASSUM(fun th -> if concl th = `t = word 22:byte`
+                            then SUBST_ALL_TAC th else NO_TAC) THEN
+    MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `g:tls_ghost`]
+                 TLS_HB_OF_VIEW) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    STRIP_TAC THEN
+    MP_TAC(SPECL [`d:byte list`; `p:bool`]
+      (ASSUME `!d p. tls_g_ri g1 = APPEND (tls_g_ri g) [TlsRec (word 22) d p]
+              ==> ?st. tls_view_mid P cfg (tls_g_ss g) (tls_g_tr g)
+                         (tls_g_ri g1) (tls_g_ro g) (tls_g_R g1)
+                         (tls_g_rest g1) (tls_g_S g)
+                         (APPEND (tls_hb (tls_g_tr g) (tls_g_ri g)) d)
+                         st F`)) THEN
+    ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+    DISCH_THEN(X_CHOOSE_THEN `st:tls_server_state` ASSUME_TAC) THEN
+    MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`;
+       `TlsGhost (tls_g_ss g) (tls_g_tr g) [] (tls_g_ri g1) (tls_g_ro g)
+          (tls_g_R g1) (tls_g_rest g1) (tls_g_S g) (tls_g_inp g1)`;
+       `g1:tls_ghost`; `tls_hb (tls_g_tr g) (tls_g_ri g)`; `tls_g_ri g`;
+       `d:byte list`; `p:bool`] TLS_MP_HEAD_OK) THEN
+    ANTS_TAC THENL
+     [REPEAT CONJ_TAC THENL
+       [MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `g:tls_ghost`;
+          `TlsGhost (tls_g_ss g) (tls_g_tr g) [] (tls_g_ri g1) (tls_g_ro g)
+            (tls_g_R g1) (tls_g_rest g1) (tls_g_S g) (tls_g_inp g1)`]
+          TLS_SRV_READS_EQ) THEN
+        REWRITE_TAC[tls_g_ss; tls_g_tr; tls_g_fl; tls_g_ri; tls_g_ro;
+                    tls_g_R; tls_g_rest; tls_g_S; tls_g_inp] THEN
+        ASM_REWRITE_TAC[];
+        UNDISCH_TAC `tls_g_S g = tls_g_wire P g` THEN
+        REWRITE_TAC[tls_g_wire; tls_g_ss; tls_g_tr; tls_g_fl; tls_g_ri;
+                    tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp] THEN
+        ASM_REWRITE_TAC[APPEND_NIL];
+        REWRITE_TAC[tls_g_ss; tls_g_tr; tls_g_fl; tls_g_ri; tls_g_ro;
+                    tls_g_R; tls_g_rest; tls_g_S; tls_g_inp] THEN
+        ASM_REWRITE_TAC[];
+        FIRST_ASSUM ACCEPT_TAC;
+        EXISTS_TAC `st:tls_server_state` THEN
+        REWRITE_TAC[tls_g_ss; tls_g_tr; tls_g_fl; tls_g_ri; tls_g_ro;
+                    tls_g_R; tls_g_rest; tls_g_S; tls_g_inp] THEN
+        FIRST_ASSUM ACCEPT_TAC;
+        REWRITE_TAC[tls_mp_shape; tls_g_ss; tls_g_tr; tls_g_fl; tls_g_ri;
+                    tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp] THEN
+        ASM_REWRITE_TAC[tls_rec_evs]];
+      DISCH_THEN ACCEPT_TAC];
+    ALL_TAC] THEN
+  ASM_CASES_TAC `t = word 20:byte` THENL
+   [FIRST_X_ASSUM(fun th -> if concl th = `t = word 20:byte`
+                            then SUBST_ALL_TAC th else NO_TAC) THEN
+    MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `g:tls_ghost`;
+                  `g1:tls_ghost`; `d:byte list`; `p:bool`]
+                 TLS_RD_SHAPE_HEAD_OK_CCS) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN
+      UNDISCH_TAC `tls_g_tr g1 = APPEND (tls_g_tr g)
+        (tls_rec_evs (tls_hb (tls_g_tr g) (tls_g_ri g))
+           (TlsRec (word 20) d p))` THEN
+      REWRITE_TAC[tls_rec_evs; TLS_W20_NE_W22];
+      DISCH_THEN ACCEPT_TAC];
+    MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `g:tls_ghost`;
+                  `g1:tls_ghost`; `t:byte`; `d:byte list`; `p:bool`]
+                 TLS_RD_SHAPE_HEAD_OK_NOEV) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN
+      UNDISCH_TAC `tls_g_tr g1 = APPEND (tls_g_tr g)
+        (tls_rec_evs (tls_hb (tls_g_tr g) (tls_g_ri g))
+           (TlsRec t d p))` THEN
+      ASM_REWRITE_TAC[tls_rec_evs; APPEND_NIL];
+      DISCH_THEN ACCEPT_TAC]]);;

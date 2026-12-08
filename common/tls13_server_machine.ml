@@ -142,11 +142,41 @@ let tls_srv_waits = new_definition
  `tls_srv_waits (st:tls_server_state) <=>
     st = S_START \/ st = S_WAIT_FINISHED`;;
 
+(* THE VIEW WITH UNPROCESSED BYTES: tls_srv_view with the handshake data of  *)
+(* the records read beyond the messages of the trace any bytes u (not        *)
+(* necessarily an incomplete tail: inside the driver, between the reading of *)
+(* a record and the processing of its messages).                             *)
+
+let tls_view_mid = new_definition
+ `tls_view_mid P cfg (ss:byte list) (tr:tls_ev list) (ri:tls_rec list)
+               (ro:tls_rec list) (R:byte list) (rest:byte list)
+               (S:byte list) (u:byte list) (st:tls_server_state)
+               (part:bool) <=>
+    ?R0.
+       tls_srv_trace P cfg ss tr st /\
+       R = APPEND R0 rest /\
+       tls_wire_in P (tls_ms_suite (tls_ev_msgs tr)) ss
+         (tls_sh_prefix (tls_ev_msgs tr)) 0 ri R0 /\
+       tls_ri_epochs (tls_sent_sh (tls_ev_msgs tr)) ri /\
+       tls_in_hs ri = APPEND (ITLIST APPEND (tls_ev_recv_msgs tr) []) u /\
+       tls_in_ccs_off 0 ri = tls_ev_ccs_off 0 tr /\
+       tls_ro_ok part (tls_items T [] tr) ro /\
+       tls_is_prefix S (tls_srv_wire P tr ss ro)`;;
+
+(* A complete handshake message: the 4 bytes of its header (the type and the *)
+(* 24-bit length of the body) and as many bytes of body as the header says.  *)
+
+let tls_hs_complete = new_definition
+ `tls_hs_complete (m:byte list) <=>
+    4 <= LENGTH m /\ LENGTH m = 4 + tls_num [EL 1 m; EL 2 m; EL 3 m]`;;
+
 (* EXIT. Either the next record to read starts with a byte that has the bit  *)
 (* 7 set (class X0, tls_x0), or a ClientHello is followed in its record by   *)
 (* the beginning of another message (X7, tls_x7), or a change_cipher_spec    *)
 (* record follows the beginning of the second ClientHello (X8, tls_x8), or   *)
-(* the bytes read R                                                          *)
+(* a handshake record holds, after the messages of the trace, a complete     *)
+(* message followed by at least one more byte (X9, tls_x9), or the bytes     *)
+(* read R                                                                    *)
 (* contain a complete ClientHello that is in one of the classes X1 to X6     *)
 (* (tls_exit_ch) after a legal exchange that is MAXIMAL: the server owes     *)
 (* nothing at that point (its state of A.2 is one in which it waits for the  *)
@@ -193,14 +223,388 @@ let tls_x8 = new_definition
       ~(tls_in_hs ri' = ITLIST APPEND (tls_ev_recv_msgs tr) []) /\
       S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
 
+(* X9: the last record read is a handshake record (plaintext or protected)   *)
+(* whose fragment d ends a complete message m that follows the messages of   *)
+(* the trace and is followed, in the same record, by at least one more byte  *)
+(* (junk: ANY bytes, complete messages or not). The loop of                  *)
+(* s2n_handshake_message_process takes the messages of a record one at a     *)
+(* time and calls the handler of m as soon as m is complete, with the bytes  *)
+(* of the record that follow it still unread: the contracts of the handlers  *)
+(* need the record consumed, and nothing is said of the handlers on such a   *)
+(* record. In the scope no conformant client sends one (its flight is a      *)
+(* ClientHello alone, then its Finished alone: RFC 8446, 5.1 lets a sender   *)
+(* put several messages in a record, but that needs client authentication or *)
+(* post-handshake messages, which the scope excludes) and the image fails on *)
+(* it (BAD_MESSAGE at the entry of the table that follows the first          *)
+(* message; the echo of X7 for the beginning of a message after a            *)
+(* ClientHello). The witness is the view BEFORE the messages of the          *)
+(* record are processed (tls_view_mid: the unprocessed bytes are m and       *)
+(* junk), after a maximal exchange: the server waits for the client and the  *)
+(* bytes sent are those of the trace. Like X7 the class is a property of the *)
+(* bytes read and sent and holds as soon as the record has been read, before *)
+(* any message of it is processed. X7 stays a class of its own: its witness  *)
+(* has the ClientHello in the trace (RECVD_CH), the view at the LATER states *)
+(* of the same record (the loop of message_process after the handler of the  *)
+(* ClientHello, the head of the next pass of the driver, the postcondition   *)
+(* of message_process), where the trace before the message is not the ghost  *)
+(* state's own.                                                              *)
+
+let tls_x9 = new_definition
+ `tls_x9 P cfg (R:byte list) (S:byte list) <=>
+    ?ss tr ri' d p ro rest st m junk S0.
+      tls_view_mid P cfg ss tr (APPEND ri' [TlsRec (word 22) d p]) ro R rest
+                   S0 (APPEND m junk) st F /\
+      tls_hs_complete m /\ ~(junk = []) /\ LENGTH junk < LENGTH d /\
+      tls_srv_waits st /\
+      S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
+
 let tls_srv_exit = new_definition
  `tls_srv_exit P cfg (R:byte list) (S:byte list) <=>
     tls_x0 P cfg R S \/ tls_x7 P cfg R S \/ tls_x8 P cfg R S \/
+    tls_x9 P cfg R S \/
     ?ss tr ri ro rest pend st S0.
       tls_srv_view P cfg ss tr ri ro R rest S0 pend st F /\
       ~(pend = []) /\ tls_exit_msg P cfg (tls_ev_msgs tr) pend /\
       tls_srv_waits st /\
       S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The exit predicate is monotone in the bytes read and the bytes sent: more *)
+(* bytes after the ones of a class are in the class (the witnesses are those *)
+(* of the shorter bytes, the longer R only lengthens their rest). Nothing is *)
+(* claimed after an exit, and the exit does not go away.                     *)
+(* ------------------------------------------------------------------------- *)
+
+let TLS_VIEW_MID_MORE = prove
+ (`!P cfg ss tr ri ro R rest S u st part (more:byte list).
+     tls_view_mid P cfg ss tr ri ro R rest S u st part
+     ==> tls_view_mid P cfg ss tr ri ro (APPEND R more) (APPEND rest more)
+           S u st part`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_view_mid] THEN
+  DISCH_THEN(X_CHOOSE_THEN `R0:byte list` STRIP_ASSUME_TAC) THEN
+  EXISTS_TAC `R0:byte list` THEN ASM_REWRITE_TAC[APPEND_ASSOC]);;
+
+let TLS_VIEW_MORE = prove
+ (`!P cfg ss tr ri ro R rest S pend st part (more:byte list).
+     tls_srv_view P cfg ss tr ri ro R rest S pend st part
+     ==> tls_srv_view P cfg ss tr ri ro (APPEND R more) (APPEND rest more)
+           S pend st part`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_srv_view] THEN
+  DISCH_THEN(X_CHOOSE_THEN `R0:byte list` (X_CHOOSE_THEN `hb:byte list`
+    STRIP_ASSUME_TAC)) THEN
+  MAP_EVERY EXISTS_TAC [`R0:byte list`; `hb:byte list`] THEN
+  ASM_REWRITE_TAC[APPEND_ASSOC]);;
+
+let TLS_IS_PREFIX_APPEND_R = prove
+ (`!(a:A list) b c. tls_is_prefix a b ==> tls_is_prefix a (APPEND b c)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_is_prefix] THEN
+  DISCH_THEN(X_CHOOSE_THEN `d:A list` (SUBST1_TAC o SYM)) THEN
+  EXISTS_TAC `APPEND d (c:A list)` THEN REWRITE_TAC[APPEND_ASSOC]);;
+
+let TLS_X0_MONO = prove
+ (`!P cfg R S (more:byte list) (more':byte list).
+     tls_x0 P cfg R S
+     ==> tls_x0 P cfg (APPEND R more) (APPEND S more')`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_x0] THEN
+  DISCH_THEN(X_CHOOSE_THEN `ss:byte list` (X_CHOOSE_THEN `tr:tls_ev list`
+    (X_CHOOSE_THEN `ri:tls_rec list` (X_CHOOSE_THEN `ro:tls_rec list`
+    (X_CHOOSE_THEN `rest:byte list` (X_CHOOSE_THEN `st:tls_server_state`
+    (X_CHOOSE_THEN `S0:byte list` STRIP_ASSUME_TAC))))))) THEN
+  MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`; `ri:tls_rec list`;
+    `ro:tls_rec list`; `APPEND (rest:byte list) more`; `st:tls_server_state`;
+    `S0:byte list`] THEN
+  REPEAT CONJ_TAC THENL
+   [MATCH_MP_TAC TLS_VIEW_MORE THEN ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[APPEND_EQ_NIL];
+    ASM_REWRITE_TAC[HD_APPEND];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    MATCH_MP_TAC TLS_IS_PREFIX_APPEND_R THEN ASM_REWRITE_TAC[]]);;
+
+let TLS_X7_MONO = prove
+ (`!P cfg R S (more:byte list) (more':byte list).
+     tls_x7 P cfg R S
+     ==> tls_x7 P cfg (APPEND R more) (APPEND S more')`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_x7] THEN
+  DISCH_THEN(X_CHOOSE_THEN `ss:byte list` (X_CHOOSE_THEN `tr:tls_ev list`
+    (X_CHOOSE_THEN `ri':tls_rec list` (X_CHOOSE_THEN `d:byte list`
+    (X_CHOOSE_THEN `ro:tls_rec list` (X_CHOOSE_THEN `rest:byte list`
+    (X_CHOOSE_THEN `junk:byte list` (X_CHOOSE_THEN `S0:byte list`
+    STRIP_ASSUME_TAC)))))))) THEN
+  MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`;
+    `ri':tls_rec list`; `d:byte list`; `ro:tls_rec list`;
+    `APPEND (rest:byte list) more`; `junk:byte list`; `S0:byte list`] THEN
+  REPEAT CONJ_TAC THENL
+   [MATCH_MP_TAC TLS_VIEW_MORE THEN ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    MATCH_MP_TAC TLS_IS_PREFIX_APPEND_R THEN ASM_REWRITE_TAC[]]);;
+
+let TLS_X8_MONO = prove
+ (`!P cfg R S (more:byte list) (more':byte list).
+     tls_x8 P cfg R S
+     ==> tls_x8 P cfg (APPEND R more) (APPEND S more')`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_x8] THEN
+  DISCH_THEN(X_CHOOSE_THEN `ss:byte list` (X_CHOOSE_THEN `tr:tls_ev list`
+    (X_CHOOSE_THEN `ri':tls_rec list` (X_CHOOSE_THEN `ro:tls_rec list`
+    (X_CHOOSE_THEN `v:int16` (X_CHOOSE_THEN `rest:byte list`
+    (X_CHOOSE_THEN `S0:byte list` STRIP_ASSUME_TAC))))))) THEN
+  MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`;
+    `ri':tls_rec list`; `ro:tls_rec list`; `v:int16`;
+    `APPEND (rest:byte list) more`; `S0:byte list`] THEN
+  REPEAT CONJ_TAC THENL
+   [FIRST_X_ASSUM(MP_TAC o SPEC `more:byte list` o MATCH_MP TLS_VIEW_MORE) THEN
+    REWRITE_TAC[APPEND_ASSOC];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    MATCH_MP_TAC TLS_IS_PREFIX_APPEND_R THEN ASM_REWRITE_TAC[]]);;
+
+let TLS_X9_MONO = prove
+ (`!P cfg R S (more:byte list) (more':byte list).
+     tls_x9 P cfg R S
+     ==> tls_x9 P cfg (APPEND R more) (APPEND S more')`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_x9] THEN
+  DISCH_THEN(X_CHOOSE_THEN `ss:byte list` (X_CHOOSE_THEN `tr:tls_ev list`
+    (X_CHOOSE_THEN `ri':tls_rec list` (X_CHOOSE_THEN `d:byte list`
+    (X_CHOOSE_THEN `p:bool` (X_CHOOSE_THEN `ro:tls_rec list`
+    (X_CHOOSE_THEN `rest:byte list` (X_CHOOSE_THEN `st:tls_server_state`
+    (X_CHOOSE_THEN `m:byte list` (X_CHOOSE_THEN `junk:byte list`
+    (X_CHOOSE_THEN `S0:byte list` STRIP_ASSUME_TAC)))))))))))  THEN
+  MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`;
+    `ri':tls_rec list`; `d:byte list`; `p:bool`; `ro:tls_rec list`;
+    `APPEND (rest:byte list) more`; `st:tls_server_state`; `m:byte list`;
+    `junk:byte list`; `S0:byte list`] THEN
+  REPEAT CONJ_TAC THENL
+   [MATCH_MP_TAC TLS_VIEW_MID_MORE THEN ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    MATCH_MP_TAC TLS_IS_PREFIX_APPEND_R THEN ASM_REWRITE_TAC[]]);;
+
+let TLS_SRV_EXIT_MONO = prove
+ (`!P cfg R S (more:byte list) (more':byte list).
+     tls_srv_exit P cfg R S
+     ==> tls_srv_exit P cfg (APPEND R more) (APPEND S more')`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_srv_exit] THEN
+  DISCH_THEN(REPEAT_TCL DISJ_CASES_THEN ASSUME_TAC) THENL
+   [ASM_MESON_TAC[TLS_X0_MONO];
+    ASM_MESON_TAC[TLS_X7_MONO];
+    ASM_MESON_TAC[TLS_X8_MONO];
+    ASM_MESON_TAC[TLS_X9_MONO];
+    DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN
+    FIRST_X_ASSUM(X_CHOOSE_THEN `ss:byte list` (X_CHOOSE_THEN `tr:tls_ev list`
+      (X_CHOOSE_THEN `ri:tls_rec list` (X_CHOOSE_THEN `ro:tls_rec list`
+      (X_CHOOSE_THEN `rest:byte list` (X_CHOOSE_THEN `pend:byte list`
+      (X_CHOOSE_THEN `st:tls_server_state` (X_CHOOSE_THEN `S0:byte list`
+      STRIP_ASSUME_TAC)))))))) THEN
+    MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`;
+      `ri:tls_rec list`; `ro:tls_rec list`; `APPEND (rest:byte list) more`;
+      `pend:byte list`; `st:tls_server_state`; `S0:byte list`] THEN
+    REPEAT CONJ_TAC THENL
+     [MATCH_MP_TAC TLS_VIEW_MORE THEN ASM_REWRITE_TAC[];
+      ASM_REWRITE_TAC[];
+      ASM_REWRITE_TAC[];
+      ASM_REWRITE_TAC[];
+      ASM_REWRITE_TAC[];
+      MATCH_MP_TAC TLS_IS_PREFIX_APPEND_R THEN ASM_REWRITE_TAC[]]]);;
+
+let TLS_SRV_EXIT_MONO_PREFIX = prove
+ (`!P cfg R S R2 S2.
+     tls_srv_exit P cfg R S /\ tls_is_prefix R R2 /\ tls_is_prefix S S2
+     ==> tls_srv_exit P cfg R2 S2`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_is_prefix] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC (CONJUNCTS_THEN2
+    (X_CHOOSE_THEN `more:byte list` (SUBST_ALL_TAC o SYM))
+    (X_CHOOSE_THEN `more':byte list` (SUBST_ALL_TAC o SYM)))) THEN
+  MATCH_MP_TAC TLS_SRV_EXIT_MONO THEN ASM_REWRITE_TAC[]);;
+
+
+(* ------------------------------------------------------------------------- *)
+(* The class X9 from the view before the messages of a record: the           *)
+(* unprocessed handshake bytes u = hb ++ d (hb: the incomplete tail that the *)
+(* earlier records left, d: the fragment of the last record, a handshake     *)
+(* record) are either an incomplete message, or exactly one complete message *)
+(* (and then the view has it as the pending message, nothing after it), or   *)
+(* the bytes are in the class X9: the first complete message is followed by  *)
+(* more bytes, all in the fragment d (hb is incomplete, so that the message  *)
+(* ends in d). The server is supposed to wait (the A.2 state) with the bytes *)
+(* sent those of the trace, as at the head of a read iteration.              *)
+(*                                                                           *)
+(* Where the hypotheses of TLS_X9_OF_PEND and TLS_X9_OF_MID come from, for   *)
+(* the proof of s2n_handshake_read_io, which applies them after              *)
+(* s2n_handshake_message_process returns: tls_srv_waits st and S =           *)
+(* tls_srv_wire (the server waits and everything is sent) are NOT in the     *)
+(* statement of message_process: rio supplies them from its own precondition *)
+(* (tls_in_wait, tls_g_S g = tls_g_wire P g) and the position of the loop;   *)
+(* the view tls_view_mid of the unprocessed bytes hb ++ d, with hb           *)
+(* incomplete, is in s2n_drv_inv_mid at the entry of message_process (d is   *)
+(* the fragment in the stuffer in, hb the incomplete tail in handshake.io);  *)
+(* ~tls_srv_exit is the case in which the escape was not taken.              *)
+(* ------------------------------------------------------------------------- *)
+
+let TLS_HS_SPLIT = prove
+ (`!u:byte list.
+     ~tls_hs_incomplete u
+     ==> ?m junk. u = APPEND m junk /\ tls_hs_complete m`,
+  GEN_TAC THEN REWRITE_TAC[tls_hs_incomplete; tls_hs_complete] THEN
+  REWRITE_TAC[DE_MORGAN_THM; NOT_LT] THEN STRIP_TAC THEN
+  EXISTS_TAC `SUB_LIST(0,4 + tls_num [EL 1 u; EL 2 u; EL 3 u]) u
+              :byte list` THEN
+  EXISTS_TAC `SUB_LIST(4 + tls_num [EL 1 u; EL 2 u; EL 3 u],
+                       LENGTH u - (4 + tls_num [EL 1 u; EL 2 u; EL 3 u])) u
+              :byte list` THEN
+  ABBREV_TAC `k = 4 + tls_num [EL 1 (u:byte list); EL 2 u; EL 3 u]` THEN
+  SUBGOAL_THEN `u:byte list =
+    APPEND (SUB_LIST(0,k) u)
+           (SUB_LIST(k,LENGTH u - k) u)` ASSUME_TAC THENL
+   [MP_TAC(ISPECL [`u:byte list`; `k:num`; `LENGTH(u:byte list) - k`; `0`]
+                  SUB_LIST_SPLIT) THEN
+    SUBGOAL_THEN `k + LENGTH(u:byte list) - k = LENGTH u` SUBST1_TAC THENL
+     [ASM_ARITH_TAC; ALL_TAC] THEN
+    REWRITE_TAC[ADD_CLAUSES; SUB_LIST_LENGTH];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `LENGTH(SUB_LIST(0,k) (u:byte list)) = k` ASSUME_TAC THENL
+   [REWRITE_TAC[LENGTH_SUB_LIST] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN `!i. i < k ==> EL i (SUB_LIST(0,k) (u:byte list)) = EL i u`
+    ASSUME_TAC THENL
+   [REPEAT STRIP_TAC THEN
+    FIRST_X_ASSUM(fun th ->
+      if is_eq(concl th) && lhand(concl th) = `u:byte list` then
+        GEN_REWRITE_TAC (RAND_CONV o ONCE_DEPTH_CONV) [th] else NO_TAC) THEN
+    REWRITE_TAC[EL_APPEND] THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN `4 <= k` ASSUME_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN `EL 1 (SUB_LIST(0,k) (u:byte list)) = EL 1 u /\
+                EL 2 (SUB_LIST(0,k) u) = EL 2 u /\
+                EL 3 (SUB_LIST(0,k) u) = EL 3 u`
+    (fun th -> REWRITE_TAC[th]) THENL
+   [REPEAT CONJ_TAC THEN FIRST_X_ASSUM MATCH_MP_TAC THEN ASM_ARITH_TAC;
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(fun th ->
+    if concl th = `LENGTH(SUB_LIST(0,k) (u:byte list)) = k`
+    then REWRITE_TAC[th] else NO_TAC) THEN
+  ASM_ARITH_TAC);;
+
+let TLS_HS_INCOMPLETE_SHORTER = prove
+ (`!hb d m junk:byte list.
+     tls_hs_incomplete hb /\ tls_hs_complete m /\
+     APPEND hb d = APPEND m junk
+     ==> LENGTH hb < LENGTH m`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_hs_incomplete; tls_hs_complete] THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  ASM_CASES_TAC `LENGTH(hb:byte list) < LENGTH(m:byte list)` THEN
+  ASM_REWRITE_TAC[] THEN
+  SUBGOAL_THEN `!i. i < 4 ==> EL i (hb:byte list) = EL i m` ASSUME_TAC THENL
+   [REPEAT STRIP_TAC THEN
+    SUBGOAL_THEN `i < LENGTH(hb:byte list) /\ i < LENGTH(m:byte list)`
+      ASSUME_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+    SUBGOAL_THEN `EL i (APPEND hb (d:byte list)) =
+                  EL i (APPEND m (junk:byte list))` MP_TAC THENL
+     [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    ASM_REWRITE_TAC[EL_APPEND];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `EL 1 (hb:byte list) = EL 1 m /\ EL 2 hb = EL 2 m /\
+                EL 3 hb = EL 3 m` MP_TAC THENL
+   [REPEAT CONJ_TAC THEN FIRST_X_ASSUM MATCH_MP_TAC THEN ARITH_TAC;
+    ALL_TAC] THEN
+  DISCH_THEN(fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th])) THEN
+  ASM_ARITH_TAC);;
+
+let TLS_VIEW_OF_MID_ANY = prove
+ (`!P cfg ss tr ri ro R rest S u st part.
+     tls_view_mid P cfg ss tr ri ro R rest S u st part
+     ==> tls_srv_view P cfg ss tr ri ro R rest S u st part`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_view_mid; tls_srv_view] THEN
+  STRIP_TAC THEN MAP_EVERY EXISTS_TAC [`R0:byte list`; `[]:byte list`] THEN
+  ASM_REWRITE_TAC[APPEND_NIL; tls_hs_incomplete; LENGTH; ARITH]);;
+
+let TLS_X9_OF_MID = prove
+ (`!P cfg ss tr ri' d p ro R rest S hb st m junk.
+     tls_view_mid P cfg ss tr (APPEND ri' [TlsRec (word 22) d p]) ro R rest S
+       (APPEND hb d) st F /\
+     tls_hs_incomplete hb /\ tls_srv_waits st /\
+     S = tls_srv_wire P tr ss ro /\
+     APPEND hb d = APPEND m junk /\ tls_hs_complete m /\ ~(junk = [])
+     ==> tls_srv_exit P cfg R S`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[tls_srv_exit] THEN
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ1_TAC THEN
+  REWRITE_TAC[tls_x9] THEN
+  MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`;
+    `ri':tls_rec list`; `d:byte list`; `p:bool`; `ro:tls_rec list`;
+    `rest:byte list`; `st:tls_server_state`; `m:byte list`;
+    `junk:byte list`; `S:byte list`] THEN
+  SUBGOAL_THEN `LENGTH(hb:byte list) < LENGTH(m:byte list)` ASSUME_TAC THENL
+   [MATCH_MP_TAC TLS_HS_INCOMPLETE_SHORTER THEN
+    MAP_EVERY EXISTS_TAC [`d:byte list`; `junk:byte list`] THEN
+    ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `LENGTH(junk:byte list) < LENGTH(d:byte list)` ASSUME_TAC THENL
+   [UNDISCH_TAC `APPEND hb d = APPEND m (junk:byte list)` THEN
+    DISCH_THEN(MP_TAC o AP_TERM `LENGTH:byte list->num`) THEN
+    REWRITE_TAC[LENGTH_APPEND] THEN UNDISCH_TAC `LENGTH(hb:byte list) <
+      LENGTH(m:byte list)` THEN ARITH_TAC;
+    ALL_TAC] THEN
+  SUBGOAL_THEN `tls_view_mid P cfg ss tr
+      (APPEND ri' [TlsRec (word 22) d p]) ro R rest S (APPEND m junk) st F`
+    ASSUME_TAC THENL
+   [UNDISCH_TAC `tls_view_mid P cfg ss tr
+      (APPEND ri' [TlsRec (word 22) d p]) ro R rest S (APPEND hb d) st F` THEN
+    FIRST_ASSUM(fun th ->
+      if concl th = `APPEND hb d = APPEND m (junk:byte list)`
+      then REWRITE_TAC[th] else NO_TAC);
+    ALL_TAC] THEN
+  REPEAT CONJ_TAC THEN
+  FIRST [FIRST_ASSUM ACCEPT_TAC;
+         REWRITE_TAC[tls_is_prefix] THEN EXISTS_TAC `[]:byte list` THEN
+         REWRITE_TAC[APPEND_NIL]]);;
+
+let TLS_X9_OF_PEND = prove
+ (`!P cfg ss tr ri' d p ro R rest S hb st.
+     tls_view_mid P cfg ss tr (APPEND ri' [TlsRec (word 22) d p]) ro R rest S
+       (APPEND hb d) st F /\
+     tls_hs_incomplete hb /\ tls_srv_waits st /\
+     S = tls_srv_wire P tr ss ro /\
+     ~tls_srv_exit P cfg R S
+     ==> tls_hs_incomplete (APPEND hb d) \/
+         tls_hs_complete (APPEND hb d) /\
+         tls_srv_view P cfg ss tr (APPEND ri' [TlsRec (word 22) d p]) ro R
+           rest S (APPEND hb d) st F`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  ASM_CASES_TAC `tls_hs_incomplete (APPEND hb d:byte list)` THENL
+   [DISJ1_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISJ2_TAC THEN
+  MP_TAC(SPEC `APPEND hb d:byte list` TLS_HS_SPLIT) THEN
+  ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISCH_THEN(X_CHOOSE_THEN `m:byte list`
+    (X_CHOOSE_THEN `junk:byte list` STRIP_ASSUME_TAC)) THEN
+  ASM_CASES_TAC `junk:byte list = []` THENL
+   [SUBGOAL_THEN `APPEND hb d:byte list = m` ASSUME_TAC THENL
+     [FIRST_X_ASSUM(fun th ->
+        if concl th = `junk:byte list = []` then SUBST_ALL_TAC th
+        else NO_TAC) THEN
+      UNDISCH_TAC `APPEND hb d = APPEND m ([]:byte list)` THEN
+      REWRITE_TAC[APPEND_NIL];
+      ALL_TAC] THEN
+    CONJ_TAC THENL
+     [FIRST_X_ASSUM(fun th -> if concl th = `APPEND hb d:byte list = m`
+                              then REWRITE_TAC[th] else NO_TAC) THEN
+      FIRST_ASSUM ACCEPT_TAC;
+      MATCH_MP_TAC TLS_VIEW_OF_MID_ANY THEN FIRST_ASSUM ACCEPT_TAC];
+    MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `ss:byte list`;
+                  `tr:tls_ev list`; `ri':tls_rec list`; `d:byte list`;
+                  `p:bool`; `ro:tls_rec list`; `R:byte list`;
+                  `rest:byte list`; `S:byte list`; `hb:byte list`;
+                  `st:tls_server_state`; `m:byte list`; `junk:byte list`]
+                 TLS_X9_OF_MID) THEN
+    ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[]]);;
 
 (* The outcomes of a call: done (the handshake is complete and everything    *)
 (* is sent), blocked on read (the callback has nothing more: the server      *)

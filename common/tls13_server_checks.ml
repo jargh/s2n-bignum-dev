@@ -438,7 +438,8 @@ let W20_22 = prove(`~(word 20:byte = word 22)`,
 
 let TLS_EXIT_NO_HIDING = prove
  (`!P cfg v m1 m2.
-     tls_cmsg m1 /\ tls_cmsg m2 /\ LENGTH (APPEND m1 m2) < 65536
+     tls_cmsg m1 /\ tls_cmsg m2 /\ LENGTH (APPEND m1 m2) < 65536 /\
+     ~tls_x9 P cfg (tls_record(word 22,v,APPEND m1 m2)) []
      ==> ~tls_srv_exit P cfg (tls_record(word 22,v,APPEND m1 m2)) []`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   REWRITE_TAC[tls_srv_exit; tls_x0; tls_x7; tls_x8] THEN
@@ -514,6 +515,7 @@ let TLS_EXIT_NO_HIDING = prove
    RULE_ASSUM_TAC(REWRITE_RULE[tls_record; APPEND; CONS_11; W20_22;
                                NOT_CONS_NIL]) THEN
    FIRST_ASSUM CONTR_TAC;
+    DISCH_TAC THEN ASM_MESON_TAC[];
     DISCH_THEN(X_CHOOSE_THEN `ss:byte list` (X_CHOOSE_THEN `tr:tls_ev list`
       (X_CHOOSE_THEN `ri:tls_rec list` (X_CHOOSE_THEN `ro:tls_rec list`
       (X_CHOOSE_THEN `rest:byte list` (X_CHOOSE_THEN `pend:byte list`
@@ -564,6 +566,153 @@ let TLS_EXIT_NO_HIDING = prove
      ALL_TAC] THEN
    REWRITE_TAC[CONS_11; NOT_CONS_NIL]]);;
 
+(* The class X9 (tls_x9): a record that holds a complete message followed by *)
+(* more bytes is in the class for any bytes sent (nothing is claimed after   *)
+(* it): the coalesced record of RFC 8446, 5.1, which the scope excludes and  *)
+(* the image rejects. With the hypothesis of TLS_EXIT_NO_HIDING, X9 is the   *)
+(* only class that such a record can be in.                                  *)
+
+let TLS_SRV_TRACE_NIL = prove
+ (`!P cfg ss. tls_srv_trace P cfg ss [] S_START`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_srv_trace; tls_srv_legal] THEN
+  EXISTS_TAC `[]:tls_server_record_event list` THEN
+  REWRITE_TAC[MAP; tls_server_handshake_events; ITLIST;
+              TLS_SERVER_RUN_CLAUSES; tls_srv_ccs_ok; tls_srv_auth_ok;
+              tls_opt_all; tls_ms_ch1; tls_first_dec; tls_ev_msgs;
+              tls_srv_ccs_first]);;
+
+let W22_21 = prove(`~(word 22:byte = word 21)`, CONV_TAC WORD_REDUCE_CONV);;
+
+let TLS_X9_COALESCED = prove
+ (`!P cfg v m1 m2 S.
+     tls_hs_complete m1 /\ ~(m2 = []) /\ LENGTH (APPEND m1 m2) <= 17535
+     ==> tls_srv_exit P cfg (tls_record(word 22,v,APPEND m1 m2)) S`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[tls_srv_exit] THEN
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ1_TAC THEN
+  REWRITE_TAC[tls_x9] THEN
+  MAP_EVERY EXISTS_TAC [`[]:byte list`; `[]:tls_ev list`;
+    `[]:tls_rec list`; `APPEND (m1:byte list) m2`; `F`; `[]:tls_rec list`;
+    `[]:byte list`; `S_START`; `m1:byte list`; `m2:byte list`;
+    `[]:byte list`] THEN
+  REPEAT CONJ_TAC THENL
+   [REWRITE_TAC[tls_view_mid; APPEND] THEN
+    EXISTS_TAC `tls_record(word 22:byte,v,APPEND (m1:byte list) m2)` THEN
+    REPEAT CONJ_TAC THENL
+     [REWRITE_TAC[TLS_SRV_TRACE_NIL];
+      REWRITE_TAC[APPEND_NIL];
+      REWRITE_TAC[tls_wire_in] THEN
+      MAP_EVERY EXISTS_TAC
+        [`tls_record(word 22:byte,v,APPEND (m1:byte list) m2)`;
+         `[]:byte list`] THEN
+      REWRITE_TAC[APPEND_NIL; COND_CLAUSES; tls_wire_in] THEN
+      EXISTS_TAC `v:int16` THEN ASM_REWRITE_TAC[];
+      REWRITE_TAC[tls_ri_epochs; W22_21];
+      REWRITE_TAC[tls_in_hs; tls_ev_recv_msgs; ITLIST; APPEND; APPEND_NIL];
+      REWRITE_TAC[tls_in_ccs_off; tls_ev_ccs_off; APPEND; ADD_CLAUSES];
+      REWRITE_TAC[tls_items; tls_flush; tls_ro_ok];
+      REWRITE_TAC[tls_srv_wire; tls_wire_out; tls_is_prefix; APPEND] THEN
+      MESON_TAC[]];
+    FIRST_ASSUM ACCEPT_TAC;
+    FIRST_ASSUM ACCEPT_TAC;
+    UNDISCH_TAC `tls_hs_complete m1` THEN REWRITE_TAC[tls_hs_complete] THEN
+    REWRITE_TAC[LENGTH_APPEND] THEN ARITH_TAC;
+    REWRITE_TAC[tls_srv_waits];
+    REWRITE_TAC[tls_srv_wire; tls_wire_out];
+    REWRITE_TAC[tls_is_prefix; APPEND] THEN MESON_TAC[]]);;
+
+(* The class X9 is not a wildcard: a record with exactly one complete        *)
+(* message (the ClientHello of RFC 8448, for instance) is not in it, for any *)
+(* bytes sent (the decomposition of the handshake bytes into complete        *)
+(* messages is unique: a message that is followed by more bytes is not the   *)
+(* whole record).                                                            *)
+
+let TLS_HS_COMPLETE_PREFIX = prove
+ (`!a b x y:byte list.
+     tls_hs_complete a /\ tls_hs_complete b /\ APPEND a x = APPEND b y
+     ==> a = b /\ x = y`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_hs_complete] THEN STRIP_TAC THEN
+  SUBGOAL_THEN `!i. i < 4 ==> EL i (a:byte list) = EL i b` ASSUME_TAC THENL
+   [REPEAT STRIP_TAC THEN
+    SUBGOAL_THEN `EL i (APPEND a (x:byte list)) =
+                  EL i (APPEND b (y:byte list))` MP_TAC THENL
+     [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    SUBGOAL_THEN `i < LENGTH(a:byte list) /\ i < LENGTH(b:byte list)`
+      ASSUME_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+    ASM_REWRITE_TAC[EL_APPEND];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `EL 1 (a:byte list) = EL 1 b /\ EL 2 a = EL 2 b /\
+                EL 3 a = EL 3 b` MP_TAC THENL
+   [REPEAT CONJ_TAC THEN FIRST_X_ASSUM MATCH_MP_TAC THEN ARITH_TAC;
+    ALL_TAC] THEN
+  DISCH_THEN(fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th])) THEN
+  SUBGOAL_THEN `LENGTH(a:byte list) = LENGTH(b:byte list)` ASSUME_TAC THENL
+   [ASM_ARITH_TAC; ALL_TAC] THEN
+  MP_TAC(ISPECL [`a:byte list`; `b:byte list`; `x:byte list`;
+                 `y:byte list`] APPEND_SAME_LENGTH) THEN
+  ASM_REWRITE_TAC[]);;
+
+let TLS_X9_NOT_SINGLE = prove
+ (`!P cfg v m0 S.
+     tls_cmsg m0 /\ LENGTH m0 < 65536
+     ==> ~tls_x9 P cfg (tls_record(word 22,v,m0)) S`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[tls_x9] THEN
+  DISCH_THEN(X_CHOOSE_THEN `ss:byte list` (X_CHOOSE_THEN `tr:tls_ev list`
+    (X_CHOOSE_THEN `ri':tls_rec list` (X_CHOOSE_THEN `d:byte list`
+    (X_CHOOSE_THEN `p:bool` (X_CHOOSE_THEN `ro:tls_rec list`
+    (X_CHOOSE_THEN `rest:byte list` (X_CHOOSE_THEN `st:tls_server_state`
+    (X_CHOOSE_THEN `m:byte list` (X_CHOOSE_THEN `junk:byte list`
+    (X_CHOOSE_THEN `S0:byte list` STRIP_ASSUME_TAC)))))))))))  THEN
+  MP_TAC(MATCH_MP TLS_VIEW_OF_MID_ANY (ASSUME `tls_view_mid P cfg ss tr
+     (APPEND ri' [TlsRec (word 22) d p]) ro (tls_record(word 22,v,m0)) rest
+     S0 (APPEND m junk) st F`)) THEN
+  DISCH_THEN(fun th -> MP_TAC(CONJ th
+    (ASSUME `LENGTH (m0:byte list) < 65536`))) THEN
+  DISCH_THEN(MP_TAC o MATCH_MP (SPECL [`P:tls_prims`; `cfg:tls_cfg`;
+    `ss:byte list`; `tr:tls_ev list`;
+    `APPEND (ri':tls_rec list) [TlsRec (word 22) d p]`; `ro:tls_rec list`;
+    `rest:byte list`; `S0:byte list`; `APPEND (m:byte list) junk`;
+    `st:tls_server_state`; `F`; `v:int16`; `m0:byte list`]
+    TLS_VIEW_SINGLE)) THEN
+  DISCH_THEN(DISJ_CASES_THEN2
+    (fun th -> MP_TAC th THEN REWRITE_TAC[APPEND_EQ_NIL; NOT_CONS_NIL] THEN
+               MESON_TAC[])
+    (CONJUNCTS_THEN2 ASSUME_TAC (CONJUNCTS_THEN2 ASSUME_TAC
+       (X_CHOOSE_THEN `hb:byte list` STRIP_ASSUME_TAC)))) THEN
+  MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `ss:byte list`;
+                `tr:tls_ev list`; `st:tls_server_state`] TLS_TRACE_CMSG) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  MP_TAC(MATCH_MP TLS_CMSG_HS_COMPLETE (ASSUME `tls_cmsg m0`)) THEN
+  DISCH_TAC THEN
+  DISJ_CASES_THEN2 ASSUME_TAC
+    (X_CHOOSE_THEN `m1:byte list` (X_CHOOSE_THEN `ms':(byte list)list`
+       ASSUME_TAC)) (ISPEC `tls_ev_recv_msgs tr` list_CASES) THENL
+   [MP_TAC(SPECL [`m:byte list`; `m0:byte list`;
+                  `APPEND (junk:byte list) hb`; `[]:byte list`]
+                 TLS_HS_COMPLETE_PREFIX) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[ITLIST; APPEND; APPEND_NIL; APPEND_ASSOC];
+      ALL_TAC] THEN
+    DISCH_THEN(MP_TAC o CONJUNCT2) THEN REWRITE_TAC[APPEND_EQ_NIL] THEN
+    ASM_MESON_TAC[];
+    SUBGOAL_THEN `tls_cmsg (m1:byte list)` ASSUME_TAC THENL
+     [UNDISCH_TAC `ALL tls_cmsg (tls_ev_recv_msgs tr)` THEN
+      ASM_REWRITE_TAC[ALL] THEN MESON_TAC[];
+      ALL_TAC] THEN
+    MP_TAC(MATCH_MP TLS_CMSG_HS_COMPLETE (ASSUME `tls_cmsg m1`)) THEN
+    DISCH_TAC THEN
+    MP_TAC(SPECL [`m1:byte list`; `m0:byte list`;
+                  `APPEND (ITLIST APPEND (ms':(byte list)list) [])
+                          (APPEND (APPEND (m:byte list) junk) hb)`;
+                  `[]:byte list`] TLS_HS_COMPLETE_PREFIX) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[ITLIST; APPEND; APPEND_NIL; APPEND_ASSOC];
+      ALL_TAC] THEN
+    DISCH_THEN(MP_TAC o CONJUNCT2) THEN REWRITE_TAC[APPEND_EQ_NIL] THEN
+    STRIP_TAC THEN
+    UNDISCH_TAC `tls_hs_complete m` THEN
+    ASM_REWRITE_TAC[tls_hs_complete; LENGTH] THEN ARITH_TAC]);;
+
 (* ---- the example of the second review, item 1.1 (EXIT_HIDES_FLIGHT of     *)
 (* a127):                                                                    *)
 (* a plaintext record with the ClientHello of RFC 8448 followed, in the same *)
@@ -596,18 +745,30 @@ let rec_x_tm = subst [pend2,`pend:byte list`]
   `tls_record (word 22:byte,word 0x301:int16,
                APPEND rfc8448_1rtt_client_hello pend)`;;
 
-let EX_EXIT_REFUTED = prove
+let EX_EXIT_X9 = prove
  (subst [pend2,`pend:byte list`]
-  `~tls_srv_exit (ex_P H ex_SEAL ex_OPEN) ex_cfg
+  `!S:byte list. tls_srv_exit (ex_P H ex_SEAL ex_OPEN) ex_cfg
       (tls_record (word 22:byte,word 0x301:int16,
-                   APPEND rfc8448_1rtt_client_hello pend)) []`,
-  MATCH_MP_TAC(SPECL [`ex_P H ex_SEAL ex_OPEN`; `ex_cfg`; `word 0x301:int16`;
-                      `rfc8448_1rtt_client_hello`;
-                      pend2] TLS_EXIT_NO_HIDING) THEN
+                   APPEND rfc8448_1rtt_client_hello pend)) S`,
+  GEN_TAC THEN
+  MATCH_MP_TAC(SPECL [`ex_P H ex_SEAL ex_OPEN`; `ex_cfg`;
+                      `word 0x301:int16`; `rfc8448_1rtt_client_hello`;
+                      pend2; `S:byte list`] TLS_X9_COALESCED) THEN
   REPEAT CONJ_TAC THENL
-   [ACCEPT_TAC CMSG_CH1; ACCEPT_TAC CMSG_PEND2;
+   [MATCH_MP_TAC TLS_CMSG_HS_COMPLETE THEN ACCEPT_TAC CMSG_CH1;
+    REWRITE_TAC[NOT_CONS_NIL];
     REWRITE_TAC[LENGTH_APPEND] THEN REWRITE_TAC msg_lens THEN
     CONV_TAC(LAND_CONV(RAND_CONV LENGTH_CONV) THENC NUM_REDUCE_CONV)]);;
+
+let EX_X9_NOT_CH1 = prove
+ (`!S:byte list. ~tls_x9 (ex_P H ex_SEAL ex_OPEN) ex_cfg
+      (tls_record (word 22:byte,word 0x301:int16,
+                   rfc8448_1rtt_client_hello)) S`,
+  GEN_TAC THEN
+  MATCH_MP_TAC(SPECL [`ex_P H ex_SEAL ex_OPEN`; `ex_cfg`;
+                      `word 0x301:int16`; `rfc8448_1rtt_client_hello`;
+                      `S:byte list`] TLS_X9_NOT_SINGLE) THEN
+  REWRITE_TAC(CMSG_CH1 :: msg_lens) THEN CONV_TAC NUM_REDUCE_CONV);;
 
 (* the positive side: the same bytes read, the flight sent: the exit holds *)
 let ri_xf = subst [pend2,`pend:byte list`]
@@ -671,7 +832,7 @@ let EX_EXIT_FLIGHT = prove
  (mk_imp(fs_tm, subst [rec_x_tm,`rec1:byte list`; s1_tm,`s1:byte list`]
   `tls_srv_exit (ex_P H ex_SEAL ex_OPEN) ex_cfg rec1 s1`),
   STRIP_TAC THEN REWRITE_TAC[tls_srv_exit] THEN
-  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN
   MAP_EVERY EXISTS_TAC [`ex_ss`; tr1; ri_xf; ro1_tm; `[]:byte list`;
                         pend2; `S_WAIT_FINISHED`; s1_tm] THEN
   REPEAT CONJ_TAC THENL
@@ -1327,13 +1488,89 @@ let EX_FAILED_N1 = prove
       REWRITE_TAC[TLS_PREFIX_REFL]];
     REWRITE_TAC[tls_rec_atmost_one; LENGTH; ARITH]]);;
 
+(* ---- X9: the client Finished followed by bytes x in its record: the exit  *)
+(* of the class X9 (the Finished is the pending message of the view before   *)
+(* it is processed, the trace is that of the server's flight, the bytes sent *)
+(* are its wire) for any x that is not empty; the same record without x is   *)
+(* the legal one of the run of RFC 8448 (the view EX_VIEW2, no class).       *)
+
+let fin_list = rand(concl rfc8448_1rtt_client_finished);;
+
+let fin_body = mk_list(snd(chop_list 4 (dest_list fin_list)),`:byte`);;
+
+let CMSG_FIN1 = prove(`tls_cmsg rfc8448_1rtt_client_finished`,
+  REWRITE_TAC[tls_cmsg; MATCH_MP TLS_DECODE_DECODES TLS_DECODES_GET_HANDSHAKE]
+    THEN
+  EXISTS_TAC `word 20:byte` THEN EXISTS_TAC fin_body THEN
+  REWRITE_TAC[rfc8448_1rtt_client_finished] THEN CONV_TAC TLS_EVAL_CONV);;
+
+let cfrecx1_tm = subst [tr1,`tr:tls_ev list`;
+  `APPEND rfc8448_1rtt_client_finished (x:byte list)`,`d:byte list`]
+  `tls_protect (tls_p_SEAL (ex_P (H:tls_hashf) ex_SEAL ex_OPEN))
+     (tls_suite_aead (tls_ms_suite (tls_ev_msgs tr)))
+     (tls_c_hs_key (ex_P (H:tls_hashf) ex_SEAL ex_OPEN)
+        (tls_ms_suite (tls_ev_msgs tr)) ex_ss
+        (tls_sh_prefix (tls_ev_msgs tr)))
+     (tls_c_hs_iv (ex_P (H:tls_hashf) ex_SEAL ex_OPEN)
+        (tls_ms_suite (tls_ev_msgs tr)) ex_ss
+        (tls_sh_prefix (tls_ev_msgs tr)))
+     0 (word 22:byte) d`;;
+
+let r2x1_tm = subst [rec1_tm,`r1:byte list`; cfrecx1_tm,`cf:byte list`]
+  `APPEND (r1:byte list) (cf:byte list)`;;
+
+let EX_X9_FIN = prove
+ (mk_imp(fs_tm,
+         mk_forall(`x:byte list`,
+           mk_imp(`LENGTH (x:byte list) <= 1000 /\ ~(x = [])`,
+             subst [r2x1_tm,`r2:byte list`; s1_tm,`s1:byte list`]
+             `tls_srv_exit (ex_P H ex_SEAL ex_OPEN) ex_cfg r2 s1`))),
+  STRIP_TAC THEN GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[tls_srv_exit] THEN
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ1_TAC THEN
+  REWRITE_TAC[tls_x9] THEN
+  MAP_EVERY EXISTS_TAC [`ex_ss`; tr1;
+    `[TlsRec (word 22) rfc8448_1rtt_client_hello F]`;
+    `APPEND rfc8448_1rtt_client_finished (x:byte list)`; `T`; ro1_tm;
+    `[]:byte list`; `S_WAIT_FINISHED`; `rfc8448_1rtt_client_finished`;
+    `x:byte list`; s1_tm] THEN
+  REPEAT CONJ_TAC THENL
+   [REWRITE_TAC[tls_view_mid; APPEND] THEN
+    EXISTS_TAC r2x1_tm THEN REPEAT CONJ_TAC THENL
+     [MATCH_MP_TAC EX_TRACE1 THEN ASM_REWRITE_TAC[];
+      REWRITE_TAC[APPEND_NIL];
+      REWRITE_TAC[tls_wire_in] THEN
+      MAP_EVERY EXISTS_TAC [rec1_tm; cfrecx1_tm] THEN
+      REWRITE_TAC[COND_CLAUSES] THEN CONJ_TAC THENL
+       [EXISTS_TAC `word 0x0301:int16` THEN CONV_TAC ex_ev;
+        MAP_EVERY EXISTS_TAC [cfrecx1_tm; `[]:byte list`] THEN
+        FIRST_ASSUM(fun lth ->
+          REWRITE_TAC[APPEND_NIL; MP (SPEC_ALL EX_UNPROTECT_X) lth]) THEN
+        CONV_TAC ex_ev];
+      CONV_TAC ex_ev THEN REWRITE_TAC[UNWIND_THM1; UNWIND_THM2] THEN
+      CONV_TAC ex_ev;
+      CONV_TAC ex_ev THEN REWRITE_TAC[APPEND_NIL; APPEND_ASSOC];
+      CONV_TAC ex_ev;
+      CONV_TAC ex_ev_w;
+      REWRITE_TAC[TLS_PREFIX_REFL]];
+    MATCH_MP_TAC TLS_CMSG_HS_COMPLETE THEN ACCEPT_TAC CMSG_FIN1;
+    FIRST_ASSUM ACCEPT_TAC;
+    REWRITE_TAC[LENGTH_APPEND] THEN REWRITE_TAC msg_lens THEN ARITH_TAC;
+    REWRITE_TAC[tls_srv_waits];
+    REFL_TAC;
+    REWRITE_TAC[TLS_PREFIX_REFL]]);;
+
 (* ---- the theorems of this file: hypotheses and free variables *)
 let () = List.iter (fun (n,th) ->
     Printf.printf "T128 THM %-26s hyps %d frees [%s]\n%!" n (length(hyp th))
       (String.concat "," (map name_of (frees(concl th)))))
   ["TLS_VIEW_WAIT_FLIGHT",TLS_VIEW_WAIT_FLIGHT;
    "TLS_EXIT_NO_HIDING",TLS_EXIT_NO_HIDING;
-   "EX_EXIT_REFUTED",EX_EXIT_REFUTED; "EX_EXIT_FLIGHT",EX_EXIT_FLIGHT;
+   "TLS_X9_COALESCED",TLS_X9_COALESCED; "TLS_SRV_TRACE_NIL",TLS_SRV_TRACE_NIL;
+   "TLS_HS_COMPLETE_PREFIX",TLS_HS_COMPLETE_PREFIX;
+   "TLS_X9_NOT_SINGLE",TLS_X9_NOT_SINGLE;
+   "EX_EXIT_X9",EX_EXIT_X9; "EX_X9_NOT_CH1",EX_X9_NOT_CH1;
+   "EX_EXIT_FLIGHT",EX_EXIT_FLIGHT;
    "EX_X7",EX_X7;
    "EX_VIEW1_V",EX_VIEW1_V; "EX_STEP1_V",EX_STEP1_V;
    "EX_VIEW1_ALERT",EX_VIEW1_ALERT; "TLS_UNPAD_MAXIMAL",TLS_UNPAD_MAXIMAL;
@@ -1345,7 +1582,8 @@ let () = List.iter (fun (n,th) ->
    "TLS_NO_SRV_CH_OK_QUIC",TLS_NO_SRV_CH_OK_QUIC;
    "TLS_CERT_LEGAL_MIXED",TLS_CERT_LEGAL_MIXED;
    "TLS_CERT_LEGAL_UNCHANGED",TLS_CERT_LEGAL_UNCHANGED;
-   "EX_UNPROTECT_X",EX_UNPROTECT_X; "EX_FAILED_N1",EX_FAILED_N1];;
+   "EX_UNPROTECT_X",EX_UNPROTECT_X; "EX_FAILED_N1",EX_FAILED_N1;
+   "EX_X9_FIN",EX_X9_FIN];;
 
 let t137_check id desc got expect =
   Printf.printf "T137 %-6s %s %s (got %s, expected %s)\n%!" id
