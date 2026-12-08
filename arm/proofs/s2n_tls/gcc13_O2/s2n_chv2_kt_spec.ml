@@ -73,6 +73,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_process_client_hello_gen_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_process_gen_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_supported_groups_recv_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_recv_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_server_name_parse_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_supported_sig_scheme_list_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
@@ -331,7 +332,14 @@ let S2N_KT_RS = new_definition
      ==> (s2n_elp_bytes_gcc13_O2 c 2383 1 = 0
           ==> s2n_elp_bytes_gcc13_O2 c' 2383 1 = 0) /\
          (~(s2n_elp_bytes_gcc13_O2 c' 2128 1 = 0)
-          ==> ~(s2n_elp_bytes_gcc13_O2 c 2128 1 = 0) \/ ~(d 4 = []))) /\
+          ==> ~(s2n_elp_bytes_gcc13_O2 c 2128 1 = 0) \/ ~(d 4 = [])) /\
+         (!h r. s2n_get_server_name_gcc13_O2 (d 4) = SOME(h,r) /\
+                ~(h = []) /\ LENGTH h < 256
+                ==> word(s2n_elp_bytes_gcc13_O2 c' 2128 1):byte = HD h) /\
+         (~(?h r. s2n_get_server_name_gcc13_O2 (d 4) = SOME(h,r) /\
+                  ~(h = []) /\ LENGTH h < 256)
+          ==> s2n_elp_bytes_gcc13_O2 c' 2128 1 =
+              s2n_elp_bytes_gcc13_O2 c 2128 1)) /\
     (j = 5
      ==> ((?i. i < 256 /\
               (s2n_elp_bytes_gcc13_O2 c 2384 256 DIV 2 EXP (8 * i)) MOD
@@ -562,7 +570,19 @@ let S2N_KT_INV0 = new_definition
     (4 <= i
      ==> (S2N_KT_PRES pt 3
           ==> !ss r. s2n_get_sig_scheme_list_gcc13_O2 (d 3) = SOME(SOME ss,r)
-                     ==> S2N_KT_SIGS ss c))`;;
+                     ==> S2N_KT_SIGS ss c)) /\
+    (i <= 4 ==> s2n_elp_bytes_gcc13_O2 c 2128 1 =
+                s2n_elp_bytes_gcc13_O2 ccx 2128 1) /\
+    (5 <= i
+     ==> (!h r. S2N_KT_PRES pt 4 /\
+                s2n_get_server_name_gcc13_O2 (d 4) = SOME(h,r) /\
+                ~(h = []) /\ LENGTH h < 256
+                ==> word(s2n_elp_bytes_gcc13_O2 c 2128 1):byte = HD h) /\
+         (~(S2N_KT_PRES pt 4 /\
+            ?h r. s2n_get_server_name_gcc13_O2 (d 4) = SOME(h,r) /\
+                  ~(h = []) /\ LENGTH h < 256)
+          ==> s2n_elp_bytes_gcc13_O2 c 2128 1 =
+              s2n_elp_bytes_gcc13_O2 ccx 2128 1))`;;
 
 let S2N_KT_INV = new_definition
  `S2N_KT_INV (d:num->byte list) (ccx:num) (nc:num) (cp:num->int64)
@@ -780,6 +800,16 @@ let S2N_KT_CLOSURE_STMT =
                ==> !ss r. s2n_get_sig_scheme_list_gcc13_O2 (d 3) =
                           SOME(SOME ss,r)
                           ==> S2N_KT_SIGS ss ccp) /\
+              (!h r. S2N_KT_PRES pt 4 /\
+                     s2n_get_server_name_gcc13_O2 (d 4) = SOME(h,r) /\
+                     ~(h = []) /\ LENGTH h < 256
+                     ==> word(s2n_elp_bytes_gcc13_O2 ccp 2128 1):byte =
+                         HD h) /\
+              (~(S2N_KT_PRES pt 4 /\
+                 ?h r. s2n_get_server_name_gcc13_O2 (d 4) = SOME(h,r) /\
+                       ~(h = []) /\ LENGTH h < 256)
+               ==> s2n_elp_bytes_gcc13_O2 ccp 2128 1 =
+                   s2n_elp_bytes_gcc13_O2 ccx 2128 1) /\
               (!j. j < 20 /\ ~(j = 14)
                    ==> (ODD(s2n_elp_bytes_gcc13_O2 ccp 83 3 DIV
                             2 EXP s2n_extension_id_gcc13_O2 (iana j)) <=>
