@@ -25,6 +25,26 @@
 (* (a predicate on the state) is carried through the parts as a property of  *)
 (* the 432 bytes at mac (S2N_RFR_KEYED_FROZEN). s2n_stuffer_rewind_read is   *)
 (* proved from its code here (S2N_RFR_REWIND).                               *)
+(*                                                                           *)
+(* The error blinding at the two stops is called by its contract             *)
+(* s2n_blinding_contract_gcc13_O2                                            *)
+(* (s2n_connection_apply_error_blinding_spec.ml), which the entry            *)
+(* instantiates with the fields of the connection that the callee reads, as  *)
+(* they are at the call (the errno, the data pointer, the high water mark    *)
+(* and the flags byte of in, the pointer to the configuration and its first  *)
+(* word and max_blinding field, the blinding field and AWS-LC's region): the *)
+(* facts that its precondition fixes (the configuration pointer, the clock   *)
+(* callback with its context, the GOT slots of nanosleep and                 *)
+(* RAND_public_bytes, the high water mark of in) are facts of the            *)
+(* precondition of the statement that the simulation keeps, because the      *)
+(* frames of the parts and of the callees do not contain them; S2N_RFR_HDR   *)
+(* gives the high water mark of in at the first stop, as it gives its data   *)
+(* pointer and size. The contract is used for what it says about the return  *)
+(* only: its postcondition is weakened to read PC s = returnaddress          *)
+(* (s2n_rfr_weaken), so that the existential variable of the new value of    *)
+(* AWS-LC's region does not become a variable of the proof (it would be      *)
+(* taken for the number of bytes received by the tactics that choose the     *)
+(* witness of the outcome).                                                  *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_spec.ml";;
@@ -2431,9 +2451,12 @@ let S2N_RFR_BODY = prove
 (* (tls_u16 len)) of the header in header_in): the test of bit 7 of the      *)
 (* first byte (SSL 2.0, excluded), s2n_record_header_parse(conn, h) with the *)
 (* guard of the error blinding (at stackpointer - 8) holding conn; if it     *)
-(* fails, the stop before the error blinding at 514280; otherwise the guard  *)
-(* is cleared, the error blinding does nothing (S2N_RFR_BLIND0), t is stored *)
-(* at rt, and then the fragment (whose postcondition is bodyq below).        *)
+(* fails, the stop before the error blinding at 514280 (with the data       *)
+(* pointer, the size and the high water mark of in as they were: the error   *)
+(* blinding wipes the data of in up to its high water mark); otherwise the   *)
+(* guard is cleared, the error blinding does nothing (S2N_RFR_BLIND0), t is  *)
+(* stored at rt, and then the fragment (whose postcondition is bodyq         *)
+(* below).                                                                   *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_RFR_BODY_POST =
@@ -2442,7 +2465,8 @@ let S2N_RFR_BODY_POST =
   el 2 (snd(strip_comb ens));;
 
 let S2N_RFR_HDR_STMT0 =
- `!conn rt ssl2 cfl t v len est apv idata isize bdata bsize brc bwc bhwm bfl
+ `!conn rt ssl2 cfl t v len est apv idata isize ihwm bdata bsize brc bwc bhwm
+   bfl
    ubb ic ifl recvf ctx wb rcl eds mode sm htype mn hs12 sm12 hc ip cp spp
    p cs ra c flg ivp mac seqp key ivb seq actx decf ictx ikctx octx okctx
    mkey mds (H:num->byte list->byte list) HL a k isv fz st pc stackpointer
@@ -2567,6 +2591,9 @@ let S2N_RFR_HDR_STMT0 =
                       (word s2n_connection__in))) s = idata /\
                read (memory :> bytes32(word_add conn
                       (word s2n_connection__in__blob__size))) s = isize /\
+               read (memory :> bytes32(word_add conn
+                      (word s2n_connection__in__high_water_mark))) s =
+               ihwm /\
                read (memory :> bytes64(word_add conn
                       (word s2n_connection__buffer_in))) s = bdata /\
                read (memory :> bytes32(word_add conn
@@ -2729,6 +2756,9 @@ let S2N_RFR_HDR_STMT0 =
                         (word s2n_connection__in))) s = idata /\
                  read (memory :> bytes32(word_add conn
                         (word s2n_connection__in__blob__size))) s = isize /\
+                 read (memory :> bytes32(word_add conn
+                        (word s2n_connection__in__high_water_mark))) s =
+                 ihwm /\
                  read (memory :> bytes(io,iol)) s = st
                else bodyq s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
@@ -3028,12 +3058,40 @@ let S2N_RFR_REREAD_TAC k =
     `read SP s`; `tga:int64`; `tlsb:int64`; `ea:int64`; `el:num`;
     `ev:num`] k;;
 
+(* ------------------------------------------------------------------------- *)
+(* The call of the contract of the error blinding: as S2N_RFR_CONTRACT_TAC,  *)
+(* with the implications of its precondition (the facts about the data of in *)
+(* and the configuration hold when these are not NULL) introduced.           *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_RFR_CONTRACT2_TAC lab args k =
+  REMOVE_THEN lab (fun th ->
+    MP_TAC(SPECL (map (fun t -> S2N_RFR_AT t (k - 1)) args) th) THEN
+    ASM_REWRITE_TAC[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
+    REWRITE_TAC[ALL; ALLPAIRS; NONOVERLAPPING_CLAUSES] THEN
+    ANTS_TAC THENL
+     [CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+      ALIGNED_WORD_TAC THEN REPEAT(CONJ_TAC ORELSE DISCH_TAC) THEN
+      TRY(CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN NO_TAC) THEN
+      NONOVERLAPPING_TAC; ALL_TAC] THEN
+    ARM_BIGSTEP_TAC S2N_READ_FULL_RECORD_GCC13_O2_EXEC
+     ("s"^string_of_int k) THEN
+    LABEL_TAC lab th);;
+
 let S2N_RFR_MAIN_BLIND_TAC k =
-  S2N_RFR_CONTRACT_TAC "bl"
+  S2N_RFR_CONTRACT2_TAC "bl"
    [`word_add (word_sub (stackpointer:int64) (word 96)) (word 88)`;
-    `read (memory :> bytes64(word_add conn (word 1712))) s`;
-    `read (memory :> bytes32(word_add conn (word 1720))) s`;
-    `read X30 s`; `read SP s`] k;;
+    `read X30 s`; `read SP s`;
+    `read (memory :> bytes32(word_add (tlsb:int64) (word tls_s2n_errno))) s`;
+    `read (memory :> bytes64(word_add (conn:int64) (word 1712))) s`;
+    `read (memory :> bytes32(word_add (conn:int64) (word 1744))) s`;
+    `read (memory :> bytes8(word_add (conn:int64) (word 1748))) s`;
+    `read (memory :> bytes32(cfg:int64)) s`;
+    `read (memory :> bytes32(word_add (cfg:int64)
+                              (word s2n_config__max_blinding))) s`;
+    `read (memory :> bytes32(word_add (conn:int64)
+                              (word s2n_connection__blinding))) s`;
+    `read (memory :> bytes(ka:int64,kl:num)) s`] k;;
 
 let s2n_rfr_main_subs =
   let ex = S2N_READ_FULL_RECORD_GCC13_O2_EXEC in
@@ -3435,7 +3493,9 @@ let S2N_RFR_MAIN_ABBREV_TAC =
   ABBREV_TAC `lenn = val(len:int16)` THEN
   ABBREV_TAC `bszn = val(bsize:int32)` THEN
   ABBREV_TAC `brcn = val(brc:int32)` THEN
-  ABBREV_TAC `bwcn = val(bwc:int32)`;;
+  ABBREV_TAC `bwcn = val(bwc:int32)` THEN
+  ABBREV_TAC `ihn = val(ihwm:int32)` THEN
+  ABBREV_TAC `isn = val(isize:int32)`;;
 
 let S2N_RFR_ENOUGH_TAC =
   let ex = S2N_READ_FULL_RECORD_GCC13_O2_EXEC in
@@ -3578,7 +3638,9 @@ let S2N_RFR_B_ABBREV_TAC =
   ABBREV_TAC `lenn = val(len:int16)` THEN
   ABBREV_TAC `bszn = val(bsize:int32)` THEN
   ABBREV_TAC `brcn = val(brc:int32)` THEN
-  ABBREV_TAC `bwcn = val(bwc:int32)`;;
+  ABBREV_TAC `bwcn = val(bwc:int32)` THEN
+  ABBREV_TAC `ihn = val(ihwm:int32)` THEN
+  ABBREV_TAC `isn = val(isize:int32)`;;
 
 let S2N_RFR_B_REST_TAC =
   REPEAT CONJ_TAC THEN TRY(CONV_TAC WORD_RULE THEN NO_TAC) THEN
@@ -3814,6 +3876,43 @@ let S2N_RFR_D_END_TAC =
   S2N_RFR_MAIN_ABBREV_TAC THEN S2N_FINAL_TAC THEN S2N_RFR_D_REST_TAC;;
 
 (* ------------------------------------------------------------------------- *)
+(* The contract of the error blinding is used for what it gives about the    *)
+(* return only (the stack pointer and the registers are in its frame): its   *)
+(* postcondition is weakened to read PC s = returnaddress, as the one of the *)
+(* earlier contract was (the other facts that it gives, the outcome and the  *)
+(* new value of AWS-LC's region among them, are not used here, and the       *)
+(* existential variable of the latter would be taken for a variable of the   *)
+(* proof by its tactics). The variables of the contract are replaced by      *)
+(* variants before they are generalized again, since the statement has       *)
+(* variables of the same names.                                              *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_RFR_ENS_WEAK = prove
+ (`!(step:A->A->bool) P (Q:A->bool) (Q':A->bool) C.
+     (!s. Q s ==> Q' s) ==> ensures step P Q C ==> ensures step P Q' C`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC ENSURES_POSTCONDITION_THM THEN
+  EXISTS_TAC `Q:A->bool` THEN ASM_REWRITE_TAC[]);;
+
+let s2n_rfr_weaken th =
+  let vs0,_ = strip_forall (concl th) in
+  let rec fresh avoid vl =
+    match vl with
+      [] -> []
+    | v::rest -> let v' = variant avoid v in v' :: fresh (v'::avoid) rest in
+  let vs = fresh (thm_frees th) vs0 in
+  let th1 = SPECL vs th in
+  let ant,ens = dest_imp (concl th1) in
+  let args = snd(strip_comb ens) in
+  let stp = el 0 args and p = el 1 args and q = el 2 args and c = el 3 args in
+  let ra = el (index `returnaddress:int64` vs0) vs in
+  let s = mk_var("s",`:armstate`) in
+  let q' = mk_abs(s,mk_eq(mk_comb(`read PC:armstate->int64`,s),ra)) in
+  let imp = ISPECL [stp;p;q;q';c] S2N_RFR_ENS_WEAK in
+  let hq = prove(lhand(concl imp),
+    GEN_TAC THEN BETA_TAC THEN STRIP_TAC THEN ASM_REWRITE_TAC[]) in
+  GENL vs (DISCH ant (MP (MP imp hq) (UNDISCH th1)));;
+
+(* ------------------------------------------------------------------------- *)
 (* The proof: the paths by in_status, by the bytes of the header already in  *)
 (* header_in (hwc = 5) or in buffer_in, and by the outcome of the receive of *)
 (* the missing header bytes.                                                 *)
@@ -3831,13 +3930,18 @@ let S2N_RFR_MAIN_INTRO_TAC =
     let mm,rest = CONJ_PAIR rest in
     let ms,rest = CONJ_PAIR rest in
     let rc,rest = CONJ_PAIR rest in
+    let clc,rest = CONJ_PAIR rest in
+    let nsc,rest = CONJ_PAIR rest in
+    let rbc,rest = CONJ_PAIR rest in
+    let prc,rest = CONJ_PAIR rest in
     let bl,rest = CONJ_PAIR rest in
     ASSUME_TAC aligned THEN ASSUME_TAC size THEN ASSUME_TAC spal THEN
     ASSUME_TAC contract THEN ASSUME_TAC errc THEN ASSUME_TAC mm THEN
-    ASSUME_TAC ms THEN ASSUME_TAC rc THEN
+    ASSUME_TAC ms THEN ASSUME_TAC rc THEN ASSUME_TAC clc THEN
+    ASSUME_TAC nsc THEN ASSUME_TAC rbc THEN ASSUME_TAC prc THEN
     S2N_TLS_CONTRACTS_TAC contract THEN
     LABEL_TAC "bl"
-     (REWRITE_RULE[s2n_read_full_record_blinding_contract_gcc13_O2] bl) THEN
+     (s2n_rfr_weaken (REWRITE_RULE[s2n_blinding_contract_gcc13_O2] bl)) THEN
     STRIP_ASSUME_TAC rest) THEN
   SUBGOAL_THEN `~(word_add conn (word 1632):int64 = word 0) /\
                 ~(val(conn:int64) = 0)`

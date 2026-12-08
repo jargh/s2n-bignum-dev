@@ -103,26 +103,60 @@
 (* or of its callees gives the record_overflow that RFC 8446 (5.1) asks for  *)
 (* on a TLSPlaintext longer than 2^14.                                       *)
 (*                                                                           *)
-(* Out of scope and given by a contract (below): the error blinding when it  *)
-(* is applied to the connection (it may sleep), which may change the         *)
-(* connection, the blob of in, the TLS block and a region (sa,sl) of other   *)
-(* memory. The statement takes the assumptions of the theorem of             *)
-(* s2n_record_parse (the contracts of the AEAD decryption and of AWS-LC's   *)
-(* digest functions, the tables of the handshake state, the relocated slots  *)
-(* of s2n_null_cipher, s2n_evp_hash and the GOT, the HMAC state for the null *)
+(* Out of scope and given by a contract: the error blinding                  *)
+(* (s2n_connection_apply_error_blinding), which the function applies to the  *)
+(* connection after a failed parse of the header or of the record (not after *)
+(* the error of trial decryption of early data) and which may sleep. The     *)
+(* contract is s2n_blinding_contract_gcc13_O2 of                             *)
+(* s2n_connection_apply_error_blinding_spec.ml, which the code of that       *)
+(* function meets for every connection, configuration and clock              *)
+(* (S2N_BLINDING_CONTRACT_DISCHARGE in                                       *)
+(* s2n_contracts_discharged_blinding.ml). Like the theorem of that file, it  *)
+(* takes the contracts of the library functions that the code calls: the     *)
+(* monotonic clock callback clk of the configuration (called with the        *)
+(* context cctx; its own region is the errno location (eloc,4), as for the   *)
+(* default clock), nanosleep and RAND_public_bytes (with their GOT slots nsf *)
+(* and rpf and the decoder rko of AWS-LC's region), and the contract         *)
+(* s2n_public_random_contract_gcc13_O2 of s2n_public_random, which has no    *)
+(* proof: the rejection loop of that function ends only if the random        *)
+(* generator does not return rejected numbers for ever, so that a final      *)
+(* claim that rests on this statement needs that hypothesis (an environment  *)
+(* hypothesis of the final theorem, CONTRACT_AUDIT.md).                      *)
+(*                                                                           *)
+(* The statement fixes what the contract reads: the configuration at cfg     *)
+(* (the pointer at s2n_connection__config, not NULL, with its monotonic      *)
+(* clock callback clk and the context cctx of the callback), the high water  *)
+(* mark ihwm of the stuffer in (at most its size isize), and the GOT slots   *)
+(* of nanosleep and of RAND_public_bytes. The regions that the contract      *)
+(* needs apart are stated apart: the configuration (cfg,s2n_config_size)     *)
+(* from the stack, the TLS block, the connection, the data of buffer_in, the *)
+(* crypto parameters, AWS-LC's region, the callbacks' region, errno, the     *)
+(* record type, isSSLv2 and the data of in (it is not required apart from    *)
+(* the image, in which a configuration may lie), and the data of in from the *)
+(* TLS block, the connection, AWS-LC's region and errno. The frame of the    *)
+(* contract is precise (the TLS block and the stack, the delay, the timer,   *)
+(* the two close flags and the 13 bytes of in from its read cursor in the    *)
+(* connection, the data of in up to its high water mark, the clock's region  *)
+(* and AWS-LC's region): it adds nothing to the frame of the statement. The  *)
+(* contract that the earlier version of this statement took,                 *)
+(* s2n_read_full_record_blinding_contract_gcc13_O2 below, fixes nothing of   *)
+(* the connection or of the environment and is not met by the code           *)
+(* (CONTRACT_AUDIT.md): it stays defined, and s2n_shutdown still takes it.   *)
+(*                                                                           *)
+(* The statement takes the assumptions of the theorem of s2n_record_parse    *)
+(* (the contracts of the AEAD decryption and of AWS-LC's digest functions,   *)
+(* the tables of the handshake state, the relocated slots of                 *)
+(* s2n_null_cipher, s2n_evp_hash and the GOT, the HMAC state for the null    *)
 (* cipher; CBC, composite and other stream ciphers and TLS 1.2 AEAD are      *)
 (* excluded as there), and assumes: no kTLS, no SSL 2.0 header, record_type  *)
 (* not NULL, header_in on the 5 bytes header_in_data with at most 5 bytes,   *)
 (* in with no bytes left to read and not alloced, buffer_in valid with its   *)
-(* data and room after its read cursor for the rest of the record (brc +     *)
-(* (5 - hwc) + len <= bsize, so that s2n_stuffer_shift is not called), the   *)
+(* data and room after its read cursor for the rest of the record (brc + (5  *)
+(* - hwc) + len <= bsize, so that s2n_stuffer_shift is not called), the      *)
 (* conditions of s2n_early_data_is_trial_decryption_allowed, and that the    *)
-(* regions written are disjoint, except (sa,sl), which only the error        *)
-(* blinding uses: it is assumed disjoint only from the stack, the region of  *)
-(* the receive callback and the bytes at record_type and isSSLv2, and it may *)
-(* overlap the connection, the crypto parameters and AWS-LC's region. It     *)
-(* uses 96 bytes of stack for its frame and 4528 more for its callees        *)
-(* (s2n_record_parse), below a stack pointer of at least 4624.               *)
+(* regions written are disjoint. It uses 96 bytes of stack for its frame and *)
+(* 4528 more for its callees (s2n_record_parse), below a stack pointer of at *)
+(* least 4624.                                                               *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -134,6 +168,7 @@ needs "arm/proofs/s2n_tls/crypto_aead_contracts.ml";;
 needs "common/tls13.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/tls13_tables.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_calculate_stacktrace_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_apply_error_blinding_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_validate_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_reread_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_copy_spec.ml";;
@@ -202,7 +237,9 @@ let () = List.iter (fun n -> ignore(layout n))
    "S2N_TLS13"; "TLS_APPLICATION_DATA"; "S2N_SERVER"; "APPLICATION_DATA";
    "S2N_ERR_CLOSED"; "S2N_ERR_IO_BLOCKED"; "S2N_ERR_IO";
    "S2N_ERR_EARLY_DATA_TRIAL_DECRYPT"; "S2N_ERR_MAX_INNER_PLAINTEXT_SIZE";
-   "S2N_ERR_STUFFER_OUT_OF_DATA"];;
+   "S2N_ERR_STUFFER_OUT_OF_DATA"; "s2n_public_random"; "got_nanosleep";
+   "got_RAND_public_bytes"; "s2n_config_size"; "s2n_config__monotonic_clock";
+   "s2n_config__monotonic_clock_ctx"; "s2n_connection__config"];;
 
 let () = assert (layout "s2n_connection__client" = 576 &&
                  layout "s2n_connection__server" = 584 &&
@@ -231,7 +268,15 @@ let () = assert (layout "s2n_connection__client" = 576 &&
 (* at its argument holds conn (the error blinding of the connection after an *)
 (* error: it may kill the connection and sleep): it returns, using at most n *)
 (* bytes of stack and changing at most the connection, the blob of in, the   *)
-(* TLS block and the region (sa,sl).                                         *)
+(* TLS block and the region (sa,sl). The statement below no longer takes it: *)
+(* the code does not meet it (its precondition fixes nothing of the          *)
+(* connection or of the environment of the callee, which follows the         *)
+(* configuration to the clock callback and calls RAND_public_bytes and       *)
+(* nanosleep through GOT slots, and its frame lacks AWS-LC's region and      *)
+(* errno), and the statement takes s2n_blinding_contract_gcc13_O2 of         *)
+(* s2n_connection_apply_error_blinding_spec.ml instead. It stays defined for *)
+(* the statement of s2n_shutdown (s2n_shutdown_spec.ml), which still takes   *)
+(* it.                                                                       *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_read_full_record_blinding_contract_gcc13_O2 = new_definition
@@ -323,12 +368,14 @@ let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
  `!conn rt ssl2 cfl isv hwc hhwm hb bdata bsize brc bwc bhwm bfl ub idata
    isize ic ifl recvf ctx wb rcl est apv eds mode sm htype mn hs12 sm12 hc
    ip cp spp p cs ra c flg ivp mac seqp key ivb seq actx decf ictx ikctx
-   octx okctx mkey mds (H:num->byte list->byte list) HL a k t v len sa sl
+   octx okctx mkey mds (H:num->byte list->byte list) HL a k t v len
    st cr0 cr1 cr2 cr3 cr4 cr5 cr6 cr7 cr8 cr9 pc returnaddress stackpointer
-   tga errf eloc mmf msf mdf szf fnf xff cpf duf opf sk ka kl
+   tga errf eloc mmf msf mdf szf fnf xff cpf duf opf sk ka kl nsf rpf cfg
+   clk cctx ihwm
    (mdr:num->int64->num->byte list->bool)
    (aeadv:num->int64->(num#byte list)option)
    (blkv:num->int64->num option) (cipv:num->int64->C option) (ko:num->K)
+   (rko:num->R)
    (OPEN:num->byte list->byte list->byte list->byte list->
          (byte list)option)
    am tlsb ea el ev io iol inp intr.
@@ -340,9 +387,14 @@ let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(recvf = word 0)
       ==> s2n_connection_recv_stuffer_recv_contract_gcc13_O2 recvf 256 pc
            tga tlsb ea el ev eloc ctx io iol inp intr) /\
-     s2n_read_full_record_blinding_contract_gcc13_O2
-      (word(pc + s2n_connection_apply_error_blinding)) 4096 pc tga mmf msf
-      tlsb ea el ev conn sa sl /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx /\
+     nanosleep_contract nsf ea el ev 4016 /\
+     rand_public_bytes_contract rpf ea el ev 3904 ka kl rko /\
+     s2n_public_random_contract_gcc13_O2 (word(pc + s2n_public_random)) pc
+      tga rpf 3904 ka kl rko tlsb ea el ev /\
+     s2n_blinding_contract_gcc13_O2
+      (word(pc + s2n_connection_apply_error_blinding)) pc tga msf nsf rpf
+      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko /\
      (c = word(pc + data_s2n_null_cipher)
       ==> evp_md_ctx_md_contract mdf ea el ev sk ka kl mdr mds /\
           evp_md_ctx_size_contract szf ea el ev sk ka kl mdr HL /\
@@ -356,6 +408,8 @@ let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
             opf tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
           bit 2 flg /\ ~bit 0 flg /\ aeadv am actx = SOME(a,k) /\ ~(a = 0)) /\
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\
+     ~(cfg = word 0) /\ val cfg + s2n_config_size <= 2 EXP 64 /\
+     val ihwm <= val isize /\
      ~(rt = word 0) /\ ~bit 18 cfl /\
      val hwc <= val hhwm /\ val hhwm <= 5 /\
      ~(bdata = word 0) /\ val bdata + val bsize < 2 EXP 64 /\
@@ -389,12 +443,10 @@ let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
        conn,s2n_connection_size; bdata,val bsize;
        p,s2n_crypto_parameters_size; ka,kl; io,iol; eloc,4; rt,1;
        ssl2,4] /\
-     ALL (nonoverlapping (sa,sl))
-      [word_sub stackpointer (word 4624),4624; io,iol; rt,1; ssl2,4] /\
      ALLPAIRS nonoverlapping
       [word_sub stackpointer (word 4624),4624; tlsb,libs2n_tls_size;
        conn,s2n_connection_size; bdata,val bsize;
-       p,s2n_crypto_parameters_size; ka,kl; sa,sl; idata,val isize;
+       p,s2n_crypto_parameters_size; ka,kl; idata,val isize;
        io,iol; eloc,4; rt,1; ssl2,4]
       [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
        ea,el] /\
@@ -408,7 +460,13 @@ let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      nonoverlapping (conn,s2n_connection_size) (word 0,1) /\
      nonoverlapping (p,s2n_crypto_parameters_size) (word 0,1) /\
      ALL (nonoverlapping (idata,val isize))
-      [word_sub stackpointer (word 4624),4624; io,iol; rt,1; ssl2,4]
+      [word_sub stackpointer (word 4624),4624; io,iol; rt,1; ssl2,4;
+       tlsb,libs2n_tls_size; conn,s2n_connection_size; ka,kl; eloc,4] /\
+     ALL (nonoverlapping (cfg,s2n_config_size))
+      [word_sub stackpointer (word 4624),4624; tlsb,libs2n_tls_size;
+       conn,s2n_connection_size; bdata,val bsize;
+       p,s2n_crypto_parameters_size; ka,kl; idata,val isize; io,iol; eloc,4;
+       rt,1; ssl2,4]
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_read_full_record) /\
@@ -461,6 +519,15 @@ let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       (word s2n_connection__in__write_cursor))) s = ic /\
                read (memory :> bytes8(word_add conn
                       (word s2n_connection__in__alloced))) s = ifl /\
+               read (memory :> bytes32(word_add conn
+                      (word s2n_connection__in__high_water_mark))) s =
+               ihwm /\
+               read (memory :> bytes64(word_add conn
+                      (word s2n_connection__config))) s = cfg /\
+               read (memory :> bytes64(word_add cfg
+                      (word s2n_config__monotonic_clock))) s = clk /\
+               read (memory :> bytes64(word_add cfg
+                      (word s2n_config__monotonic_clock_ctx))) s = cctx /\
                read (memory :> bytes64(word_add conn
                       (word s2n_connection__recv))) s = recvf /\
                read (memory :> bytes64(word_add conn
@@ -571,6 +638,9 @@ let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                errf /\
                read (memory :> bytes64(word(pc + got_memmove))) s = mmf /\
                read (memory :> bytes64(word(pc + got_memset))) s = msf /\
+               read (memory :> bytes64(word(pc + got_nanosleep))) s = nsf /\
+               read (memory :> bytes64(word(pc + got_RAND_public_bytes))) s =
+               rpf /\
                read (memory :> bytes64(word(pc + got_EVP_MD_CTX_md))) s =
                mdf /\
                read (memory :> bytes64(word(pc + got_EVP_MD_CTX_size))) s =
@@ -822,7 +892,6 @@ let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                             memory :> bytes(seqp,8);
                             memory :> bytes(mac,432);
                             memory :> bytes(ka,kl);
-                            memory :> bytes(sa,sl);
                             memory :> bytes(io,iol);
                             memory :> bytes(eloc,4);
                             memory :> bytes(rt,1);

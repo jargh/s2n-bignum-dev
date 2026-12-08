@@ -14,22 +14,23 @@
 (* made through S2N_RI_RFR, a corollary of the theorem of                    *)
 (* s2n_read_full_record_keep_spec.ml (S2N_RI_KEEP, which this proof uses as  *)
 (* a hypothesis; it has its own proof in                                     *)
-(* s2n_read_full_record_keep_proof.ml): the committed theorem with the       *)
-(* configuration pointer and the length of the session id of the connection  *)
-(* kept on failure, and the contract of the error blinding with a frame that *)
-(* leaves them out, for the first record of the stream, with the scenario of *)
-(* the specification (the facts that its hypotheses need follow from those   *)
-(* of the specification and the header). A failure ends in the test of the   *)
-(* error (blocked, or the call of s2n_allowed_to_cache_connection and of the *)
-(* cache_delete callback); the success continues with the fields of the      *)
-(* connection read from the regions that the callee keeps,                   *)
-(* s2n_stuffer_erase_and_read for all of the content (then s2n_record_wipe)  *)
-(* or for the first sz bytes of it, and the test of the flag of the          *)
-(* configuration that ends the loop. The end of each path is the frame of    *)
-(* the callees subsumed by that of the statement (with the symbolic sizes    *)
-(* abbreviated, as the containment test ignores facts about val). The        *)
-(* callees are called with S2N_RI_SIM_TAC, S2N_SUBROUTINE_SIM_TAC with a     *)
-(* hook that drops the facts that the rest of the path does not need,        *)
+(* s2n_read_full_record_keep_proof.ml): the theorem of s2n_read_full_record  *)
+(* with the configuration pointer and the length of the session id of the    *)
+(* connection kept on failure, for the first record of the stream, with the  *)
+(* scenario of the specification (the facts that its hypotheses need follow  *)
+(* from those of the specification and the header; the contracts of the      *)
+(* error blinding and of the library functions that it calls, and the facts  *)
+(* that they need, are hypotheses of the specification as they are of the    *)
+(* theorem). A failure ends in the test of the error (blocked, or the call   *)
+(* of s2n_allowed_to_cache_connection and of the cache_delete callback); the *)
+(* success continues with the fields of the connection read from the regions *)
+(* that the callee keeps, s2n_stuffer_erase_and_read for all of the content  *)
+(* (then s2n_record_wipe) or for the first sz bytes of it, and the test of   *)
+(* the flag of the configuration that ends the loop. The end of each path is *)
+(* the frame of the callees subsumed by that of the statement (with the      *)
+(* symbolic sizes abbreviated, as the containment test ignores facts about   *)
+(* val). The callees are called with S2N_RI_SIM_TAC, S2N_SUBROUTINE_SIM_TAC  *)
+(* with a hook that drops the facts that the rest of the path does not need, *)
 (* between the discharge of the precondition and the big step.               *)
 (* ========================================================================= *)
 
@@ -343,7 +344,7 @@ let S2N_RI_RFR_POST =
           SUB_LIST(m,LENGTH(inp st) - m) (inp st) /\
           (read X0 s = word 0xffffffff /\
            read (memory :> bytes64(word_add (conn:int64)
-                  (word s2n_connection__config))) s = (cfg0:int64) /\
+                  (word s2n_connection__config))) s = (cfg:int64) /\
            read (memory :> bytes8(word_add conn
                   (word s2n_connection__session_id_len))) s = (sid0:byte) \/
            read X0 s = word 0 /\
@@ -1116,12 +1117,14 @@ let ri_is_memfact c =
 
 let ri_keep_offsets =
   map layout ["got_tls_get_addr"; "got_memmove"; "got_memset";
+              "got_nanosleep"; "got_RAND_public_bytes";
               "data_s_s2n_stack_traces_enabled"];;
 
 let ri_mem_needed c =
   let l = lhand c in
   free_in `word_add (conn:int64) (word 8)` l ||
-  free_in `word_add (conn:int64) (word 160)` l || free_in `buf:int64` l ||
+  free_in `word_add (conn:int64) (word 160)` l ||
+  free_in `word_add (conn:int64) (word 1744)` l || free_in `buf:int64` l ||
   free_in `stackpointer:int64` l || free_in `blocked:int64` l ||
   free_in `cfg:int64` l || free_in `cb:int64` l || free_in `ea:int64` l ||
   (free_in `pc:num` l &&
@@ -1168,7 +1171,7 @@ let ri_rfr_overrides =
   ("sk", `0`);
   ("mdr", `(\a:num b:int64 c:num d:byte list. F)`);
   ("returnaddress", `read X30 s`); ("stackpointer", `read SP s`);
-  ("cfg0", `cfg:int64`); ("sid0", `sidlen:byte`)];;
+  ("sid0", `sidlen:byte`)];;
 
 let ri_rfr_ilist =
   map (fun v -> try assoc (fst(dest_var v)) ri_rfr_overrides

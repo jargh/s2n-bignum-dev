@@ -85,35 +85,37 @@
 (*                                                                           *)
 (* The theorem of s2n_read_full_record that the code uses here is that of    *)
 (* s2n_read_full_record_keep_spec.ml (proved in                              *)
-(* s2n_read_full_record_keep_proof.ml): the committed statement of           *)
-(* s2n_read_full_record_spec.ml with two additions to the precondition and   *)
-(* the postcondition, the configuration pointer and the length of the        *)
-(* session id of the connection (cfg0 and sid0), which the code of           *)
-(* s2n_read_full_record and its callees do not write, kept when it returns   *)
-(* -1 (the committed statement does not give them because its frame is the   *)
-(* whole connection). The statement below is relative to this theorem, as it *)
-(* is to those of the other callees (the proof of s2n_recv_impl leaves it as *)
-(* a hypothesis), and so to the contract of the error blinding that the      *)
-(* theorem takes as an antecedent,                                           *)
-(* s2n_read_full_record_blinding_keep_contract_gcc13_O2 of that spec file:   *)
-(* the contract of the committed statement with a frame that is the          *)
-(* connection except for the 8 bytes of the configuration pointer and the    *)
-(* byte of the length of the session id (so that those two fields can be     *)
-(* kept). It stands as an antecedent of the statement below where the        *)
-(* committed contract stood, and the statement is otherwise unchanged: the   *)
-(* two further hypotheses of the theorem, that the regions (sa,sl) and       *)
-(* (idata,isize) avoid the two fields, follow from the pairwise disjointness *)
-(* of (sa,sl) and (idata,val isize) from the whole connection below.         *)
-(*                                                                           *)
-(* The keep contract is unmet, as the committed one is: what its             *)
-(* precondition fixes (the configuration, the blinding flag, the clock       *)
-(* callback, the GOT slots of nanosleep and of the random generator, the     *)
-(* state of the stuffer in) is not part of it. The contract that the theorem *)
-(* of s2n_connection_apply_error_blinding_spec.ml meets is                   *)
-(* s2n_blinding_contract_gcc13_O2 there (its discharge lemma is              *)
-(* S2N_BLINDING_CONTRACT_DISCHARGE in s2n_contracts_discharged_blinding.ml); *)
-(* a restatement of the users of the old contracts onto it, with the facts   *)
-(* that its precondition needs, is planned and not part of this statement.   *)
+(* s2n_read_full_record_keep_proof.ml): the statement of                     *)
+(* s2n_read_full_record_spec.ml with one addition to the precondition and    *)
+(* the postcondition, the length of the session id of the connection (sid0), *)
+(* which the code of s2n_read_full_record and its callees do not write, and  *)
+(* which is kept, as the configuration pointer cfg, when it returns -1 (the  *)
+(* statement of s2n_read_full_record_spec.ml does not give them because its  *)
+(* frame is the whole connection). The statement below is relative to this   *)
+(* theorem, as it is to those of the other callees (the proof of             *)
+(* s2n_recv_impl leaves it as a hypothesis), and so to the contracts that    *)
+(* the theorem takes as antecedents: the contract                            *)
+(* s2n_blinding_contract_gcc13_O2 of the error blinding                      *)
+(* (s2n_connection_apply_error_blinding_spec.ml; its discharge lemma is      *)
+(* S2N_BLINDING_CONTRACT_DISCHARGE in s2n_contracts_discharged_blinding.ml), *)
+(* the contracts of the library functions that the error blinding calls (the *)
+(* monotonic clock callback clk of the configuration with its context cctx   *)
+(* and its own region, which is the errno location (eloc,4), nanosleep and   *)
+(* RAND_public_bytes with their GOT slots nsf and rpf and the decoder rko of *)
+(* AWS-LC's region) and the contract s2n_public_random_contract_gcc13_O2 of  *)
+(* s2n_public_random, which has no proof (the rejection loop of that         *)
+(* function ends only if the random generator does not return rejected       *)
+(* numbers for ever: an environment hypothesis of the final theorem,         *)
+(* CONTRACT_AUDIT.md). They stand as antecedents of the statement below      *)
+(* where the contract of the earlier version stood, and the facts that their *)
+(* preconditions need are among its hypotheses: the clock callback and its   *)
+(* context in the configuration at cfg, the GOT slots, and the high water    *)
+(* mark ihwm of the stuffer in (at most isize); the regions that the error   *)
+(* blinding needs apart (the configuration, the data of in) are among the    *)
+(* pairwise disjoint regions below. The statement is otherwise unchanged     *)
+(* except that it no longer has the region (sa,sl) that the earlier contract *)
+(* changed: the error blinding writes the region of the clock callback,      *)
+(* which is the errno location (eloc,4).                                     *)
 (*                                                                           *)
 (* It uses 128 bytes of stack for its frame and 4624 more for its callees    *)
 (* (4752 below the stack pointer in all).                                    *)
@@ -197,7 +199,9 @@ let () = List.iter (fun n -> ignore(layout n))
    "got_memset"; "got_EVP_AEAD_CTX_open"; "S2N_TLS13";
    "TLS_APPLICATION_DATA"; "S2N_SERVER"; "END_OF_EARLY_DATA";
    "S2N_ERR_SAFETY"; "S2N_ERR_CLOSED"; "S2N_ERR_UNSUPPORTED_WITH_QUIC";
-   "S2N_ERR_EARLY_DATA_NOT_ALLOWED"; "s2n_read_full_record"];;
+   "S2N_ERR_EARLY_DATA_NOT_ALLOWED"; "s2n_read_full_record";
+   "s2n_public_random"; "got_nanosleep"; "got_RAND_public_bytes";
+   "s2n_config__monotonic_clock"; "s2n_config__monotonic_clock_ctx"];;
 
 (* ------------------------------------------------------------------------- *)
 (* The statement.                                                            *)
@@ -208,13 +212,14 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    cnr sidlen isv hwc hhwm hfl hb bdata bsize brc bwc bhwm bfl ub idata isize
    ic ifl recvf ctx wb est apv eds mode cpv spv sm htype mn hs12 sm12 ip cp
    spp prm cs ra c flg ivp mac seqp key ivb seq actx decf a k t v len f tl pt
-   np cn cb cbl cbv cw cwl sa sl cr0 cr1 cr2 cr3 cr4 cr5 cr6 cr7 cr8 cr9
+   np cn cb cbl cbv cw cwl cr0 cr1 cr2 cr3 cr4 cr5 cr6 cr7 cr8 cr9
    (aeadv:num->int64->(num#byte list)option)
    (blkv:num->int64->num option) (cipv:num->int64->C option) (ko:num->K)
+   (rko:num->R)
    (OPEN:num->byte list->byte list->byte list->byte list->
          (byte list)option)
-   am ka kl pc returnaddress stackpointer tga errf eloc mmf msf opf tlsb ea
-   el ev io iol st inp intr.
+   am ka kl nsf rpf clk cctx ihwm pc returnaddress stackpointer tga errf
+   eloc mmf msf opf tlsb ea el ev io iol st inp intr.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
@@ -223,9 +228,14 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(recvf = word 0)
       ==> s2n_connection_recv_stuffer_recv_contract_gcc13_O2 recvf 256 pc
            tga tlsb ea el ev eloc ctx io iol inp intr) /\
-     s2n_read_full_record_blinding_keep_contract_gcc13_O2
-      (word(pc + s2n_connection_apply_error_blinding)) 4096 pc tga mmf msf
-      tlsb ea el ev conn sa sl /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx /\
+     nanosleep_contract nsf ea el ev 4016 /\
+     rand_public_bytes_contract rpf ea el ev 3904 ka kl rko /\
+     s2n_public_random_contract_gcc13_O2 (word(pc + s2n_public_random)) pc
+      tga rpf 3904 ka kl rko tlsb ea el ev /\
+     s2n_blinding_contract_gcc13_O2
+      (word(pc + s2n_connection_apply_error_blinding)) pc tga msf nsf rpf
+      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko /\
      s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga opf
       tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
      (bit 3 fflags /\ ~(sidlen = word 0)
@@ -235,6 +245,7 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\
      ~(blocked = word 0) /\
      ~(cfg = word 0) /\ val cfg + s2n_config_size <= 2 EXP 64 /\
+     val ihwm <= val isize /\
      ~(buf = word 0) /\
      val htype < 256 /\ val mn < 32 /\
      (~(sm = word 2)
@@ -273,12 +284,12 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      PAIRWISE nonoverlapping
       [word_sub stackpointer (word 4752),4752; tlsb,libs2n_tls_size;
        conn,s2n_connection_size; blocked,4; bdata,val bsize;
-       prm,s2n_crypto_parameters_size; ka,kl; io,iol; eloc,4; sa,sl;
+       prm,s2n_crypto_parameters_size; ka,kl; io,iol; eloc,4;
        idata,val isize; cw,cwl] /\
      ALLPAIRS nonoverlapping
       [word_sub stackpointer (word 4752),4752; tlsb,libs2n_tls_size;
        conn,s2n_connection_size; blocked,4; bdata,val bsize;
-       prm,s2n_crypto_parameters_size; ka,kl; io,iol; eloc,4; sa,sl;
+       prm,s2n_crypto_parameters_size; ka,kl; io,iol; eloc,4;
        idata,val isize; cw,cwl]
       [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
        ea,el; cb,cbl; cfg,s2n_config_size; cs,s2n_cipher_suite_size;
@@ -287,7 +298,7 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
       ==> ALL (nonoverlapping (buf,val sz))
            [word_sub stackpointer (word 4752),4752; tlsb,libs2n_tls_size;
             conn,s2n_connection_size; blocked,4; bdata,val bsize;
-            prm,s2n_crypto_parameters_size; ka,kl; io,iol; eloc,4; sa,sl;
+            prm,s2n_crypto_parameters_size; ka,kl; io,iol; eloc,4;
             idata,val isize; cw,cwl; word pc,libs2n_size;
             word(pc + libs2n_data),libs2n_data_size; ea,el; cb,cbl;
             cfg,s2n_config_size; cs,s2n_cipher_suite_size;
@@ -308,6 +319,10 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes64(word_add conn
                       (word s2n_connection__config))) s = cfg /\
                read (memory :> bytes32 cfg) s = cfw /\
+               read (memory :> bytes64(word_add cfg
+                      (word s2n_config__monotonic_clock))) s = clk /\
+               read (memory :> bytes64(word_add cfg
+                      (word s2n_config__monotonic_clock_ctx))) s = cctx /\
                read (memory :> bytes8 cfg) s = fflags /\
                read (memory :> bytes64(word_add cfg
                       (word s2n_config__cache_delete))) s = cdel /\
@@ -386,6 +401,9 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       (word s2n_connection__in__write_cursor))) s = ic /\
                read (memory :> bytes8(word_add conn
                       (word s2n_connection__in__alloced))) s = ifl /\
+               read (memory :> bytes32(word_add conn
+                      (word s2n_connection__in__high_water_mark))) s =
+               ihwm /\
                read (memory :> bytes64(word_add conn
                       (word s2n_connection__recv))) s = recvf /\
                read (memory :> bytes64(word_add conn
@@ -491,6 +509,9 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                errf /\
                read (memory :> bytes64(word(pc + got_memmove))) s = mmf /\
                read (memory :> bytes64(word(pc + got_memset))) s = msf /\
+               read (memory :> bytes64(word(pc + got_nanosleep))) s = nsf /\
+               read (memory :> bytes64(word(pc + got_RAND_public_bytes))) s =
+               rpf /\
                read (memory :> bytes64(word(pc + got_EVP_AEAD_CTX_open))) s =
                opf /\
                read (memory :> bytes8
@@ -571,7 +592,6 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       memory :> bytes(seqp,8);
                       memory :> bytes(mac,432);
                       memory :> bytes(ka,kl);
-                      memory :> bytes(sa,sl);
                       memory :> bytes(io,iol);
                       memory :> bytes(eloc,4);
                       memory :> bytes(cw,cwl)])`;;
