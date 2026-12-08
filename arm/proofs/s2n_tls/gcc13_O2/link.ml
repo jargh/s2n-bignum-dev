@@ -529,6 +529,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_exit.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_secrets_update_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_hsfin.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_try_delete_session_cache_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_calculate_finished_mac_ws_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_server_finished_send_ws_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_client_finished_recv_ws_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1734,6 +1737,16 @@ let S2N_TLS13_SECRETS_UPDATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_TRY_DELETE_SESSION_CACHE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_TRY_DELETE_SESSION_CACHE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+
+let S2N_TLS13_CALCULATE_FINISHED_MAC_WS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_TLS13_CALCULATE_FINISHED_MAC_WS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_SERVER_FINISHED_SEND_WS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_TLS13_SERVER_FINISHED_SEND_WS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_TLS13_CLIENT_FINISHED_RECV_WS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_TLS13_CLIENT_FINISHED_RECV_WS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
 
