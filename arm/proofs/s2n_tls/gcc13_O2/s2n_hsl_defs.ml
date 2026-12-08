@@ -674,7 +674,13 @@ let s2n_hsl_keepv = new_definition
 (* stack pointer, the allocator state, the ghost state (and the body of a    *)
 (* received message) and the entry state, which says what the invariant has  *)
 (* to be blind to (s2n_hsl_blind, with the regions of the footprint of the   *)
-(* handler and what else the handler keeps).                                 *)
+(* handler and what else the handler keeps).  The send contract has one more *)
+(* last conjunct in its success part, F4: the event of the message in flight *)
+(* (tls_ev_event, which decodes the message) is the event of the sender, the *)
+(* ServerHello or the HelloRetryRequest for the type 2 according to sh, and *)
+(* the event of the type for the others (s2n_hsl_send_ev mt sh): the         *)
+(* position of the event in the tables (s2n_srv_fl_pos) is that of its entry *)
+(* only if the entry has this event.                                         *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_hs_send_contract_rep = new_definition
@@ -741,7 +747,9 @@ let s2n_hs_send_contract_rep = new_definition
                                    [EvMsg F (tls_handshake (mt,body))]
                                    (tls_g_ri g) (tls_g_ro g) (tls_g_R g)
                                    (tls_g_rest g) (tls_g_S g) (tls_g_inp g))
-                         s))
+                         s /\
+                       tls_ev_event (EvMsg F (tls_handshake (mt,body))) =
+                       SOME (s2n_hsl_send_ev mt sh)))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk + n)),
                                       sk + n);

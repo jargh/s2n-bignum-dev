@@ -133,7 +133,8 @@ let s2n_drv_mem = new_definition
     s2n_srv_in_rel conn s /\
     s2n_srv_cb conn recvf sendf rctx sctx s /\
     s2n_cfg_rel pkv ka kl conn cfg s /\
-    s2n_cfg_ok pc conn s`;;
+    s2n_cfg_ok pc conn s /\
+    s2n_srv_pos_ok conn s`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The secrets inside the driver. Once the client's Finished is in the trace *)

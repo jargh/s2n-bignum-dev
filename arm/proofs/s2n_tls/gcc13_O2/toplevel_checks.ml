@@ -961,4 +961,33 @@ t159_check "3.26"
      hyp s2n_pol_tls13 = [] && frees(concl s2n_pol_tls13) = []))
   "true";;
 
+t159_check "3.27"
+  "the position at a head state: once the TLS 1.3 machine is selected the \
+   message number is at least 1 (s2n_srv_pos_ok), the last conjunct of the \
+   memory parts s2n_srv_mem and s2n_drv_mem, and not a conjunct of the \
+   memory parts inside a handler (s2n_srv_mem_in, s2n_drv_mem_mid)"
+  (string_of_bool(
+     has_sub (def_rhs s2n_srv_pos_ok) `(sm:num) = 2 ==> 1 <= (mn:num)` &&
+     has_sub (def_rhs s2n_srv_mem)
+       `s2n_srv_pos_ok (conn:int64) (s:armstate)` &&
+     has_sub (def_rhs s2n_drv_mem)
+       `s2n_srv_pos_ok (conn:int64) (s:armstate)` &&
+     not(has_sub (def_rhs s2n_srv_mem_in)
+           `s2n_srv_pos_ok (conn:int64) (s:armstate)`) &&
+     not(has_sub (def_rhs s2n_drv_mem_mid)
+           `s2n_srv_pos_ok (conn:int64) (s:armstate)`) &&
+     hyp s2n_srv_pos_ok = [] && frees(concl s2n_srv_pos_ok) = []))
+  "true";;
+
+t159_check "3.28"
+  "the success part of the send contract of a handler ends with the event of \
+   the sender: the event of the message in flight (the message decoded) is \
+   s2n_hsl_send_ev mt sh, so that the position of the event in the tables \
+   (s2n_srv_fl_pos) is that of its entry"
+  (string_of_bool(
+     has_sub (def_rhs s2n_hs_send_contract_rep)
+       `tls_ev_event (EvMsg F (tls_handshake (mt:byte,body:byte list))) =
+        SOME (s2n_hsl_send_ev mt (sh:bool))`))
+  "true";;
+
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;

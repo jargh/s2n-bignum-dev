@@ -1107,6 +1107,29 @@ let s2n_srv_fields = new_definition
          word 34) /\
     tls_hrr_nocookie (tls_ev_msgs tr)`;;
 
+(* THE POSITION AT A HEAD STATE.  Once the TLS 1.3 state machine is selected *)
+(* (sm = 2: the handler of the ClientHello selects it) the message number is *)
+(* at least 1 at every state between two handlers: the hello is in the       *)
+(* trace and s2n_advance_message, which the end of the processing of a       *)
+(* message calls (s2n_finish_read), has moved past its entry.  Only inside   *)
+(* the processing of the first hello, between the return of its handler and  *)
+(* s2n_finish_read, is the number still 0 with sm = 2: the invariants inside *)
+(* a handler (s2n_srv_mem_in, s2n_drv_mem_mid) do not have this conjunct.    *)
+(* The receive of a change_cipher_spec record needs it (the record is legal  *)
+(* only after the hello): the predicate reads the two fields that            *)
+(* s2n_srv_fields reads.  It is the last conjunct of s2n_srv_mem and of      *)
+(* s2n_drv_mem.                                                              *)
+
+let s2n_srv_pos_ok = new_definition
+ `s2n_srv_pos_ok (conn:int64) (s:armstate) <=>
+    (let sm = val(read (memory :> bytes32
+                (word_add conn
+                  (word s2n_connection__handshake__state_machine))) s)
+     and mn = val(read (memory :> bytes32
+                (word_add conn
+                  (word s2n_connection__handshake__message_number))) s) in
+     sm = 2 ==> 1 <= mn)`;;
+
 (* The callbacks of the connection: the receive and send functions and their *)
 (* contexts, which the application sets and the call may not change (item    *)
 (* 2.1 of the second review: they were only in the precondition of the step *)
@@ -1884,4 +1907,5 @@ let s2n_srv_mem = new_definition
     s2n_srv_in_rel conn s /\
     s2n_srv_cb conn recvf sendf rctx sctx s /\
     s2n_cfg_rel pkv ka kl conn cfg s /\
-    s2n_cfg_ok pc conn s`;;
+    s2n_cfg_ok pc conn s /\
+    s2n_srv_pos_ok conn s`;;
