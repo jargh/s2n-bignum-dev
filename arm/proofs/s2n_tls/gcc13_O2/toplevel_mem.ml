@@ -208,7 +208,7 @@ let () = List.iter (fun n -> ignore(layout n))
    "data_security_policy_selection"; "s2n_connection__psk_params__chosen_psk";
    "data_s2n_mem_malloc_cb"; "data_s2n_mem_free_cb";
    "s2n_mem_malloc_no_mlock_impl"; "s2n_mem_free_no_mlock_impl";
-   "data_s2n_fips_mode_enabled";
+   "data_s2n_fips_mode_enabled"; "data_s2n_in_integ_test_value";
    "data_s2n_client_supported_versions_extension";
    "data_s2n_client_supported_groups_extension";
    "data_s2n_client_key_share_extension";
@@ -249,6 +249,11 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__kex_params__mutually_supported_curves";
    "s2n_connection__kex_params__client_ecc_evp_params";
    "s2n_connection__kex_params__server_kem_group_params";
+   "s2n_config__application_protocols__size";
+   "s2n_connection__application_protocols_overridden__size";
+   "s2n_connection__corked_io"; "s2n_connection__corked_io_bit";
+   "s2n_connection__managed_send_io"; "s2n_connection__managed_send_io_bit";
+   "s2n_connection__managed_recv_io"; "s2n_connection__managed_recv_io_bit";
    "S2N_ERR_IO_BLOCKED"];;
 
 (* ------------------------------------------------------------------------- *)
@@ -308,6 +313,8 @@ let s2n_chain_rel = define
      (let p = read (memory :> bytes64 link) s in
       read (memory :> bytes32 (word_add p (word s2n_cert__raw__size))) s =
       word(LENGTH c) /\
+      ~(read (memory :> bytes64
+           (word_add p (word s2n_cert__raw__data))) s = word 0) /\
       read (memory :> bytelist
              (read (memory :> bytes64
                      (word_add p (word s2n_cert__raw__data))) s,
@@ -684,6 +691,21 @@ let s2n_pol_no_rsa = new_definition
                 word(pc + data_s2n_rsa)))
         (s2n_pol_suite_list conn s)`;;
 
+(* s2n_pol_no_spg: the security policy has no strongly preferred groups: the *)
+(* pointer to the list (the field strongly_preferred_groups of the policy)   *)
+(* is NULL or the count of the list (its first byte) is 0. The selection of  *)
+(* the key share of the ClientHello chain has a case (kind 4) in which a     *)
+(* strongly preferred group asks for a HelloRetryRequest although the client *)
+(* already sent a key share for another group: then the key object of the    *)
+(* client stays while the group of the connection changes, which the part    *)
+(* s2n_int_kex of the internal invariant excludes. The policies of the image *)
+(* that have such a list are out of the scope of the statement.              *)
+
+let s2n_pol_no_spg = new_definition
+ `s2n_pol_no_spg (conn:int64) (s:armstate) <=>
+    s2n_pol_gp conn s = word 0 \/
+    read (memory :> bytes8 (s2n_pol_gp conn s)) s = word 0`;;
+
 (* The scope of version 1 as flags of the configuration and of the          *)
 (* connection (item 1.9 of the second review): no tickets, no QUIC, no       *)
 (* session cache, no ClientHello callback, no PSK selection callback, no     *)
@@ -745,6 +767,17 @@ let s2n_pol_no_rsa = new_definition
 (* default certificate has no OCSP response and no SCT list (the sizes are   *)
 (* 0) and a private key whose pkey object is not NULL and whose functions    *)
 (* size and sign are those of EVP keys.                                      *)
+(*                                                                           *)
+(* The policy has no strongly preferred groups (s2n_pol_no_spg), and the     *)
+(* connection has no socket managed by the library: the flags corked_io,     *)
+(* managed_send_io and managed_recv_io (the first word of the connection)    *)
+(* are clear, because s2n_advance_message, which s2n_finish_read and the     *)
+(* driver call, calls the quickack function of the library when              *)
+(* managed_recv_io is set, and that function writes a byte of the context of *)
+(* the receive callback outside every frame of the statement (the            *)
+(* application sets its own callbacks: s2n_srv_cb). The ALPN lists of the    *)
+(* configuration and of the connection are empty (the sizes of the blobs are *)
+(* 0: the callbacks of the extension read them).                             *)
 
 let s2n_cfg_ok = new_definition
  `s2n_cfg_ok (pc:num) (conn:int64) (s:armstate) <=>
@@ -849,7 +882,7 @@ let s2n_cfg_ok = new_definition
            (word_add conn (word s2n_connection__negotiated_mfl_code))) s =
     word 0 /\
     s2n_pol_static pc conn s /\ s2n_pol_closed pc conn s /\
-    s2n_pol_no_rsa pc conn s /\
+    s2n_pol_no_rsa pc conn s /\ s2n_pol_no_spg conn s /\
     read (memory :> bytes64
            (word_add config
              (word(s2n_config__default_certs_by_type + 24)))) s = word 0 /\
@@ -878,6 +911,22 @@ let s2n_cfg_ok = new_definition
     ~bit s2n_connection__ktls_send_enabled_bit
        (read (memory :> bytes8
          (word_add conn (word s2n_connection__ktls_send_enabled))) s) /\
+    read (memory :> bytes32
+           (word_add config
+             (word s2n_config__application_protocols__size))) s = word 0 /\
+    read (memory :> bytes32
+           (word_add conn
+             (word s2n_connection__application_protocols_overridden__size)))
+         s = word 0 /\
+    ~bit s2n_connection__corked_io_bit
+       (read (memory :> bytes8
+         (word_add conn (word s2n_connection__corked_io))) s) /\
+    ~bit s2n_connection__managed_send_io_bit
+       (read (memory :> bytes8
+         (word_add conn (word s2n_connection__managed_send_io))) s) /\
+    ~bit s2n_connection__managed_recv_io_bit
+       (read (memory :> bytes8
+         (word_add conn (word s2n_connection__managed_recv_io))) s) /\
     read (memory :> bytes8
            (word_add conn (word s2n_connection__reader_warning_out))) s =
     word 0 /\
@@ -1066,6 +1115,37 @@ let s2n_srv_pending_in = new_definition
 (* show (the probes): partial records, a handshake message split over two    *)
 (* records, and calls blocked on write.                                      *)
 
+(* s2n_srv_in_rel: the cursors of the stuffer `in` and of buffer_in at a     *)
+(* boundary (between two calls, and at the boundaries of the drivers: not    *)
+(* inside s2n_handshake_message_process, where the header and the fragment   *)
+(* of the record being processed are still in header_in and `in`). When `in` *)
+(* has a data pointer (it is then the view of buffer_in after the header,    *)
+(* which s2n_recv_in_init makes) and the header is complete (5 bytes), the   *)
+(* read cursor of buffer_in is the 5 bytes of the header and the bytes of    *)
+(* `in` (its write cursor): the bytes of the fragment that were read; and    *)
+(* while the header is incomplete `in` is empty (its read cursor is its      *)
+(* write cursor). Established by s2n_connection_wipe (all cursors 0) and     *)
+(* kept by the record reader, which moves the cursors of buffer_in and of    *)
+(* `in` together and wipes them together at the end of a record.             *)
+
+let s2n_srv_in_rel = new_definition
+ `s2n_srv_in_rel (conn:int64) (s:armstate) <=>
+    let hwc = val(read (memory :> bytes32
+                  (word_add conn
+                    (word s2n_connection__header_in__write_cursor))) s)
+    and ind = read (memory :> bytes64
+                  (word_add conn (word s2n_connection__in__blob__data))) s
+    and irc = val(read (memory :> bytes32
+                  (word_add conn (word s2n_connection__in__read_cursor))) s)
+    and iwc = val(read (memory :> bytes32
+                  (word_add conn
+                    (word s2n_connection__in__write_cursor))) s)
+    and brc = val(read (memory :> bytes32
+                  (word_add conn
+                    (word s2n_connection__buffer_in__read_cursor))) s) in
+    (~(ind = word 0) /\ hwc = 5 ==> brc = 5 + iwc) /\
+    (hwc < 5 ==> irc = iwc)`;;
+
 let s2n_srv_hs_in = new_definition
  `s2n_srv_hs_in (conn:int64) (hb:byte list) (s:armstate) <=>
     let data = read (memory :> bytes64
@@ -1221,15 +1301,19 @@ let s2n_rel_rec = new_definition
 (*  (data_s2n_in_unit_test_value) is 0.                                      *)
 (*                                                                           *)
 (*  s2n_lib_init pc s (INIT: what s2n_init leaves, the hypothesis that the   *)
-(*  library is initialised): the flag initialized is 1 and the FIPS mode is  *)
-(*  off (AWS-LC without FIPS). The table of the digest algorithms of AWS-LC  *)
-(*  (data_s2n_evp_mds) holds the objects of the decoders mds of the digest   *)
-(*  contracts: s2n_int_hashes has that fact, which names mds. The callbacks  *)
-(*  of the allocator (data_s2n_mem_malloc_cb and _free_cb) are the           *)
+(*  library is initialised): the flag initialized is 1, the FIPS mode is off *)
+(*  (AWS-LC without FIPS) and the flag of the integration tests is 0         *)
+(*  (s2n_init sets it when the environment variable S2N_INTEG_TEST is        *)
+(*  defined: it is not; with the flag of the unit tests of s2n_lib_static,   *)
+(*  which is 0, the function s2n_in_test that the comparison of the second   *)
+(*  ClientHello asks is then false). The table of the digest algorithms of   *)
+(*  AWS-LC (data_s2n_evp_mds) holds the objects of the decoders mds of the   *)
+(*  digest contracts: s2n_int_hashes has that fact, which names mds. The     *)
+(*  callbacks of the allocator (data_s2n_mem_malloc_cb and _free_cb) are the *)
 (*  implementations without mlock, s2n_mem_malloc_no_mlock_impl and          *)
 (*  s2n_mem_free_no_mlock_impl: a DEPLOYMENT ASSUMPTION (H-ALLOC-NOMLOCK:    *)
-(*  S2N_DONT_MLOCK is set in the environment, or mlock is not available,     *)
-(*  and s2n_init then installs them; the default implementations, which the  *)
+(*  S2N_DONT_MLOCK is set in the environment, or mlock is not available, and *)
+(*  s2n_init then installs them; the default implementations, which the      *)
 (*  loader writes (relocs.ml) and s2n_init leaves otherwise, allocate whole  *)
 (*  pages with mlock and are not covered). The committed theorems of         *)
 (*  s2n_alloc, s2n_realloc, s2n_free and the functions that call them state  *)
@@ -1237,10 +1321,10 @@ let s2n_rel_rec = new_definition
 (*  not say what the loader writes in the two slots (its list of the         *)
 (*  relocated slots is s2n_srv_env_relocated of relocs_env.ml). The final    *)
 (*  theorem has to say that after s2n_init the two slots hold the functions  *)
-(*  without mlock. s2n_init also chooses the record algorithm of every      *)
-(*  suite of the static tables: the field record_alg, 0 in the file, is one  *)
-(*  of the record algorithms of the tables (s2n_static_ras_gcc13_O2) or 0    *)
-(*  for a suite whose cipher is not available.                               *)
+(*  without mlock. s2n_init also chooses the record algorithm of every suite *)
+(*  of the static tables: the field record_alg, 0 in the file, is one of the *)
+(*  record algorithms of the tables (s2n_static_ras_gcc13_O2) or 0 for a     *)
+(*  suite whose cipher is not available.                                     *)
 (*                                                                           *)
 (*  s2n_lib_static_tab pc s (STATIC): the static tables of the image         *)
 (*  (s2n_static_tables.ml), defined below the types of the extensions.       *)
@@ -1397,6 +1481,8 @@ let s2n_lib_init = new_definition
  `s2n_lib_init (pc:num) (s:armstate) <=>
     read (memory :> bytes8(word(pc + data_initialized))) s = word 1 /\
     read (memory :> bytes8(word(pc + data_s2n_fips_mode_enabled))) s =
+    word 0 /\
+    read (memory :> bytes8(word(pc + data_s2n_in_integ_test_value))) s =
     word 0 /\
     read (memory :> bytes64(word(pc + data_s2n_mem_malloc_cb))) s =
     word(pc + s2n_mem_malloc_no_mlock_impl) /\
@@ -1700,6 +1786,7 @@ let s2n_srv_mem = new_definition
     s2n_srv_env pc imp hs12 sm12 s /\
     s2n_srv_fields conn tr s /\
     s2n_srv_pending_in conn s = rest /\
+    s2n_srv_in_rel conn s /\
     s2n_srv_cb conn recvf sendf rctx sctx s /\
     s2n_cfg_rel pkv ka kl conn cfg s /\
     s2n_cfg_ok pc conn s`;;

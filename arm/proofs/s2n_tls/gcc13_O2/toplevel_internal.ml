@@ -41,6 +41,8 @@
 (*  - s2n_int_suite: the suite stored in the secure parameters and its       *)
 (*    record algorithm are objects of the data of the image, with an         *)
 (*    encryption limit that is not 0;                                        *)
+(*  - s2n_int_map: the domain-name map of the configuration is not NULL and  *)
+(*    is a hash table of the representation of the lookup of the image;      *)
 (*  - s2n_int_heap (toplevel_foot.ml): the blocks that the connection owns   *)
 (*    are live and pairwise disjoint, and what the invariant reads through   *)
 (*    pointers outside them (the configuration and what it points to, the    *)
@@ -103,7 +105,9 @@
 (*    client's key object is NULL exactly if the hello has no key share for  *)
 (*    the group that the connection stored as its choice (the stored curve:  *)
 (*    the state in which the HelloRetryRequest is sent), and otherwise it is *)
-(*    the public key of that share;                                          *)
+(*    the public key of that share, the curve of the client is NULL when    *)
+(*    the key is (the key share handler sets both), and the key of the       *)
+(*    hybrid curve of the server (conn + 760) is NULL;                       *)
 (*                                                                           *)
 (* s2n_srv_int_core is the conjunction of these with s2n_srv_out and         *)
 (* s2n_rel_rec (the part of the invariant at a receive handler too, where    *)
@@ -125,9 +129,14 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_update_handshake_hashes_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_secrets_get_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_schedule_spec.ml";;
 needs "arm/proofs/s2n_tls/crypto_kex_contracts.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_parse_client_hello_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_map_lookup_regs_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_connection__handshake__hashes"; "s2n_connection__secure";
+   "s2n_connection__handshake__client_hello_received";
+   "s2n_connection__server_protocol_version";
+   "s2n_connection__client_hello"; "s2n_connection__client_hello__sslv2";
    "s2n_connection__initial"; "s2n_connection__secrets__extract_secret_type";
    "s2n_connection__handshake__required_hash_algs";
    "s2n_connection__session_id"; "s2n_connection__session_id_len";
@@ -308,7 +317,16 @@ let s2n_int_sid = new_definition
 (* the body of the last ClientHello of the trace with the 32 bytes of its    *)
 (* random zeroed, and the random in a field of its own; the blobs of the     *)
 (* parsed hello (the extensions, the cipher suites, the session id and the   *)
-(* compression methods) are empty or inside the stored body.                 *)
+(* compression methods) are empty or inside the stored body, and so is every *)
+(* blob of the table of the parsed extensions (s2n_pch_in_gcc13_O2: the     *)
+(* comparison of the second hello with the first reads them). Before the     *)
+(* first hello there is no stored hello (the raw message is NULL, its sizes  *)
+(* are 0). The bitmap of the extensions received (3 bytes) has only bits of  *)
+(* extensions that the last hello has (the server name and ALPN: the sender  *)
+(* of the EncryptedExtensions reads them), and, unless a HelloRetryRequest   *)
+(* is waiting for the second hello (the sender of the HelloRetryRequest      *)
+(* zeroes the bitmap), the bits of supported_versions (43) and key_share     *)
+(* (51), which every hello that the statement covers has.                    *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_blob_within = new_definition
@@ -321,8 +339,21 @@ let s2n_int_ch = new_definition
  `s2n_int_ch (conn:int64) (live:H->(int64#num)list) (h:H)
              (ms:(byte list)list) (s:armstate) <=>
     let chs = FILTER (\m. ~(m = []) /\ HD m = tls_msg_client_hello) ms in
-    ~(chs = [])
-    ==> (let m = LAST chs in
+    (chs = []
+     ==> read (memory :> bytes64
+           (word_add conn
+             (word s2n_connection__client_hello__raw_message__data))) s =
+         word 0 /\
+         read (memory :> bytes32
+           (word_add conn
+             (word s2n_connection__client_hello__raw_message__size))) s =
+         word 0 /\
+         read (memory :> bytes32
+           (word_add conn
+             (word s2n_connection__client_hello__raw_message__allocated))) s =
+         word 0) /\
+    (~(chs = [])
+     ==> (let m = LAST chs in
          let data = read (memory :> bytes64
                (word_add conn
                  (word s2n_connection__client_hello__raw_message__data))) s in
@@ -348,6 +379,9 @@ let s2n_int_ch = new_definition
            (data,LENGTH m - 4) s /\
          s2n_blob_within conn s2n_connection__client_hello__compression_methods
            (data,LENGTH m - 4) s /\
+         s2n_pch_in_gcc13_O2
+           (word_add conn (word s2n_connection__client_hello)) data
+           (LENGTH m - 4) (read memory s) /\
          read (memory :> bytelist(data,LENGTH m - 4)) s =
          APPEND (SUB_LIST(4,2) m)
                 (APPEND (REPLICATE 32 (word 0))
@@ -355,6 +389,17 @@ let s2n_int_ch = new_definition
          read (memory :> bytelist
                (word_add conn (word s2n_connection__client_hello__random),
                 32)) s = SUB_LIST(6,32) m /\
+         (~(tls_has_hrr ms /\ LENGTH chs = 1)
+          ==> ODD(read (memory :> bytes
+                    (word_add conn
+                      (word s2n_connection__extension_requests_received),
+                     3)) s DIV
+                  2 EXP s2n_extension_id_gcc13_O2 (word 43)) /\
+              ODD(read (memory :> bytes
+                    (word_add conn
+                      (word s2n_connection__extension_requests_received),
+                     3)) s DIV
+                  2 EXP s2n_extension_id_gcc13_O2 (word 51))) /\
          tls_opt_all
           (\ch. (ODD(read (memory :> bytes
                       (word_add conn
@@ -368,7 +413,7 @@ let s2n_int_ch = new_definition
                        3)) s DIV
                     2 EXP s2n_extension_id_gcc13_O2 (word 16))
                  ==> ~(tls_ch_ext ch (word 16) = NONE)))
-          (tls_ms_ch ms))`;;
+          (tls_ms_ch ms)))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The handshake hashes. The table of the digest algorithms of AWS-LC in     *)
@@ -679,7 +724,18 @@ let s2n_int_kex = new_definition
      ==> own = word 0 /\
          ((~(ms = []) /\ ~(LAST ms = []) /\
            HD(LAST ms) = tls_msg_client_hello /\ ~tls_sent_sh ms)
-          ==> tls_opt_all
+          ==> (peer = word 0
+               ==> read (memory :> bytes64
+                     (word_add conn (word
+                       (s2n_connection__kex_params__client_ecc_evp_params +
+                        s2n_ecc_evp_params__negotiated_curve)))) s =
+                   word 0) /\
+              read (memory :> bytes64
+                (word_add conn
+                  (word(
+        s2n_connection__kex_params__server_kem_group_params__ecc_params +
+                        s2n_ecc_evp_params__evp_pkey)))) s = word 0 /\
+              tls_opt_all
                (\ch. (peer = word 0 <=> ~tls_has_share ch grp) /\
                      (~(peer = word 0)
                       ==> tls_opt_all
@@ -713,13 +769,25 @@ let s2n_int_kex = new_definition
 (* received (3 bytes at the offset 83) is empty and the curves of the key    *)
 (* exchange are NULL: the negotiated curve of the server, the four mutually  *)
 (* supported curves and the curve of the client (the handler of the hello    *)
-(* writes them; the pointer to the client's key is in s2n_int_kex); the      *)
-(* curve of the client is NULL again after the HelloRetryRequest. The server *)
+(* writes them) and the key object of the client; the curve and the key of   *)
+(* the client are NULL again after the HelloRetryRequest (the entry state of *)
+(* the key share handler of the first and of the second hello). The server   *)
 (* name is a string in every state (it has a 0 byte: the callback of the     *)
 (* extension copies the name with its terminator). Once a                    *)
-(* hello is processed, each mutually supported curve is NULL or a curve of   *)
-(* the policy whose code is among the groups of the first hello. The KEM     *)
-(* groups of the connection are NULL in every state (s2n_cfg_ok).            *)
+(* hello is processed, slot j of the mutually supported curves is NULL or    *)
+(* the curve j of the policy (the callback of the extension sets the slot of *)
+(* the index of each curve that the client supports), and the code of that   *)
+(* curve is among the groups of the last hello (the callback computes them   *)
+(* again for the second hello); and                                          *)
+(* the actual protocol version is TLS 1.3 (34); the server protocol version  *)
+(* is 34 in every state (set_config gives it from the policy, which has a   *)
+(* TLS 1.3 suite); after a hello the flags asynchronous callback blocked     *)
+(* (bit 2) and SSLv2 (5) of the stored hello are clear. Before the first     *)
+(* hello and after the HelloRetryRequest the flag client_hello_received (the *)
+(* byte at 2056) is clear; after the HelloRetryRequest and before the second *)
+(* hello the flag parsed (4) is clear again and the bitmap of the extensions *)
+(* received is empty. The KEM groups of the connection are NULL in every     *)
+(* state (s2n_cfg_ok).                                                       *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_sni_ptr = new_definition
@@ -763,31 +831,47 @@ let s2n_int_fresh = new_definition
               s2n_connection__kex_params__mutually_supported_curves + 8;
               s2n_connection__kex_params__mutually_supported_curves + 16;
               s2n_connection__kex_params__mutually_supported_curves + 24;
-              s2n_connection__kex_params__client_ecc_evp_params]) /\
+              s2n_connection__kex_params__client_ecc_evp_params;
+              s2n_connection__kex_params__client_ecc_evp_params +
+              s2n_ecc_evp_params__evp_pkey]) /\
+    (~(chs = []) ==> ~bit 2 fl /\ ~bit 5 fl) /\
     (tls_has_hrr ms /\ LENGTH chs = 1
      ==> ~bit 4 fl /\
+         read (memory :> bytes
+           (word_add conn
+             (word s2n_connection__extension_requests_received),3)) s = 0 /\
          read (memory :> bytes64
            (word_add conn
              (word s2n_connection__kex_params__client_ecc_evp_params))) s =
-         word 0) /\
+         word 0 /\
+         read (memory :> bytes64
+           (word_add conn
+             (word (s2n_connection__kex_params__client_ecc_evp_params +
+                    s2n_ecc_evp_params__evp_pkey)))) s = word 0) /\
+    ((chs = [] \/ (tls_has_hrr ms /\ LENGTH chs = 1))
+     ==> ~bit 0 (read (memory :> bytes8
+           (word_add conn
+             (word s2n_connection__handshake__client_hello_received))) s)) /\
     (~(chs = [])
-     ==> ALL (\off. let p = read (memory :> bytes64
-                              (word_add conn (word off))) s in
-                    p = word 0 \/
-                    (MEM p (s2n_pol_curve_list conn s) /\
-                     tls_opt_all
-                      (\ch. tls_opt_all
-                            (\gs. MEM (read (memory :> bytes16 p) s) gs)
-                            (tls_ch_groups ch))
-                      (tls_msg_ch (HD chs))))
-             [s2n_connection__kex_params__mutually_supported_curves;
-              s2n_connection__kex_params__mutually_supported_curves + 8;
-              s2n_connection__kex_params__mutually_supported_curves + 16;
-              s2n_connection__kex_params__mutually_supported_curves + 24]) /\
-    (~(chs = []) /\ ~tls_sent_sh ms
-     ==> ~(read (memory :> bytes8
-            (word_add conn
-              (word s2n_connection__actual_protocol_version))) s = word 0)) /\
+     ==> (let msc = s2n_connection__kex_params__mutually_supported_curves in
+          ALL (\j. let p = read (memory :> bytes64
+                             (word_add conn (word(msc + 8 * j)))) s in
+                   p = word 0 \/
+                   (j < LENGTH (s2n_pol_curve_list conn s) /\
+                    p = EL j (s2n_pol_curve_list conn s) /\
+                    tls_opt_all
+                     (\ch. tls_opt_all
+                           (\gs. MEM (read (memory :> bytes16 p) s) gs)
+                           (tls_ch_groups ch))
+                     (tls_msg_ch (LAST chs))))
+              [0;1;2;3])) /\
+    (~(chs = [])
+     ==> read (memory :> bytes8
+           (word_add conn (word s2n_connection__actual_protocol_version))) s =
+         word 34) /\
+    read (memory :> bytes8
+      (word_add conn (word s2n_connection__server_protocol_version))) s =
+    word 34 /\
     read (memory :> bytes64
       (word_add conn (word s2n_connection__psk_params__chosen_psk))) s =
     word 0 /\
@@ -913,6 +997,41 @@ let s2n_int_scheme = new_definition
                ~(hash = 0) /\ ~(sigalg = 226))
             s2n_static_schemes_gcc13_O2)`;;
 
+(* The domain-name map of the configuration (the table that the ClientHello *)
+(* chain looks the server name up in, filled by the certificate setters of  *)
+(* the application with s2n_map_add and completed before the connection is  *)
+(* used) is a hash table in the representation that the lookup of the image *)
+(* is stated for (s2n_map_regs_gcc13_O2): the map is not NULL, its capacity  *)
+(* is from 1 to 2^32 - 1, the entries are probed linearly from the slot of   *)
+(* the SHA-256 digest of the key (the hash H of the primitives P: the keys  *)
+(* are distinct and each is stored at or after its slot, with no free entry *)
+(* between), and the pieces of the map (the struct, the table, the bytes of *)
+(* each key and the block of each value) have the contents that the table    *)
+(* facts of the representation read. The value of an entry is a block of 32  *)
+(* bytes (the four pointers to the default certificates). The witnesses are  *)
+(* functions of the memory (the table, the keys and the pointers of the      *)
+(* entries). The pieces are in the foreign footprint of s2n_int_heap         *)
+(* (s2n_fp_cfg_ok), so that a handler that writes only the blocks of the    *)
+(* connection and the stack keeps this part. Established by the application *)
+(* (the map is built by the library: s2n_map_new, s2n_map_add, which keeps   *)
+(* the invariant of probing, and the embiggening of the table re-inserts     *)
+(* every entry); no code of the handshake writes it.                         *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_int_map = new_definition
+ `s2n_int_map (P:tls_prims) (conn:int64) (s:armstate) <=>
+    let config = read (memory :> bytes64
+                  (word_add conn (word s2n_connection__config))) s in
+    let map = read (memory :> bytes64
+                (word_add config (word s2n_config__domain_name_to_cert_map)))
+                s in
+    ~(map = word 0) /\
+    ?cap tbl keys kp mfound mdata mval mvr.
+       s2n_map_regs_gcc13_O2 (tls_p_H P) map cap tbl keys kp mfound mdata
+         mval mvr /\
+       s2n_map_in_gcc13_O2 map cap tbl keys kp mdata mval mvr s /\
+       (!k. mfound k ==> LENGTH (mval k) = 32)`;;
+
 (* ------------------------------------------------------------------------- *)
 (* THE INTERNAL PART. s2n_srv_int_core is what holds between calls and at a  *)
 (* receive handler; s2n_srv_int2 adds the state of handshake.io between      *)
@@ -953,7 +1072,8 @@ let s2n_srv_int_core = new_definition
     s2n_int_suite pc conn s /\
     s2n_int_scheme pc conn (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g)))
       s /\
-    s2n_int_out pc conn live h g s`;;
+    s2n_int_out pc conn live h g s /\
+    s2n_int_map P conn s`;;
 
 let s2n_srv_int2 = new_definition
  `s2n_srv_int2 (pc:num) (ka:int64) (kl:num) (mds:num->int64)

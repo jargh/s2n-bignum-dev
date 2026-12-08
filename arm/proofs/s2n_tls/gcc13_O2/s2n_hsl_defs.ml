@@ -116,7 +116,8 @@ let s2n_hsl_int_core_nohio = new_definition
     s2n_int_suite pc conn s /\
     s2n_int_scheme pc conn (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g)))
       s /\
-    s2n_int_out pc conn live h g s`;;
+    s2n_int_out pc conn live h g s /\
+    s2n_int_map P conn s`;;
 
 let S2N_HSL_INT_CORE_SPLIT = prove
  (`!(pc:num) (ka:int64) (kl:num) (mds:num->int64)

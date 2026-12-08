@@ -449,12 +449,13 @@ t159_check "3.1"
        `s2n_pol_closed (pc:num) conn (s:armstate)` &&
      has_sub (def_rhs s2n_cfg_ok)
        `s2n_pol_no_rsa (pc:num) conn (s:armstate)` &&
+     has_sub (def_rhs s2n_cfg_ok) `s2n_pol_no_spg conn (s:armstate)` &&
      forall (fun th -> hyp th = [] && frees(concl th) = [])
        [s2n_fp_blk; s2n_fp_blko; s2n_policy_of; s2n_pol_cp; s2n_pol_sp;
         s2n_pol_ep; s2n_pol_gp; s2n_pol_suite_list; s2n_pol_scheme_list;
         s2n_pol_curve_list; s2n_pol_suite_regions; s2n_pol_scheme_regions;
         s2n_pol_regions; s2n_pol_data_regions; s2n_pol_static;
-        s2n_pol_closed; s2n_pol_no_rsa;
+        s2n_pol_closed; s2n_pol_no_rsa; s2n_pol_no_spg;
         tls_hrr_nocookie; s2n_lib_static_tab;
         s2n_static_suites_gcc13_O2; s2n_static_kexs_gcc13_O2;
         s2n_static_schemes_gcc13_O2; s2n_static_curves_gcc13_O2;
@@ -501,12 +502,25 @@ t159_check "3.4"
      has_sub (def_rhs s2n_int_fresh)
        `tls_has_hrr ms /\ LENGTH (chs:(byte list)list) = 1
         ==> ~bit 4 (fl:byte) /\
+            read (memory :> bytes
+              (word_add conn
+                (word s2n_connection__extension_requests_received),3))
+              (s:armstate) = 0 /\
             read (memory :> bytes64
               (word_add conn
                 (word s2n_connection__kex_params__client_ecc_evp_params)))
-              (s:armstate) = word 0` &&
+              s = word 0 /\
+            read (memory :> bytes64
+              (word_add conn
+                (word (s2n_connection__kex_params__client_ecc_evp_params +
+                       s2n_ecc_evp_params__evp_pkey)))) s = word 0` &&
      has_sub (def_rhs s2n_int_fresh)
-       `MEM (p:int64) (s2n_pol_curve_list conn (s:armstate))` &&
+       `s2n_connection__kex_params__client_ecc_evp_params +
+        s2n_ecc_evp_params__evp_pkey` &&
+     has_sub (def_rhs s2n_int_fresh)
+       `(j:num) < LENGTH (s2n_pol_curve_list conn (s:armstate))` &&
+     has_sub (def_rhs s2n_int_fresh)
+       `(p:int64) = EL (j:num) (s2n_pol_curve_list conn (s:armstate))` &&
      has_sub (def_rhs s2n_int_fresh) `(k:num) MOD 4` &&
      has_sub (def_rhs s2n_int_fresh)
        `MEM (word 0:byte)
@@ -598,6 +612,182 @@ t159_check "3.8"
           (word_add conn (word s2n_connection__reader_warning_out)))
           (s:armstate) = word 0` &&
      hyp s2n_int_out = [] && frees(concl s2n_int_out) = []))
+  "true";;
+
+t159_check "3.9"
+  "the pending first ClientHello: the client curve is NULL when the key \
+   object of the client is (the curve and the key are set together by the \
+   key share handler), and the key of the hybrid curve of the server is NULL"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_kex)
+       `(peer:int64) = word 0
+        ==> read (memory :> bytes64
+              (word_add conn
+                (word (s2n_connection__kex_params__client_ecc_evp_params +
+                       s2n_ecc_evp_params__negotiated_curve))))
+              (s:armstate) = word 0` &&
+     has_sub (def_rhs s2n_int_kex)
+       `read (memory :> bytes64
+          (word_add conn
+            (word(
+        s2n_connection__kex_params__server_kem_group_params__ecc_params +
+                  s2n_ecc_evp_params__evp_pkey)))) (s:armstate) = word 0`))
+  "true";;
+
+t159_check "3.10"
+  "the flags of the stored hello (client_hello_received before the first \
+   hello and after the HelloRetryRequest; bits 2 and 5 after a hello), the \
+   protocol versions 34, the raw message empty before the first hello, the \
+   parsed table of extensions inside the stored hello, the bits of \
+   supported_versions and key_share, the curves at the last hello"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_fresh)
+       `((chs:(byte list)list) = [] \/ tls_has_hrr ms /\ LENGTH chs = 1)
+        ==> ~bit 0 (read (memory :> bytes8
+              (word_add conn
+                (word s2n_connection__handshake__client_hello_received)))
+              (s:armstate))` &&
+     has_sub (def_rhs s2n_int_fresh)
+       `~((chs:(byte list)list) = []) ==> ~bit 2 (fl:byte) /\ ~bit 5 fl` &&
+     has_sub (def_rhs s2n_int_fresh)
+       `~((chs:(byte list)list) = [])
+        ==> read (memory :> bytes8
+              (word_add conn (word s2n_connection__actual_protocol_version)))
+              (s:armstate) = word 34` &&
+     has_sub (def_rhs s2n_int_fresh)
+       `read (memory :> bytes8
+          (word_add conn (word s2n_connection__server_protocol_version)))
+          (s:armstate) = word 34` &&
+     has_sub (def_rhs s2n_int_fresh)
+       `MEM (read (memory :> bytes16 (p:int64)) (s:armstate)) gs` &&
+     has_sub (def_rhs s2n_int_fresh) `tls_msg_ch (LAST (chs:(byte list)list))`
+     && not(has_sub (def_rhs s2n_int_fresh)
+              `tls_msg_ch (HD (chs:(byte list)list))`) &&
+     has_sub (def_rhs s2n_int_ch)
+       `(chs:(byte list)list) = []
+        ==> read (memory :> bytes64
+              (word_add conn
+                (word s2n_connection__client_hello__raw_message__data)))
+              (s:armstate) = word 0 /\
+            read (memory :> bytes32
+              (word_add conn
+                (word s2n_connection__client_hello__raw_message__size))) s =
+            word 0 /\
+            read (memory :> bytes32
+              (word_add conn
+                (word s2n_connection__client_hello__raw_message__allocated)))
+              s = word 0` &&
+     has_sub (def_rhs s2n_int_ch)
+       `s2n_pch_in_gcc13_O2
+          (word_add conn (word s2n_connection__client_hello)) (data:int64)
+          (LENGTH(m:byte list) - 4) (read memory (s:armstate))` &&
+     has_sub (def_rhs s2n_int_ch)
+       `~(tls_has_hrr (ms:(byte list)list) /\ LENGTH (chs:(byte list)list) = 1)
+        ==> ODD(read (memory :> bytes
+                  (word_add conn
+                    (word s2n_connection__extension_requests_received),3))
+                  (s:armstate) DIV
+                2 EXP s2n_extension_id_gcc13_O2 (word 43)) /\
+            ODD(read (memory :> bytes
+                  (word_add conn
+                    (word s2n_connection__extension_requests_received),3))
+                  s DIV
+                2 EXP s2n_extension_id_gcc13_O2 (word 51))`))
+  "true";;
+
+t159_check "3.11"
+  "the domain-name map of the configuration: not NULL and a hash table of \
+   the representation of the lookup (s2n_map_regs_gcc13_O2 with the hash of \
+   the primitives, the contents of the pieces, values of 32 bytes) in both \
+   cores; the regions behind the configuration are apart from it (heap)"
+  (string_of_bool(forall (fun th ->
+     has_sub (def_rhs th)
+       `s2n_int_map (P:tls_prims) (conn:int64) (s:armstate)`)
+     [s2n_srv_int_core; s2n_drv_int_core; s2n_hsl_int_core_nohio] &&
+     has_sub (def_rhs s2n_int_map)
+       `s2n_map_regs_gcc13_O2 (tls_p_H (P:tls_prims)) (map:int64) cap tbl keys
+          kp mfound mdata mval mvr` &&
+     has_sub (def_rhs s2n_int_map)
+       `s2n_map_in_gcc13_O2 (map:int64) cap tbl keys kp mdata mval mvr
+          (s:armstate)` &&
+     has_sub (def_rhs s2n_int_map)
+       `LENGTH ((mval:byte list->byte list) k) = 32`
+     && has_sub (def_rhs s2n_int_heap)
+       `\r. SND (r:int64#num) = 0 \/
+            nonoverlapping r (config:int64,s2n_config_size)` &&
+     hyp s2n_int_map = [] && frees(concl s2n_int_map) = []))
+  "true";;
+
+t159_check "3.12"
+  "the scope: no strongly preferred groups in the policy, and the flags \
+   corked_io, managed_send_io and managed_recv_io of the connection clear \
+   (both are conjuncts of s2n_cfg_ok)"
+  (string_of_bool(
+     has_sub (def_rhs s2n_pol_no_spg)
+       `s2n_pol_gp conn (s:armstate) = word 0 \/
+        read (memory :> bytes8 (s2n_pol_gp conn s)) s = word 0` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `~bit s2n_connection__corked_io_bit
+          (read (memory :> bytes8
+            (word_add conn (word s2n_connection__corked_io))) (s:armstate))` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `~bit s2n_connection__managed_send_io_bit
+          (read (memory :> bytes8
+            (word_add conn (word s2n_connection__managed_send_io)))
+            (s:armstate))` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `~bit s2n_connection__managed_recv_io_bit
+          (read (memory :> bytes8
+            (word_add conn (word s2n_connection__managed_recv_io)))
+            (s:armstate))` &&
+     hyp s2n_pol_no_spg = [] && frees(concl s2n_pol_no_spg) = []))
+  "true";;
+
+t159_check "3.13"
+  "the cursors of in and buffer_in at a boundary: a conjunct of the memory \
+   parts of the boundaries (s2n_srv_mem and s2n_drv_mem), not of the \
+   internal part, and not of the memory part of a state inside a handler \
+   or inside s2n_handshake_message_process"
+  (string_of_bool(
+     forall (fun th -> has_sub (def_rhs th)
+                         `s2n_srv_in_rel (conn:int64) (s:armstate)`)
+       [s2n_srv_mem; s2n_drv_mem] &&
+     not(has_sub (def_rhs s2n_srv_mem_in) `s2n_srv_in_rel (conn:int64) s`) &&
+     not(has_sub (def_rhs s2n_drv_mem_mid)
+           `s2n_srv_in_rel (conn:int64) (s:armstate)`) &&
+     has_sub (def_rhs s2n_srv_in_rel)
+       `(~((ind:int64) = word 0) /\ (hwc:num) = 5 ==> (brc:num) = 5 + iwc) /\
+        (hwc < 5 ==> (irc:num) = iwc)` &&
+     hyp s2n_srv_in_rel = [] && frees(concl s2n_srv_in_rel) = []))
+  "true";;
+
+t159_check "3.14"
+  "the data pointer of every node of a certificate chain is not NULL"
+  (string_of_bool(
+     has_sub (def_rhs s2n_chain_rel)
+       `~(read (memory :> bytes64
+            (word_add (p:int64) (word s2n_cert__raw__data))) (s:armstate) =
+          word 0)` &&
+     hyp s2n_chain_rel = []))
+  "true";;
+
+t159_check "3.15"
+  "the library after s2n_init: the flag of the integration tests is 0 (the \
+   environment variable S2N_INTEG_TEST is not defined), and the ALPN lists \
+   of the configuration and of the connection are empty"
+  (string_of_bool(
+     has_sub (def_rhs s2n_lib_init)
+       `read (memory :> bytes8(word(pc + data_s2n_in_integ_test_value)))
+          (s:armstate) = word 0` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `read (memory :> bytes32
+          (word_add config (word s2n_config__application_protocols__size)))
+          (s:armstate) = word 0` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `read (memory :> bytes32
+          (word_add conn
+            (word s2n_connection__application_protocols_overridden__size)))
+          (s:armstate) = word 0`))
   "true";;
 
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;

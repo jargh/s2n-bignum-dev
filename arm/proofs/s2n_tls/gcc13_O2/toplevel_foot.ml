@@ -551,6 +551,14 @@ let s2n_int_blobs = new_definition
 (* its private key struct (48 bytes) are whole blocks of the allocator. ms   *)
 (* are the messages that the stored choices are about (those of the trace    *)
 (* and of the event in flight, as in s2n_int_choice).                        *)
+(*                                                                           *)
+(* The regions behind the configuration (the chain-and-key structs of the    *)
+(* default certificates with their chains and keys, the domain-name map, its *)
+(* table and the pieces of its entries) are apart from the configuration     *)
+(* block: the configuration is a whole block of the allocator and the blocks *)
+(* that it points to are other blocks (the lift of a handler carves the      *)
+(* configuration out of the regions of the allocator, so that a region       *)
+(* inside it could not be one of the foreign regions of the last disjunct).  *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_int_heap = new_definition
@@ -569,6 +577,21 @@ let s2n_int_heap = new_definition
                       (word s2n_cert_chain_and_key__private_key))) s,48)
                   (live h))
          (s2n_default_certs config s)) /\
+    (let config = read (memory :> bytes64
+                    (word_add conn (word s2n_connection__config))) s in
+     let map = read (memory :> bytes64
+                (word_add config (word s2n_config__domain_name_to_cert_map)))
+                s in
+     let tbl = read (memory :> bytes64
+                (word_add map (word s2n_map__table))) s
+     and cap = val(read (memory :> bytes32
+                (word_add map (word s2n_map__capacity))) s) in
+     ALL (\r. SND r = 0 \/ nonoverlapping r (config,s2n_config_size))
+         (APPEND (s2n_fp_certs (s2n_default_certs config s)
+                               (tls_cfg_certs cfg) s)
+                 (if map = word 0 then []
+                  else APPEND [map,24; tbl,48 * cap]
+                              (s2n_fp_map_only tbl cap s)))) /\
     ALL (\r. EX (contained r) [word 0,4096; word pc,libs2n_size;
                                word(pc + libs2n_data),libs2n_data_size] \/
              (EX (contained r) (live h) /\

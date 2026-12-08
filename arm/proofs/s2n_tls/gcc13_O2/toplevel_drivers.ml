@@ -130,6 +130,7 @@ let s2n_drv_mem = new_definition
     s2n_srv_env pc imp hs12 sm12 s /\
     s2n_srv_fields_in conn tr s /\
     s2n_srv_pending_in conn s = rest /\
+    s2n_srv_in_rel conn s /\
     s2n_srv_cb conn recvf sendf rctx sctx s /\
     s2n_cfg_rel pkv ka kl conn cfg s /\
     s2n_cfg_ok pc conn s`;;
@@ -218,7 +219,8 @@ let s2n_drv_int_core = new_definition
     s2n_int_suite pc conn s /\
     s2n_int_scheme pc conn (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g)))
       s /\
-    s2n_int_out pc conn live h g s`;;
+    s2n_int_out pc conn live h g s /\
+    s2n_int_map P conn s`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The capacity of the class X10 (tls_hio_cap of tls13_server_machine.ml) is *)
