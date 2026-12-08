@@ -729,14 +729,17 @@ let s2n_drv_inv_mid = new_definition
 (* the contract with that foot and s2n_drv_footok, which says that the foot  *)
 (* holds at every state that satisfies the antecedent of the contract (the   *)
 (* invariant at the call, the next event of the abstract machine and the     *)
-(* state of handshake.io: F1 and F2 of s2n_hsl_defs.ml) so that the proof of *)
-(* a driver gets the foot from the facts at the call. The final theorem      *)
-(* instantiates ft_* with the foot of the lift of the handler and discharges *)
-(* the two hypotheses with the lift (the lemma S2N_HSL_*_CONTRACT of         *)
-(* s2n_contracts_discharged_hsfin.ml) and a lemma that the foot holds at     *)
-(* those states. The two change_cipher_spec contracts have the blindness     *)
-(* hypothesis inside (s2n_hsl_blind in the precondition) and no foot         *)
-(* parameter.                                                                *)
+(* state of handshake.io: F1 and F2 of s2n_hsl_defs.ml, and for a receive    *)
+(* handler that the message is not an exit message, ~tls_exit_msg of the     *)
+(* messages of the trace and of the message: the driver has it from the case *)
+(* split on tls_srv_exit at the read of the record, TLS_NO_EXIT_MSG_OF_MID)  *)
+(* so that the proof of a driver gets the foot from the facts at the call.   *)
+(* The final theorem instantiates ft_* with the foot of the lift of the      *)
+(* handler and discharges the two hypotheses with the lift (the lemma        *)
+(* S2N_HSL_*_CONTRACT of s2n_contracts_discharged_hsfin.ml) and a lemma that *)
+(* the foot holds at those states. The two change_cipher_spec contracts have *)
+(* the blindness hypothesis inside (s2n_hsl_blind in the precondition) and   *)
+(* no foot parameter.                                                        *)
 (*                                                                           *)
 (* The numeric antecedent of the lemma of each lift (176 <= sk + n, 112 <=   *)
 (* sk + n, 1248 <= n, 1280 <= n for the change_cipher_spec send, the         *)
@@ -824,6 +827,8 @@ let s2n_drv_footok_recv = new_definition
        dps xv xo dhv dho rko ro tl tt /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
      tls_srv_next_event (tls_g_tr g) (s2n_hsl_recv_ev mt) /\
+     ~tls_exit_msg P cfg (tls_ev_msgs (tls_g_tr g))
+       (tls_handshake (mt,body)) /\
      aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
      read PC s = word(pc + off) /\
      read X30 s = returnaddress /\
