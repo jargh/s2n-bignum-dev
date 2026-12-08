@@ -591,6 +591,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_inv_eq.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_pol.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_keptp_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_ghosts_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_instance.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_choices_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_retry_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_entry_event_lib.ml";;

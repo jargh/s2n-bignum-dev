@@ -24,16 +24,16 @@
 (*  - S2N_HSL_CH_INV: the invariant at s0 as one predicate (the numeric      *)
 (*    antecedent, the antecedent and the precondition of the contract,       *)
 (*    77 arguments), defined from the statement of the contract;             *)
-(*  - the ghost equations GH (86 conjuncts f s0 = g) and ESGH (the ghost of  *)
+(*  - the ghost equations GH (87 conjuncts f s0 = g) and ESGH (the ghost of  *)
 (*    s2n_establish_session): what the instance reads from the state (the    *)
 (*    pairs s2n_hsl_ch_ghost_pairs, used by s2n_hsl_ch_instance.ml);         *)
-(*  - 23 group lemmas for the conjuncts of s2n_client_hello_recv (B01 to     *)
-(*    B79: for each group the antecedent INV /\ GH, the conclusion the       *)
+(*  - 24 group lemmas for the conjuncts of s2n_client_hello_recv (B01 to     *)
+(*    B79P: for each group the antecedent INV /\ GH, the conclusion the      *)
 (*    conjuncts), 7 for those of s2n_establish_session (EA01 to EA13), the   *)
 (*    existence of the witnesses of the map of the configuration (MAPEX)    *)
-(*    and the interface of the callbacks CB (existential: the contracts of   *)
-(*    the extensions and of the key exchange, at the witnesses R E mb mw'    *)
-(*    merr wo wl, for the proofs of the callbacks);                          *)
+(*    and the interface of the callbacks CB (the contracts of the           *)
+(*    extensions and of the key exchange at the explicit summaries R E mb    *)
+(*    mw' merr wo wl, for the proofs of the callbacks);                      *)
 (*  - the assembled lemmas S2N_HSL_CH_CHR_ANTPRE (the whole antecedent and   *)
 (*    precondition of s2n_client_hello_recv at the entry, with the           *)
 (*    witnesses chosen), S2N_HSL_CH_ES_ANTPRE (the antecedent and the        *)
@@ -53,8 +53,13 @@
 (* representation and the live blocks likewise), the policy, the block of    *)
 (* the raw message (alloc), the decoded hello (S2N_HSL_CH_HELLO of the       *)
 (* message), the flags byte of the hello. The witnesses that the lift        *)
-(* chooses are the eight of the map of the configuration (from s2n_int_map)  *)
-(* and R E mb mw' merr wo wl of the callbacks.                               *)
+(* chooses are the eight of the map of the configuration (from s2n_int_map); *)
+(* the relations of the callbacks of the extensions (R E mb mw' merr) and    *)
+(* the ranges wo wl are explicit: the summaries S2N_KT_RS (at the data of    *)
+(* the extensions of the decoded hello, the curves of the policy with their  *)
+(* share sizes cvsz and nids cvnid, read from memory), S2N_KT_ES,            *)
+(* S2N_KT_MB, S2N_KT_MW, S2N_KT_MERR, S2N_KT_WO and S2N_KT_WL of             *)
+(* s2n_chv2_kt_spec.ml.                                                      *)
 (*                                                                           *)
 (* The lemmas are bound as functions (fun () -> theorem) so that loading     *)
 (* does not print their statements; the statements are S2N_HSL_CH_*_STMT.    *)
@@ -67,6 +72,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsee_carve.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_establish_session_gen_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_hello_recv_gen_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_es_gen.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_kt_spec.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* The decoded hello of a message (the lenient decode of the image: some     *)
@@ -344,7 +350,20 @@ let s2n_hsl_ch_raw_sub2 =
     else word(2 * LENGTH(tls_ch_suites (HLq:tls_client_hello)))):int32`,
     `csz:int32`;
   `\j:num. S2N_CHV2_EXTD (S2N_HSL_CH_EXTS (HLq:tls_client_hello))
-                         ((iana:num->int16) j)`,`d:num->byte list`];;
+                         ((iana:num->int16) j)`,`d:num->byte list`;
+  (* the witnesses of the callbacks of the extensions: the summaries of the  *)
+  (* library's callbacks and of the if_missing functions (s2n_chv2_kt_spec)  *)
+  `S2N_KT_RS (mdr:num->int64->num->byte list->bool) (d:num->byte list)
+     (val (ecnt:byte)) (ecv:num->int64) (eids:num->int16)
+     (cvsz:num->byte) (cvnid:num->int32)
+     (kv:num->int64->kex_obj option) (pt:tls_ptf)`,
+    `R:num->num->num->num->num->bool`;
+  `S2N_KT_ES`,`E:num->num->num->num->num->bool`;
+  `S2N_KT_MB`,`mb:num->num->bool`;
+  `S2N_KT_MW`,`mw':num->num->num`;
+  `S2N_KT_MERR`,`merr:num->num->num`;
+  `S2N_KT_WO`,`wo:num->num`;
+  `S2N_KT_WL`,`wl:num->num`];;
 
 let s2n_hsl_ch_sub =
   let raw = map (fun (n,ov) -> (s2n_hsl_ch_pf n,ov))
@@ -396,16 +415,45 @@ let s2n_hsl_ch_p58_facts = [el 0 s2n_hsl_ch_p58b; el 1 s2n_hsl_ch_p58b];;
 let s2n_hsl_ch_p58_defs = [el 2 s2n_hsl_ch_p58b; el 3 s2n_hsl_ch_p58b];;
 let s2n_hsl_ch_p58_all = hd s2n_hsl_ch_p58 :: s2n_hsl_ch_p58b;;
 
-(* the leaves of A79; those of the callbacks have the chosen variables *)
+(* the leaves of A79; those of the callbacks are those of the statement that *)
+(* mention the relations R E mb mw' merr and the ranges wo wl, which the     *)
+(* lift gives as explicit terms (the summaries of s2n_chv2_kt_spec.ml): no   *)
+(* witness is chosen but those of the map of the configuration              *)
 let s2n_hsl_ch_a79_leaves = s2n_hsl_ch_leaves (s2n_hsl_ch_ca 79);;
-let s2n_hsl_ch_chosen =
+let s2n_hsl_ch_chosen = ([]:term list);;
+let s2n_hsl_ch_cbv =
   map (fun n -> find (fun v -> fst(dest_var v) = n) s2n_hsl_ch_chr_vars)
       ["R";"E";"mb";"mw'";"merr";"wo";"wl"];;
-let s2n_hsl_ch_cb_leaves =
-  filter (fun l -> exists (fun v -> free_in v l) s2n_hsl_ch_chosen)
-         s2n_hsl_ch_a79_leaves;;
+let s2n_hsl_ch_a79_raw_leaves =
+  s2n_hsl_ch_leaves (el 78 s2n_hsl_ch_chr_ant_conjs);;
+let () =
+  if length s2n_hsl_ch_a79_raw_leaves <> length s2n_hsl_ch_a79_leaves
+  then failwith "s2n_hsl_ch_ghosts: the leaves of A79 changed their number";;
+let s2n_hsl_ch_cb_idx =
+  filter (fun i -> exists (fun v -> free_in v (el i s2n_hsl_ch_a79_raw_leaves))
+                          s2n_hsl_ch_cbv)
+         (s2n_hsl_ch_upto 0 (length s2n_hsl_ch_a79_raw_leaves - 1));;
+let s2n_hsl_ch_cb_leaves = map (fun i -> el i s2n_hsl_ch_a79_leaves)
+                               s2n_hsl_ch_cb_idx;;
 let s2n_hsl_ch_a79_rest =
-  filter (fun t -> not(mem t s2n_hsl_ch_cb_leaves)) s2n_hsl_ch_a79_leaves;;
+  map (fun i -> el i s2n_hsl_ch_a79_leaves)
+      (filter (fun i -> not(mem i s2n_hsl_ch_cb_idx))
+              (s2n_hsl_ch_upto 0 (length s2n_hsl_ch_a79_leaves - 1)));;
+
+(* The leaves of A79 other than those of the callbacks are 32: the shape of  *)
+(* the decoded hello (1 to 4), the table of the extension types (10 to 13)   *)
+(* and the bytes of the parsed connection that the parse keeps (20 to 32)    *)
+(* are the group B79; the 11 leaves about the addresses of the connection    *)
+(* and of the parsed table of the extensions (the arithmetic of conn + 2808, *)
+(* the regions of the table, of the array and of the types of the            *)
+(* extensions against the stack, the library and the carved model, the       *)
+(* pointers and sizes of the entries of the parsed table; leaves 5 to 9 and  *)
+(* 14 to 19) are the group B79P.                                             *)
+let s2n_hsl_ch_b79p_idx = [5;6;7;8;9;14;15;16;17;18;19];;
+let s2n_hsl_ch_a79_par =
+  map (fun i -> el (i-1) s2n_hsl_ch_a79_rest) s2n_hsl_ch_b79p_idx;;
+let s2n_hsl_ch_a79_main =
+  filter (fun t -> not(mem t s2n_hsl_ch_a79_par)) s2n_hsl_ch_a79_rest;;
 
 (* ghosts that are not conjuncts of the precondition of the chain *)
 let s2n_hsl_ch_vw_ty =
@@ -426,6 +474,12 @@ let s2n_hsl_ch_extras = map s2n_hsl_ch_pf
   `!t. t < 4 ==> read (memory :> bytes64
         (word_add (conn:int64) (word(1472 + 8 * t)))) (s:armstate) =
        (fwm:num->int64) t`;
+  `!j:num. j < val (ecnt:byte)
+           ==> read (memory :> bytes8
+                 (word_add ((ecv:num->int64) j) (word 16))) (s:armstate) =
+               (cvsz:num->byte) j /\
+               read (memory :> bytes32
+                 (word_add (ecv j) (word 4))) s = (cvnid:num->int32) j`;
   `!b:int64#num. read (memory :> bytes b) (s:armstate) =
                  (cont:int64#num->num) b`;
   `val(read (memory :> bytes8 (a_prefs:int64)) (s:armstate)) =
@@ -490,7 +544,8 @@ let s2n_hsl_ch_groups =
                              38;39;40;41;42;43;44;45;49;78;79;80;81;82;90]);
   ("B25", [s2n_hsl_ch_cp 100]);
   ("B26", [s2n_hsl_ch_cp 26]);
-  ("B79", s2n_hsl_ch_a79_rest)];;
+  ("B79", s2n_hsl_ch_a79_main);
+  ("B79P", s2n_hsl_ch_a79_par)];;
 
 (* every conjunct is in a group (or is a ghost equation) *)
 let () =
@@ -767,6 +822,8 @@ let S2N_HSL_CH_B26 = let th = assume_spec (s2n_hsl_ch_stmt "B26") in
                      fun () -> th;;
 let S2N_HSL_CH_B79 = let th = assume_spec (s2n_hsl_ch_stmt "B79") in
                      fun () -> th;;
+let S2N_HSL_CH_B79P = let th = assume_spec (s2n_hsl_ch_stmt "B79P") in
+                      fun () -> th;;
 
 let S2N_HSL_CH_EA01 = let th = assume_spec (s2n_hsl_ch_stmt "EA01") in
                       fun () -> th;;
