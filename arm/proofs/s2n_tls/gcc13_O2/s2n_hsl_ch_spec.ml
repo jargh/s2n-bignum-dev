@@ -29,7 +29,7 @@
 (* is that of the contract: the window of the stack, the thread-local block, *)
 (* AWS-LC's region, the regions of the allocator.                            *)
 (*                                                                           *)
-(* THE NUMERIC ANTECEDENT: 1360 <= n and 65888 <= sk + n and sk = 2000. The  *)
+(* THE NUMERIC ANTECEDENT: 1360 <= n and 65888 <= sk + n and sk <= 2000. The *)
 (* window of the contract is the sk + n bytes below the stack pointer at the *)
 (* entry. The function uses 32 bytes of stack for its frame,                 *)
 (* s2n_client_hello_recv 32 and s2n_process_client_hello 64, and the         *)
@@ -45,10 +45,11 @@
 (* of s2n_client_hello_recv), so sk <= 3744; but the statement of the key    *)
 (* share callback (s2n_client_key_share_recv_gen_spec.ml) takes the          *)
 (* contracts of AWS-LC and of the allocator at the bound 2000, so the lemma  *)
-(* has sk = 2000 (relax it to sk <= 3744 if that statement is restated with  *)
-(* the parameter sk). The bundles of s2n_drv_hyps_{mp,rio,impl} state the    *)
-(* conjunct for the ClientHello with this antecedent, as for the other       *)
-(* handlers (n = 130624 there).                                              *)
+(* has sk <= 2000 (a contract at the window sk implies the contract at a     *)
+(* larger window: the monotonicity lemmas of s2n_skmono_spec.ml; the         *)
+(* environment of the drivers has sk <= 2000). The bundles of               *)
+(* s2n_drv_hyps_{mp,rio,impl} state the conjunct for the ClientHello with    *)
+(* this antecedent, as for the other handlers (n = 130624 there).            *)
 (*                                                                           *)
 (* THE FOOT ft_ch is trivial, (\sp h g body s. T). The foot of the other     *)
 (* receive handlers is the blindness of the rest of the invariant            *)
@@ -140,7 +141,7 @@ let S2N_HSL_CH_RECV_CONTRACT_STMT =
    (xv:num->int64->x509_obj option) (xo:num->X) (dhv:num->int64->bool)
    (dho:num->D) (rko:num->R) (ro:num->Q) (tl:int64) (tt:int64) (P:tls_prims)
    (cfg:tls_cfg).
-     1360 <= n /\ 65888 <= sk + n /\ sk = 2000
+     1360 <= n /\ 65888 <= sk + n /\ sk <= 2000
      ==> s2n_hs_recv_contract_rep s2n_establish_session
          (word 1)
          n cbw pc imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol
