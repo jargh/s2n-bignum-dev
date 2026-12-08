@@ -89,10 +89,30 @@
 (* blinding of s2n_read_full_record may change, is separate from the         *)
 (* configuration, the crypto parameters, the cipher structures and the code  *)
 (* of the cache callback. The error blinding of s2n_read_full_record is      *)
-(* given by the contract of s2n_read_full_record_spec.ml, as before (the     *)
-(* corrected contract of s2n_connection_apply_error_blinding_spec.ml can be  *)
-(* used once the statement of s2n_read_full_record is restated with it). As  *)
-(* the statements of s2n_flush and of s2n_shutdown_send do, it also asks     *)
+(* given by the contract s2n_blinding_contract_gcc13_O2 of                   *)
+(* s2n_connection_apply_error_blinding_spec.ml, as in                        *)
+(* s2n_read_full_record_spec.ml and s2n_recv_impl_spec.ml, with the          *)
+(* contracts of the library functions that the error blinding calls          *)
+(* (nanosleep and RAND_public_bytes, with their GOT slots nsf and rpf and    *)
+(* the decoder rko of AWS-LC's region; the contract                          *)
+(* s2n_public_random_contract_gcc13_O2 of s2n_public_random, which has no    *)
+(* proof: the rejection loop of that function ends only if the random        *)
+(* generator does not return rejected numbers for ever, an environment       *)
+(* hypothesis of a final claim that rests on this statement) and the clock   *)
+(* callback clk of the configuration with the context cctx and its own       *)
+(* region, the errno location (eloc,4). The facts that these contracts need  *)
+(* are among the hypotheses: the configuration at cfg (not NULL, inside the  *)
+(* address space) with its clock callback and context, the two GOT slots,    *)
+(* the high water mark ihwm of the stuffer in (at most isize), and the data  *)
+(* of in apart from the TLS block, the connection, AWS-LC's region and       *)
+(* errno. The clock callback is also called by s2n_shutdown_send (through    *)
+(* s2n_timer_elapsed) with its own region (fr,frl), which the statement of   *)
+(* s2n_shutdown_send keeps apart from errno: this statement takes the        *)
+(* contract of the callback for both regions, so that a callback that meets  *)
+(* them changes neither. The default clock, which sets errno when            *)
+(* clock_gettime fails, meets only the (eloc,4) contract, so s2n_shutdown is *)
+(* not usable with the default clock until s2n_shutdown_send is restated.    *)
+(* As the statements of s2n_flush and of s2n_shutdown_send do, it also asks  *)
 (* that the cipher suite, the record algorithm and the cipher (cs, ra, c)    *)
 (* are apart from NULL, the code of the image and errno, and from the        *)
 (* regions that the function writes; not from the data of the image, in      *)
@@ -121,6 +141,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_shutdown_send_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_atomic_flag_test_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_set_closed_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_is_complete_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_apply_error_blinding_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_process_alert_fragment_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_wipe_spec.ml";;
@@ -169,6 +190,8 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__header_in__high_water_mark";
    "s2n_connection__header_in__alloced";
    "s2n_connection__buffer_in__alloced"; "s2n_connection__initial";
+   "s2n_connection__in__high_water_mark"; "got_nanosleep";
+   "got_RAND_public_bytes"; "s2n_public_random";
    "s2n_connection__client"; "s2n_connection__server";
    "s2n_connection__client_protocol_version";
    "s2n_connection__server_protocol_version";
@@ -228,12 +251,13 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    cs ra c flg ivp mac seqp key ivb seq actx decf a k ovr mfl ivp_o ivb_o
    key_o actx_o encf_o a_o k_o (aeadv:num->int64->(num#byte list)option)
    (blkv:num->int64->num option) (cipv:num->int64->C option) (ko:num->K)
+   (rko:num->R)
    (OPEN:num->byte list->byte list->byte list->byte list->
          (byte list)option)
    (SEAL:num->byte list->byte list->byte list->byte list->byte list)
    am ka kl recs tl rst pc returnaddress stackpointer tga errf eloc mmf msf
-   slf mdf szf fnf xff cpf duf opf tlsb ea el ev io iol outp intr rio riol
-   inp rintr.
+   slf mdf szf fnf xff cpf duf opf nsf rpf ihwm tlsb ea el ev io iol outp
+   intr rio riol inp rintr.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\ 4704 <= val stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
@@ -250,9 +274,14 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
       spv ip cp spp prm cs ra c flg (word 2) (word 12) (word 0) (word 16)
       ivp_o ivb_o key_o actx_o encf_o a_o k_o cv1 mx rcd nxt sa sl /\
      s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx /\
-     s2n_read_full_record_blinding_contract_gcc13_O2
-      (word(pc + s2n_connection_apply_error_blinding)) 4096 pc tga mmf msf
-      tlsb ea el ev conn sa sl /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx /\
+     nanosleep_contract nsf ea el ev 4016 /\
+     rand_public_bytes_contract rpf ea el ev 3904 ka kl rko /\
+     s2n_public_random_contract_gcc13_O2 (word(pc + s2n_public_random)) pc
+      tga rpf 3904 ka kl rko tlsb ea el ev /\
+     s2n_blinding_contract_gcc13_O2
+      (word(pc + s2n_connection_apply_error_blinding)) pc tga msf nsf rpf
+      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko /\
      s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga opf
       tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
      (bit 3 fflags /\ ~(sidlen = word 0)
@@ -268,6 +297,7 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(conn = word 0) /\ ~(blocked = word 0)
       ==> ~(cfg = word 0) /\ ~(odata = word 0) /\ ~(sendf = word 0) /\
           val conn + s2n_connection_size <= 2 EXP 64 /\
+          val cfg + s2n_config_size <= 2 EXP 64 /\ val ihwm <= val isize /\
           val orc <= val owc /\ val owc <= val osize /\
           val odata + val osize <= 2 EXP 64 /\
           24 <= val osize /\ val odata + 5 < 2 EXP 64 /\ ~bit 17 cfl /\
@@ -352,7 +382,8 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           ALL (nonoverlapping (idata,val isize))
            [word_sub stackpointer (word 4704),4704; io,iol; blocked,4;
             rio,riol; cfg,s2n_config_size; prm,s2n_crypto_parameters_size;
-            cb,cbl])
+            cb,cbl; tlsb,libs2n_tls_size; conn,s2n_connection_size; ka,kl;
+            eloc,4])
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_shutdown) /\
@@ -481,6 +512,9 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       (word s2n_connection__in__write_cursor))) s = ic /\
                read (memory :> bytes8(word_add conn
                       (word s2n_connection__in__alloced))) s = ifl /\
+               read (memory :> bytes32(word_add conn
+                      (word s2n_connection__in__high_water_mark))) s =
+               ihwm /\
                read (memory :> bytes64(word_add conn
                       (word s2n_connection__wire_bytes_in))) s = wb /\
                read (memory :> bytes32(word_add conn
@@ -606,6 +640,9 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                errf /\
                read (memory :> bytes64(word(pc + got_memmove))) s = mmf /\
                read (memory :> bytes64(word(pc + got_memset))) s = msf /\
+               read (memory :> bytes64(word(pc + got_nanosleep))) s = nsf /\
+               read (memory :> bytes64(word(pc + got_RAND_public_bytes))) s =
+               rpf /\
                read (memory :> bytes64(word(pc + got_EVP_AEAD_CTX_seal))) s =
                slf /\
                read (memory :> bytes64(word(pc + got_EVP_MD_CTX_md))) s =

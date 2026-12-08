@@ -23,6 +23,15 @@
 (* cr9 are recovered from those regions (S2N_SD_RELS_TAC at the head and     *)
 (* S2N_SD_FIELDS_TAC after the read); the hypothesis is applied with the     *)
 (* fields that the iteration may change given by their reads at the head.    *)
+(* The lemma and the calls of s2n_read_full_record take the contract         *)
+(* s2n_blinding_contract_gcc13_O2 of the error blinding, the contracts of    *)
+(* the library functions that it calls and the facts that their              *)
+(* preconditions need, as the statement of s2n_read_full_record_spec.ml      *)
+(* does: the high water mark ihwm of in is one of the fields that the        *)
+(* iteration changes (it is 0 at the head of the next one, as                *)
+(* s2n_record_wipe clears in), the configuration with its clock callback is  *)
+(* kept, and the region (sa,sl), which only the earlier contract needed, is  *)
+(* no longer a variable of the lemma.                                        *)
 (* For the call of s2n_shutdown_send the facts that the contract of          *)
 (* s2n_record_writev gives about the fields of the writing side in the       *)
 (* crypto parameters are those of s2n_record_write_helpers.ml, and the       *)
@@ -874,11 +883,13 @@ let S2N_SD_LOOP_STMT =
    ahwm afl sm htype mn hs12 sm12 ip cp spp prm cs ra c flg ivp mac seqp
    key ivb seq actx decf a k (aeadv:num->int64->(num#byte list)option)
    (blkv:num->int64->num option) (cipv:num->int64->C option) (ko:num->K)
+   (rko:num->R)
    (OPEN:num->byte list->byte list->byte list->byte list->
          (byte list)option)
-   am ka kl cr0 cr1 cr2 cr3 cr4 cr5 cr6 cr7 cr8 cr9 tl rst sa sl pc
-   stackpointer tga errf eloc mmf msf mdf szf fnf xff cpf duf opf tlsb ea el
-   ev rio riol inp rintr x29v x30v x19v x20v x21v x22v x23v.
+   am ka kl cr0 cr1 cr2 cr3 cr4 cr5 cr6 cr7 cr8 cr9 tl rst pc
+   stackpointer tga errf eloc mmf msf mdf szf fnf xff cpf duf opf nsf rpf
+   clk cctx ihwm tlsb ea el ev rio riol inp rintr x29v x30v x19v x20v x21v
+   x22v x23v.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
@@ -887,16 +898,22 @@ let S2N_SD_LOOP_STMT =
      (~(recvf = word 0)
       ==> s2n_connection_recv_stuffer_recv_contract_gcc13_O2 recvf 256 pc
            tga tlsb ea el ev eloc rctx rio riol inp rintr) /\
-     s2n_read_full_record_blinding_contract_gcc13_O2
-      (word(pc + s2n_connection_apply_error_blinding)) 4096 pc tga mmf msf
-      tlsb ea el ev conn sa sl /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx /\
+     nanosleep_contract nsf ea el ev 4016 /\
+     rand_public_bytes_contract rpf ea el ev 3904 ka kl rko /\
+     s2n_public_random_contract_gcc13_O2 (word(pc + s2n_public_random)) pc
+      tga rpf 3904 ka kl rko tlsb ea el ev /\
+     s2n_blinding_contract_gcc13_O2
+      (word(pc + s2n_connection_apply_error_blinding)) pc tga msf nsf rpf
+      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko /\
      s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga opf
       tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
      (bit 3 fflags /\ ~(sidlen = word 0)
       ==> s2n_process_alert_fragment_cache_delete_contract_gcc13_O2
            cdel 256 cb cbl cbv cw cwl) /\
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\
-     ~(cfg = word 0) /\
+     ~(cfg = word 0) /\ val cfg + s2n_config_size <= 2 EXP 64 /\
+     val ihwm <= val isize /\
      val htype < 256 /\ val mn < 32 /\
      (~(sm = word 2)
       ==> s2n_conn_tls12_handshake_entry_gcc13_O2 hs12 (val htype)
@@ -940,21 +957,16 @@ let S2N_SD_LOOP_STMT =
        conn,s2n_connection_size; eloc,4; blocked,4; cfg,s2n_config_size;
        bdata,val bsize; rio,riol; prm,s2n_crypto_parameters_size; ka,kl;
        cb,cbl; cw,cwl] /\
-     ALL (nonoverlapping (sa,sl))
-      [word_sub stackpointer (word 4704),4704; tlsb,libs2n_tls_size;
-       conn,s2n_connection_size; eloc,4; blocked,4; cfg,s2n_config_size;
-       bdata,val bsize; rio,riol; prm,8; ivp,12; seqp,8;
-       word_add key (word 8),8; ka,kl; cb,cbl; cw,cwl] /\
      ALLPAIRS nonoverlapping
       [word_sub stackpointer (word 4704),4704; tlsb,libs2n_tls_size;
-       conn,s2n_connection_size; sa,sl; eloc,4; blocked,4;
+       conn,s2n_connection_size; eloc,4; blocked,4;
        cfg,s2n_config_size; bdata,val bsize; rio,riol; idata,val isize;
        prm,s2n_crypto_parameters_size; ka,kl; cw,cwl]
       [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
        ea,el] /\
      ALLPAIRS nonoverlapping
       [word_sub stackpointer (word 4704),4704; tlsb,libs2n_tls_size;
-       conn,s2n_connection_size; sa,sl; eloc,4; blocked,4; bdata,val bsize;
+       conn,s2n_connection_size; eloc,4; blocked,4; bdata,val bsize;
        rio,riol; idata,val isize; prm,s2n_crypto_parameters_size; ka,kl;
        cw,cwl]
       [cs,s2n_cipher_suite_size; ra,s2n_record_algorithm_size;
@@ -964,7 +976,8 @@ let S2N_SD_LOOP_STMT =
      nonoverlapping (prm,s2n_crypto_parameters_size) (word 0,1) /\
      ALL (nonoverlapping (idata,val isize))
       [word_sub stackpointer (word 4704),4704; blocked,4; rio,riol;
-       cfg,s2n_config_size; prm,s2n_crypto_parameters_size; cb,cbl]
+       cfg,s2n_config_size; prm,s2n_crypto_parameters_size; cb,cbl;
+       tlsb,libs2n_tls_size; conn,s2n_connection_size; ka,kl; eloc,4]
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + 566320) /\
@@ -1006,6 +1019,10 @@ let S2N_SD_LOOP_STMT =
                read (memory :> bytes64(word_add conn
                       (word s2n_connection__config))) s = cfg /\
                read (memory :> bytes8 cfg) s = fflags /\
+               read (memory :> bytes64(word_add cfg
+                      (word s2n_config__monotonic_clock))) s = clk /\
+               read (memory :> bytes64(word_add cfg
+                      (word s2n_config__monotonic_clock_ctx))) s = cctx /\
                read (memory :> bytes64(word_add cfg
                       (word s2n_config__cache_delete))) s = cdel /\
                read (memory :> bytes64(word_add cfg
@@ -1068,6 +1085,9 @@ let S2N_SD_LOOP_STMT =
                       (word s2n_connection__in__write_cursor))) s = ic /\
                read (memory :> bytes8(word_add conn
                       (word s2n_connection__in__alloced))) s = ifl /\
+               read (memory :> bytes32(word_add conn
+                      (word s2n_connection__in__high_water_mark))) s =
+               ihwm /\
                read (memory :> bytes64(word_add conn
                       (word s2n_connection__wire_bytes_in))) s = wb /\
                read (memory :> bytes32(word_add conn
@@ -1202,6 +1222,9 @@ let S2N_SD_LOOP_STMT =
                errf /\
                read (memory :> bytes64(word(pc + got_memmove))) s = mmf /\
                read (memory :> bytes64(word(pc + got_memset))) s = msf /\
+               read (memory :> bytes64(word(pc + got_nanosleep))) s = nsf /\
+               read (memory :> bytes64(word(pc + got_RAND_public_bytes))) s =
+               rpf /\
                read (memory :> bytes64(word(pc + got_EVP_MD_CTX_md))) s =
                mdf /\
                read (memory :> bytes64(word(pc + got_EVP_MD_CTX_size))) s =
@@ -1245,7 +1268,6 @@ let S2N_SD_LOOP_STMT =
                       memory :> bytes(seqp,8);
                       memory :> bytes(mac,432);
                       memory :> bytes(ka,kl);
-                      memory :> bytes(sa,sl);
                       memory :> bytes(rio,riol);
                       memory :> bytes(eloc,4);
                       memory :> bytes(cw,cwl)])`;;
@@ -1805,7 +1827,7 @@ let S2N_SD_REC_TAC k =
 
 let s2n_sd_ih_fields =
   ["isv"; "hwc"; "hhwm"; "hfl"; "brc"; "bwc"; "bhwm"; "bfl";
-   "ic"; "ifl"; "wb"; "rcl"; "arc"; "awc"; "ahwm"; "afl"; "seq";
+   "ic"; "ifl"; "ihwm"; "wb"; "rcl"; "arc"; "awc"; "ahwm"; "afl"; "seq";
    "am"; "cr0"; "cr1"; "cr2"; "cr3"; "cr4"; "cr5"; "cr6"; "cr7"; "cr8";
    "cr9"; "cfb"];;
 
@@ -1966,8 +1988,8 @@ let S2N_SD_PRUNE_TAC =
                `cw:int64`] in
   let offs = [72; 160; 161; 165; 1616; 1620; 1624; 1632; 1640; 1656; 1660;
               1664; 1668; 1672; 1680; 1696; 1700; 1704; 1708; 1712; 1720;
-              1736; 1740; 1748; 1792; 1816; 1824; 1840; 1844; 1848; 1852;
-              2096; 2120; 4120] in
+              1736; 1740; 1744; 1748; 1792; 1816; 1824; 1840; 1844; 1848;
+              1852; 2096; 2120; 4120] in
   let loopaddr t =
     exists (fun b -> free_in b t) bases ||
     exists (fun k -> can (find_term ((=)
@@ -2010,8 +2032,7 @@ let s2n_sd_main_loop_specl s =
    ["x29v",`x29_init:int64`; "x30v",`returnaddress:int64`;
     "x19v",`x19_init:int64`; "x20v",`x20_init:int64`;
     "x21v",`x21_init:int64`; "x22v",`x22_init:int64`;
-    "x23v",`x23_init:int64`; "am",`am2:num`; "apv",`word 34:byte`;
-    "sl",`8`] in
+    "x23v",`x23_init:int64`; "am",`am2:num`; "apv",`word 34:byte`] in
   SPECL (map (fun v -> try assoc (fst(dest_var v)) alist
                        with Failure _ -> v) vs) S2N_SD_LOOP;;
 
