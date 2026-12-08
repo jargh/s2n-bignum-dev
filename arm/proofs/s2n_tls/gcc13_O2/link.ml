@@ -554,6 +554,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_sslv2_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_map_lookup_regs_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_find_cert_matches_regs_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_fcm_regs.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_hello_parse_raw_keep_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1825,6 +1826,10 @@ let S2N_MAP_LOOKUP_REGS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_MAP_LOOKUP_REGS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_FIND_CERT_MATCHES_REGS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_FIND_CERT_MATCHES_REGS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+
+let S2N_CLIENT_HELLO_PARSE_RAW_KEEP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_CLIENT_HELLO_PARSE_RAW_KEEP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
 
