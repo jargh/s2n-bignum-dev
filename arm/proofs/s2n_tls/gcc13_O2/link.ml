@@ -565,6 +565,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_establish_session_gen_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_shift_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_flush_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_in_init_free0_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_fcm_regs_kv.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1867,6 +1868,7 @@ let S2N_IOW_FLUSH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 
 let S2N_RECV_IN_INIT_FREE0_EK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_RECV_IN_INIT_FREE0_EK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+
 
 relative_report ();;
 
