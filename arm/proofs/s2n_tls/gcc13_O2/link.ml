@@ -549,6 +549,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_in_init_ek_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_recv_stuffer_fair_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_in_bytes_fair_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_buffer_in_fair_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_sslv2_record_header_parse_inconn_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_sslv2_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1809,6 +1811,12 @@ let S2N_READ_IN_BYTES_FAIR_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_READ_IN_BYTES_FAIR_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_RECV_BUFFER_IN_FAIR_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_RECV_BUFFER_IN_FAIR_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+
+let S2N_SSLV2_RECORD_HEADER_PARSE_INCONN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close
+   S2N_SSLV2_RECORD_HEADER_PARSE_INCONN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+let S2N_READ_FULL_RECORD_SSLV2_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_READ_FULL_RECORD_SSLV2_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
 
