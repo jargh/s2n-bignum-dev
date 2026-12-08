@@ -63,6 +63,18 @@
 (* with their contents in every state in which the image, the library's data *)
 (* and the second region (xa,xl) have their contents, and those structures   *)
 (* in one of these regions.                                                  *)
+(*                                                                           *)
+(* The two bytes of the KEM of the client that the theorem of the function   *)
+(* reads (its public key length, at ckem + 14) belong to the environment     *)
+(* hypotheses of a KEM share only: for an ECDHE group ckem is NULL, the      *)
+(* bytes are in the first page, in neither the library's data nor the second *)
+(* region, so the statement for an ECDHE group has them (their containment   *)
+(* in one of these regions and their value in every state) under             *)
+(* ~(ckem = word 0), where it is as before (an earlier form without the      *)
+(* guard had an antecedent that no instance can meet). The proof chooses     *)
+(* the bytes at the address ckem + 14 of the state as the ghost pklen of     *)
+(* the theorem; their separation from the stack and the TLS block comes from *)
+(* the first page of the contract.                                           *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_spec.ml";;
@@ -171,10 +183,14 @@ let S2N_SERVER_KEY_SHARE_SEND_GEN_ECDHE_GCC13_O2_STMT =
      s2n_extension_send_bytes_gcc13_O2 cc
       s2n_connection__security_policy_override 8 = val override /\
      cc < 2 EXP (8 * s2n_connection_size) /\
-     (!r. MEM r [curve,32;
-                 word_add ckem (word s2n_kem__public_key_length),2]
+     (!r. MEM r [curve,32]
           ==> contained r (word(pc + libs2n_data),libs2n_data_size) \/
               contained r (xa,xl)) /\
+     (~(ckem = word 0)
+      ==> contained (word_add ckem (word s2n_kem__public_key_length),2)
+           (word(pc + libs2n_data),libs2n_data_size) \/
+          contained (word_add ckem (word s2n_kem__public_key_length),2)
+           (xa,xl)) /\
      (~(config = word 0)
       ==> contained (config,s2n_config_size)
            (word(pc + libs2n_data),libs2n_data_size) \/
@@ -208,8 +224,9 @@ let S2N_SERVER_KEY_SHARE_SEND_GEN_ECDHE_GCC13_O2_STMT =
                                 else override)
                                (word s2n_security_policy__kem_preferences)))
                               s = kprefs)) /\
-              read (memory :> bytes16(word_add ckem
-                     (word s2n_kem__public_key_length))) s = pklen /\
+              (~(ckem = word 0)
+               ==> read (memory :> bytes16(word_add ckem
+                     (word s2n_kem__public_key_length))) s = pklen) /\
               (~(kprefs = word 0)
                ==> read (memory :> bytes8(word_add kprefs
                       (word s2n_kem_preferences__tls13_kem_group_count))) s =

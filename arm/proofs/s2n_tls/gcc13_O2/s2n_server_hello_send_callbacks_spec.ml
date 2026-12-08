@@ -28,6 +28,8 @@
 (* (2 bytes), when a PSK was chosen. The hypotheses are those of the theorem *)
 (* of key_share's generalized contract (S2N_SERVER_KEY_SHARE_SEND_GEN_ECDHE_ *)
 (* GCC13_O2), for the bytes cc.                                              *)
+(* The two bytes at ckem + 14 (of the KEM of the client) are as there: under *)
+(* ~(ckem = word 0).                                                         *)
 (*                                                                           *)
 (* S2N_SHSC_TLS13_GCALLBACKS_KEM_GCC13_O2 at the end is the same lemma for a *)
 (* connection whose group is a KEM group (pure or hybrid): key_share sends   *)
@@ -170,10 +172,14 @@ let S2N_SHSC_TLS13_GCALLBACKS_GCC13_O2_STMT =
      s2n_extension_send_bytes_gcc13_O2 cc
       s2n_connection__security_policy_override 8 = val override /\
      cc < 2 EXP (8 * s2n_connection_size) /\
-     (!r. MEM r [curve,32;
-                 word_add ckem (word s2n_kem__public_key_length),2]
+     (!r. MEM r [curve,32]
           ==> contained r (word(pc + libs2n_data),libs2n_data_size) \/
               contained r (xa,xl)) /\
+     (~(ckem = word 0)
+      ==> contained (word_add ckem (word s2n_kem__public_key_length),2)
+           (word(pc + libs2n_data),libs2n_data_size) \/
+          contained (word_add ckem (word s2n_kem__public_key_length),2)
+           (xa,xl)) /\
      (~(config = word 0)
       ==> contained (config,s2n_config_size)
            (word(pc + libs2n_data),libs2n_data_size) \/
@@ -207,8 +213,9 @@ let S2N_SHSC_TLS13_GCALLBACKS_GCC13_O2_STMT =
                                 else override)
                                (word s2n_security_policy__kem_preferences)))
                               s = kprefs)) /\
-              read (memory :> bytes16(word_add ckem
-                     (word s2n_kem__public_key_length))) s = pklen /\
+              (~(ckem = word 0)
+               ==> read (memory :> bytes16(word_add ckem
+                     (word s2n_kem__public_key_length))) s = pklen) /\
               (~(kprefs = word 0)
                ==> read (memory :> bytes8(word_add kprefs
                       (word s2n_kem_preferences__tls13_kem_group_count))) s =

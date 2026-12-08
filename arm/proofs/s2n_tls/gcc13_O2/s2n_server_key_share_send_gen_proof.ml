@@ -139,6 +139,19 @@ let S2N_KSSG_ALL_CONTAINED = prove
   EXISTS_TAC `(b:int64,m:num)` THEN
   ONCE_REWRITE_TAC[NONOVERLAPPING_SYM] THEN ASM_SIMP_TAC[]);;
 
+(* The two bytes at ckem + 14 of a NULL ckem (the public key length of the   *)
+(* KEM of the client, which an ECDHE group does not have) lie in the first   *)
+(* page, which every contract has apart from its stack window and the TLS    *)
+(* block                                                                     *)
+
+let S2N_KSSG_FIRST_PAGE = prove
+ (`contained (word_add (word 0:int64) (word s2n_kem__public_key_length),2)
+             (word 0,4096)`,
+  MATCH_MP_TAC CONTAINED_VAL_SUB THEN
+  REWRITE_TAC[WORD_RULE `word_sub (word_add (word 0:int64) x) (word 0) = x`;
+              VAL_WORD; DIMINDEX_64] THEN
+  CONV_TAC NUM_REDUCE_CONV);;
+
 (* A goal nonoverlapping x y with x (or y) the window of the stack or a      *)
 (* structure contained in a region apart from the other one                  *)
 
@@ -162,19 +175,17 @@ let S2N_KSSG_NONOV_TAC =
           | Comb(Comb(Const("contained",_),x1),_) when x1 = x -> th
           | _ -> failwith "") asl in
         let cth = hd cths in
-        if is_disj(concl cth) then
-          DISJ_CASES_TAC cth THEN
-          MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
-          FIRST_ASSUM(fun th -> match concl th with
-              Comb(Comb(Const("contained",_),x1),z1) when x1 = x ->
-                EXISTS_TAC z1 THEN CONJ_TAC THENL
-                 [ACCEPT_TAC th; TRY(MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
-                   EXISTS_TAC big THEN CONJ_TAC THENL
-                    [MATCH_MP_TAC S2N_KSSG_STACK_CONTAINED THEN
-                     FIRST_ASSUM ACCEPT_TAC; ALL_TAC]) THEN
-                  NONOVERLAPPING_TAC]
-            | _ -> NO_TAC)
-        else NO_TAC) in
+        (if is_disj(concl cth) then DISJ_CASES_TAC cth else ALL_TAC) THEN
+        MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
+        FIRST_ASSUM(fun th -> match concl th with
+            Comb(Comb(Const("contained",_),x1),z1) when x1 = x ->
+              EXISTS_TAC z1 THEN CONJ_TAC THENL
+               [ACCEPT_TAC th; TRY(MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
+                 EXISTS_TAC big THEN CONJ_TAC THENL
+                  [MATCH_MP_TAC S2N_KSSG_STACK_CONTAINED THEN
+                   FIRST_ASSUM ACCEPT_TAC; ALL_TAC]) THEN
+                NONOVERLAPPING_TAC]
+          | _ -> NO_TAC)) in
   FIRST [NONOVERLAPPING_TAC;
          W(fun (asl,w) -> side_tac (lhand w));
          ONCE_REWRITE_TAC[NONOVERLAPPING_SYM] THEN
@@ -290,6 +301,24 @@ let S2N_SERVER_KEY_SHARE_SEND_GEN_ECDHE_GCC13_O2 = prove
     ALL_TAC] THEN
   MAP_EVERY X_GEN_TAC [`cont':int64#num->num`; `m:num`] THEN
   BETA_TAC THEN DISCH_TAC THEN
+  (* The two bytes at ckem + 14 of the state: the ghost pklen of the        *)
+  (* theorem (the statement has them under ~(ckem = word 0) only)           *)
+  MATCH_MP_TAC(INST_TYPE [`:int16`,`:B`; `:num`,`:D`]
+    S2N_KSSG_ENSURES_CHOOSE) THEN
+  EXISTS_TAC
+   `\(x:int16) (y:num) (s:armstate).
+      read (memory :> bytes16(word_add ckem
+             (word s2n_kem__public_key_length))) s = x` THEN
+  EXISTS_TAC `\(x:int16) (y:num). T` THEN
+  CONJ_TAC THENL
+   [X_GEN_TAC `s:armstate` THEN BETA_TAC THEN DISCH_TAC THEN
+    MAP_EVERY EXISTS_TAC
+     [`read (memory :> bytes16(word_add ckem
+         (word s2n_kem__public_key_length))) s`; `0`] THEN
+    REWRITE_TAC[];
+    ALL_TAC] THEN
+  MAP_EVERY X_GEN_TAC [`pk2:int16`; `y:num`] THEN
+  BETA_TAC THEN DISCH_THEN(K ALL_TAC) THEN
   ABBREV_TAC `kp:int64#H = (alloc:H->num->int64#H) (h:H) 0` THEN
   MP_TAC(SPECL
    [`conn:int64`; `out:int64`; `curve:int64`; `word 0:int64`; `sm:int32`;
@@ -298,7 +327,7 @@ let S2N_SERVER_KEY_SHARE_SEND_GEN_ECDHE_GCC13_O2 = prove
     `cpkey:int64`; `ciana:int16`; `cnid:int32`; `ccs:byte`; `cgk:int64`;
     `skem:int64`; `kprefs:int64`; `cnt:byte`; `groups:int64`;
     `g:num->int64`; `ids:num->int16`; `word 0:int16`; `word 0:int64`;
-    `ckg:int64`; `ckem:int64`; `pklen:int16`; `cpkdata:int64`;
+    `ckg:int64`; `ckem:int64`; `pk2:int16`; `cpkdata:int64`;
     `cpksz:int32`; `word 0:int64`; `word 0:byte`; `word 0:int64`;
     `word 0:int32`; `word 0:int16`; `word 0:int16`; `[]:byte list`;
     `hcurve:int64`; `hnid:int32`; `hcs:byte`; `hgk:int64`;
@@ -336,9 +365,7 @@ let S2N_SERVER_KEY_SHARE_SEND_GEN_ECDHE_GCC13_O2 = prove
                 Const("contained",_) -> true | _ -> false)) (concl th)
       then
         ASSUME_TAC(REWRITE_RULE[MEM] (SPEC `curve:int64,32` th)) THEN
-        ASSUME_TAC(REWRITE_RULE[MEM; ASSUME `ckem:int64 = word 0`]
-          (SPEC `word_add ckem (word s2n_kem__public_key_length):int64,2`
-                th))
+        ASSUME_TAC S2N_KSSG_FIRST_PAGE
       else NO_TAC) THEN
     MP_TAC(SPEC `conn:int64` S2N_KSSG_CONN_NULL) THEN
     ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; DISCH_TAC] THEN
