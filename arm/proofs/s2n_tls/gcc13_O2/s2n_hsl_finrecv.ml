@@ -23,6 +23,15 @@
 (* the length of the body modulo 256 is that of the digest, the read cursor  *)
 (* advances by it and the abstract machine has the Finished message of the   *)
 (* client in flight (S2N_HSL_FINR_ABS).                                      *)
+(*                                                                           *)
+(* The contract also keeps what the driver needs after a receive handler     *)
+(* (s2n_hsl_keepv conn s = kept): the cursors of header_in, buffer_in and    *)
+(* `in`, the data pointer and the flags byte of `in`, the data pointer and   *)
+(* the write cursor of handshake.io and the bytes of handshake.io up to the  *)
+(* write cursor. All of them are outside the footprint of the theorem (it    *)
+(* writes the read cursor and the flags of handshake.io): HSL_FINR_KEEPV_TAC *)
+(* shows each as the same read and the bytes by the frame lemma              *)
+(* (S2N_HSL_LIFT_KEEPV gives the equality of the lists).                     *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_recv.ml";;
@@ -54,7 +63,7 @@ let HSL_FINR_INTRO_TAC =
   REPEAT GEN_TAC THEN DISCH_TAC THEN
   REWRITE_TAC[s2n_hs_recv_contract_rep] THEN
   MAP_EVERY X_GEN_TAC [`sp:int64`; `ra:int64`; `h:H`; `g:tls_ghost`;
-                       `body:byte list`] THEN
+                       `body:byte list`; `kept:(num list)#(byte list)`] THEN
   STRIP_TAC THEN
   MP_TAC(SPEC `g:tls_ghost` TLS_GHOST_EX) THEN
   DISCH_THEN(X_CHOOSE_THEN `ss:byte list`
@@ -516,6 +525,82 @@ let HSL_FINR_KEEPS_TAC =
       `tls_suite_hl (s2n_conn_suite conn s)`;
     ALL_TAC];;
 
+(* What the receiver keeps (s2n_hsl_keepv): the lists at s' and s are equal  *)
+(* when the fields (the cursors of header_in, buffer_in and `in`, the data   *)
+(* pointer and the flags byte of `in`, the data pointer and the write cursor *)
+(* of handshake.io) are the same reads and the bytes of handshake.io from 0  *)
+(* to its write cursor (hdata and hwc are the values at s) are the same.     *)
+
+let S2N_HSL_LIFT_KEEPV = prove
+ (`!(conn:int64) (s:armstate) (s':armstate) (hdata:int64) (hwc:int32).
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__handshake__io__blob__data))) s = hdata /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__io__write_cursor))) s = hwc /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__header_in__write_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__header_in__write_cursor))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__buffer_in__read_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__buffer_in__read_cursor))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__buffer_in__write_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__buffer_in__write_cursor))) s /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__in__blob__data))) s' =
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__in__blob__data))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__in__read_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__in__read_cursor))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__in__write_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__in__write_cursor))) s /\
+     read (memory :> bytes8 (word_add conn
+       (word s2n_connection__in__alloced))) s' =
+     read (memory :> bytes8 (word_add conn
+       (word s2n_connection__in__alloced))) s /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__handshake__io__blob__data))) s' =
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__handshake__io__blob__data))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__io__write_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__io__write_cursor))) s /\
+     read (memory :> bytelist(hdata,val hwc)) s' =
+     read (memory :> bytelist(hdata,val hwc)) s
+     ==> s2n_hsl_keepv conn s' = s2n_hsl_keepv conn s`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_hsl_keepv; LET_DEF; LET_END_DEF; PAIR_EQ; CONS_11;
+              VAL_EQ] THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+
+let HSL_FINR_KEEPV_TAC =
+  SUBGOAL_THEN `s2n_hsl_keepv conn s' = s2n_hsl_keepv conn s` ASSUME_TAC THENL
+   [MP_TAC(SPECL [`conn:int64`; `s:armstate`; `s':armstate`; `bdata:int64`;
+                  `wc:int32`] S2N_HSL_LIFT_KEEPV) THEN
+    ANTS_TAC THENL
+     [REPEAT CONJ_TAC THEN
+      FIRST [FIRST_ASSUM ACCEPT_TAC;
+             HSL_KEEP_FIELD_TAC HSL_FINR_KEEP_PROOF;
+             HSL_FINR_KEEP_BYTELIST_PROOF `bdata:int64` `val(wc:int32)`];
+      DISCH_THEN ACCEPT_TAC];
+    ALL_TAC];;
+
+(* the conjunct s2n_hsl_keepv conn s' = kept of the postcondition            *)
+
+let HSL_KEEPV_CLOSE_TAC =
+  hsl_with_asm (hsl_asm_is `s2n_hsl_keepv conn s' = s2n_hsl_keepv conn s`)
+   (fun a ->
+     hsl_with_asm (hsl_asm_is `s2n_hsl_keepv conn s = kept`)
+       (fun b -> ACCEPT_TAC(TRANS a b)));;
+
 let HSL_FINR_CFIN_TAC =
   (* the suite that the connection stores is that of the ServerHello *)
   hsl_with_asms [`s2n_int_choice cfg conn (tls_ev_msgs tr) s`;
@@ -717,7 +802,7 @@ let HSL_FINR_ABS_TAC =
 let HSL_FINR_SUCC_TAC =
   HSL_FIN_KEEP_TAC hsl_wlistRB THEN HSL_FIN_HEAP_TAC THEN
   HSL_FINR_LEN_TAC THEN HSL_FINR_SUCC1_TAC THEN HSL_FINR_KEEPS_TAC THEN
-  HSL_FINR_CFIN_TAC THEN
+  HSL_FINR_KEEPV_TAC THEN HSL_FINR_CFIN_TAC THEN
   CONJ_TAC THENL
    [CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
     EXISTS_TAC `h:H` THEN
@@ -725,6 +810,7 @@ let HSL_FINR_SUCC_TAC =
     CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
     DISJ2_TAC THEN
     CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+    CONJ_TAC THENL [HSL_KEEPV_CLOSE_TAC; ALL_TAC] THEN
     REWRITE_TAC[S2N_HSL_INV_SPLIT] THEN
     CONJ_TAC THENL
      [HSL_FINR_ABS_TAC;

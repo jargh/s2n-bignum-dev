@@ -17,6 +17,15 @@
 (* s2n_hsl_finrecv.ml (the Finished message of the client), the facts about  *)
 (* the invariant and the abstract machine in s2n_hsl_msg.ml, s2n_hsl_fin.ml  *)
 (* and s2n_hsl_recv.ml.                                                      *)
+(*                                                                           *)
+(* The contracts of the senders (s2n_hs_ccs_send_contract_rep,               *)
+(* s2n_hs_send_contract_rep) and of the receiver of the Finished message     *)
+(* (s2n_hs_recv_contract_rep) have a ghost for what the handler keeps        *)
+(* (kepto, the eight fields of the output stuffer out; kept, the fields of   *)
+(* header_in, buffer_in, `in` and handshake.io and the bytes of handshake.io *)
+(* up to its write cursor): the statements of the lemmas are unchanged, the  *)
+(* proofs show the equality at the return of a success from the frame of the *)
+(* theorem of the handler.                                                   *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ccs.ml";;

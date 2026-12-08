@@ -24,6 +24,11 @@
 (* (S2N_HSL_FIN_ABS), while the rest of the invariant is that of the entry   *)
 (* state by the blindness of the footprint; with another version the         *)
 (* handler fails.                                                            *)
+(*                                                                           *)
+(* The contract keeps the output stuffer out (s2n_hsl_keepo conn s = kepto): *)
+(* after the handler each of its eight fields is the same read, as out is    *)
+(* outside the footprint of the theorem (HSL_KEEPO_TAC with                  *)
+(* HSL_FIN_KEEP_PROOF, in the success branch).                               *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ccs.ml";;
@@ -80,7 +85,8 @@ let hsl_fin_thm =
 let HSL_FIN_INTRO_TAC =
   REPEAT GEN_TAC THEN DISCH_TAC THEN
   REWRITE_TAC[s2n_hs_send_contract_rep] THEN
-  MAP_EVERY X_GEN_TAC [`sp:int64`; `ra:int64`; `h:H`; `g:tls_ghost`] THEN
+  MAP_EVERY X_GEN_TAC [`sp:int64`; `ra:int64`; `h:H`; `g:tls_ghost`;
+                       `kepto:num list`] THEN
   STRIP_TAC THEN
   MP_TAC(SPEC `g:tls_ghost` TLS_GHOST_EX) THEN
   DISCH_THEN(X_CHOOSE_THEN `ss:byte list`
@@ -746,6 +752,7 @@ let HSL_FIN_Q_INTRO_TAC =
     CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
     CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN DISJ2_TAC THEN
     CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+    CONJ_TAC THENL [HSL_KEEPO_CLOSE_TAC; ALL_TAC] THEN
     MAP_EVERY EXISTS_TAC [`ss:byte list`; `body:byte list`] THEN
     CONJ_TAC THENL [REFL_TAC; ALL_TAC];
     HSL_FIN_FRAME_TAC];;
@@ -904,6 +911,7 @@ let HSL_FIN_STUFFER_TAC =
 let HSL_FIN_SUCC_TAC =
   HSL_FIN_KEEP_TAC hsl_wlistB THEN HSL_FIN_HEAP_TAC THEN
   HSL_FIN_BODY_TAC THEN HSL_FIN_SIZES_TAC THEN HSL_FIN_KEEPS_TAC THEN
+  HSL_KEEPO_TAC HSL_FIN_KEEP_PROOF THEN
   HSL_FIN_WC4_TAC THEN HSL_FIN_Q_INTRO_TAC THEN
   CONJ_TAC THENL
    [HSL_FIN_HMSG_TAC;

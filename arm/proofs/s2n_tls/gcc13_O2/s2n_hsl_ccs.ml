@@ -24,6 +24,14 @@
 (* (TLS_INV_ABS_CCS_FLIGHT). The frame of the theorem is subsumed by that of *)
 (* the contract. The helpers (hsl_k8, HSL_CCS_SEND_PRE_FACTS_TAC, ...) are   *)
 (* also those of the lift of the Finished sender (s2n_hsl_finsend.ml).       *)
+(*                                                                           *)
+(* The contract of the send handlers also keeps the output stuffer out:      *)
+(* s2n_hsl_keepo conn s = kepto holds at the entry and again at the return   *)
+(* of a success. The eight fields of out are outside the footprints of the   *)
+(* handlers (the stack, the thread-local block, handshake.io, the hashes),   *)
+(* so each is the same read at the return (HSL_KEEPO_TAC, from the frame of  *)
+(* the theorem, and the list lemma S2N_HSL_LIFT_KEEPO); HSL_KEEPO_CLOSE_TAC  *)
+(* closes the conjunct.                                                      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_lift.ml";;
@@ -47,7 +55,8 @@ let hsl_ccs_send_thm =
 let HSL_CCS_SEND_INTRO_TAC =
   REPEAT GEN_TAC THEN DISCH_TAC THEN
   REWRITE_TAC[s2n_hs_ccs_send_contract_rep] THEN
-  MAP_EVERY X_GEN_TAC [`sp:int64`; `ra:int64`; `h:H`; `g:tls_ghost`] THEN
+  MAP_EVERY X_GEN_TAC [`sp:int64`; `ra:int64`; `h:H`; `g:tls_ghost`;
+                       `kepto:num list`] THEN
   STRIP_TAC THEN
   MP_TAC(SPEC `g:tls_ghost` TLS_GHOST_EX) THEN
   DISCH_THEN(X_CHOOSE_THEN `ss:byte list`
@@ -231,6 +240,81 @@ let hsl_norm_stuffer_rule th =
    (REWRITE_RULE[s2n_int_stuffer; LET_DEF; LET_END_DEF;
                  GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] th);;
 
+(* What a send handler keeps of the output stuffer out: the lists of         *)
+(* s2n_hsl_keepo (the eight fields of out) are equal at s and s' when each   *)
+(* field is the same read (the fields are outside the footprints of the      *)
+(* handlers, which write the stack, the thread-local block, handshake.io     *)
+(* and the hashes, never out).                                               *)
+
+let S2N_HSL_LIFT_KEEPO = prove
+ (`!(conn:int64) (s:armstate) (s':armstate).
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__out__blob__data))) s' =
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__out__blob__data))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__blob__size))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__blob__size))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__blob__allocated))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__blob__allocated))) s /\
+     read (memory :> bytes8 (word_add conn
+       (word s2n_connection__out__blob__growable))) s' =
+     read (memory :> bytes8 (word_add conn
+       (word s2n_connection__out__blob__growable))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__read_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__read_cursor))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__write_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__write_cursor))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__high_water_mark))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__high_water_mark))) s /\
+     read (memory :> bytes8 (word_add conn
+       (word s2n_connection__out__alloced))) s' =
+     read (memory :> bytes8 (word_add conn
+       (word s2n_connection__out__alloced))) s
+     ==> s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_hsl_keepo] THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+
+(* a field of the connection outside the footprint of a handler: the goal    *)
+(* read (memory :> bytesN a) s' = read (memory :> bytesN a) s, proved by     *)
+(* keep_proof kth a with the frame lemma kth of the width of the field       *)
+
+let hsl_field_kth w =
+  let bn = rand(rand(rator(lhand w))) in
+  match fst(dest_const(rator bn)) with
+    "bytes64" -> hsl_k64,rand bn
+  | "bytes32" -> hsl_k32,rand bn
+  | "bytes8" -> hsl_k8,rand bn
+  | _ -> failwith "hsl_field_kth";;
+
+let HSL_KEEP_FIELD_TAC keep_proof (asl,w) =
+  let kth,a = hsl_field_kth w in keep_proof kth a (asl,w);;
+
+(* the eight fields of out are kept, as the equality of the lists            *)
+
+let HSL_KEEPO_TAC keep_proof =
+  SUBGOAL_THEN `s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s` ASSUME_TAC THENL
+   [MATCH_MP_TAC S2N_HSL_LIFT_KEEPO THEN REPEAT CONJ_TAC THEN
+    HSL_KEEP_FIELD_TAC keep_proof;
+    ALL_TAC];;
+
+(* the conjunct s2n_hsl_keepo conn s' = kepto of the postcondition           *)
+
+let HSL_KEEPO_CLOSE_TAC =
+  hsl_with_asm (hsl_asm_is `s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s`)
+   (fun a ->
+     hsl_with_asm (hsl_asm_is `s2n_hsl_keepo conn s = kepto`)
+       (fun b -> ACCEPT_TAC(TRANS a b)));;
+
 (* the state s' after the handler: the room, the facts of the postcondition  *)
 (* of the theorem, the frame of the theorem in the form of regions           *)
 
@@ -386,6 +470,7 @@ let HSL_CCS_SEND_AFTER_TAC =
     read (memory :> bytes8 (word_add conn (word 1908))) s` ASSUME_TAC THENL
    [HSL_CCS_SEND_KEEP_PROOF hsl_k8 `word_add (conn:int64) (word 1908)`;
     ALL_TAC] THEN
+  HSL_KEEPO_TAC HSL_CCS_SEND_KEEP_PROOF THEN
   RULE_ASSUM_TAC(fun th ->
     if has_const_named "bytelist" (concl th) &&
        has_const_named "SUC" (concl th)
@@ -419,6 +504,7 @@ let HSL_CCS_SEND_POST_TAC =
          (try rand(concl th) = `word 0:int64` with _ -> false)
       then ACCEPT_TAC th else NO_TAC);
     ALL_TAC] THEN
+  CONJ_TAC THENL [HSL_KEEPO_CLOSE_TAC; ALL_TAC] THEN
   CONJ_TAC THENL
    [REWRITE_TAC[s2n_srv_io_ccs; s2n_srv_io_sending; LET_DEF; LET_END_DEF;
                 LENGTH] THEN
