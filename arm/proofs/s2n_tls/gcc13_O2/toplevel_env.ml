@@ -8,9 +8,10 @@
 (* built from the parameters of the contracts of the library (s2n_prims_of), *)
 (* the contracts of AWS-LC and of the C library for the imports of the image *)
 (* (the s2n_lib_ definitions), the heap and the apartness of the regions,    *)
-(* the fairness of the callbacks (s2n_recv_fair_contract,                    *)
-(* s2n_send_fair_contract: the two flags fair_r and fair_w), and the bundle  *)
-(* s2n_srv_env_hyp that the step theorem and the run lemma assume.           *)
+(* the fairness of the callbacks (s2n_recv_contract_of1,                     *)
+(* s2n_send_contract_of1 of s2n_io_fair.ml: the two flags fair_r and         *)
+(* fair_w), and the bundle s2n_srv_env_hyp that the step theorem and the run *)
+(* lemma assume.                                                             *)
 (*                                                                           *)
 (* A DEPLOYMENT ASSUMPTION (H-AWSLC, below s2n_srv_apart_fixed): the         *)
 (* contracts of AWS-LC keep all its objects in one region (ka,kl) apart from *)
@@ -21,6 +22,7 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_mem.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_io_fair.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* The primitives of the RFC side from the parameters of the contracts: the  *)
@@ -587,158 +589,26 @@ let s2n_srv_apart = new_definition
       eloc regions`;;
 
 (* ------------------------------------------------------------------------- *)
-(* The receive callback of a fair environment: the contract of the committed *)
-(* spec (s2n_connection_recv_stuffer_spec.ml) with one more clause: when the *)
-(* callback has input and is asked for something,                            *)
-(* it delivers at least a byte or fails with an error other than EAGAIN      *)
-(* (errno 11, which the library reports as blocking). Without it a callback  *)
-(* may fail with EAGAIN for ever and the call is blocked on read with input  *)
-(* pending, which says nothing against the server (section 3.2 of the        *)
-(* design: no spurious stall is a claim about fair callbacks only).          *)
+(* The callbacks of the connection (the contracts of the receive and the     *)
+(* send callback of the committed specs, s2n_connection_recv_stuffer_spec.ml *)
+(* and s2n_connection_send_stuffer_spec.ml) are the contracts of             *)
+(* s2n_io_fair.ml, single ensures statements that carry BOTH decoders of the *)
+(* region (io,iol): the committed contract with the clause that the call     *)
+(* leaves the other decoder as it was (a receive does not change the bytes   *)
+(* sent, outp; a send does not change the input to deliver, inp: the         *)
+(* committed contracts say nothing of it, and the postcondition of a driver, *)
+(* the escape and the invariant need it), and, if the flag fair_r (fair_w)   *)
+(* holds, the fair clause: a call that is asked for something and has input  *)
+(* to deliver (is asked to send something) delivers (sends) at least a byte  *)
+(* or fails with an error other than EAGAIN (errno 11, which the library     *)
+(* reports as blocking). Without the fair clause a callback may fail with    *)
+(* EAGAIN for ever and the call is blocked on read with input pending (on    *)
+(* write at any call: item 2.9 of the second review), which says nothing     *)
+(* against the server (section 3.2 of the design: no spurious stall is a     *)
+(* claim about fair callbacks only). The two ensures statements of the first *)
+(* drafts (the committed contract and the fair clause as two statements)     *)
+(* cannot give both facts about one return.                                  *)
 (* ------------------------------------------------------------------------- *)
-
-let s2n_recv_fair_contract = new_definition
- `s2n_recv_fair_contract
-    (f:int64) (n:num) (pc:num) (tga:int64) (tlsb:int64) (ea:int64)
-    (el:num) (ev:num) (eloc:int64) (ctx:int64) (io:int64) (iol:num)
-    (inp:num->byte list) (intr:num->num) <=>
-  s2n_connection_recv_stuffer_recv_contract_gcc13_O2 f n pc tga tlsb ea el ev
-    eloc ctx io iol inp intr /\
-  !buf len st returnaddress stackpointer.
-     aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\
-     tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
-     ALL (nonoverlapping (word_sub stackpointer (word n),n))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
-          word(pc + data_s_s2n_stack_traces_enabled),1;
-          tlsb,libs2n_tls_size; ea,el; eloc,4; io,iol; buf,val len] /\
-     ALL (nonoverlapping (tlsb,libs2n_tls_size))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
-          word(pc + data_s_s2n_stack_traces_enabled),1; ea,el;
-          eloc,4; io,iol; buf,val len] /\
-     ALL (nonoverlapping (eloc,4))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
-          word(pc + data_s_s2n_stack_traces_enabled),1; ea,el;
-          io,iol; buf,val len] /\
-     ALL (nonoverlapping (io,iol))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
-          word(pc + data_s_s2n_stack_traces_enabled),1; ea,el;
-          buf,val len] /\
-     ALL (nonoverlapping (buf,val len))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
-          word(pc + data_s_s2n_stack_traces_enabled),1; ea,el] /\
-     ~(val len = 0) /\ ~(inp st = [])
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
-               read PC s = f /\
-               read X30 s = returnaddress /\
-               read SP s = stackpointer /\
-               read X0 s = ctx /\ read X1 s = buf /\ read W2 s = len /\
-               read (memory :> bytes32 eloc) s = word 0 /\
-               read (memory :> bytes(io,iol)) s = st /\
-               read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
-               read (memory :> bytes8
-                      (word(pc + data_s_s2n_stack_traces_enabled))) s =
-               word 0 /\
-               read (memory :> bytes(ea,el)) s = ev)
-          (\s. read PC s = returnaddress /\
-               ((?k. 1 <= k /\ k <= val len /\ read W0 s = word k) \/
-                (bit 31 (read W0 s) /\
-                 ~(read (memory :> bytes32 eloc) s = word 11))))
-          (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18; X30] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word n),n);
-                      memory :> bytes(buf,val len);
-                      memory :> bytes(io,iol);
-                      memory :> bytes(eloc,4);
-                      memory :> bytes(tlsb,libs2n_tls_size)])`;;
-
-(* The receive callback contract of the statements: the committed one, and  *)
-(* the fair one if fair_r.                                                   *)
-
-let s2n_recv_contract_of = new_definition
- `s2n_recv_contract_of (fair_r:bool)
-    (f:int64) (n:num) (pc:num) (tga:int64) (tlsb:int64) (ea:int64)
-    (el:num) (ev:num) (eloc:int64) (ctx:int64) (io:int64) (iol:num)
-    (inp:num->byte list) (intr:num->num) <=>
-    if fair_r then s2n_recv_fair_contract f n pc tga tlsb ea el ev eloc ctx io
-                     iol inp intr
-    else s2n_connection_recv_stuffer_recv_contract_gcc13_O2 f n pc tga tlsb
-           ea el ev eloc ctx io iol inp intr`;;
-
-(* ------------------------------------------------------------------------- *)
-(* The send callback of a fair environment (item 2.9 of the second review):  *)
-(* the contract of the committed spec (s2n_connection_send_stuffer_spec.ml)  *)
-(* with one more clause: when it is asked to send something (len > 0), it    *)
-(* sends at least a byte or fails with an error other than EAGAIN (errno     *)
-(* 11, which the library reports as blocking, *blocked = 2). Without it the  *)
-(* callback may fail with EAGAIN at any call, and a server that never calls  *)
-(* it and returns "blocked on write" cannot be told from a legal one; with   *)
-(* it, no call is blocked on write (tls_oc_post: OcBlockedWrite needs not    *)
-(* fair), which is what the claim C1 of section 3.2 needs.                   *)
-(* ------------------------------------------------------------------------- *)
-
-let s2n_send_fair_contract = new_definition
- `s2n_send_fair_contract
-    (f:int64) (n:num) (pc:num) (tga:int64) (tlsb:int64) (ea:int64)
-    (el:num) (ev:num) (eloc:int64) (ctx:int64) (io:int64) (iol:num)
-    (outp:num->byte list) (intr:num->num) <=>
-  s2n_connection_send_stuffer_send_contract_gcc13_O2 f n pc tga tlsb ea el ev
-    eloc ctx io iol outp intr /\
-  !buf len data st returnaddress stackpointer.
-     aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\
-     tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
-     LENGTH data = val len /\
-     ALL (nonoverlapping (word_sub stackpointer (word n),n))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
-          word(pc + data_s_s2n_stack_traces_enabled),1;
-          tlsb,libs2n_tls_size; ea,el; eloc,4; io,iol; buf,val len] /\
-     ALL (nonoverlapping (tlsb,libs2n_tls_size))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
-          word(pc + data_s_s2n_stack_traces_enabled),1; ea,el;
-          eloc,4; io,iol; buf,val len] /\
-     ALL (nonoverlapping (eloc,4))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
-          word(pc + data_s_s2n_stack_traces_enabled),1; ea,el;
-          io,iol; buf,val len] /\
-     ALL (nonoverlapping (io,iol))
-         [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
-          word(pc + data_s_s2n_stack_traces_enabled),1; ea,el;
-          buf,val len] /\
-     ~(val len = 0)
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
-               read PC s = f /\
-               read X30 s = returnaddress /\
-               read SP s = stackpointer /\
-               read X0 s = ctx /\ read X1 s = buf /\ read W2 s = len /\
-               read (memory :> bytelist(buf,val len)) s = data /\
-               read (memory :> bytes32 eloc) s = word 0 /\
-               read (memory :> bytes(io,iol)) s = st /\
-               read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
-               read (memory :> bytes8
-                      (word(pc + data_s_s2n_stack_traces_enabled))) s =
-               word 0 /\
-               read (memory :> bytes(ea,el)) s = ev)
-          (\s. read PC s = returnaddress /\
-               ((?k. 1 <= k /\ k <= val len /\ read W0 s = word k) \/
-                (bit 31 (read W0 s) /\
-                 ~(read (memory :> bytes32 eloc) s = word 11))))
-          (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18; X30] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word n),n);
-                      memory :> bytes(io,iol);
-                      memory :> bytes(eloc,4);
-                      memory :> bytes(tlsb,libs2n_tls_size)])`;;
-
-let s2n_send_contract_of = new_definition
- `s2n_send_contract_of (fair_w:bool)
-    (f:int64) (n:num) (pc:num) (tga:int64) (tlsb:int64) (ea:int64)
-    (el:num) (ev:num) (eloc:int64) (ctx:int64) (io:int64) (iol:num)
-    (outp:num->byte list) (intr:num->num) <=>
-    if fair_w then s2n_send_fair_contract f n pc tga tlsb ea el ev eloc ctx io
-                   iol outp intr
-    else s2n_connection_send_stuffer_send_contract_gcc13_O2 f n pc tga tlsb
-           ea el ev eloc ctx io iol outp intr`;;
 
 (* ------------------------------------------------------------------------- *)
 (* THE ENVIRONMENT of the statements, in one definition: the image at pc;    *)
@@ -798,11 +668,11 @@ let s2n_srv_env_lib = new_definition
     ALL (\(a:int64,n:num). val a + n < 2 EXP 64) regions /\
     s2n_aead_len_law SEAL /\ s2n_hash_sizes_law HL /\
     (~(recvf = word 0)
-     ==> s2n_recv_contract_of fair_r recvf cbw pc (imp "__tls_get_addr") tlsb
-           ea el ev eloc rctx io iol inpf intr) /\
+     ==> s2n_recv_contract_of1 fair_r recvf cbw pc (imp "__tls_get_addr")
+           tlsb ea el ev eloc rctx io iol inpf outpf intr) /\
     (~(sendf = word 0)
-     ==> s2n_send_contract_of fair_w sendf cbw pc (imp "__tls_get_addr") tlsb
-           ea el ev eloc sctx io iol outpf intr) /\
+     ==> s2n_send_contract_of1 fair_w sendf cbw pc (imp "__tls_get_addr")
+           tlsb ea el ev eloc sctx io iol inpf outpf intr) /\
     s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions`;;
 
 let s2n_srv_env_stack = new_definition
