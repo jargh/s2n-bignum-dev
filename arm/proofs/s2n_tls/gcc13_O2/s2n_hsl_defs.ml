@@ -387,6 +387,45 @@ let s2n_hsl_blind = new_definition
          ==> J s'`;;
 
 (* ------------------------------------------------------------------------- *)
+(* WHAT A SEND HANDLER KEEPS (the review of the statements of the send       *)
+(* side). The driver calls s2n_flush, which empties the output stuffer out,  *)
+(* then a send handler, then writes the header of the message and calls      *)
+(* s2n_handshake_message_send, which needs room in out for the first record  *)
+(* after the bytes that are pending in it (none: the write cursor is 0) and  *)
+(* dispatches on whether out has a buffer (the first record of the           *)
+(* handshake allocates it). The postcondition of the contract of a send      *)
+(* handler (s2n_srv_inv_send_in, s2n_srv_io_hmsg) says nothing of the        *)
+(* cursors and the pointer of out, so that the values that the flush left    *)
+(* could not be carried across the handler. s2n_hsl_keepo conn s is the      *)
+(* list of the fields of out as numbers: the data pointer, the size, the     *)
+(* allocated size, the growable byte, the read and write cursors, the high   *)
+(* water mark and the flags byte. The contract has a ghost kepto, the value  *)
+(* at the entry (a conjunct of the precondition), and says that it is the    *)
+(* value at the return when the handler succeeds (the handlers do not write  *)
+(* out: it is outside their footprints). The lemmas of s2n_hsl_keep.ml give  *)
+(* the field equalities.                                                     *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_hsl_keepo = new_definition
+ `s2n_hsl_keepo (conn:int64) (s:armstate) : num list =
+    [val(read (memory :> bytes64
+       (word_add conn (word s2n_connection__out__blob__data))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__out__blob__size))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__out__blob__allocated))) s);
+     val(read (memory :> bytes8
+       (word_add conn (word s2n_connection__out__blob__growable))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__out__read_cursor))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__out__write_cursor))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__out__high_water_mark))) s);
+     val(read (memory :> bytes8
+       (word_add conn (word s2n_connection__out__alloced))) s)]`;;
+
+(* ------------------------------------------------------------------------- *)
 (* The repaired contracts.                                                   *)
 (* ------------------------------------------------------------------------- *)
 
@@ -412,7 +451,7 @@ let s2n_hs_ccs_send_contract_rep = new_definition
     list) (dps:num->int32#int32) (xv:num->int64->x509_obj option) (xo:num->X)
     (dhv:num->int64->bool) (dho:num->D) (rko:num->R) (ro:num->Q) (tl:int64)
     (tt:int64) (P:tls_prims) (cfg:tls_cfg) <=>
-    !stackpointer returnaddress (h:H) g.
+    !stackpointer returnaddress (h:H) g (kepto:num list).
      s2n_srv_env_hyp pc imp sk n cbw stackpointer tlsb ea el ev ka kl conn
        blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr
          regions
@@ -447,12 +486,14 @@ let s2n_hs_ccs_send_contract_rep = new_definition
                  1;
                  word_add conn
                    (word s2n_connection__handshake__io__write_cursor),8]
-                s)
+                s /\
+               s2n_hsl_keepo conn s = kepto)
           (\s. read PC s = returnaddress /\
                ?h'. heap_repr h' s /\
                     MEM (conn,s2n_connection_size) (live h') /\
                     (read X0 s = word 0xffffffff \/
                      read X0 s = word 0 /\
+                     s2n_hsl_keepo conn s = kepto /\
                      s2n_srv_io_ccs conn s /\
                      s2n_srv_inv_send_in pc imp hs12 sm12 pkv ka kl mds mdr
                        blkv aeadv cipv kv P cfg conn recvf sendf rctx sctx io
@@ -658,7 +699,7 @@ let s2n_hs_send_contract_rep = new_definition
     (dhv:num->int64->bool) (dho:num->D) (rko:num->R) (ro:num->Q) (tl:int64)
     (tt:int64) (P:tls_prims) (cfg:tls_cfg)
     (foot:int64->H->tls_ghost->armstate->bool) <=>
-    !stackpointer returnaddress (h:H) g.
+    !stackpointer returnaddress (h:H) g (kepto:num list).
      s2n_srv_env_hyp pc imp sk n cbw stackpointer tlsb ea el ev ka kl conn
        blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr
          regions
@@ -681,12 +722,14 @@ let s2n_hs_send_contract_rep = new_definition
                  outpf live h g s /\
                s2n_srv_io_msg conn [mt; word 0; word 0; word 0] s /\
                s2n_hsl_hio_ok conn live h (tls_g_tr g) s /\
-               foot stackpointer h g s)
+               foot stackpointer h g s /\
+               s2n_hsl_keepo conn s = kepto)
           (\s. read PC s = returnaddress /\
                ?h'. heap_repr h' s /\
                     MEM (conn,s2n_connection_size) (live h') /\
                     (read X0 s = word 0xffffffff \/
                      read X0 s = word 0 /\
+                     s2n_hsl_keepo conn s = kepto /\
                      ?ss' body.
                        (~sh ==> ss' = tls_g_ss g) /\
                        s2n_srv_io_hmsg conn mt body s /\

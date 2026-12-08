@@ -96,3 +96,67 @@ let S2N_HSL_KEEPV_BUF_IN = prove
   REWRITE_TAC[s2n_hsl_keepv; s2n_drv_buf_in; LET_DEF; LET_END_DEF;
               PAIR_EQ; CONS_11; VAL_EQ] THEN
   STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+
+(* what a send handler keeps of the output stuffer: the fields, each as a    *)
+(* word of the width of the field                                            *)
+
+let S2N_HSL_KEEPO_FIELDS = prove
+ (`!(conn:int64) (s:armstate) (s':armstate).
+     s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s
+     ==> read (memory :> bytes64 (word_add conn
+           (word s2n_connection__out__blob__data))) s' =
+         read (memory :> bytes64 (word_add conn
+           (word s2n_connection__out__blob__data))) s /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__blob__size))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__blob__size))) s /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__blob__allocated))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__blob__allocated))) s /\
+         read (memory :> bytes8 (word_add conn
+           (word s2n_connection__out__blob__growable))) s' =
+         read (memory :> bytes8 (word_add conn
+           (word s2n_connection__out__blob__growable))) s /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__read_cursor))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__read_cursor))) s /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__write_cursor))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__write_cursor))) s /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__high_water_mark))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__high_water_mark))) s /\
+         read (memory :> bytes8 (word_add conn
+           (word s2n_connection__out__alloced))) s' =
+         read (memory :> bytes8 (word_add conn
+           (word s2n_connection__out__alloced))) s`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_hsl_keepo; CONS_11; VAL_EQ] THEN
+  DISCH_TAC THEN ASM_REWRITE_TAC[]);;
+
+(* out was empty (drained by the flush) and still is *)
+
+let S2N_HSL_KEEPO_DRAINED = prove
+ (`!(conn:int64) (s:armstate) (s':armstate).
+     s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__read_cursor))) s = word 0 /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__write_cursor))) s = word 0 /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__out__high_water_mark))) s = word 0
+     ==> read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__read_cursor))) s' = word 0 /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__write_cursor))) s' = word 0 /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__out__high_water_mark))) s' = word 0`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPECL [`conn:int64`; `s:armstate`; `s':armstate`]
+                S2N_HSL_KEEPO_FIELDS) THEN
+  ASM_REWRITE_TAC[] THEN STRIP_TAC THEN ASM_REWRITE_TAC[]);;
