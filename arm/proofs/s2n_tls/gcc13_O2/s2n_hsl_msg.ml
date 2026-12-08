@@ -661,6 +661,17 @@ let S2N_INT_SID_APPEND = prove
   REPEAT STRIP_TAC THEN
   ASM_SIMP_TAC[s2n_int_sid; TLS_MS_CH_APPEND; APPEND_EQ_NIL; NOT_CONS_NIL]);;
 
+(* a message that is not a Certificate does not change whether there is one *)
+
+let S2N_HAS_CERT_APPEND = prove
+ (`!ms (m:byte list).
+     ~(HD m = tls_msg_certificate)
+     ==> ((?m'. MEM m' (APPEND ms [m]) /\ ~(m' = []) /\
+                HD m' = tls_msg_certificate) <=>
+          (?m'. MEM m' ms /\ ~(m' = []) /\ HD m' = tls_msg_certificate))`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[MEM_APPEND; MEM] THEN
+  ASM_MESON_TAC[]);;
+
 let S2N_INT_CHOICE_APPEND = prove
  (`!cfg conn ms m s.
      tls_nonhello_msg m /\ ~(HD m = tls_msg_certificate) /\ ~(ms = [])
@@ -669,7 +680,7 @@ let S2N_INT_CHOICE_APPEND = prove
   REPEAT STRIP_TAC THEN
   ASM_SIMP_TAC[s2n_int_choice; s2n_rel_choice; TLS_MS_CH_APPEND;
                TLS_MS_SH_APPEND; TLS_MS_CERT_APPEND; APPEND_EQ_NIL;
-               NOT_CONS_NIL]);;
+               NOT_CONS_NIL; S2N_HAS_CERT_APPEND]);;
 
 let S2N_INT_CH_APPEND = prove
  (`!(conn:int64) (live:H->(int64#num)list) (h:H) ms m s.

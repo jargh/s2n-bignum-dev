@@ -214,7 +214,9 @@ let env_sat_solve_atom =
     REWRITE_TAC[];
     CONV_TAC(DEPTH_CONV WORD_RED_CONV);
     CONV_TAC(DEPTH_CONV NUM_RED_CONV) THEN
-    CONV_TAC(DEPTH_CONV WORD_RED_CONV)]);;
+    CONV_TAC(DEPTH_CONV WORD_RED_CONV);
+    (* the sizes of the signatures: the witness of ksz gives 0 *)
+    REPEAT GEN_TAC THEN REWRITE_TAC[VAL_WORD_0; LE_0]]);;
 
 let rec env_sat_conj_prove tm =
   if is_conj tm then
@@ -398,4 +400,3 @@ let S2N_ENV_SAT2 =
 let S2N_ENV_SAT2_STMT = mk_forall(`ea:num`,S2N_ENV_SAT2_TERM);;
 let () = if not(aconv (concl S2N_ENV_SAT2) S2N_ENV_SAT2_STMT) then
   failwith "S2N_ENV_SAT2 is not S2N_ENV_SAT2_STMT";;
-

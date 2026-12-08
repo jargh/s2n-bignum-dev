@@ -389,6 +389,14 @@ let s2n_lib_ties = new_definition
                  pkv m1 = pkv m2 /\ scv m1 = scv m2 /\ xv m1 = xv m2 /\
                  dhv m1 = dhv m2 /\ ro m1 = ro m2)`;;
 
+(* The last conjunct of s2n_lib_prims is an assumption about the key size    *)
+(* function ksz of the signing contracts (the result of EVP_PKEY_size for a  *)
+(* key): at most 17405 = 17413 - 4 - 4 (the size of handshake.io less the 4  *)
+(* bytes of the header of a message and the 4 bytes of the header of the     *)
+(* signature of a CertificateVerify): it holds for the RSA keys up to 16384  *)
+(* bits and for the EC keys that the library accepts. The CertificateVerify  *)
+(* handler needs it for the room of the signature in handshake.io.           *)
+
 let s2n_lib_prims = new_definition
  `s2n_lib_prims (pc:num) (imp:string->int64) (ea:int64) (el:num) (ev:num)
     (sk:num) (ka:int64) (kl:num) (eloc:int64)
@@ -414,7 +422,8 @@ let s2n_lib_prims = new_definition
     s2n_lib_misc pc imp ea el ev sk ka kl xv xo dhv dho rko /\
     s2n_lib_libc imp ea el ev sk eloc tl tt /\
     s2n_lib_ties mdr mo aeadv blkv cipv ao kv kko pkv scv sko xv xo dhv dho
-      rko ro`;;
+      rko ro /\
+    (!k. val(ksz k) <= 17405)`;;
 
 
 (* ------------------------------------------------------------------------- *)

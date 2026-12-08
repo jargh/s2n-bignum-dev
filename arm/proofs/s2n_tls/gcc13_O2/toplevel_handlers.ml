@@ -58,7 +58,7 @@ let s2n_srv_fields_in = new_definition
                 (word_add conn
                   (word s2n_connection__handshake__message_number))) s) in
      t < 256 /\ mn < 30 /\ s2n_rel_progress sm t mn tr /\
-     (sm = 2 ==> ~(tls13_handshake_gcc13_O2 t = []) /\
+     (sm = 2 ==> (t = 35 \/ t = 51) /\ ~(tls13_handshake_gcc13_O2 t = []) /\
                  ODD(t DIV FULL_HANDSHAKE) /\ ODD(t DIV MIDDLEBOX_COMPAT) /\
                  mn < LENGTH(tls13_handshake_gcc13_O2 t)) /\
      (~(sm = 2) ==> t = 0)) /\

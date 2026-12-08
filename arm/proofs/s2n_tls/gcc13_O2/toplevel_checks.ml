@@ -790,4 +790,62 @@ t159_check "3.15"
           (s:armstate) = word 0`))
   "true";;
 
+t159_check "3.16"
+  "the handshake type of the TLS 1.3 machine is 35 or 51 (NEGOTIATED + \
+   FULL_HANDSHAKE + MIDDLEBOX_COMPAT, and with HELLO_RETRY_REQUEST), in both \
+   forms of the fields"
+  (string_of_bool(forall (fun th ->
+     has_sub (def_rhs th) `(t:num) = 35 \/ t = 51`)
+     [s2n_srv_fields; s2n_srv_fields_in])) "true";;
+
+t159_check "3.17"
+  "the environment: the key size function of the signing contracts is at \
+   most 17405 (the last conjunct of s2n_lib_prims)"
+  (string_of_bool(
+     has_sub (def_rhs s2n_lib_prims) `!k. val((ksz:num->int32) k) <= 17405` &&
+     hyp s2n_lib_prims = [] && frees(concl s2n_lib_prims) = []))
+  "true";;
+
+t159_check "3.18"
+  "an event in flight is accounted by the position of the handshake: the \
+   entries of the row up to the message number have the events of the trace \
+   and of the flight (s2n_srv_fl_pos), a conjunct next to the state of \
+   handshake.io in the boundary (s2n_srv_int2) and in the driver \
+   (s2n_drv_inv), not in the invariants inside a handler; nothing to say \
+   without an event in flight"
+  (string_of_bool(
+     has_sub (def_rhs s2n_srv_fl_pos)
+       `s2n_rel_progress (sm:num) (t:num) ((mn:num) + 1)
+          (APPEND (tr:tls_ev list) (fl:tls_ev list))` &&
+     has_sub (def_rhs s2n_srv_fl_pos) `~((fl:tls_ev list) = [])` &&
+     has_sub (def_rhs s2n_srv_int2)
+       `s2n_srv_fl_pos (conn:int64) (tls_g_tr g) (tls_g_fl g) (s:armstate)` &&
+     has_sub (def_rhs s2n_drv_inv)
+       `s2n_srv_fl_pos (conn:int64) (tls_g_tr g) (tls_g_fl g) (s:armstate)` &&
+     not(has_sub (def_rhs s2n_srv_inv_send_in)
+           `s2n_srv_fl_pos (conn:int64) (tls_g_tr g) (tls_g_fl g)
+              (s:armstate)`) &&
+     hyp s2n_srv_fl_pos = [] && frees(concl s2n_srv_fl_pos) = [] &&
+     hyp S2N_SRV_FL_POS_NIL = [] && frees(concl S2N_SRV_FL_POS_NIL) = []))
+  "true";;
+
+t159_check "3.19"
+  "what the events of a completed handshake and the CertificateVerify sender \
+   read: the stored cipher suite is a static suite struct (s2n_int_suite), \
+   the negotiated curve is not NULL once a message is processed, and once a \
+   message of type Certificate is among the messages the last one that \
+   decodes exists and its chain is that of the stored choice (s2n_int_choice)"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_suite)
+       `EX (\t. (su:int64) = word(pc + FST t)) s2n_static_suites_gcc13_O2` &&
+     has_sub (def_rhs s2n_int_choice) `~((curve:int64) = word 0)` &&
+     has_sub (def_rhs s2n_int_choice)
+       `(?m. MEM m (ms:(byte list)list) /\ ~(m = []) /\
+             HD m = tls_msg_certificate)
+        ==> ~(tls_ms_cert ms = NONE) /\
+            ALL (\cert. tls_opt_chain (tls_ms_cert ms) = tls_cert_chain cert)
+                (s2n_certs_at (s2n_default_certs (config:int64) (s:armstate))
+                              (tls_cfg_certs cfg) chk)`))
+  "true";;
+
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;

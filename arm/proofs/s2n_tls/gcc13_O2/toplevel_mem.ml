@@ -1010,9 +1010,17 @@ let s2n_rel_progress = new_definition
 (* Finished, a type without the compatibility mode sends no change_cipher_   *)
 (* spec record after a ServerHello whose ClientHello had a session id, and   *)
 (* the row after its last entry is CLIENT_HELLO again). The types of the     *)
-(* image in the scope are 35 and 51 (HELLO_RETRY_REQUEST added), the only    *)
-(* types at the states of the regressions. Before the TLS 1.3 machine is     *)
-(* chosen the type is 0 (the connection is as s2n_connection_wipe makes it). *)
+(* scope are exactly 35 (NEGOTIATED + FULL_HANDSHAKE + MIDDLEBOX_COMPAT)     *)
+(* and 51 (the same with HELLO_RETRY_REQUEST): the invariant says t = 35 or  *)
+(* t = 51 at sm = 2, because the other types that satisfy the rest (the     *)
+(* client authentication types 39, 47, 55, 63 with a CertificateRequest      *)
+(* and a client Certificate, and the early data variants) have messages      *)
+(* that the statements do not describe (s2n_cfg_ok pins the client           *)
+(* authentication to none, no PSK and no early data: s2n_conn_set_handshake_ *)
+(* type, with the chosen PSK NULL, the early data state not 3 and the        *)
+(* authentication type 0, gives NEGOTIATED + FULL_HANDSHAKE +                *)
+(* MIDDLEBOX_COMPAT, and keeps HELLO_RETRY_REQUEST). Before the TLS 1.3      *)
+(* machine is chosen the type is 0 (as s2n_connection_wipe makes it).        *)
 (* ------------------------------------------------------------------------- *)
 
 (* The server's HelloRetryRequest in the trace (the second message) has no   *)
@@ -1043,7 +1051,7 @@ let s2n_srv_fields = new_definition
                 (word_add conn
                   (word s2n_connection__handshake__message_number))) s) in
      t < 256 /\ mn < 30 /\ s2n_rel_progress sm t mn tr /\
-     (sm = 2 ==> ~(tls13_handshake_gcc13_O2 t = []) /\
+     (sm = 2 ==> (t = 35 \/ t = 51) /\ ~(tls13_handshake_gcc13_O2 t = []) /\
                  ODD(t DIV FULL_HANDSHAKE) /\ ODD(t DIV MIDDLEBOX_COMPAT) /\
                  mn < LENGTH(tls13_handshake_gcc13_O2 t)) /\
      (~(sm = 2) ==> t = 0)) /\
@@ -1197,6 +1205,40 @@ let s2n_srv_io_state = new_definition
                    (s:armstate) <=>
     (fl = [] ==> s2n_srv_hs_in conn hb s) /\
     (!m. fl = [EvMsg F m] ==> s2n_srv_io_sending conn m s)`;;
+
+(* The position of the handshake at a boundary with an event in flight: the  *)
+(* image advances the message number after the message (or the change_cipher *)
+(* _spec record) has been written, so while the event is in flight the      *)
+(* number is still that of its entry, and the entries of the row up to and   *)
+(* including that one have the events of the trace and of the flight         *)
+(* (s2n_rel_progress with the number + 1; the fields of s2n_srv_fields say   *)
+(* the same of the events of the trace and the number). The loop of          *)
+(* s2n_negotiate_impl that resumes a blocked write takes the record type,    *)
+(* the message type for the key schedule and the next position from the     *)
+(* entry of the table, while the bytes that it sends are those of            *)
+(* handshake.io: without this clause an event in flight that the table does  *)
+(* not have at that position would let the pass step over an entry whose     *)
+(* event was never appended (found by the proof of the write pass). With     *)
+(* nothing in flight there is nothing to say (S2N_SRV_FL_POS_NIL).           *)
+
+let s2n_srv_fl_pos = new_definition
+ `s2n_srv_fl_pos (conn:int64) (tr:tls_ev list) (fl:tls_ev list)
+                 (s:armstate) <=>
+    ~(fl = [])
+    ==> (let sm = val(read (memory :> bytes32
+                (word_add conn
+                  (word s2n_connection__handshake__state_machine))) s)
+         and t = val(read (memory :> bytes32
+                (word_add conn
+                  (word s2n_connection__handshake__handshake_type))) s)
+         and mn = val(read (memory :> bytes32
+                (word_add conn
+                  (word s2n_connection__handshake__message_number))) s) in
+         s2n_rel_progress sm t (mn + 1) (APPEND tr fl))`;;
+
+let S2N_SRV_FL_POS_NIL = prove
+ (`!(conn:int64) (tr:tls_ev list) (s:armstate). s2n_srv_fl_pos conn tr [] s`,
+  REWRITE_TAC[s2n_srv_fl_pos]);;
 
 (* The ghost values that these relate to: hb, the handshake bytes of the     *)
 (* records read that are not a complete message (the pending message is     *)

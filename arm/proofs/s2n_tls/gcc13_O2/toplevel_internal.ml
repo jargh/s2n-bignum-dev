@@ -501,7 +501,12 @@ let s2n_int_secrets = new_definition
 (* the image (inside the data segment: its contents are those of the loader, *)
 (* s2n_lib_static), has as the algorithm of its PRF (the field prf_alg, the  *)
 (* s2n-tls number of the hash) that of the suite: the entry of the byte      *)
-(* required_hash_algs that s2n_int_hashes asks for.                          *)
+(* required_hash_algs that s2n_int_hashes asks for. The negotiated curve of  *)
+(* the server is not NULL (the events of a completed handshake read its      *)
+(* name; the last conjunct). Once a message of type Certificate is among     *)
+(* the messages, the last one that decodes exists and its chain is that of   *)
+(* every certificate that the stored pointer selects (the                    *)
+(* CertificateVerify sender reads it).                                       *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_certs_at = define
@@ -534,8 +539,9 @@ let s2n_int_choice = new_definition
                 (read (memory :> bytes16 sch) s))
             (s2n_certs_at (s2n_default_certs config s) (tls_cfg_certs cfg)
                           chk) /\
-         (~(tls_ms_cert ms = NONE)
-          ==> ALL (\cert. tls_opt_chain (tls_ms_cert ms) = tls_cert_chain cert)
+         ((?m. MEM m ms /\ ~(m = []) /\ HD m = tls_msg_certificate)
+          ==> ~(tls_ms_cert ms = NONE) /\
+              ALL (\cert. tls_opt_chain (tls_ms_cert ms) = tls_cert_chain cert)
                   (s2n_certs_at (s2n_default_certs config s)
                                 (tls_cfg_certs cfg) chk)) /\
          read (memory :> bytes32
@@ -546,7 +552,8 @@ let s2n_int_choice = new_definition
                                  (word s2n_crypto_parameters__cipher_suite)))
                        s)
                      (word s2n_cipher_suite__prf_alg))) s =
-         word(tls_suite_prf cs))`;;
+         word(tls_suite_prf cs) /\
+         ~(curve = word 0))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The AEAD contexts of the session keys (and the cipher contexts that the   *)
@@ -951,7 +958,11 @@ let s2n_int_out = new_definition
 (* connection or one of the TLS 1.3 suites), and the encryption limit of the *)
 (* record algorithm (a 64-bit field at the offset 16 of its 24 bytes) is     *)
 (* not 0. The curves that the server negotiated and that the client sent    *)
-(* are NULL or curves of the policy.                                         *)
+(* are NULL or curves of the policy. The suite is one of the static suite    *)
+(* structs of the image (s2n_static_suites_gcc13_O2: the null suite or a     *)
+(* suite of the policy): what the events of a completed handshake read       *)
+(* through it (its key exchange struct) is then in the tables of the image   *)
+(* (the last conjunct).                                                      *)
 
 let s2n_int_suite = new_definition
  `s2n_int_suite (pc:num) (conn:int64) (s:armstate) <=>
@@ -972,7 +983,8 @@ let s2n_int_suite = new_definition
                          (word_add conn (word off))) s in
                 p = word 0 \/ MEM p (s2n_pol_curve_list conn s))
         [s2n_connection__kex_params__server_ecc_evp_params;
-         s2n_connection__kex_params__client_ecc_evp_params]`;;
+         s2n_connection__kex_params__client_ecc_evp_params] /\
+    EX (\t. su = word(pc + FST t)) s2n_static_suites_gcc13_O2`;;
 
 (* The signature scheme stored for the certificate (conn + 1416): the null  *)
 (* scheme of a new connection until a ClientHello is processed, and then one *)
@@ -1036,7 +1048,8 @@ let s2n_int_map = new_definition
 (* THE INTERNAL PART. s2n_srv_int_core is what holds between calls and at a  *)
 (* receive handler; s2n_srv_int2 adds the state of handshake.io between      *)
 (* calls (the incomplete tail of the data read, the message in flight, or    *)
-(* the byte of the change_cipher_spec record in flight).                     *)
+(* the byte of the change_cipher_spec record in flight) and the position of  *)
+(* an event in flight in the tables (s2n_srv_fl_pos).                        *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_srv_int_core = new_definition
@@ -1085,5 +1098,6 @@ let s2n_srv_int2 = new_definition
     (s:armstate) <=>
     s2n_srv_io_state conn (tls_g_fl g) (tls_g_hb g) s /\
     (tls_g_fl g = [EvCcs F] ==> s2n_srv_io_ccs conn s) /\
+    s2n_srv_fl_pos conn (tls_g_tr g) (tls_g_fl g) s /\
     s2n_srv_int_core pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g
       s`;;
