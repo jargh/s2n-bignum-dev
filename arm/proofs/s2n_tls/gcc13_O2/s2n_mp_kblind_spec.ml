@@ -48,11 +48,12 @@
 (* s2n_handshake_message_process (s2n_drv_inv_mid) and of the call of a      *)
 (* receive handler (s2n_srv_inv_pend_in) without: the abstract part (it      *)
 (* reads no memory), the stuffers (s2n_int_bufs, s2n_int_shape,              *)
-(* s2n_int_blobs, the pending input s2n_srv_pending_in and the relation      *)
-(* s2n_srv_in_rel of the cursors of the stuffers, the state of handshake.io  *)
-(* s2n_srv_io_state and s2n_srv_hs_in, the record s2n_drv_in_rec and         *)
-(* s2n_drv_buf_in). The split theorems below say that, and are proved from   *)
-(* the definitions.                                                          *)
+(* s2n_int_blobs, the pending input s2n_srv_pending_in, the relation         *)
+(* s2n_srv_in_rel of the cursors of the stuffers and the position            *)
+(* s2n_srv_pos_ok (two fields of the connection: the head has it, D1b-vi),   *)
+(* the state of handshake.io s2n_srv_io_state and s2n_srv_hs_in, the record  *)
+(* s2n_drv_in_rec and s2n_drv_buf_in). The split theorems below say that,    *)
+(* and are proved from the definitions.                                      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_drivers.ml";;
@@ -233,7 +234,7 @@ let S2N_MP_HEAD_SPLIT = prove
      s2n_mp_K pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
        conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
      s2n_srv_pending_in conn s = tls_g_rest g /\
-     s2n_srv_in_rel conn s /\
+     s2n_srv_in_rel conn s /\ s2n_srv_pos_ok conn s /\
      s2n_int_bufs conn live h s /\ s2n_int_shape conn s /\
      s2n_int_blobs conn live h s /\
      s2n_srv_io_state conn (tls_g_fl g) (tls_g_hb g) s`,
