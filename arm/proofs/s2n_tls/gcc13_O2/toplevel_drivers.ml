@@ -586,7 +586,13 @@ let S2N_DRV_WFAIL2_NOT_AT_ENTRY = prove
 (*  - 680 of s2n_handshake_message_process: after s2n_finish_read (the bl   *)
 (*    at 676);                                                              *)
 (*  - 848 of s2n_negotiate_impl: after the call of the send handler through *)
-(*    the relocated pointer of the table (the blr at 844).                  *)
+(*    the relocated pointer of the table (the blr at 844);                  *)
+(*  - 944, 1012 and 1024 of s2n_negotiate_impl: after s2n_handshake_message *)
+(*    _send (the bl at 940), s2n_tls13_secrets_update (1008) and            *)
+(*    s2n_tls13_key_schedule_update (1020) in the write pass: the statements *)
+(*    of the first (the failures of the records before the flush, F1 and    *)
+(*    F3) and of the other two give no error code (found by the first proof *)
+(*    of that pass).                                                        *)
 (*                                                                           *)
 (* s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s: s is at a     *)
 (* site, the result X0 of the callee is negative (bit 31 set), and the bytes *)
@@ -605,7 +611,10 @@ let s2n_drv_ufail_sites = new_definition
  `(s2n_drv_ufail_sites:num list) =
     [s2n_handshake_message_process + 584;
      s2n_handshake_message_process + 680;
-     s2n_negotiate_impl + 848]`;;
+     s2n_negotiate_impl + 848;
+     s2n_negotiate_impl + 944;
+     s2n_negotiate_impl + 1012;
+     s2n_negotiate_impl + 1024]`;;
 
 let s2n_drv_ufail = new_definition
  `s2n_drv_ufail (pc:num) (P:tls_prims) (cfg:tls_cfg)
