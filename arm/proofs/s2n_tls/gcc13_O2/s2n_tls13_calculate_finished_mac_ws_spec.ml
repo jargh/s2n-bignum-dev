@@ -4,7 +4,7 @@
  *)
 
 (* ========================================================================= *)
-(* TO BE PROVED: a strengthening of the theorem of                           *)
+(* A strengthening of the theorem of                                         *)
 (* s2n_tls13_calculate_finished_mac_spec.ml with the state of the hash state *)
 (* st: the same statement, with one more conjunct in the postcondition: if   *)
 (* the result is 0 the struct s2n_hash_state at st is, with its context ctx, *)
@@ -18,8 +18,8 @@
 (* from the struct (st,56): the call of s2n_hkdf_extract writes the buffer.  *)
 (* The committed statement leaves the contents of those bytes open, so that  *)
 (* the invariant of the handshake hashes (the workspace holds a state with   *)
-(* no bytes) cannot be restored from it. The statement is assumed here; see  *)
-(* WS.md of the delivery for the proof.                                      *)
+(* no bytes) cannot be restored from it. The statement is assumed here;      *)
+(* its proof is s2n_tls13_calculate_finished_mac_ws_proof.ml.                *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;

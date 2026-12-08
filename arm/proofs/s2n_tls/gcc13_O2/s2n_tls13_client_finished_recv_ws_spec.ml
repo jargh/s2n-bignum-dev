@@ -4,7 +4,7 @@
  *)
 
 (* ========================================================================= *)
-(* TO BE PROVED: a strengthening of the theorem of                           *)
+(* A strengthening of the theorem of                                         *)
 (* s2n_tls13_client_finished_recv_spec.ml: the same statement with two more  *)
 (* conjuncts in the postcondition of the success case, that the invariant of *)
 (* the handshake needs and the committed statement leaves open (its frame    *)
@@ -19,7 +19,8 @@
 (*    s2n_stuffer_raw_read_spec.ml says (the bit alloced, which the          *)
 (*    invariant of the stuffer needs, is kept).                              *)
 (*                                                                           *)
-(* The statement is assumed here; see WS.md of the delivery for the proof.   *)
+(* The statement is assumed here; its proof is in                            *)
+(* s2n_tls13_client_finished_recv_ws_proof.ml.                               *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
