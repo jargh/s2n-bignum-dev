@@ -367,6 +367,16 @@ let HSL_CCS_SEND_AFTER_TAC =
    [HSL_CCS_SEND_KEEP_PROOF hsl_k32 `word_add (conn:int64) (word 1880)`;
     ALL_TAC] THEN
   SUBGOAL_THEN
+   `read (memory :> bytes32 (word_add (conn:int64) (word 1884))) s' =
+    read (memory :> bytes32 (word_add conn (word 1884))) s` ASSUME_TAC THENL
+   [HSL_CCS_SEND_KEEP_PROOF hsl_k32 `word_add (conn:int64) (word 1884)`;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes8 (word_add (conn:int64) (word 1888))) s' =
+    read (memory :> bytes8 (word_add conn (word 1888))) s` ASSUME_TAC THENL
+   [HSL_CCS_SEND_KEEP_PROOF hsl_k8 `word_add (conn:int64) (word 1888)`;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
    `read (memory :> bytes32 (word_add (conn:int64) (word 1896))) s' =
     read (memory :> bytes32 (word_add conn (word 1896))) s` ASSUME_TAC THENL
    [HSL_CCS_SEND_KEEP_PROOF hsl_k32 `word_add (conn:int64) (word 1896)`;
@@ -381,13 +391,15 @@ let HSL_CCS_SEND_AFTER_TAC =
        has_const_named "SUC" (concl th)
     then REWRITE_RULE[ARITH_RULE `SUC 0 = 1`] th else th);;
 (* the state of handshake.io after a handler that does not move or resize   *)
-(* its blob (it may set bits of the flags byte other than bit 0, as the     *)
+(* its blob (it may set bits of the flags byte other than 0 and 1, as the   *)
 (* receiver of the Finished message does): s2n_int_hio for the messages of   *)
 (* the trace of the call (the message of the handler is in flight)           *)
 
 let HSL_HIO_KEEP_TAC =
   REWRITE_TAC[tls_g_tr; TLS_EV_MSGS_APPEND_CCS] THEN
   MATCH_MP_TAC S2N_HSL_INT_HIO_KEEP THEN EXISTS_TAC `s:armstate` THEN
+  CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
   CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
   CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
   CONJ_TAC THENL
@@ -714,6 +726,21 @@ let HSL_CCS_RECV_AFTER_TAC =
    [HSL_CCS_RECV_KEEP_PROOF hsl_k32 `word_add (conn:int64) (word 1880)`;
     ALL_TAC] THEN
   SUBGOAL_THEN
+   `read (memory :> bytes32 (word_add (conn:int64) (word 1884))) s' =
+    read (memory :> bytes32 (word_add conn (word 1884))) s` ASSUME_TAC THENL
+   [HSL_CCS_RECV_KEEP_PROOF hsl_k32 `word_add (conn:int64) (word 1884)`;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes8 (word_add (conn:int64) (word 1888))) s' =
+    read (memory :> bytes8 (word_add conn (word 1888))) s` ASSUME_TAC THENL
+   [HSL_CCS_RECV_KEEP_PROOF hsl_k8 `word_add (conn:int64) (word 1888)`;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes8 (word_add (conn:int64) (word 1908))) s' =
+    read (memory :> bytes8 (word_add conn (word 1908))) s` ASSUME_TAC THENL
+   [HSL_CCS_RECV_KEEP_PROOF hsl_k8 `word_add (conn:int64) (word 1908)`;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
    `read (memory :> bytes32 (word_add (conn:int64) (word 1900))) s' =
     read (memory :> bytes32 (word_add conn (word 1900))) s` ASSUME_TAC THENL
    [HSL_CCS_RECV_KEEP_PROOF hsl_k32 `word_add (conn:int64) (word 1900)`;
@@ -822,5 +849,3 @@ let HSL_CCS_RECV_FRAME_TAC =
       ACCEPT_TAC (MATCH_MP S2N_HSL_SUBSUME_APPLY
         (CONJ (MATCH_MP S2N_HSL_SUBSUME_APPLY (CONJ cth sub1)) sth))) THEN
     ALLOC_SUBSUMED_TAC idem);;
-
-

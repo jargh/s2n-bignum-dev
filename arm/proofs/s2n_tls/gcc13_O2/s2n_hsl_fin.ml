@@ -392,7 +392,7 @@ let S2N_HSL_ENV_GOT_FIN = prove
   FIRST_X_ASSUM(fun th ->
     if has_const_named "elf_relocated" (concl th) then
       MP_TAC(end_itlist CONJ
-        (ELF_RELOCATED_SLOTS ~defs:[s2n_tls_libs2n_gcc13_O2_relocated]
+        (ELF_RELOCATED_SLOTS ~defs:[s2n_srv_env_relocated]
            ~select:(elf_slots_at
              [0xffd30; 0xffdd0; 0xffca0; 0xffaf8; 0xffc98; 0xff9a8; 0xffdb0;
               0xffde0; 0xffcc0; 0xffa78; 0xff910; 0xffd28;

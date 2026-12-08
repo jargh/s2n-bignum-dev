@@ -111,7 +111,9 @@ let s2n_hsl_int_core_nohio = new_definition
       (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) (tls_g_fl g)
       (tls_g_ss g) s /\
     s2n_int_heap pc cfg conn live h
-      (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s`;;
+      (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
+    s2n_int_fresh conn (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
+    s2n_int_suite pc conn s`;;
 
 let S2N_HSL_INT_CORE_SPLIT = prove
  (`!(pc:num) (ka:int64) (kl:num) (mds:num->int64)
@@ -264,19 +266,19 @@ let S2N_HSL_HIO_OK_OF_INT_HIO = prove
      ==> s2n_hsl_hio_ok conn live h tr s`,
   REPEAT GEN_TAC THEN
   REWRITE_TAC[s2n_int_hio; s2n_hsl_hio_ok; LET_DEF; LET_END_DEF] THEN
-  STRIP_TAC THEN
-  FIRST_X_ASSUM(fun th -> if is_imp(concl th) then
-    STRIP_ASSUME_TAC(MP th (ASSUME `~(tls_nfin (tls_ev_msgs tr) = 2)`))
-    else NO_TAC) THEN
-  REPEAT CONJ_TAC THEN
-  FIRST [FIRST_ASSUM ACCEPT_TAC; DISCH_TAC THEN ASM_ARITH_TAC]);;
+  STRIP_TAC THENL
+   [REPEAT CONJ_TAC THEN
+    FIRST [FIRST_ASSUM ACCEPT_TAC; DISCH_TAC THEN ASM_ARITH_TAC];
+    ASM_MESON_TAC[]]);;
 
 (* A handler that writes the stuffer handshake.io (the cursors, the high     *)
-(* water mark, the bytes, the flags byte but for its bit 0) but leaves the   *)
-(* data pointer and the size of its blob alone keeps s2n_int_hio: for the    *)
-(* messages of the call (the change_cipher_spec handlers: the trace does not *)
-(* change), and for the messages with one more (the Finished handlers), when *)
-(* the handshake is not complete before (s2n_hsl_hio_ok) and has a message.  *)
+(* water mark, the bytes, the flags byte but for its bits 0 and 1) but       *)
+(* leaves the data pointer, the size, the allocated size and the growable    *)
+(* flag of its blob alone keeps s2n_int_hio: for the messages of the call    *)
+(* (the lifts: the message of the handler is in flight, not in the trace),   *)
+(* and for the messages with one more (the absorption of the message by a    *)
+(* driver), when the handshake is not complete before (s2n_hsl_hio_ok) and   *)
+(* has a message.                                                            *)
 
 let S2N_HSL_INT_HIO_KEEP = prove
  (`!(conn:int64) (live:H->(int64#num)list) (h:H) (ms:(byte list)list)
@@ -289,18 +291,31 @@ let S2N_HSL_INT_HIO_KEEP = prove
        (word s2n_connection__handshake__io__blob__size))) s' =
      read (memory :> bytes32 (word_add conn
        (word s2n_connection__handshake__io__blob__size))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__io__blob__allocated))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__io__blob__allocated))) s /\
+     read (memory :> bytes8 (word_add conn
+       (word s2n_connection__handshake__io__blob__growable))) s' =
+     read (memory :> bytes8 (word_add conn
+       (word s2n_connection__handshake__io__blob__growable))) s /\
      (bit 0 (read (memory :> bytes8 (word_add conn
-       (word s2n_connection__handshake__io__alloced))) s)
+        (word s2n_connection__handshake__io__alloced))) s) /\
+      bit 1 (read (memory :> bytes8 (word_add conn
+        (word s2n_connection__handshake__io__alloced))) s)
       ==> bit 0 (read (memory :> bytes8 (word_add conn
-       (word s2n_connection__handshake__io__alloced))) s')) /\
+            (word s2n_connection__handshake__io__alloced))) s') /\
+          bit 1 (read (memory :> bytes8 (word_add conn
+            (word s2n_connection__handshake__io__alloced))) s')) /\
      s2n_int_hio conn live h ms s
      ==> s2n_int_hio conn live h ms s'`,
   REPEAT GEN_TAC THEN REWRITE_TAC[s2n_int_hio; LET_DEF; LET_END_DEF] THEN
   DISCH_THEN(fun th ->
     match CONJUNCTS th with
-      [e1;e2;fl;b;i] ->
-        REWRITE_TAC[e1;e2] THEN
-        CONJ_TAC THENL [ACCEPT_TAC(MP fl b); ACCEPT_TAC i]
+      [e1;e2;e3;e4;fl;b0;b1;d] ->
+        REWRITE_TAC[e1;e2;e3;e4] THEN
+        ACCEPT_TAC(let m = MP fl (CONJ b0 b1) in
+                   CONJ (CONJUNCT1 m) (CONJ (CONJUNCT2 m) d))
     | _ -> failwith "S2N_HSL_INT_HIO_KEEP"));;
 
 let S2N_HSL_INT_HIO_APPEND = prove
@@ -314,30 +329,45 @@ let S2N_HSL_INT_HIO_APPEND = prove
        (word s2n_connection__handshake__io__blob__size))) s' =
      read (memory :> bytes32 (word_add conn
        (word s2n_connection__handshake__io__blob__size))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__io__blob__allocated))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__io__blob__allocated))) s /\
+     read (memory :> bytes8 (word_add conn
+       (word s2n_connection__handshake__io__blob__growable))) s' =
+     read (memory :> bytes8 (word_add conn
+       (word s2n_connection__handshake__io__blob__growable))) s /\
      (bit 0 (read (memory :> bytes8 (word_add conn
-       (word s2n_connection__handshake__io__alloced))) s)
+        (word s2n_connection__handshake__io__alloced))) s) /\
+      bit 1 (read (memory :> bytes8 (word_add conn
+        (word s2n_connection__handshake__io__alloced))) s)
       ==> bit 0 (read (memory :> bytes8 (word_add conn
-       (word s2n_connection__handshake__io__alloced))) s')) /\
+            (word s2n_connection__handshake__io__alloced))) s') /\
+          bit 1 (read (memory :> bytes8 (word_add conn
+            (word s2n_connection__handshake__io__alloced))) s')) /\
      s2n_int_hio conn live h ms s /\ ~(tls_nfin ms = 2) /\ ~(ms = [])
      ==> s2n_int_hio conn live h (APPEND ms [m]) s'`,
   REPEAT GEN_TAC THEN REWRITE_TAC[s2n_int_hio; LET_DEF; LET_END_DEF] THEN
   DISCH_THEN(fun th ->
     match CONJUNCTS th with
-      [e1;e2;fl;b;i;nf;nn] ->
-        REWRITE_TAC[e1;e2] THEN MAP_EVERY ASSUME_TAC [b;i;nf;nn] THEN
-        CONJ_TAC THENL [ACCEPT_TAC(MP fl b); ALL_TAC]
-    | _ -> failwith "S2N_HSL_INT_HIO_APPEND") THEN
-  DISCH_THEN(K ALL_TAC) THEN
-  FIRST_X_ASSUM(fun th -> if is_imp(concl th) then
-    STRIP_ASSUME_TAC(MP th (ASSUME `~(tls_nfin ms = 2)`)) else NO_TAC) THEN
-  REPEAT CONJ_TAC THEN TRY(FIRST_ASSUM ACCEPT_TAC) THEN
-  DISCH_TAC THEN
-  SUBGOAL_THEN `HD(APPEND ms [m]) = HD(ms:(byte list)list)` SUBST1_TAC THENL
-   [UNDISCH_TAC `~(ms:(byte list)list = [])` THEN
-    STRUCT_CASES_TAC(ISPEC `ms:(byte list)list` list_CASES) THEN
-    REWRITE_TAC[APPEND; HD; NOT_CONS_NIL];
-    FIRST_ASSUM(fun th ->
-      ACCEPT_TAC(MP th (ASSUME `~(ms:(byte list)list = [])`)))]);;
+      [e1;e2;e3;e4;fl;b0;b1;d;nf;nn] ->
+        let m = MP fl (CONJ b0 b1) in
+        REWRITE_TAC[e1;e2;e3;e4] THEN MAP_EVERY ASSUME_TAC [nf;nn] THEN
+        CONJ_TAC THENL [ACCEPT_TAC(CONJUNCT1 m); ALL_TAC] THEN
+        CONJ_TAC THENL [ACCEPT_TAC(CONJUNCT2 m); ALL_TAC] THEN
+        DISJ1_TAC THEN
+        DISJ_CASES_THEN2 STRIP_ASSUME_TAC
+          (fun c2 -> CONTR_TAC(MP (NOT_ELIM nf) (CONJUNCT1 c2))) d THEN
+        REPEAT CONJ_TAC THEN TRY(FIRST_ASSUM ACCEPT_TAC) THEN
+        DISCH_TAC THEN
+        SUBGOAL_THEN `HD(APPEND ms [m]) = HD(ms:(byte list)list)`
+          SUBST1_TAC THENL
+         [UNDISCH_TAC `~(ms:(byte list)list = [])` THEN
+          STRUCT_CASES_TAC(ISPEC `ms:(byte list)list` list_CASES) THEN
+          REWRITE_TAC[APPEND; HD; NOT_CONS_NIL];
+          FIRST_ASSUM(fun th ->
+            ACCEPT_TAC(MP th (ASSUME `~(ms:(byte list)list = [])`)))]
+    | _ -> failwith "S2N_HSL_INT_HIO_APPEND"));;
 
 (* ------------------------------------------------------------------------- *)
 (* F3: J holds at every state whose memory agrees with that of s outside    *)

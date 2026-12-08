@@ -473,7 +473,8 @@ let S2N_HSL_REST_RECV = prove
               tls_g_wire] THEN
   ASM_SIMP_TAC[TLS_SRV_WIRE_APPEND_RECV; S2N_INT_SID_APPEND;
                S2N_INT_CH_APPEND; S2N_INT_MISC_RECV; S2N_INT_HASHES_RECV;
-               S2N_INT_CHOICE_APPEND; S2N_INT_KEX_RECV; S2N_INT_HEAP_APPEND]);;
+               S2N_INT_CHOICE_APPEND; S2N_INT_KEX_RECV; S2N_INT_HEAP_APPEND;
+               S2N_INT_FRESH_APPEND]);;
 
 
 (* ------------------------------------------------------------------------- *)

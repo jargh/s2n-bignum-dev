@@ -99,7 +99,7 @@ let S2N_HSL_ENV_GOT = prove
   FIRST_X_ASSUM(fun th ->
     if has_const_named "elf_relocated" (concl th) then
       MP_TAC(end_itlist CONJ
-        (ELF_RELOCATED_SLOTS ~defs:[s2n_tls_libs2n_gcc13_O2_relocated]
+        (ELF_RELOCATED_SLOTS ~defs:[s2n_srv_env_relocated]
            ~select:(elf_slots_at [0xffd28; 0xffd30]) th))
     else NO_TAC) THEN
   REWRITE_TAC[WORD_ADD] THEN CONV_TAC NUM_REDUCE_CONV THEN
@@ -510,4 +510,3 @@ let S2N_HSL_FRAME_IDEMPOT_RULE tm =
   let th = SUBS[SYM sth]
     (MATCH_MP SEQ_IDEMPOT_SPLIT (CONJ rr (CONJ mm sw))) in
   alloc_frame_idempot_cache := (tm,th)::(!alloc_frame_idempot_cache); th;;
-

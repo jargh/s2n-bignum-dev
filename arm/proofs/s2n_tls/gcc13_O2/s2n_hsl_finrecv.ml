@@ -485,6 +485,16 @@ let HSL_FINR_KEEPS_TAC =
    [HSL_FINR_KEEP_PROOF hsl_k32 `word_add (conn:int64) (word 1880)`;
     ALL_TAC] THEN
   SUBGOAL_THEN
+   `read (memory :> bytes32 (word_add (conn:int64) (word 1884))) s' =
+    read (memory :> bytes32 (word_add conn (word 1884))) s` ASSUME_TAC THENL
+   [HSL_FINR_KEEP_PROOF hsl_k32 `word_add (conn:int64) (word 1884)`;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes8 (word_add (conn:int64) (word 1888))) s' =
+    read (memory :> bytes8 (word_add conn (word 1888))) s` ASSUME_TAC THENL
+   [HSL_FINR_KEEP_PROOF hsl_k8 `word_add (conn:int64) (word 1888)`;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
    `read (memory :> bytes32 (word_add (conn:int64) (word 1900))) s' =
     read (memory :> bytes32 (word_add conn (word 1900))) s` ASSUME_TAC THENL
    [HSL_FINR_KEEP_PROOF hsl_k32 `word_add (conn:int64) (word 1900)`;
@@ -727,4 +737,3 @@ let HSL_FINR_AFTER_TAC =
       HSL_FINR_CASELEN_TAC THENL
        [HSL_FINR_SUCC_TAC; HSL_FIN_FAIL_K_TAC 1280 hsl_wlistRB]];
     HSL_FINR_CASENOT34_TAC];;
-
