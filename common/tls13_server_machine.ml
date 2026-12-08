@@ -606,6 +606,56 @@ let TLS_X9_OF_PEND = prove
                  TLS_X9_OF_MID) THEN
     ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[]]);;
 
+(* ------------------------------------------------------------------------- *)
+(* The class pend from the view of the unprocessed bytes: if the unprocessed *)
+(* bytes u of tls_view_mid (the message that a handler is about to receive,  *)
+(* nothing after it) are an exit message after the messages of the trace,    *)
+(* with the server waiting and everything sent, the bytes read and sent are  *)
+(* in tls_srv_exit (TLS_EXIT_MSG_OF_MID); so a driver that has taken the     *)
+(* escape when tls_srv_exit holds of the bytes read and sent (R and S of the *)
+(* ghost state at the read of the record) knows that the message of its      *)
+(* handler is not an exit message (TLS_NO_EXIT_MSG_OF_MID). Where the        *)
+(* hypotheses come from, for the proof of s2n_handshake_message_process:     *)
+(* tls_view_mid with u = hb ++ d is in s2n_drv_inv_mid at its entry; ~(u =   *)
+(* []) because the message is complete (tls_hs_complete: at least 4 bytes)   *)
+(* and u is the message of the handler (tls_handshake (mt,body) of its       *)
+(* contract; TLS_X9_OF_PEND: one complete message and nothing after it, or   *)
+(* the escape); tls_srv_waits st and S = tls_srv_wire come from the          *)
+(* precondition of s2n_handshake_read_io, as for TLS_X9_OF_PEND;             *)
+(* ~tls_srv_exit is the case of the proof in which the escape was not taken. *)
+(* ------------------------------------------------------------------------- *)
+
+let TLS_EXIT_MSG_OF_MID = prove
+ (`!P cfg ss tr ri ro R rest S u st.
+     tls_view_mid P cfg ss tr ri ro R rest S u st F /\
+     ~(u = []) /\ tls_srv_waits st /\
+     S = tls_srv_wire P tr ss ro /\
+     tls_exit_msg P cfg (tls_ev_msgs tr) u
+     ==> tls_srv_exit P cfg R S`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[tls_srv_exit] THEN
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN
+  MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`;
+    `ri:tls_rec list`; `ro:tls_rec list`; `rest:byte list`; `u:byte list`;
+    `st:tls_server_state`; `S:byte list`] THEN
+  REPEAT CONJ_TAC THENL
+   [MATCH_MP_TAC TLS_VIEW_OF_MID_ANY THEN FIRST_ASSUM ACCEPT_TAC;
+    FIRST_ASSUM ACCEPT_TAC;
+    FIRST_ASSUM ACCEPT_TAC;
+    FIRST_ASSUM ACCEPT_TAC;
+    FIRST_ASSUM ACCEPT_TAC;
+    REWRITE_TAC[tls_is_prefix] THEN EXISTS_TAC `[]:byte list` THEN
+    REWRITE_TAC[APPEND_NIL]]);;
+
+let TLS_NO_EXIT_MSG_OF_MID = prove
+ (`!P cfg ss tr ri ro R rest S u st.
+     tls_view_mid P cfg ss tr ri ro R rest S u st F /\
+     ~(u = []) /\ tls_srv_waits st /\
+     S = tls_srv_wire P tr ss ro /\
+     ~tls_srv_exit P cfg R S
+     ==> ~tls_exit_msg P cfg (tls_ev_msgs tr) u`,
+  MESON_TAC[TLS_EXIT_MSG_OF_MID]);;
+
 (* The outcomes of a call: done (the handshake is complete and everything    *)
 (* is sent), blocked on read (the callback has nothing more: the server      *)
 (* waits for the client and everything is sent), blocked on write (the send  *)
