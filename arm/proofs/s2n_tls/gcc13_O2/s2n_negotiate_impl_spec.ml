@@ -271,8 +271,8 @@ let S2N_NEGOTIATE_IMPL_LOOP_GCC13_O2_STMT =
                read X23 s = word(pc + 1138688) /\
                read X24 s = word(pc + data_tls13_state_machine + 504) /\
                read X25 s = word(pc + data_tls13_state_machine) /\
-               read W6 s = read (memory :> bytes32 (word_add conn
-                 (word s2n_connection__handshake__handshake_type))) s /\
+               read X6 s = word_zx(read (memory :> bytes32 (word_add conn
+                 (word s2n_connection__handshake__handshake_type))) s) /\
                read W7 s = read (memory :> bytes32 (word_add conn
                  (word s2n_connection__handshake__state_machine))) s /\
                read (memory :> bytes64 (word_sub stackpointer (word 128))) s =
@@ -378,8 +378,8 @@ let S2N_NEGOTIATE_IMPL_WRITE_GCC13_O2_STMT =
                read X23 s = word(pc + 1138688) /\
                read X24 s = word(pc + data_tls13_state_machine + 504) /\
                read X25 s = word(pc + data_tls13_state_machine) /\
-               read W6 s = read (memory :> bytes32 (word_add conn
-                 (word s2n_connection__handshake__handshake_type))) s /\
+               read X6 s = word_zx(read (memory :> bytes32 (word_add conn
+                 (word s2n_connection__handshake__handshake_type))) s) /\
                read W7 s = read (memory :> bytes32 (word_add conn
                  (word s2n_connection__handshake__state_machine))) s /\
                read (memory :> bytes64 (word_sub stackpointer (word 128))) s =
@@ -464,14 +464,14 @@ let S2N_NEGOTIATE_IMPL_WRITE_GCC13_O2_STMT =
                     =
                     x27_0 /\
                   (read PC s = word(pc + s2n_negotiate_impl + 84) /\
-                   read W6 s = read (memory :> bytes32 (word_add conn
-                     (word s2n_connection__handshake__handshake_type))) s /\
+                   read X6 s = word_zx(read (memory :> bytes32 (word_add conn
+                     (word s2n_connection__handshake__handshake_type))) s) /\
                    read W7 s = read (memory :> bytes32 (word_add conn
                      (word s2n_connection__handshake__state_machine))) s /\
                    ~bit 0 (read X0 s) /\ ~tls_in_done P cfg g1 \/
                    read PC s = word(pc + s2n_negotiate_impl + 328) /\
-                   read W6 s = read (memory :> bytes32 (word_add conn
-                     (word s2n_connection__handshake__handshake_type))) s /\
+                   read X6 s = word_zx(read (memory :> bytes32 (word_add conn
+                     (word s2n_connection__handshake__handshake_type))) s) /\
                    read W7 s = read (memory :> bytes32 (word_add conn
                      (word s2n_connection__handshake__state_machine))) s /\
                    bit 0 (read X0 s) /\ tls_in_done P cfg g1)) \/
@@ -549,8 +549,8 @@ let S2N_NEGOTIATE_IMPL_READ_GCC13_O2_STMT =
                read X23 s = word(pc + 1138688) /\
                read X24 s = word(pc + data_tls13_state_machine + 504) /\
                read X25 s = word(pc + data_tls13_state_machine) /\
-               read W6 s = read (memory :> bytes32 (word_add conn
-                 (word s2n_connection__handshake__handshake_type))) s /\
+               read X6 s = word_zx(read (memory :> bytes32 (word_add conn
+                 (word s2n_connection__handshake__handshake_type))) s) /\
                read W7 s = read (memory :> bytes32 (word_add conn
                  (word s2n_connection__handshake__state_machine))) s /\
                read (memory :> bytes64 (word_sub stackpointer (word 128))) s =
@@ -635,14 +635,14 @@ let S2N_NEGOTIATE_IMPL_READ_GCC13_O2_STMT =
                     =
                     x27_0 /\
                   (read PC s = word(pc + s2n_negotiate_impl + 84) /\
-                   read W6 s = read (memory :> bytes32 (word_add conn
-                     (word s2n_connection__handshake__handshake_type))) s /\
+                   read X6 s = word_zx(read (memory :> bytes32 (word_add conn
+                     (word s2n_connection__handshake__handshake_type))) s) /\
                    read W7 s = read (memory :> bytes32 (word_add conn
                      (word s2n_connection__handshake__state_machine))) s /\
                    ~bit 0 (read X0 s) /\ ~tls_in_done P cfg g1 \/
                    read PC s = word(pc + s2n_negotiate_impl + 328) /\
-                   read W6 s = read (memory :> bytes32 (word_add conn
-                     (word s2n_connection__handshake__handshake_type))) s /\
+                   read X6 s = word_zx(read (memory :> bytes32 (word_add conn
+                     (word s2n_connection__handshake__handshake_type))) s) /\
                    read W7 s = read (memory :> bytes32 (word_add conn
                      (word s2n_connection__handshake__state_machine))) s /\
                    bit 0 (read X0 s) /\ tls_in_done P cfg g1)) \/
@@ -718,8 +718,8 @@ let S2N_NEGOTIATE_IMPL_TAIL_GCC13_O2_STMT =
                read X23 s = word(pc + 1138688) /\
                read X24 s = word(pc + data_tls13_state_machine + 504) /\
                read X25 s = word(pc + data_tls13_state_machine) /\
-               read W6 s = read (memory :> bytes32 (word_add conn
-                 (word s2n_connection__handshake__handshake_type))) s /\
+               read X6 s = word_zx(read (memory :> bytes32 (word_add conn
+                 (word s2n_connection__handshake__handshake_type))) s) /\
                read W7 s = read (memory :> bytes32 (word_add conn
                  (word s2n_connection__handshake__state_machine))) s /\
                read (memory :> bytes64 (word_sub stackpointer (word 128))) s =
