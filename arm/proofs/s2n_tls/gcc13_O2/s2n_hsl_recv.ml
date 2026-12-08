@@ -40,7 +40,8 @@ let S2N_HSL_PEND_SPLIT = prove
      s2n_hsl_rest pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
        conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
      s2n_int_stuffer (word_add conn (word s2n_connection__handshake__io))
-                     live h s`,
+                     live h s /\
+     s2n_int_hio conn live h (tls_ev_msgs (tls_g_tr g)) s`,
   REWRITE_TAC[s2n_srv_inv_pend_in; s2n_hsl_rest; S2N_HSL_INT_CORE_SPLIT] THEN
   CONV_TAC TAUT);;
 
@@ -472,7 +473,7 @@ let S2N_HSL_REST_RECV = prove
               tls_g_wire] THEN
   ASM_SIMP_TAC[TLS_SRV_WIRE_APPEND_RECV; S2N_INT_SID_APPEND;
                S2N_INT_CH_APPEND; S2N_INT_MISC_RECV; S2N_INT_HASHES_RECV;
-               S2N_INT_CHOICE_APPEND; S2N_INT_KEX_RECV]);;
+               S2N_INT_CHOICE_APPEND; S2N_INT_KEX_RECV; S2N_INT_HEAP_APPEND]);;
 
 
 (* ------------------------------------------------------------------------- *)

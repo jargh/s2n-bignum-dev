@@ -109,7 +109,9 @@ let s2n_hsl_int_core_nohio = new_definition
       (tls_g_ss g) s /\
     s2n_int_kex P ka kl kv conn
       (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) (tls_g_fl g)
-      (tls_g_ss g) s`;;
+      (tls_g_ss g) s /\
+    s2n_int_heap pc cfg conn live h
+      (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s`;;
 
 let S2N_HSL_INT_CORE_SPLIT = prove
  (`!(pc:num) (ka:int64) (kl:num) (mds:num->int64)
@@ -123,7 +125,8 @@ let S2N_HSL_INT_CORE_SPLIT = prove
      s2n_hsl_int_core_nohio pc ka kl mds mdr blkv aeadv cipv kv P cfg conn
                             live h g s /\
      s2n_int_stuffer (word_add conn (word s2n_connection__handshake__io))
-                     live h s`,
+                     live h s /\
+     s2n_int_hio conn live h (tls_ev_msgs (tls_g_tr g)) s`,
   REWRITE_TAC[s2n_srv_int_core; s2n_hsl_int_core_nohio;
               S2N_HSL_INT_BUFS_SPLIT] THEN
   CONV_TAC TAUT);;
@@ -165,7 +168,8 @@ let S2N_HSL_INV_SPLIT = prove
      s2n_hsl_rest pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
        conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
      s2n_int_stuffer (word_add conn (word s2n_connection__handshake__io))
-                     live h s`,
+                     live h s /\
+     s2n_int_hio conn live h (tls_ev_msgs (tls_g_tr g)) s`,
   REWRITE_TAC[s2n_srv_inv_send_in; s2n_hsl_rest; S2N_HSL_INT_CORE_SPLIT] THEN
   CONV_TAC TAUT);;
 
@@ -242,7 +246,98 @@ let s2n_hsl_hio_ok = new_definition
     and hflags = read (memory :> bytes8
           (word_add conn (word s2n_connection__handshake__io__alloced))) s in
     bit 0 hflags /\ MEM (hdata,hsize) (live h) /\ ~(hdata = conn) /\
-    (~(tr = []) ==> 4 <= hsize) /\ (~(tr = []) ==> 52 <= hsize)`;;
+    (~(tr = []) ==> 4 <= hsize) /\ (~(tr = []) ==> 52 <= hsize) /\
+    ~(tls_nfin (tls_ev_msgs tr) = 2)`;;
+
+(* The ownership and the room that the handlers need are given by the       *)
+(* conjunct s2n_int_hio of the invariant (toplevel_internal.ml) until the    *)
+(* handshake is complete: the blob has at least 17413 bytes. s2n_hsl_hio_ok  *)
+(* also says that the handshake is not complete (a handler is called only    *)
+(* for a message that the machine allows next, and none follows the          *)
+(* Finished of the client): with it the lifts keep s2n_int_hio.              *)
+
+let S2N_HSL_HIO_OK_OF_INT_HIO = prove
+ (`!(conn:int64) (live:H->(int64#num)list) (h:H) (tr:tls_ev list)
+    (s:armstate).
+     s2n_int_hio conn live h (tls_ev_msgs tr) s /\
+     ~(tls_nfin (tls_ev_msgs tr) = 2)
+     ==> s2n_hsl_hio_ok conn live h tr s`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_int_hio; s2n_hsl_hio_ok; LET_DEF; LET_END_DEF] THEN
+  STRIP_TAC THEN
+  FIRST_X_ASSUM(fun th -> if is_imp(concl th) then
+    STRIP_ASSUME_TAC(MP th (ASSUME `~(tls_nfin (tls_ev_msgs tr) = 2)`))
+    else NO_TAC) THEN
+  REPEAT CONJ_TAC THEN
+  FIRST [FIRST_ASSUM ACCEPT_TAC; DISCH_TAC THEN ASM_ARITH_TAC]);;
+
+(* A handler that writes the stuffer handshake.io (the cursors, the high     *)
+(* water mark, the bytes, the flags byte but for its bit 0) but leaves the   *)
+(* data pointer and the size of its blob alone keeps s2n_int_hio: for the    *)
+(* messages of the call (the change_cipher_spec handlers: the trace does not *)
+(* change), and for the messages with one more (the Finished handlers), when *)
+(* the handshake is not complete before (s2n_hsl_hio_ok) and has a message.  *)
+
+let S2N_HSL_INT_HIO_KEEP = prove
+ (`!(conn:int64) (live:H->(int64#num)list) (h:H) (ms:(byte list)list)
+    (s:armstate) (s':armstate).
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__handshake__io__blob__data))) s' =
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__handshake__io__blob__data))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__io__blob__size))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__io__blob__size))) s /\
+     (bit 0 (read (memory :> bytes8 (word_add conn
+       (word s2n_connection__handshake__io__alloced))) s)
+      ==> bit 0 (read (memory :> bytes8 (word_add conn
+       (word s2n_connection__handshake__io__alloced))) s')) /\
+     s2n_int_hio conn live h ms s
+     ==> s2n_int_hio conn live h ms s'`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_int_hio; LET_DEF; LET_END_DEF] THEN
+  DISCH_THEN(fun th ->
+    match CONJUNCTS th with
+      [e1;e2;fl;b;i] ->
+        REWRITE_TAC[e1;e2] THEN
+        CONJ_TAC THENL [ACCEPT_TAC(MP fl b); ACCEPT_TAC i]
+    | _ -> failwith "S2N_HSL_INT_HIO_KEEP"));;
+
+let S2N_HSL_INT_HIO_APPEND = prove
+ (`!(conn:int64) (live:H->(int64#num)list) (h:H) (ms:(byte list)list)
+    (m:byte list) (s:armstate) (s':armstate).
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__handshake__io__blob__data))) s' =
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__handshake__io__blob__data))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__io__blob__size))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__io__blob__size))) s /\
+     (bit 0 (read (memory :> bytes8 (word_add conn
+       (word s2n_connection__handshake__io__alloced))) s)
+      ==> bit 0 (read (memory :> bytes8 (word_add conn
+       (word s2n_connection__handshake__io__alloced))) s')) /\
+     s2n_int_hio conn live h ms s /\ ~(tls_nfin ms = 2) /\ ~(ms = [])
+     ==> s2n_int_hio conn live h (APPEND ms [m]) s'`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_int_hio; LET_DEF; LET_END_DEF] THEN
+  DISCH_THEN(fun th ->
+    match CONJUNCTS th with
+      [e1;e2;fl;b;i;nf;nn] ->
+        REWRITE_TAC[e1;e2] THEN MAP_EVERY ASSUME_TAC [b;i;nf;nn] THEN
+        CONJ_TAC THENL [ACCEPT_TAC(MP fl b); ALL_TAC]
+    | _ -> failwith "S2N_HSL_INT_HIO_APPEND") THEN
+  DISCH_THEN(K ALL_TAC) THEN
+  FIRST_X_ASSUM(fun th -> if is_imp(concl th) then
+    STRIP_ASSUME_TAC(MP th (ASSUME `~(tls_nfin ms = 2)`)) else NO_TAC) THEN
+  REPEAT CONJ_TAC THEN TRY(FIRST_ASSUM ACCEPT_TAC) THEN
+  DISCH_TAC THEN
+  SUBGOAL_THEN `HD(APPEND ms [m]) = HD(ms:(byte list)list)` SUBST1_TAC THENL
+   [UNDISCH_TAC `~(ms:(byte list)list = [])` THEN
+    STRUCT_CASES_TAC(ISPEC `ms:(byte list)list` list_CASES) THEN
+    REWRITE_TAC[APPEND; HD; NOT_CONS_NIL];
+    FIRST_ASSUM(fun th ->
+      ACCEPT_TAC(MP th (ASSUME `~(ms:(byte list)list = [])`)))]);;
 
 (* ------------------------------------------------------------------------- *)
 (* F3: J holds at every state whose memory agrees with that of s outside    *)
@@ -525,6 +620,15 @@ let s2n_hs_send_contract_rep = new_definition
                       memory :> bytes(eloc,4)] ,,
            MAYCHANGE (MAP (\r. memory :> bytes r) regions))`;;
 
+(* The receive contract: the message of a record that is in one of the     *)
+(* exit classes of the machine (tls_exit_msg: the ClientHello X1 to X6) is   *)
+(* not a message that the handler is called with: the driver shows the exit  *)
+(* (tls_srv_exit) when it reads the record, and at the call it has           *)
+(* ~tls_srv_exit, which gives ~tls_exit_msg (TLS_EXIT_MSG_SRV_EXIT of        *)
+(* s2n_hsl_abs.ml). So the antecedent says it and the postcondition has no   *)
+(* exit disjunct: the handler fails (X0 = -1) or succeeds with the message   *)
+(* in flight.                                                                *)
+
 let s2n_hs_recv_contract_rep = new_definition
  `s2n_hs_recv_contract_rep (off:num) (mt:byte) (n:num) (cbw:num)
     (pc:num) (imp:string->int64) (hs12:num) (sm12:num) (sk:num)
@@ -556,7 +660,8 @@ let s2n_hs_recv_contract_rep = new_definition
        aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN
        dps xv xo dhv dho rko ro tl tt /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
-     tls_srv_next_event (tls_g_tr g) (s2n_hsl_recv_ev mt)
+     tls_srv_next_event (tls_g_tr g) (s2n_hsl_recv_ev mt) /\
+     ~tls_exit_msg P cfg (tls_ev_msgs (tls_g_tr g)) (tls_handshake (mt,body))
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + off) /\
@@ -575,8 +680,6 @@ let s2n_hs_recv_contract_rep = new_definition
                ?h'. heap_repr h' s /\
                     MEM (conn,s2n_connection_size) (live h') /\
                     (read X0 s = word 0xffffffff \/
-                     tls_exit_msg P cfg (tls_ev_msgs (tls_g_tr g))
-                       (tls_handshake (mt,body)) \/
                      read X0 s = word 0 /\
                      s2n_srv_inv_send_in pc imp hs12 sm12 pkv ka kl mds mdr
                        blkv aeadv cipv kv P cfg conn recvf sendf rctx sctx io

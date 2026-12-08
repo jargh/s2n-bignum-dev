@@ -137,8 +137,13 @@ let HSL_FINR_PRE_FACTS_TAC =
      STRIP_ASSUME_TAC(REWRITE_RULE[s2n_hsl_rest; s2n_srv_mem_in;
                                    s2n_srv_heap] th) else NO_TAC) THEN
   hsl_with_asm (hsl_is_app "s2n_srv_io_body") (fun th ->
-    STRIP_ASSUME_TAC(CONV_RULE(DEPTH_CONV NUM_ADD_CONV)
-      (REWRITE_RULE[s2n_srv_io_body] th))) THEN
+   hsl_with_asms
+    [`read (memory :> bytes32 (word_add conn (word 1896))) s = rc`;
+     `read (memory :> bytes64 (word_add conn (word 1872))) s = bdata`]
+    (fun [g1; g2] ->
+      STRIP_ASSUME_TAC(CONV_RULE(DEPTH_CONV NUM_ADD_CONV)
+        (REWRITE_RULE[g1; g2]
+          (REWRITE_RULE[s2n_srv_io_body; LET_DEF; LET_END_DEF] th))))) THEN
   hsl_with_asm (hsl_is_app "s2n_hsl_hio_ok") (fun th ->
     let th' = REWRITE_RULE[s2n_hsl_hio_ok; LET_DEF; LET_END_DEF] th in
     hsl_with_asm (hsl_asm_is
@@ -404,19 +409,14 @@ let HSL_FINR_LEN_TAC =
   (* the cursors as words *)
   hsl_with_asms
    [`read (memory :> bytes32 (word_add (conn:int64) (word 1900))) s =
-     word (rc' + LENGTH(body:byte list))`;
-    `read (memory :> bytes32 (word_add (conn:int64) (word 1900))) s = wc`;
-    `read (memory :> bytes32 (word_add (conn:int64) (word 1896))) s =
-     word rc'`;
-    `read (memory :> bytes32 (word_add (conn:int64) (word 1896))) s = rc`]
-   (fun [a; b; c; d] ->
+     word (val(rc:int32) + LENGTH(body:byte list))`;
+    `read (memory :> bytes32 (word_add (conn:int64) (word 1900))) s = wc`]
+   (fun [a; b] ->
      SUBGOAL_THEN `word_sub (wc:int32) rc = word(LENGTH(body:byte list))`
        ASSUME_TAC THENL
-      [SUBGOAL_THEN `(wc:int32) = word(rc' + LENGTH(body:byte list))`
+      [SUBGOAL_THEN `(wc:int32) = word(val(rc:int32) + LENGTH(body:byte list))`
          SUBST1_TAC THENL [ACCEPT_TAC(TRANS (SYM b) a); ALL_TAC] THEN
-       SUBGOAL_THEN `(rc:int32) = word rc'` SUBST1_TAC THENL
-        [ACCEPT_TAC(TRANS (SYM d) c); ALL_TAC] THEN
-       REWRITE_TAC[WORD_ADD] THEN CONV_TAC WORD_RULE;
+       REWRITE_TAC[WORD_ADD; WORD_VAL] THEN CONV_TAC WORD_RULE;
        ALL_TAC]);;
 
 let HSL_FINR_SUCC1_TAC =
@@ -710,12 +710,14 @@ let HSL_FINR_SUCC_TAC =
     EXISTS_TAC `h:H` THEN
     CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
     CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
-    DISJ2_TAC THEN DISJ2_TAC THEN
+    DISJ2_TAC THEN
     CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
     REWRITE_TAC[S2N_HSL_INV_SPLIT] THEN
     CONJ_TAC THENL
      [HSL_FINR_ABS_TAC;
-      CONJ_TAC THENL [HSL_FINR_REST_TAC; HSL_FINR_STUFFER_TAC]];
+      CONJ_TAC THENL
+       [HSL_FINR_REST_TAC;
+        CONJ_TAC THENL [HSL_FINR_STUFFER_TAC; HSL_HIO_KEEP_TAC]]];
     HSL_FIN_FRAME_K_TAC 1280];;
 
 let HSL_FINR_AFTER_TAC =

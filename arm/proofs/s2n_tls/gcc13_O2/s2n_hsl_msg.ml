@@ -678,7 +678,21 @@ let S2N_INT_CH_APPEND = prove
     UNDISCH_TAC `tls_nonhello_msg m` THEN REWRITE_TAC[tls_nonhello_msg] THEN
     STRIP_TAC THEN ASM_REWRITE_TAC[APPEND_NIL];
     ALL_TAC] THEN
+  SUBGOAL_THEN `tls_ms_ch (APPEND ms [m]) = tls_ms_ch ms` ASSUME_TAC THENL
+   [MATCH_MP_TAC TLS_MS_CH_APPEND THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
   REWRITE_TAC[s2n_int_ch] THEN ASM_REWRITE_TAC[]);;
+
+(* the heap part depends on the messages only through "none yet"            *)
+
+let S2N_INT_HEAP_APPEND = prove
+ (`!(pc:num) (cfg:tls_cfg) (conn:int64) (live:H->(int64#num)list) (h:H)
+    (ms:(byte list)list) (m:byte list) (s:armstate).
+     ~(ms = [])
+     ==> (s2n_int_heap pc cfg conn live h (APPEND ms [m]) s <=>
+          s2n_int_heap pc cfg conn live h ms s)`,
+  REPEAT STRIP_TAC THEN
+  ASM_REWRITE_TAC[s2n_int_heap; s2n_fp_foreign; s2n_fp_choice;
+                  APPEND_EQ_NIL; NOT_CONS_NIL]);;
 
 let S2N_INT_MISC_MSG = prove
  (`!conn ss tr ri ro R rest S inp m s.
@@ -751,7 +765,7 @@ let S2N_HSL_REST_MSG = prove
               tls_g_wire] THEN
   ASM_SIMP_TAC[TLS_SRV_WIRE_APPEND_SENT; S2N_INT_SID_APPEND;
                S2N_INT_CH_APPEND; S2N_INT_MISC_MSG; S2N_INT_HASHES_MSG;
-               S2N_INT_CHOICE_APPEND; S2N_INT_KEX_MSG]);;
+               S2N_INT_CHOICE_APPEND; S2N_INT_KEX_MSG; S2N_INT_HEAP_APPEND]);;
 
 (* ------------------------------------------------------------------------- *)
 (* The order of the events. tls_srv_next_event tr r, for an event r of a     *)

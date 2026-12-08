@@ -244,3 +244,32 @@ let TLS_INV_ABS_CCS_FLIGHT = prove
                 `st:tls_server_state`] TLS_VIEW_CCS_FLIGHT) THEN
   ASM_REWRITE_TAC[] THEN
   REWRITE_TAC[RIGHT_IMP_EXISTS_THM] THEN MESON_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
+(* A message in an exit class of the machine, pending at the call of its     *)
+(* handler, puts the bytes read and sent in the exit class tls_srv_exit      *)
+(* (the last disjunct of its definition: the view with the pending message   *)
+(* of a state in which the server waits and has sent the bytes of the        *)
+(* trace), and the exit stays at any longer bytes read and sent. A driver    *)
+(* that has ~tls_srv_exit at a call of a receive handler has                 *)
+(* ~tls_exit_msg: the antecedent of s2n_hs_recv_contract_rep.                *)
+(* ------------------------------------------------------------------------- *)
+
+let TLS_EXIT_MSG_SRV_EXIT = prove
+ (`!P cfg ss tr ri ro R rest S pend st R2 S2.
+     tls_srv_view P cfg ss tr ri ro R rest S pend st F /\
+     ~(pend = []) /\ tls_exit_msg P cfg (tls_ev_msgs tr) pend /\
+     tls_srv_waits st /\ S = tls_srv_wire P tr ss ro /\
+     tls_is_prefix R R2 /\ tls_is_prefix S S2
+     ==> tls_srv_exit P cfg R2 S2`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MATCH_MP_TAC TLS_SRV_EXIT_MONO_PREFIX THEN
+  MAP_EVERY EXISTS_TAC [`R:byte list`; `S:byte list`] THEN
+  ASM_REWRITE_TAC[tls_srv_exit] THEN
+  REPEAT DISJ2_TAC THEN
+  MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`; `ri:tls_rec list`;
+                        `ro:tls_rec list`; `rest:byte list`;
+                        `pend:byte list`; `st:tls_server_state`;
+                        `S:byte list`] THEN
+  ASM_REWRITE_TAC[tls_is_prefix] THEN
+  EXISTS_TAC `[]:byte list` THEN REWRITE_TAC[APPEND_NIL]);;

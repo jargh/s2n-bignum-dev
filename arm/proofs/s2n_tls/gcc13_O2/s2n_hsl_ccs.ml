@@ -380,6 +380,23 @@ let HSL_CCS_SEND_AFTER_TAC =
     if has_const_named "bytelist" (concl th) &&
        has_const_named "SUC" (concl th)
     then REWRITE_RULE[ARITH_RULE `SUC 0 = 1`] th else th);;
+(* the state of handshake.io after a handler that does not move or resize   *)
+(* its blob (it may set bits of the flags byte other than bit 0, as the     *)
+(* receiver of the Finished message does): s2n_int_hio for the messages of   *)
+(* the trace of the call (the message of the handler is in flight)           *)
+
+let HSL_HIO_KEEP_TAC =
+  REWRITE_TAC[tls_g_tr; TLS_EV_MSGS_APPEND_CCS] THEN
+  MATCH_MP_TAC S2N_HSL_INT_HIO_KEEP THEN EXISTS_TAC `s:armstate` THEN
+  CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  CONJ_TAC THENL
+   [ASM_REWRITE_TAC[BIT_WORD_OR; DIMINDEX_8; ARITH] THEN
+    TRY(CONV_TAC TAUT); ALL_TAC] THEN
+  FIRST_ASSUM(fun th -> if hsl_is_app "s2n_int_hio" th
+                        then ACCEPT_TAC(REWRITE_RULE[tls_g_tr] th)
+                        else NO_TAC);;
+
 let HSL_CCS_SEND_POST_TAC =
   CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
   EXISTS_TAC `h:H` THEN CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
@@ -413,7 +430,8 @@ let HSL_CCS_SEND_POST_TAC =
         MP_TAC(ISPEC `hwm:int32` VAL_BOUND) THEN
         REWRITE_TAC[DIMINDEX_32; MAX] THEN COND_CASES_TAC THEN ASM_ARITH_TAC;
         ALL_TAC] THEN
-      REWRITE_TAC[MAX] THEN COND_CASES_TAC THEN ASM_ARITH_TAC]];;
+      REWRITE_TAC[MAX] THEN COND_CASES_TAC THEN ASM_ARITH_TAC;
+      HSL_HIO_KEEP_TAC]];;
 
 (* the frame of the contract: the handler's frame with the window in place   *)
 (* of its own stack region, inside the frame of the contract                 *)
@@ -749,7 +767,8 @@ let HSL_CCS_RECV_POST_TAC =
         REWRITE_TAC[DIMINDEX_32] THEN ASM_ARITH_TAC;
         ALL_TAC] THEN
       ASM_REWRITE_TAC[] THEN
-      REPEAT CONJ_TAC THEN TRY(FIRST_ASSUM ACCEPT_TAC) THEN ASM_ARITH_TAC];
+      REPEAT CONJ_TAC THEN TRY(FIRST_ASSUM ACCEPT_TAC) THEN ASM_ARITH_TAC;
+      HSL_HIO_KEEP_TAC];
     DISJ1_TAC THEN
     hsl_with_asm hsl_is_post_cond (fun th ->
      hsl_with_asm (hsl_asm_is `~(val(wc:int32) < val(rc:int32) + 1)`)
