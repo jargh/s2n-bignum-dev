@@ -688,7 +688,7 @@ let S2N_INT_CH_APPEND = prove
     ALL_TAC] THEN
   SUBGOAL_THEN `tls_ms_ch (APPEND ms [m]) = tls_ms_ch ms` ASSUME_TAC THENL
    [MATCH_MP_TAC TLS_MS_CH_APPEND THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
-  REWRITE_TAC[s2n_int_ch] THEN ASM_REWRITE_TAC[]);;
+  REWRITE_TAC[s2n_int_ch] THEN ASM_SIMP_TAC[TLS_HAS_HRR_APPEND]);;
 
 (* what a ClientHello handler finds in the connection depends on the         *)
 (* messages through the ClientHellos, the HelloRetryRequest and the          *)
