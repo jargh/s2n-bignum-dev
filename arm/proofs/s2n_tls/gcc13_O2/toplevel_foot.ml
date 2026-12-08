@@ -95,7 +95,17 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__header_in_data"; "s2n_config_size";
    "s2n_connection_size"; "s2n_prf_working_space_size";
    "s2n_handshake_hashes_size"; "s2n_crypto_parameters_size";
-   "libs2n_size"; "libs2n_data"; "libs2n_data_size"];;
+   "libs2n_size"; "libs2n_data"; "libs2n_data_size";
+   "s2n_cipher_suite__record_alg"; "s2n_cipher_suite_size"];;
+
+(* The record algorithm of a cipher suite (the struct that the field         *)
+(* record_alg of the suite points to, 24 bytes in the data of the image: the *)
+(* cipher object, the hmac algorithm, the flags and, at the offset 16, the   *)
+(* 64-bit encryption limit: the number of bytes that a key encrypts), which  *)
+(* offsets.ml does not name.                                                 *)
+
+install_layout ["s2n_record_algorithm__encryption_limit",16;
+                "s2n_record_algorithm_size",24];;
 
 (* ------------------------------------------------------------------------- *)
 (* The regions that the two reads of s2n_rd_be16 and the arrays of the       *)
@@ -328,8 +338,13 @@ let s2n_fp_suite = new_definition
                 (word_add (read (memory :> bytes64
                             (word_add conn (word s2n_connection__secure))) s)
                           (word s2n_crypto_parameters__cipher_suite))) s in
+    let ra = read (memory :> bytes64
+                (word_add cs (word s2n_cipher_suite__record_alg))) s in
     APPEND (s2n_fp_be16 (word_add cs (word s2n_cipher_suite__iana_value)))
-           [word_add cs (word s2n_cipher_suite__prf_alg),4]`;;
+           [word_add cs (word s2n_cipher_suite__prf_alg),4;
+            word_add cs (word s2n_cipher_suite__record_alg),8;
+            word_add ra (word s2n_record_algorithm__encryption_limit),8;
+            cs,s2n_cipher_suite_size; ra,s2n_record_algorithm_size]`;;
 
 let s2n_fp_choice = new_definition
  `s2n_fp_choice (ms:(byte list)list) (conn:int64) (s:armstate) :

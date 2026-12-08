@@ -21,6 +21,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/tls13_tables_rfc.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_recv_stuffer_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_send_stuffer_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_parse_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/relocs_env.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_negotiate"; "s2n_connection_size"; "s2n_connection__mode";
@@ -176,7 +177,27 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__our_quic_transport_parameters__size";
    "s2n_connection__negotiated_mfl_code";
    "s2n_cipher_suite__prf_alg"; "data_initialized";
+   "data_s2n_mem_malloc_cb"; "data_s2n_mem_free_cb";
+   "s2n_mem_malloc_no_mlock_impl"; "s2n_mem_free_no_mlock_impl";
    "data_s2n_fips_mode_enabled";
+   "data_s2n_client_supported_versions_extension";
+   "data_s2n_client_supported_groups_extension";
+   "data_s2n_client_key_share_extension";
+   "data_s2n_client_signature_algorithms_extension";
+   "data_s2n_client_server_name_extension"; "data_s2n_client_alpn_extension";
+   "data_s2n_client_npn_extension";
+   "data_s2n_client_cert_status_request_extension";
+   "data_s2n_client_sct_list_extension";
+   "data_s2n_client_max_frag_len_extension";
+   "data_s2n_client_session_ticket_extension";
+   "data_s2n_client_ec_point_format_extension";
+   "data_s2n_client_pq_kem_extension";
+   "data_s2n_client_renegotiation_info_extension";
+   "data_s2n_client_cookie_extension";
+   "data_s2n_quic_transport_parameters_extension";
+   "data_s2n_psk_key_exchange_modes_extension";
+   "data_s2n_client_early_data_indication_extension";
+   "data_s2n_client_ems_extension"; "data_s2n_client_psk_extension";
    "S2N_ERR_IO_BLOCKED"];;
 
 (* ------------------------------------------------------------------------- *)
@@ -816,12 +837,19 @@ let s2n_rel_rec = new_definition
 (*  off (AWS-LC without FIPS). The table of the digest algorithms of AWS-LC  *)
 (*  (data_s2n_evp_mds) holds the objects of the decoders mds of the digest   *)
 (*  contracts: s2n_int_hashes has that fact, which names mds. The callbacks  *)
-(*  of the allocator (data_s2n_mem_malloc_cb and _free_cb) are NOT stated    *)
-(*  here: they are relocated slots (relocs.ml) that s2n_srv_env already says *)
-(*  hold the mlock implementations that the loader writes (and s2n_init      *)
-(*  leaves unless S2N_DONT_MLOCK is set), while the committed theorems of    *)
-(*  s2n_alloc, s2n_realloc and s2n_free are for the implementations without  *)
-(*  mlock: both cannot hold of one slot.                                     *)
+(*  of the allocator (data_s2n_mem_malloc_cb and _free_cb) are the           *)
+(*  implementations without mlock, s2n_mem_malloc_no_mlock_impl and          *)
+(*  s2n_mem_free_no_mlock_impl: a DEPLOYMENT ASSUMPTION (H-ALLOC-NOMLOCK:    *)
+(*  S2N_DONT_MLOCK is set in the environment, or mlock is not available,     *)
+(*  and s2n_init then installs them; the default implementations, which the  *)
+(*  loader writes (relocs.ml) and s2n_init leaves otherwise, allocate whole  *)
+(*  pages with mlock and are not covered). The committed theorems of         *)
+(*  s2n_alloc, s2n_realloc, s2n_free and the functions that call them state  *)
+(*  the slots with the implementations without mlock, so s2n_srv_env does    *)
+(*  not say what the loader writes in the two slots (its list of the         *)
+(*  relocated slots is s2n_srv_env_relocated of relocs_env.ml). The final    *)
+(*  theorem has to say that after s2n_init the two slots hold the functions  *)
+(*  without mlock.                                                           *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_lib_static = new_definition
@@ -951,7 +979,204 @@ let s2n_lib_init = new_definition
  `s2n_lib_init (pc:num) (s:armstate) <=>
     read (memory :> bytes8(word(pc + data_initialized))) s = word 1 /\
     read (memory :> bytes8(word(pc + data_s2n_fips_mode_enabled))) s =
-    word 0`;;
+    word 0 /\
+    read (memory :> bytes64(word(pc + data_s2n_mem_malloc_cb))) s =
+    word(pc + s2n_mem_malloc_no_mlock_impl) /\
+    read (memory :> bytes64(word(pc + data_s2n_mem_free_cb))) s =
+    word(pc + s2n_mem_free_no_mlock_impl)`;;
+
+(* The types of the extensions of the ClientHello (list 0 of the extension   *)
+(* lists, 20 types, in the data of the image): the IANA value, whether the   *)
+(* extension is a response and the minimum version of each. The cookie type  *)
+(* (44) is a response; the others are requests. The IANA values are pairwise *)
+(* different and in s2n_supported_extensions (checked in                     *)
+(* s2n_inv_foot.ml).                                                         *)
+
+let s2n_lib_static_ch = new_definition
+ `s2n_lib_static_ch (pc:num) (s:armstate) <=>
+    read (memory :> bytes8(word(pc + data_extension_lists +
+          s2n_extension_type_list_size * 0 +
+          s2n_extension_type_list__count))) s = word 20 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_supported_versions_extension +
+          s2n_extension_type__iana_value))) s = word 43 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_supported_versions_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_supported_versions_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_supported_groups_extension +
+          s2n_extension_type__iana_value))) s = word 10 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_supported_groups_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_supported_groups_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_key_share_extension +
+          s2n_extension_type__iana_value))) s = word 51 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_key_share_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_key_share_extension +
+          s2n_extension_type__minimum_version))) s = word 34 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_signature_algorithms_extension +
+          s2n_extension_type__iana_value))) s = word 13 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_signature_algorithms_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_signature_algorithms_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_server_name_extension +
+          s2n_extension_type__iana_value))) s = word 0 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_server_name_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_server_name_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_alpn_extension +
+          s2n_extension_type__iana_value))) s = word 16 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_alpn_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_alpn_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_npn_extension +
+          s2n_extension_type__iana_value))) s = word 13172 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_npn_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_npn_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_cert_status_request_extension +
+          s2n_extension_type__iana_value))) s = word 5 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_cert_status_request_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_cert_status_request_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_sct_list_extension +
+          s2n_extension_type__iana_value))) s = word 18 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_sct_list_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_sct_list_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_max_frag_len_extension +
+          s2n_extension_type__iana_value))) s = word 1 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_max_frag_len_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_max_frag_len_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_session_ticket_extension +
+          s2n_extension_type__iana_value))) s = word 35 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_session_ticket_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_session_ticket_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_ec_point_format_extension +
+          s2n_extension_type__iana_value))) s = word 11 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_ec_point_format_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_ec_point_format_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_pq_kem_extension +
+          s2n_extension_type__iana_value))) s = word 65025 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_pq_kem_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_pq_kem_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_renegotiation_info_extension +
+          s2n_extension_type__iana_value))) s = word 65281 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_renegotiation_info_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_renegotiation_info_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_cookie_extension +
+          s2n_extension_type__iana_value))) s = word 44 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_cookie_extension +
+          s2n_extension_type__is_response))) s = word 1 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_cookie_extension +
+          s2n_extension_type__minimum_version))) s = word 34 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_quic_transport_parameters_extension +
+          s2n_extension_type__iana_value))) s = word 57 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_quic_transport_parameters_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_quic_transport_parameters_extension +
+          s2n_extension_type__minimum_version))) s = word 34 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_psk_key_exchange_modes_extension +
+          s2n_extension_type__iana_value))) s = word 45 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_psk_key_exchange_modes_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_psk_key_exchange_modes_extension +
+          s2n_extension_type__minimum_version))) s = word 34 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_early_data_indication_extension +
+          s2n_extension_type__iana_value))) s = word 42 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_early_data_indication_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_early_data_indication_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_ems_extension +
+          s2n_extension_type__iana_value))) s = word 23 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_ems_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_ems_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_psk_extension +
+          s2n_extension_type__iana_value))) s = word 41 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_client_psk_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_client_psk_extension +
+          s2n_extension_type__minimum_version))) s = word 34`;;
 
 (* The writable data of the image, as the loader leaves it and as the code   *)
 (* of s2n_negotiate and its callees need it: the relocated slots (the GOT    *)
@@ -964,7 +1189,7 @@ let s2n_lib_init = new_definition
 let s2n_srv_env = new_definition
  `s2n_srv_env (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
               (s:armstate) <=>
-    elf_relocated memory s (s2n_tls_libs2n_gcc13_O2_relocated pc imp) /\
+    elf_relocated memory s (s2n_srv_env_relocated pc imp) /\
     read (memory :> bytes(word(pc + data_tls13_handshakes),32768)) s =
     num_of_wordlist tls13_handshakes_gcc13_O2 /\
     read (memory :> bytes(word(pc + data_tls13_state_machine),504)) s =
@@ -973,7 +1198,7 @@ let s2n_srv_env = new_definition
     read (memory :> bytes(word(pc + data_state_machine),504)) s = sm12 /\
     read (memory :> bytes8(word(pc + data_s_s2n_stack_traces_enabled))) s =
     word 0 /\
-    s2n_lib_static pc s /\ s2n_lib_init pc s`;;
+    s2n_lib_static pc s /\ s2n_lib_static_ch pc s /\ s2n_lib_init pc s`;;
 
 (* THE MEMORY PART OF THE INVARIANT.                                         *)
 

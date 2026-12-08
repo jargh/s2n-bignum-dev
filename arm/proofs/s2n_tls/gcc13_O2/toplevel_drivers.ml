@@ -193,7 +193,9 @@ let s2n_drv_int_core = new_definition
       (tls_g_ss g) s /\
     s2n_int_hio conn live h (tls_ev_msgs (tls_g_tr g)) s /\
     s2n_int_heap pc cfg conn live h
-      (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s`;;
+      (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
+    s2n_int_fresh conn (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
+    s2n_int_suite pc conn s`;;
 
 (* the invariant without the state of handshake.io (which differs from that  *)
 (* of a boundary while a message is being written: the header, the body)     *)

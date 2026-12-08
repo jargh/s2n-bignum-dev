@@ -28,12 +28,19 @@
 (*    owns its blob (the flag alloced), the blob is NULL or a live block of  *)
 (*    the allocator of the size of the blob; the stuffer `in` is NULL or the *)
 (*    view of buffer_in after the 5 bytes of the record header;              *)
-(*  - s2n_int_hio: handshake.io owns its blob (the flag alloced) and, until  *)
-(*    the handshake is complete (the driver resizes it to size 0 and a NULL  *)
-(*    blob at the end of the call that completes it), the blob is a live     *)
-(*    block that is not the connection, of at least 17413 bytes (the size    *)
-(*    of a connection that is made) with room for the first message once a   *)
-(*    message is in the trace;                                               *)
+(*  - s2n_int_hio: handshake.io owns its blob (the flag alloced) and is a    *)
+(*    growable stuffer (bit 1 of the flags byte); until the handshake is     *)
+(*    complete the blob is a live block that is not the connection, of at    *)
+(*    least 17413 bytes (the size of a connection that is made), growable,  *)
+(*    with room for the first message once a message is in the trace; when   *)
+(*    the handshake is complete it is that or, after the driver has resized  *)
+(*    it to size 0 (a NULL blob, allocated 0), that;                         *)
+(*  - s2n_int_fresh: the fields of the connection that a ClientHello handler *)
+(*    finds (the flags of the stored hello, the matches of the server name,  *)
+(*    the chosen PSK, the asynchronous state of early data);                 *)
+(*  - s2n_int_suite: the suite stored in the secure parameters and its       *)
+(*    record algorithm are objects of the data of the image, with an         *)
+(*    encryption limit that is not 0;                                        *)
 (*  - s2n_int_heap (toplevel_foot.ml): the blocks that the connection owns   *)
 (*    are live and pairwise disjoint, and what the invariant reads through   *)
 (*    pointers outside them (the configuration and what it points to, the    *)
@@ -135,7 +142,22 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__handshake__io";
    "s2n_connection__handshake__io__blob__data";
    "s2n_connection__handshake__io__blob__size";
+   "s2n_connection__handshake__io__blob__allocated";
+   "s2n_connection__handshake__io__blob__growable";
    "s2n_connection__handshake__io__alloced"; "data_s2n_evp_mds";
+   "s2n_connection__client_hello__raw_message__allocated";
+   "s2n_connection__client_hello__raw_message__growable";
+   "s2n_connection__client_hello__extensions__raw";
+   "s2n_connection__client_hello__cipher_suites";
+   "s2n_connection__client_hello__session_id";
+   "s2n_connection__client_hello__compression_methods";
+   "s2n_connection__client_hello__callback_invoked";
+   "s2n_connection__handshake_params__exact_sni_matches";
+   "s2n_connection__handshake_params__exact_sni_match_exists";
+   "s2n_connection__handshake_params__wc_sni_match_exists";
+   "s2n_connection__server_name"; "s2n_connection__psk_params__chosen_psk";
+   "s2n_connection__handshake__early_data_async_state__conn";
+   "s2n_cipher_suite__record_alg"; "s2n_cipher_suite_size";
    "s2n_connection__extension_requests_received";
    "s2n_cipher_suite__prf_alg";
    "s2n_connection__kex_params__server_ecc_evp_params";
@@ -201,20 +223,27 @@ let s2n_int_bufs = new_definition
 
 (* ------------------------------------------------------------------------- *)
 (* handshake.io, the stuffer that the handlers of the messages write: it     *)
-(* owns its blob (the flag alloced, which the stuffer of a fresh connection  *)
-(* has with an empty blob and s2n_connection_wipe resizes to 17413 bytes), a *)
-(* live block of the allocator that is not the connection, until the         *)
-(* handshake is complete: the call that completes it resizes handshake.io    *)
-(* to 0 bytes (the blob is NULL, the flag stays), so that nothing is said    *)
-(* when the transcript has both Finished messages. With a message in the     *)
-(* trace the blob has room for the first message (the ClientHello with its  *)
-(* header: the blob held it when the message was read). It has at least      *)
+(* owns its blob (the flag alloced, bit 0 of the flags byte, which the       *)
+(* stuffer of a fresh connection has with an empty blob; s2n_connection_wipe *)
+(* resizes it to 17413 bytes) and is growable (bit 1 of the flags byte: both *)
+(* bits stay set when the blob is freed). Until the handshake is complete    *)
+(* the blob is a live block of the allocator that is not the connection,     *)
+(* growable (bit 0 of the byte at the offset 16 of the blob), of at least    *)
 (* 17413 bytes, S2N_LARGE_RECORD_LENGTH, the size that s2n_connection_wipe   *)
-(* gives it (a fresh connection: the proof of the wipe), and the stuffer     *)
-(* functions of the handlers only make it larger, never smaller, before the  *)
-(* end of the handshake: the 4 bytes of a header, the 300 bytes of the       *)
-(* EncryptedExtensions and the hash that the handlers write are in it. ms    *)
-(* are the messages of the trace.                                            *)
+(* gives it (a fresh connection: the proof of the wipe), and of an allocated *)
+(* size that is the size or more and is a live block too (in the model the   *)
+(* two blocks of the same address are one: the allocated size of the         *)
+(* no-mlock allocator is the size asked for). With a message in the trace    *)
+(* the blob has room for the first message (the ClientHello with its header: *)
+(* the blob held it when the message was read), and the stuffer functions of *)
+(* the handlers only make it larger, never smaller, before the end of the    *)
+(* handshake: the 4 bytes of a header, the 300 bytes of the                  *)
+(* EncryptedExtensions and the hash that the handlers write are in it. When  *)
+(* the transcript has both Finished messages the state is that of the end of *)
+(* the call (the driver resizes handshake.io to 0 bytes: a NULL blob, no     *)
+(* allocated bytes, the growable bit of the blob clear) or still that of the *)
+(* handshake, between the absorption of the message and the resize. ms are   *)
+(* the messages of the trace.                                                *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_int_hio = new_definition
@@ -224,13 +253,20 @@ let s2n_int_hio = new_definition
           (word_add conn (word s2n_connection__handshake__io__blob__data))) s
     and hsize = val(read (memory :> bytes32
           (word_add conn (word s2n_connection__handshake__io__blob__size))) s)
+    and hall = val(read (memory :> bytes32
+          (word_add conn
+            (word s2n_connection__handshake__io__blob__allocated))) s)
+    and hgrow = read (memory :> bytes8
+          (word_add conn
+            (word s2n_connection__handshake__io__blob__growable))) s
     and hflags = read (memory :> bytes8
           (word_add conn (word s2n_connection__handshake__io__alloced))) s in
-    bit 0 hflags /\
-    (~(tls_nfin ms = 2)
-     ==> ~(hdata = word 0) /\ MEM (hdata,hsize) (live h) /\
-         ~(hdata = conn) /\ 17413 <= hsize /\
-         (~(ms = []) ==> LENGTH(HD ms) <= hsize))`;;
+    bit 0 hflags /\ bit 1 hflags /\
+    ((~(hdata = word 0) /\ MEM (hdata,hsize) (live h) /\
+      MEM (hdata,hall) (live h) /\ ~(hdata = conn) /\ 17413 <= hsize /\
+      hsize <= hall /\ bit 0 hgrow /\
+      (~(ms = []) ==> LENGTH(HD ms) <= hsize)) \/
+     (tls_nfin ms = 2 /\ hdata = word 0 /\ hsize = 0 /\ hall = 0))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The cipher suite stored in the connection (the 16-bit big-endian IANA     *)
@@ -265,10 +301,18 @@ let s2n_int_sid = new_definition
 
 (* ------------------------------------------------------------------------- *)
 (* The ClientHello that the connection keeps (client_hello.raw_message: a    *)
-(* block of the allocator): the body of the last ClientHello of the trace    *)
-(* with the 32 bytes of its random zeroed, and the random in a field of its  *)
-(* own.                                                                      *)
+(* block of the allocator, growable, its allocated size the size or more):   *)
+(* the body of the last ClientHello of the trace with the 32 bytes of its    *)
+(* random zeroed, and the random in a field of its own; the blobs of the     *)
+(* parsed hello (the extensions, the cipher suites, the session id and the   *)
+(* compression methods) are empty or inside the stored body.                 *)
 (* ------------------------------------------------------------------------- *)
+
+let s2n_blob_within = new_definition
+ `s2n_blob_within (conn:int64) (off:num) (b:int64#num) (s:armstate) <=>
+    let bd = read (memory :> bytes64 (word_add conn (word off))) s
+    and bs = val(read (memory :> bytes32 (word_add conn (word(off + 8)))) s) in
+    bs = 0 \/ contained (bd,bs) b`;;
 
 let s2n_int_ch = new_definition
  `s2n_int_ch (conn:int64) (live:H->(int64#num)list) (h:H)
@@ -279,11 +323,28 @@ let s2n_int_ch = new_definition
          let data = read (memory :> bytes64
                (word_add conn
                  (word s2n_connection__client_hello__raw_message__data))) s in
+         let alc = val(read (memory :> bytes32
+               (word_add conn
+                 (word s2n_connection__client_hello__raw_message__allocated)))
+               s) in
          val(read (memory :> bytes32
                (word_add conn
                  (word s2n_connection__client_hello__raw_message__size))) s) =
          LENGTH m - 4 /\
          MEM (data,LENGTH m - 4) (live h) /\
+         MEM (data,alc) (live h) /\ LENGTH m - 4 <= alc /\
+         bit 0 (read (memory :> bytes8
+               (word_add conn
+                 (word s2n_connection__client_hello__raw_message__growable)))
+               s) /\
+         s2n_blob_within conn s2n_connection__client_hello__extensions__raw
+           (data,LENGTH m - 4) s /\
+         s2n_blob_within conn s2n_connection__client_hello__cipher_suites
+           (data,LENGTH m - 4) s /\
+         s2n_blob_within conn s2n_connection__client_hello__session_id
+           (data,LENGTH m - 4) s /\
+         s2n_blob_within conn s2n_connection__client_hello__compression_methods
+           (data,LENGTH m - 4) s /\
          read (memory :> bytelist(data,LENGTH m - 4)) s =
          APPEND (SUB_LIST(4,2) m)
                 (APPEND (REPLICATE 32 (word 0))
@@ -628,6 +689,90 @@ let s2n_int_kex = new_definition
           ==> peer = word 0))`;;
 
 (* ------------------------------------------------------------------------- *)
+(* What a ClientHello handler finds in the connection. The fields of the     *)
+(* connection that the handler tests and does not set before it uses them:   *)
+(* before the first ClientHello is processed the flags of the stored hello   *)
+(* (byte 3586: callback invoked 1, asynchronous callback blocked 2, parsed   *)
+(* 4, SSLv2 hello 5) are clear, the matches of the server name (the eight    *)
+(* pointers and the two flags) and the server name itself are empty; once    *)
+(* the HelloRetryRequest is sent and before the second ClientHello the       *)
+(* parsed flag is clear again; once a hello is processed and before the      *)
+(* ServerHello the actual protocol version is not 0; the chosen PSK is NULL; *)
+(* the connection of the asynchronous state of early data is NULL; and every *)
+(* match of the server name is NULL or a default certificate of the          *)
+(* configuration.                                                            *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_sni_ptr = new_definition
+ `s2n_sni_ptr (conn:int64) (k:num) (s:armstate) : int64 =
+    read (memory :> bytes64
+      (word_add conn
+        (word(s2n_connection__handshake_params__exact_sni_matches +
+              8 * k)))) s`;;
+
+let s2n_int_fresh = new_definition
+ `s2n_int_fresh (conn:int64) (ms:(byte list)list) (s:armstate) <=>
+    let chs = FILTER (\m. ~(m = []) /\ HD m = tls_msg_client_hello) ms in
+    let fl = read (memory :> bytes8
+          (word_add conn
+            (word s2n_connection__client_hello__callback_invoked))) s in
+    let config = read (memory :> bytes64
+          (word_add conn (word s2n_connection__config))) s in
+    (chs = []
+     ==> ~bit 1 fl /\ ~bit 2 fl /\ ~bit 4 fl /\ ~bit 5 fl /\
+         read (memory :> bytes
+           (word_add conn
+             (word s2n_connection__handshake_params__exact_sni_matches),64))
+           s = 0 /\
+         read (memory :> bytes8
+           (word_add conn
+             (word s2n_connection__handshake_params__exact_sni_match_exists)))
+           s = word 0 /\
+         read (memory :> bytes8
+           (word_add conn
+             (word s2n_connection__handshake_params__wc_sni_match_exists)))
+           s = word 0 /\
+         read (memory :> bytes8
+           (word_add conn (word s2n_connection__server_name))) s = word 0) /\
+    (tls_has_hrr ms /\ LENGTH chs = 1 ==> ~bit 4 fl) /\
+    (~(chs = []) /\ ~tls_sent_sh ms
+     ==> ~(read (memory :> bytes8
+            (word_add conn
+              (word s2n_connection__actual_protocol_version))) s = word 0)) /\
+    read (memory :> bytes64
+      (word_add conn (word s2n_connection__psk_params__chosen_psk))) s =
+    word 0 /\
+    read (memory :> bytes64
+      (word_add conn
+        (word s2n_connection__handshake__early_data_async_state__conn))) s =
+    word 0 /\
+    ALL (\k. s2n_sni_ptr conn k s = word 0 \/
+             MEM (s2n_sni_ptr conn k s) (MAP SND (s2n_default_certs config s)))
+        [0;1;2;3;4;5;6;7]`;;
+
+(* The suite stored in the secure parameters and its record algorithm are    *)
+(* static objects of the data of the image (the null suite of a new          *)
+(* connection or one of the TLS 1.3 suites), and the encryption limit of the *)
+(* record algorithm (a 64-bit field at the offset 16 of its 24 bytes) is     *)
+(* not 0.                                                                    *)
+
+let s2n_int_suite = new_definition
+ `s2n_int_suite (pc:num) (conn:int64) (s:armstate) <=>
+    let su = read (memory :> bytes64
+                (word_add (read (memory :> bytes64
+                            (word_add conn (word s2n_connection__secure))) s)
+                          (word s2n_crypto_parameters__cipher_suite))) s in
+    let ra = read (memory :> bytes64
+                (word_add su (word s2n_cipher_suite__record_alg))) s in
+    contained (su,s2n_cipher_suite_size)
+              (word(pc + libs2n_data),libs2n_data_size) /\
+    contained (ra,s2n_record_algorithm_size)
+              (word(pc + libs2n_data),libs2n_data_size) /\
+    ~(read (memory :> bytes64
+        (word_add ra (word s2n_record_algorithm__encryption_limit))) s =
+      word 0)`;;
+
+(* ------------------------------------------------------------------------- *)
 (* THE INTERNAL PART. s2n_srv_int_core is what holds between calls and at a  *)
 (* receive handler; s2n_srv_int2 adds the state of handshake.io between      *)
 (* calls (the incomplete tail of the data read, the message in flight, or    *)
@@ -662,7 +807,9 @@ let s2n_srv_int_core = new_definition
       (tls_g_ss g) s /\
     s2n_int_hio conn live h (tls_ev_msgs (tls_g_tr g)) s /\
     s2n_int_heap pc cfg conn live h
-      (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s`;;
+      (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
+    s2n_int_fresh conn (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
+    s2n_int_suite pc conn s`;;
 
 let s2n_srv_int2 = new_definition
  `s2n_srv_int2 (pc:num) (ka:int64) (kl:num) (mds:num->int64)

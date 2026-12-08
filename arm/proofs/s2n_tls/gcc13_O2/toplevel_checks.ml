@@ -374,4 +374,64 @@ t159_check "1.9"
           data_s2n_quic_transport_parameters_extension +
           s2n_extension_type__iana_value))) s = word 57`)) "true";;
 
+t159_check "2.1"
+  "the cores of the internal part have what a ClientHello handler finds in \
+   the connection (s2n_int_fresh) and the suite of the secure parameters \
+   (s2n_int_suite)"
+  (string_of_bool(forall (fun th ->
+     has_sub (def_rhs th)
+       `s2n_int_fresh (conn:int64)
+          (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) (s:armstate)` &&
+     has_sub (def_rhs th)
+       `s2n_int_suite (pc:num) (conn:int64) (s:armstate)`)
+     [s2n_srv_int_core; s2n_drv_int_core])) "true";;
+
+t159_check "2.2"
+  "handshake.io is a growable stuffer that owns its blob; the blob is live \
+   with its allocated size, or freed once the handshake is complete"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_hio) `bit 0 (hflags:byte)` &&
+     has_sub (def_rhs s2n_int_hio) `bit 1 (hflags:byte)` &&
+     has_sub (def_rhs s2n_int_hio)
+       `tls_nfin (ms:(byte list)list) = 2 /\ (hdata:int64) = word 0 /\
+        (hsize:num) = 0 /\ (hall:num) = 0` &&
+     has_sub (def_rhs s2n_int_hio)
+       `MEM (hdata:int64,hall:num) ((live:H->(int64#num)list) (h:H))`))
+  "true";;
+
+t159_check "2.3"
+  "the stored ClientHello has its allocated size, its growable flag and the \
+   blobs of the parsed hello inside its body"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_ch)
+       `s2n_blob_within (conn:int64)
+          s2n_connection__client_hello__cipher_suites
+          (data:int64,LENGTH(m:byte list) - 4) (s:armstate)` &&
+     has_sub (def_rhs s2n_int_ch)
+       `LENGTH(m:byte list) - 4 <= (alc:num)` &&
+     has_sub (def_rhs s2n_blob_within)
+       `(bs:num) = 0 \/ contained (bd:int64,bs) (b:int64#num)`)) "true";;
+
+t159_check "2.4"
+  "the environment: the relocated slots without the two allocator callbacks, \
+   which s2n_lib_init pins to the implementations without mlock, and the \
+   extension types of the ClientHello"
+  (string_of_bool(
+     has_sub (def_rhs s2n_srv_env) `s2n_srv_env_relocated (pc:num) imp` &&
+     not(has_sub (def_rhs s2n_srv_env)
+           `s2n_tls_libs2n_gcc13_O2_relocated (pc:num) imp`) &&
+     has_sub (def_rhs s2n_srv_env) `s2n_lib_static_ch (pc:num) (s:armstate)` &&
+     has_sub (def_rhs s2n_lib_init)
+       `read (memory :> bytes64(word(pc + data_s2n_mem_malloc_cb))) s =
+        word(pc + s2n_mem_malloc_no_mlock_impl)` &&
+     has_sub (def_rhs s2n_lib_init)
+       `read (memory :> bytes64(word(pc + data_s2n_mem_free_cb))) s =
+        word(pc + s2n_mem_free_no_mlock_impl)`)) "true";;
+
+t159_check "2.5"
+  "the new definitions have no hypothesis and no free variable"
+  (string_of_bool(forall (fun th -> hyp th = [] && frees(concl th) = [])
+     [s2n_int_fresh; s2n_int_suite; s2n_blob_within; s2n_sni_ptr;
+      s2n_lib_static_ch; s2n_srv_env_relocated])) "true";;
+
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;
