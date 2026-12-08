@@ -131,6 +131,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_schedule_spec.ml";;
 needs "arm/proofs/s2n_tls/crypto_kex_contracts.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_parse_client_hello_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_map_lookup_regs_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_server_name_parse_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_connection__handshake__hashes"; "s2n_connection__secure";
@@ -840,7 +841,14 @@ let s2n_int_kex = new_definition
 (* state (s2n_cfg_ok). The flags that a match of the server name sets (the   *)
 (* bytes exact_sni_match_exists and wc_sni_match_exists) are 0 when the      *)
 (* server name is empty, and once a hello is processed a name that is not    *)
-(* empty comes from a server_name extension with data in the last hello.     *)
+(* empty comes from the server_name extension of the last hello: its data   *)
+(* decode, as the callback of the extension decodes them                     *)
+(* (s2n_get_server_name_gcc13_O2), to a host name h that is not empty and    *)
+(* has fewer than 256 bytes, and the first byte of the name is the first     *)
+(* byte of h (the callback copies h; a name that starts with a 0 byte is the *)
+(* empty name: the invariant ties the name to the hello, so that the second  *)
+(* hello after a HelloRetryRequest, which has the same extension data,       *)
+(* leaves the name and the flags as they are).                               *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_sni_ptr = new_definition
@@ -956,7 +964,13 @@ let s2n_int_fresh = new_definition
      ==> ~(read (memory :> bytes8
              (word_add conn (word s2n_connection__server_name))) s = word 0)
          ==> tls_opt_all
-              (\ch. ?d. tls_ch_ext ch (word 0) = SOME d /\ ~(d = []))
+              (\ch. ?d h r. tls_ch_ext ch (word 0) = SOME d /\
+                            s2n_get_server_name_gcc13_O2 d = SOME(h,r) /\
+                            ~(h = []) /\ LENGTH h < 256 /\
+                            read (memory :> bytes8
+                              (word_add conn
+                                (word s2n_connection__server_name))) s =
+                            HD h)
               (tls_ms_ch ms))`;;
 
 (* ------------------------------------------------------------------------- *)

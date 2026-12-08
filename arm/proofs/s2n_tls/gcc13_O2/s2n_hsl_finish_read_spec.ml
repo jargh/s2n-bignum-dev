@@ -25,9 +25,13 @@
 (* after ~tls_srv_exit; a message followed by more bytes of its record is    *)
 (* the class X9), the transcript hashes that have absorbed m, the secrets    *)
 (* and record keys that the message makes available, and the message number  *)
-(* advanced. The record stays consumed (the cursors of `in` and the header   *)
-(* of the record are those of the entry: s2n_drv_in_rec with d = []), which  *)
-(* is what the driver tests next (offset 692) before it wipes the record.    *)
+(* advanced. The position is that of a head state (s2n_srv_pos_ok: with the  *)
+(* TLS 1.3 machine the number is at least 1: the handler of the ClientHello  *)
+(* selects that machine with the number at 0 and the advance makes it 1; the *)
+(* loop head and the exit of message_process need it). The record stays     *)
+(* consumed (the cursors of `in` and the header of the record are those of   *)
+(* the entry: s2n_drv_in_rec with d = []), which is what the driver tests    *)
+(* next (offset 692) before it wipes the record.                             *)
 (*                                                                           *)
 (* THE PRECONDITION beyond s2n_srv_inv_send_in (what a caller must show):    *)
 (*  (1) the message is in handshake.io (s2n_srv_io_sending: the write cursor *)
@@ -142,7 +146,8 @@ let s2n_hs_finish_read_contract = new_definition
                                  (APPEND (tls_g_tr g) [EvMsg T m]) []
                                  (tls_g_ri g) (tls_g_ro g) (tls_g_R g)
                                  (tls_g_rest g) (tls_g_S g) (tls_g_inp g))
-                       [] [] s))
+                       [] [] s /\
+                     s2n_srv_pos_ok conn s))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk + n)),
                                       sk + n);

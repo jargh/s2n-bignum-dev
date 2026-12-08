@@ -21,6 +21,7 @@ needs "common/tls13_server_checks.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_stmt.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_handlers.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_drivers.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_finish_read_spec.ml";;
 
 t128_check "2.1"
   "s2n_runs and s2n_neg_post carry the callbacks and their contexts"
@@ -884,7 +885,8 @@ t159_check "3.21"
 t159_check "3.22"
   "the state of the server name: the flags of a match are 0 when the name \
    is empty, and a name that is not empty comes, once a hello is processed, \
-   from a server_name extension with data in the last hello (s2n_int_fresh)"
+   from the server_name extension of the last hello: its first byte is the \
+   first byte of the host name that the callback decodes (s2n_int_fresh)"
   (string_of_bool(
      has_sub (def_rhs s2n_int_fresh)
        `read (memory :> bytes8
@@ -900,9 +902,20 @@ t159_check "3.22"
                 (word s2n_connection__handshake_params__wc_sni_match_exists)))
               s = word 0` &&
      has_sub (def_rhs s2n_int_fresh)
+       `tls_opt_all
+          (\ch. ?d h r. tls_ch_ext ch (word 0) = SOME d /\
+                        s2n_get_server_name_gcc13_O2 d = SOME(h,r) /\
+                        ~(h = []) /\ LENGTH h < 256 /\
+                        read (memory :> bytes8
+                          (word_add (conn:int64)
+                            (word s2n_connection__server_name)))
+                          (s:armstate) = HD h)
+          (tls_ms_ch (ms:(byte list)list))` &&
+     not(has_sub (def_rhs s2n_int_fresh)
        `tls_opt_all (\ch. ?d. tls_ch_ext ch (word 0) = SOME d /\
                                  ~(d = []))
-          (tls_ms_ch (ms:(byte list)list))`))
+          (tls_ms_ch (ms:(byte list)list))`) &&
+     hyp s2n_int_fresh = [] && frees(concl s2n_int_fresh) = []))
   "true";;
 
 t159_check "3.23"
@@ -988,6 +1001,48 @@ t159_check "3.28"
      has_sub (def_rhs s2n_hs_send_contract_rep)
        `tls_ev_event (EvMsg F (tls_handshake (mt:byte,body:byte list))) =
         SOME (s2n_hsl_send_ev mt (sh:bool))`))
+  "true";;
+
+t159_check "3.29"
+  "the slots of the key objects of the curves of the KEM groups of the \
+   connection (the server's at 760, the client's at 864) are in the list of \
+   the slots that s2n_cfg_ok pins to NULL, with the six slots of the \
+   parameters of the KEM groups"
+  (string_of_bool(
+     has_sub (def_rhs s2n_cfg_ok)
+       `ALL (\off. read (memory :> bytes64
+                    (word_add (conn:int64) (word off))) (s:armstate) = word 0)
+            [s2n_connection__kex_params__server_kem_group_params;
+             s2n_connection__kex_params__server_kem_group_params__kem_params;
+             s2n_connection__kex_params__server_kem_group_params__ecc_params;
+             s2n_connection__kex_params__client_kem_group_params;
+             s2n_connection__kex_params__client_kem_group_params__kem_params;
+             s2n_connection__kex_params__client_kem_group_params__ecc_params;
+             s2n_kem_srv_pkey; s2n_kem_cli_pkey]` &&
+     layout "s2n_kem_srv_pkey" = 760 && layout "s2n_kem_cli_pkey" = 864))
+  "true";;
+
+t159_check "3.30"
+  "the success part of the post of the contract of s2n_finish_read ends with \
+   the position of a head state (s2n_srv_pos_ok), once"
+  (string_of_bool(
+     has_sub (def_rhs s2n_hs_finish_read_contract)
+       `s2n_srv_pos_ok (conn:int64) (s:armstate)` &&
+     length(find_terms (fun t -> aconv t
+       `s2n_srv_pos_ok (conn:int64) (s:armstate)`)
+         (def_rhs s2n_hs_finish_read_contract)) = 1))
+  "true";;
+
+t159_check "3.31"
+  "the sites of the unclaimed continuation after a failed callee are the \
+   seven instructions after the calls of the handlers of the messages, of \
+   s2n_finish_read, of the send handlers and of three callees of the write \
+   pass, and the one after the call of the change_cipher_spec receive \
+   handler in s2n_handshake_read_io (the blr at 1100)"
+  (string_of_bool(
+     has_sub (def_rhs s2n_drv_ufail_sites)
+       `s2n_handshake_read_io + 1104` &&
+     length(dest_list(def_rhs s2n_drv_ufail_sites)) = 7))
   "true";;
 
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;
