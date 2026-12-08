@@ -37,6 +37,13 @@
 (* goes on with the next message, else the record is wiped and the result is *)
 (* 0.                                                                        *)
 (*                                                                           *)
+(* The precondition has s2n_srv_pos_ok (D1b-vi): sm = 2 ==> 1 <= mn at the   *)
+(* state of the call. The invariant inside a handler does not have it, and   *)
+(* the exits that process no message keep the two fields, so the head        *)
+(* invariant of their postcondition needs it. Every caller has it: the head  *)
+(* states of the driver and the states after s2n_finish_read (its contract   *)
+(* says so).                                                                 *)
+(*                                                                           *)
 (* The statement is for the state of the call after the record has been      *)
 (* read: the ghost state g has the record in the records read ri and its     *)
 (* bytes in the bytes read R, nothing in rest, and the unprocessed handshake *)
@@ -209,6 +216,7 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                s2n_drv_inv_mid pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
                  cipv kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
                  live h g hb d s /\
+               s2n_srv_pos_ok conn s /\
                tls_srv_reads P cfg g /\ tls_g_S g = tls_g_wire P g /\
                tls_g_ri g = APPEND ri' [TlsRec (word 22) d p] /\
                val(read (memory :> bytes32 (word_add conn
@@ -308,6 +316,7 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT =
                  cipv kv P cfg
                  conn recvf sendf rctx sctx io iol inpf outpf live h g hb d s
                    /\
+               s2n_srv_pos_ok conn s /\
                tls_srv_reads P cfg g /\ tls_g_S g = tls_g_wire P g /\
                tls_g_ri g = APPEND ri' [TlsRec (word 22) d p] /\
                val(read (memory :> bytes32 (word_add conn
