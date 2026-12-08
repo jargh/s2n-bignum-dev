@@ -957,11 +957,12 @@ let s2n_drv_inv_mid = new_definition
 (*                                                                           *)
 (* The numeric antecedent of the lemma of each lift (176 <= sk + n, 112 <=   *)
 (* sk + n, 1248 <= n, 1280 <= n for the change_cipher_spec send, the         *)
-(* change_cipher_spec receive, the Finished send and the Finished receive)   *)
-(* is kept in the conjunct, as the lemmas state it; the handlers whose lifts *)
-(* are not committed yet (the ClientHello, the HelloRetryRequest, the        *)
-(* ServerHello, the EncryptedExtensions, the Certificate and the             *)
-(* CertificateVerify) have none yet.                                         *)
+(* change_cipher_spec receive, the Finished send and the Finished receive;   *)
+(* 1360 <= n and 65888 <= sk + n for the ClientHello receive: sk <= 2000     *)
+(* comes from the environment, s2n_srv_env_stack) is kept in the conjunct,   *)
+(* as the lemmas state it; the handlers whose lifts are not committed yet    *)
+(* (the HelloRetryRequest, the ServerHello, the EncryptedExtensions, the     *)
+(* Certificate and the CertificateVerify) have none yet.                     *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_drv_footok_send = new_definition
@@ -1080,12 +1081,13 @@ let s2n_drv_hyps_mp = new_definition
     (tt:int64) (P:tls_prims) (cfg:tls_cfg)
     (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
     (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool) <=>
-    s2n_hs_recv_contract_rep s2n_establish_session (word 1) n cbw pc imp hs12
-      sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf
-      sendf rctx sctx inpf outpf intr regions align heap_repr live alloc free
-      mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv
-      kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
-      ft_ch /\
+    (1360 <= n /\ 65888 <= sk + n ==>
+     s2n_hs_recv_contract_rep s2n_establish_session (word 1) n cbw pc imp
+       hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w
+       recvf sendf rctx sctx inpf outpf intr regions align heap_repr live
+       alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko
+       pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro
+       tl tt P cfg ft_ch) /\
     s2n_drv_footok_recv s2n_establish_session (word 1) n cbw pc imp hs12 sm12
       sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf sendf
       rctx sctx inpf outpf intr regions align heap_repr live alloc free mdr mo
@@ -1128,12 +1130,13 @@ let s2n_drv_hyps_rio = new_definition
     (tt:int64) (P:tls_prims) (cfg:tls_cfg)
     (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
     (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool) <=>
-    s2n_hs_recv_contract_rep s2n_establish_session (word 1) n cbw pc imp hs12
-      sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf
-      sendf rctx sctx inpf outpf intr regions align heap_repr live alloc free
-      mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv
-      kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
-      ft_ch /\
+    (1360 <= n /\ 65888 <= sk + n ==>
+     s2n_hs_recv_contract_rep s2n_establish_session (word 1) n cbw pc imp
+       hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w
+       recvf sendf rctx sctx inpf outpf intr regions align heap_repr live
+       alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko
+       pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro
+       tl tt P cfg ft_ch) /\
     s2n_drv_footok_recv s2n_establish_session (word 1) n cbw pc imp hs12 sm12
       sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf sendf
       rctx sctx inpf outpf intr regions align heap_repr live alloc free mdr mo
@@ -1188,12 +1191,13 @@ let s2n_drv_hyps_impl = new_definition
     (ft_cert:int64->H->tls_ghost->armstate->bool)
     (ft_cv:int64->H->tls_ghost->armstate->bool)
     (ft_fin:int64->H->tls_ghost->armstate->bool) <=>
-    s2n_hs_recv_contract_rep s2n_establish_session (word 1) n cbw pc imp hs12
-      sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf
-      sendf rctx sctx inpf outpf intr regions align heap_repr live alloc free
-      mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv
-      kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
-      ft_ch /\
+    (1360 <= n /\ 65888 <= sk + n ==>
+     s2n_hs_recv_contract_rep s2n_establish_session (word 1) n cbw pc imp
+       hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w
+       recvf sendf rctx sctx inpf outpf intr regions align heap_repr live
+       alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko
+       pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro
+       tl tt P cfg ft_ch) /\
     s2n_drv_footok_recv s2n_establish_session (word 1) n cbw pc imp hs12 sm12
       sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf sendf
       rctx sctx inpf outpf intr regions align heap_repr live alloc free mdr mo

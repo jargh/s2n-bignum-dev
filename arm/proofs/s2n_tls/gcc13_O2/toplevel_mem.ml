@@ -23,6 +23,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_send_stuffer_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_parse_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/relocs_env.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_static_tables.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_security_policy_supports_tls13_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_negotiate"; "s2n_connection_size"; "s2n_connection__mode";
@@ -706,6 +707,46 @@ let s2n_pol_no_spg = new_definition
     s2n_pol_gp conn s = word 0 \/
     read (memory :> bytes8 (s2n_pol_gp conn s)) s = word 0`;;
 
+(* s2n_pol_ecdhe_only: every suite of the policy has the key exchange        *)
+(* ECDHE or the pseudo key exchange of TLS 1.3 (the pointer in the suite is  *)
+(* one of the two static structs of the image, s2n_ecdhe or s2n_tls13_kex):  *)
+(* no DHE, no RSA, no KEM. The callbacks of the key exchange that the        *)
+(* selection of the suite calls for the suites of the policy read the        *)
+(* parameters of a DHE key exchange (the configuration) and the default      *)
+(* certificates (RSA), which the contracts of the callbacks do not cover.    *)
+
+let s2n_pol_ecdhe_only = new_definition
+ `s2n_pol_ecdhe_only (pc:num) (conn:int64) (s:armstate) <=>
+    ALL (\cs. read (memory :> bytes64
+                  (word_add cs (word s2n_cipher_suite__key_exchange_alg))) s =
+              word(pc + data_s2n_ecdhe) \/
+              read (memory :> bytes64
+                  (word_add cs (word s2n_cipher_suite__key_exchange_alg))) s =
+              word(pc + data_s2n_tls13_kex))
+        (s2n_pol_suite_list conn s)`;;
+
+(* s2n_pol_tls13: the policy of the connection supports TLS 1.3 (the        *)
+(* predicate of s2n_security_policy_supports_tls13, which s2n_negotiate's   *)
+(* ClientHello handler decides on: the cached bit of the entry of the table *)
+(* of the named policies that has the policy, or, for a policy that is not  *)
+(* in the table, a suite of the cipher preferences with a minimum version   *)
+(* above TLS 1.2). The table has 216 entries (s2n_lib_static_tab). Without  *)
+(* it the handler lowers the server version of the connection to TLS 1.2.   *)
+
+let s2n_pol_tls13 = new_definition
+ `s2n_pol_tls13 (pc:num) (conn:int64) (s:armstate) <=>
+    s2n_sps_supports_tls13_gcc13_O2 (s2n_policy_of conn s) 216
+      (\i. read (memory :> bytes64(word(pc + data_security_policy_selection +
+                 24 * i + 8))) s)
+      (\i. read (memory :> bytes8(word(pc + data_security_policy_selection +
+                 24 * i + 16))) s)
+      (s2n_pol_cp conn s)
+      (read (memory :> bytes16 (s2n_pol_cp conn s)) s)
+      (\j. read (memory :> bytes8
+              (word_add (EL j (s2n_pol_suite_list conn s))
+                        (word s2n_cipher_suite__minimum_required_tls_version)))
+              s)`;;
+
 (* The scope of version 1 as flags of the configuration and of the          *)
 (* connection (item 1.9 of the second review): no tickets, no QUIC, no       *)
 (* session cache, no ClientHello callback, no PSK selection callback, no     *)
@@ -768,7 +809,10 @@ let s2n_pol_no_spg = new_definition
 (* 0) and a private key whose pkey object is not NULL and whose functions    *)
 (* size and sign are those of EVP keys.                                      *)
 (*                                                                           *)
-(* The policy has no strongly preferred groups (s2n_pol_no_spg), and the     *)
+(* The key exchange of every suite of the policy is ECDHE or the one of TLS  *)
+(* 1.3 (s2n_pol_ecdhe_only) and the policy supports TLS 1.3 (s2n_pol_tls13, *)
+(* the last conjunct). The policy has no strongly                            *)
+(* preferred groups (s2n_pol_no_spg), and the                                *)
 (* connection has no socket managed by the library: the flags corked_io,     *)
 (* managed_send_io and managed_recv_io (the first word of the connection)    *)
 (* are clear, because s2n_advance_message, which s2n_finish_read and the     *)
@@ -953,7 +997,8 @@ let s2n_cfg_ok = new_definition
               read (memory :> bytes64
                 (word_add pkey (word s2n_pkey__sign))) s =
               word(pc + s2n_pkey_evp_sign)))
-        (s2n_default_certs config s)`;;
+        (s2n_default_certs config s) /\
+    s2n_pol_ecdhe_only pc conn s /\ s2n_pol_tls13 pc conn s`;;
 
 (* The position of the handshake in the tables (state machine sm, handshake  *)
 (* type t, message number mn) and the events done: before the ClientHello is *)
@@ -1366,7 +1411,9 @@ let s2n_rel_rec = new_definition
 (*  without mlock. s2n_init also chooses the record algorithm of every suite *)
 (*  of the static tables: the field record_alg, 0 in the file, is one of the *)
 (*  record algorithms of the tables (s2n_static_ras_gcc13_O2) or 0 for a     *)
-(*  suite whose cipher is not available.                                     *)
+(*  suite whose cipher is not available: it sets the bit available of the    *)
+(*  suite and the record algorithm together, so a suite that is available    *)
+(*  has a record algorithm that is not 0 (the last conjunct).                *)
 (*                                                                           *)
 (*  s2n_lib_static_tab pc s (STATIC): the static tables of the image         *)
 (*  (s2n_static_tables.ml), defined below the types of the extensions.       *)
@@ -1539,6 +1586,12 @@ let s2n_lib_init = new_definition
                           s2n_cipher_suite__record_alg))) s =
                      word(pc + FST r))
                 s2n_static_ras_gcc13_O2)
+        s2n_static_suites_gcc13_O2 /\
+    ALL (\t. bit s2n_cipher_suite__available_bit
+               (read (memory :> bytes8(word(pc + FST t +
+                 s2n_cipher_suite__available))) s)
+             ==> ~(read (memory :> bytes64(word(pc + FST t +
+                          s2n_cipher_suite__record_alg))) s = word 0))
         s2n_static_suites_gcc13_O2`;;
 
 (* The types of the extensions of the ClientHello (list 0 of the extension   *)

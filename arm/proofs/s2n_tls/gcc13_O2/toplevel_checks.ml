@@ -848,4 +848,117 @@ t159_check "3.19"
                               (tls_cfg_certs cfg) chk)`))
   "true";;
 
+t159_check "3.20"
+  "the message that a receive handler finds in handshake.io lies inside its \
+   blob: the body ends at most at the size of the blob (s2n_srv_io_body: the \
+   stuffer invariant read cursor <= write cursor <= size is not carried by \
+   the invariants inside a handler)"
+  (string_of_bool(
+     has_sub (def_rhs s2n_srv_io_body)
+       `(rc:num) + LENGTH (body:byte list) <=
+        val(read (memory :> bytes32
+          (word_add (conn:int64)
+            (word s2n_connection__handshake__io__blob__size))) (s:armstate))`
+     && hyp s2n_srv_io_body = [] && frees(concl s2n_srv_io_body) = []))
+  "true";;
+
+t159_check "3.21"
+  "the stored hello: the struct of the parsed hello (the version, the random, \
+   the blobs and the table of the 21 extensions) is the view of the hello \
+   that the library decodes from the body of the last hello (s2n_int_ch, \
+   with the copies s2n_pch_hview and s2n_pch_hext of the statement of the \
+   ClientHello chain)"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_ch)
+       `s2n_get_client_hello_gcc13_O2
+          (SUB_LIST(4,LENGTH (m:byte list) - 4) m) =
+        SOME(hello:tls_client_hello,hrest:byte list)` &&
+     has_sub (def_rhs s2n_int_ch)
+       `s2n_pch_view_gcc13_O2
+          (word_add (conn:int64) (word s2n_connection__client_hello))
+          (read memory (s:armstate)) = s2n_pch_hview (hello:tls_client_hello)`
+     && hyp s2n_pch_hview = [] && frees(concl s2n_pch_hview) = [] &&
+     hyp s2n_pch_hext = [] && frees(concl s2n_pch_hext) = []))
+  "true";;
+
+t159_check "3.22"
+  "the state of the server name: the flags of a match are 0 when the name \
+   is empty, and a name that is not empty comes, once a hello is processed, \
+   from a server_name extension with data in the last hello (s2n_int_fresh)"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_fresh)
+       `read (memory :> bytes8
+          (word_add (conn:int64) (word s2n_connection__server_name)))
+          (s:armstate) = word 0
+        ==> read (memory :> bytes8
+              (word_add conn
+                (word
+                 s2n_connection__handshake_params__exact_sni_match_exists)))
+              s = word 0 /\
+            read (memory :> bytes8
+              (word_add conn
+                (word s2n_connection__handshake_params__wc_sni_match_exists)))
+              s = word 0` &&
+     has_sub (def_rhs s2n_int_fresh)
+       `tls_opt_all (\ch. ?d. tls_ch_ext ch (word 0) = SOME d /\
+                                 ~(d = []))
+          (tls_ms_ch (ms:(byte list)list))`))
+  "true";;
+
+t159_check "3.23"
+  "every suite of the policy has the key exchange ECDHE or the one of TLS \
+   1.3 (the pointer in the suite is one of the two static structs of the \
+   image): the last conjunct of s2n_cfg_ok"
+  (string_of_bool(
+     has_sub (def_rhs s2n_cfg_ok)
+       `s2n_pol_ecdhe_only (pc:num) (conn:int64) (s:armstate)` &&
+     has_sub (def_rhs s2n_pol_ecdhe_only)
+       `ALL (\cs. read (memory :> bytes64
+                  (word_add cs (word s2n_cipher_suite__key_exchange_alg)))
+                  (s:armstate) = word(pc + data_s2n_ecdhe) \/
+              read (memory :> bytes64
+                  (word_add cs (word s2n_cipher_suite__key_exchange_alg))) s =
+              word(pc + data_s2n_tls13_kex))
+        (s2n_pol_suite_list (conn:int64) s)` &&
+     hyp s2n_pol_ecdhe_only = [] && frees(concl s2n_pol_ecdhe_only) = []))
+  "true";;
+
+t159_check "3.24"
+  "the stack depth of the library functions is at most 2000 (the stack part \
+   of the environment), and the contract of the ClientHello receive handler \
+   in the three bundles of the drivers has the numeric antecedent of its \
+   lift"
+  (string_of_bool(
+     has_sub (def_rhs s2n_srv_env_stack) `(sk:num) <= 2000` &&
+     forall (fun th ->
+       has_sub (def_rhs th) `1360 <= (n:num) /\ 65888 <= (sk:num) + n`)
+       [s2n_drv_hyps_mp; s2n_drv_hyps_rio; s2n_drv_hyps_impl]))
+  "true";;
+
+t159_check "3.25"
+  "a static suite that is available (bit 0 of its first byte) has a record \
+   algorithm that is not NULL: s2n_init sets both together (the last \
+   conjunct of s2n_lib_init)"
+  (string_of_bool(
+     has_sub (def_rhs s2n_lib_init)
+       `bit s2n_cipher_suite__available_bit
+          (read (memory :> bytes8(word(pc + FST (t:num#num#num#num#num) +
+            s2n_cipher_suite__available))) (s:armstate))
+        ==> ~(read (memory :> bytes64(word(pc + FST t +
+                s2n_cipher_suite__record_alg))) s = word 0)`))
+  "true";;
+
+t159_check "3.26"
+  "the policy of the connection supports TLS 1.3 (the predicate of \
+   s2n_security_policy_supports_tls13 on the table of the 216 named \
+   policies and on the cipher preferences): the last conjunct of s2n_cfg_ok"
+  (string_of_bool(
+     has_sub (def_rhs s2n_cfg_ok)
+       `s2n_pol_tls13 (pc:num) (conn:int64) (s:armstate)` &&
+     has_sub (def_rhs s2n_pol_tls13)
+       `s2n_sps_supports_tls13_gcc13_O2
+          (s2n_policy_of (conn:int64) (s:armstate)) 216` &&
+     hyp s2n_pol_tls13 = [] && frees(concl s2n_pol_tls13) = []))
+  "true";;
+
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;

@@ -154,7 +154,12 @@ let s2n_neg_post = new_definition
 (* the 32-bit value that the code adds, zero-extended, to the blob pointer   *)
 (* (word rc with rc = val of the 32-bit read), the write cursor is that plus *)
 (* the length of the body, and the body is shorter than 2^24 bytes: the      *)
-(* length field of the header of a handshake message has 3 bytes.            *)
+(* length field of the header of a handshake message has 3 bytes. The body   *)
+(* is inside the blob of handshake.io: the write cursor, as a number, is at  *)
+(* most the size of the blob (the stuffer invariant read cursor <= write     *)
+(* cursor <= size, which the release build does not check and the handler    *)
+(* invariants do not carry: the driver has the room of the blob, s2n_int_hio *)
+(* and the capacity of the class X10, when it reads the message into it).    *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_srv_io_msg = new_definition
@@ -187,7 +192,11 @@ let s2n_srv_io_body = new_definition
                        (word s2n_connection__handshake__io__blob__data))) s)
              (word rc),
             LENGTH body)) s = body /\
-    LENGTH body < 2 EXP 24`;;
+    LENGTH body < 2 EXP 24 /\
+    rc + LENGTH body <=
+    val(read (memory :> bytes32
+          (word_add conn
+            (word s2n_connection__handshake__io__blob__size))) s)`;;
 
 (* The invariant at a receive handler: the message m (header and body) that  *)
 (* the driver has parsed from the records read is the pending message of the *)

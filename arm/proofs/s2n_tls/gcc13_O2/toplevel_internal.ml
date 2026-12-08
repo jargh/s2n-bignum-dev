@@ -326,7 +326,11 @@ let s2n_int_sid = new_definition
 (* of the EncryptedExtensions reads them), and, unless a HelloRetryRequest   *)
 (* is waiting for the second hello (the sender of the HelloRetryRequest      *)
 (* zeroes the bitmap), the bits of supported_versions (43) and key_share     *)
-(* (51), which every hello that the statement covers has.                    *)
+(* (51), which every hello that the statement covers has. The fields of the  *)
+(* stored struct (the version, the random, the blobs and the table of the    *)
+(* parsed extensions, s2n_pch_view_gcc13_O2) are the view of the hello that  *)
+(* the library decodes from the body of the last hello (s2n_pch_hview): the  *)
+(* comparison of a second hello with the first reads that view.              *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_blob_within = new_definition
@@ -334,6 +338,39 @@ let s2n_blob_within = new_definition
     let bd = read (memory :> bytes64 (word_add conn (word off))) s
     and bs = val(read (memory :> bytes32 (word_add conn (word(off + 8)))) s) in
     bs = 0 \/ contained (bd,bs) b`;;
+
+(* The view of a ClientHello that the library decoded                       *)
+(* (s2n_get_client_hello_gcc13_O2), as s2n_pch_view_gcc13_O2 reads it from   *)
+(* the struct after the parse: the version number, the random, the session   *)
+(* id, the cipher suites and the compression methods (each its size and      *)
+(* bytes), and the 21 entries of the table of extensions (each its size and  *)
+(* bytes and its 16-bit type): the entry for the id k is the first supported *)
+(* extension of the hello with that id, or zeros. These two definitions are  *)
+(* copies of S2N_CHV2_EXTENT and S2N_CHV2_HVIEW of the statement of the      *)
+(* ClientHello chain (s2n_client_hello_recv_gen_spec.ml), which this file    *)
+(* does not need: the lift of the chain proves them equal.                   *)
+
+let s2n_pch_hext = define
+ `(s2n_pch_hext (NONE:tls_exts option) (k:num) =
+     (((word 0:int32),([]:byte list)),(word 0:int16))) /\
+  (s2n_pch_hext (SOME es) k =
+     if (?j. j < LENGTH es /\ MEM (FST(EL j es))
+     s2n_supported_extensions_gcc13_O2
+            /\ s2n_extension_id_gcc13_O2(FST(EL j es)) = k)
+     then (let j = (minimal j. j < LENGTH es /\
+                  MEM (FST(EL j es)) s2n_supported_extensions_gcc13_O2 /\
+                  s2n_extension_id_gcc13_O2(FST(EL j es)) = k) in
+           (((word(LENGTH(SND(EL j es))):int32),SND(EL j es)),FST(EL j es)))
+     else (((word 0:int32),([]:byte list)),(word 0:int16)))`;;
+
+let s2n_pch_hview = define
+ `s2n_pch_hview (ClientHello v r sid cs m e) =
+    (s2n_pch_version_gcc13_O2 v,r,
+     ((word(LENGTH sid):int32),sid),
+     ((word(2 * LENGTH cs):int32),tls_list tls_u16 cs),
+     ((word(LENGTH m):int32),m),
+     (\k. if k < 21 then s2n_pch_hext e k
+          else (((word 0:int32),([]:byte list)),(word 0:int16))))`;;
 
 let s2n_int_ch = new_definition
  `s2n_int_ch (conn:int64) (live:H->(int64#num)list) (h:H)
@@ -413,7 +450,13 @@ let s2n_int_ch = new_definition
                        3)) s DIV
                     2 EXP s2n_extension_id_gcc13_O2 (word 16))
                  ==> ~(tls_ch_ext ch (word 16) = NONE)))
-          (tls_ms_ch ms)))`;;
+          (tls_ms_ch ms) /\
+         (?hello hrest.
+            s2n_get_client_hello_gcc13_O2 (SUB_LIST(4,LENGTH m - 4) m) =
+            SOME(hello,hrest) /\
+            s2n_pch_view_gcc13_O2
+              (word_add conn (word s2n_connection__client_hello))
+              (read memory s) = s2n_pch_hview hello)))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The handshake hashes. The table of the digest algorithms of AWS-LC in     *)
@@ -794,7 +837,10 @@ let s2n_int_kex = new_definition
 (* byte at 2056) is clear; after the HelloRetryRequest and before the second *)
 (* hello the flag parsed (4) is clear again and the bitmap of the extensions *)
 (* received is empty. The KEM groups of the connection are NULL in every     *)
-(* state (s2n_cfg_ok).                                                       *)
+(* state (s2n_cfg_ok). The flags that a match of the server name sets (the   *)
+(* bytes exact_sni_match_exists and wc_sni_match_exists) are 0 when the      *)
+(* server name is empty, and once a hello is processed a name that is not    *)
+(* empty comes from a server_name extension with data in the last hello.     *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_sni_ptr = new_definition
@@ -895,7 +941,23 @@ let s2n_int_fresh = new_definition
              read (memory :> bytes64
                (word_add config
                  (word(s2n_config__default_certs_by_type + 8 * (k MOD 4))))) s)
-        [0;1;2;3;4;5;6;7]`;;
+        [0;1;2;3;4;5;6;7] /\
+    (read (memory :> bytes8
+       (word_add conn (word s2n_connection__server_name))) s = word 0
+     ==> read (memory :> bytes8
+           (word_add conn
+             (word s2n_connection__handshake_params__exact_sni_match_exists)))
+           s = word 0 /\
+         read (memory :> bytes8
+           (word_add conn
+             (word s2n_connection__handshake_params__wc_sni_match_exists)))
+           s = word 0) /\
+    (~(chs = [])
+     ==> ~(read (memory :> bytes8
+             (word_add conn (word s2n_connection__server_name))) s = word 0)
+         ==> tls_opt_all
+              (\ch. ?d. tls_ch_ext ch (word 0) = SOME d /\ ~(d = []))
+              (tls_ms_ch ms))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The output buffer `out` and the first send. The stuffer has the flags     *)

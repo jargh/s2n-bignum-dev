@@ -689,6 +689,17 @@ let s2n_srv_env_lib = new_definition
            tlsb ea el ev eloc sctx io iol inpf outpf intr) /\
     s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions`;;
 
+(* The per-call part: the stack pointer is aligned and has room for the      *)
+(* window (sk + w), *blocked is not NULL, the regions are apart (above), and *)
+(* sk <= 2000: the contracts of the library functions (AWS-LC, the           *)
+(* allocator, the C library) at the window sk allow each of them at most sk  *)
+(* bytes of stack, and the statements of the callbacks that the handlers     *)
+(* call (the key share callback and what it calls) are stated at the window  *)
+(* 2000. It is a hypothesis about the image, the stack depth of the library  *)
+(* functions that a call reaches, which is measured on the code and not      *)
+(* proved here; the satisfiability of the environment is shown with          *)
+(* sk = 2000 (toplevel_env_sat.ml).                                          *)
+
 let s2n_srv_env_stack = new_definition
  `s2n_srv_env_stack (pc:num) (sk:num) (w:num) (stackpointer:int64)
      (tlsb:int64) (ea:int64) (el:num) (ka:int64) (kl:num) (blocked:int64)
@@ -696,7 +707,8 @@ let s2n_srv_env_stack = new_definition
     aligned 16 stackpointer /\ sk + w <= val stackpointer /\
     ~(blocked = word 0) /\
     s2n_srv_apart_stack pc sk w stackpointer tlsb ea el ka kl blocked io iol
-      eloc regions`;;
+      eloc regions /\
+    sk <= 2000`;;
 
 let s2n_srv_env_hyp = new_definition
  `s2n_srv_env_hyp (pc:num) (imp:string->int64) (sk:num) (w:num) (cbw:num)
