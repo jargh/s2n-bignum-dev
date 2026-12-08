@@ -153,6 +153,13 @@ let TLS_MS_SH_APPEND = prove
   MATCH_MP_TAC TLS_LAST_DEC_APPEND_NONE THEN
   MATCH_MP_TAC TLS_NONHELLO_SH THEN ASM_REWRITE_TAC[]);;
 
+let TLS_MS_CERT_APPEND = prove
+ (`!ms m. tls_nonhello_msg m /\ ~(HD m = tls_msg_certificate)
+          ==> tls_ms_cert (APPEND ms [m]) = tls_ms_cert ms`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[tls_ms_cert] THEN
+  MATCH_MP_TAC TLS_LAST_DEC_APPEND_NONE THEN
+  MATCH_MP_TAC TLS_DEC_TYPED_OTHER THEN ASM_MESON_TAC[tls_nonhello_msg]);;
+
 let TLS_MS_SUITE_APPEND = prove
  (`!ms m. tls_nonhello_msg m
           ==> tls_ms_suite (APPEND ms [m]) = tls_ms_suite ms`,
@@ -656,12 +663,13 @@ let S2N_INT_SID_APPEND = prove
 
 let S2N_INT_CHOICE_APPEND = prove
  (`!cfg conn ms m s.
-     tls_nonhello_msg m /\ ~(ms = [])
+     tls_nonhello_msg m /\ ~(HD m = tls_msg_certificate) /\ ~(ms = [])
      ==> (s2n_int_choice cfg conn (APPEND ms [m]) s <=>
           s2n_int_choice cfg conn ms s)`,
   REPEAT STRIP_TAC THEN
   ASM_SIMP_TAC[s2n_int_choice; s2n_rel_choice; TLS_MS_CH_APPEND;
-               TLS_MS_SH_APPEND; APPEND_EQ_NIL; NOT_CONS_NIL]);;
+               TLS_MS_SH_APPEND; TLS_MS_CERT_APPEND; APPEND_EQ_NIL;
+               NOT_CONS_NIL]);;
 
 let S2N_INT_CH_APPEND = prove
  (`!(conn:int64) (live:H->(int64#num)list) (h:H) ms m s.
@@ -703,6 +711,24 @@ let S2N_INT_FRESH_APPEND = prove
     ALL_TAC] THEN
   REWRITE_TAC[s2n_int_fresh; LET_DEF; LET_END_DEF] THEN
   ASM_SIMP_TAC[TLS_HAS_HRR_APPEND; TLS_SENT_SH_APPEND]);;
+
+let S2N_INT_SCHEME_APPEND = prove
+ (`!pc (conn:int64) ms m (s:armstate).
+     tls_nonhello_msg m
+     ==> (s2n_int_scheme pc conn (APPEND ms [m]) s <=>
+          s2n_int_scheme pc conn ms s)`,
+  REPEAT STRIP_TAC THEN
+  SUBGOAL_THEN
+   `FILTER (\m:byte list. ~(m = []) /\ HD m = tls_msg_client_hello)
+           (APPEND ms [m]) =
+    FILTER (\m:byte list. ~(m = []) /\ HD m = tls_msg_client_hello) ms`
+   ASSUME_TAC THENL
+   [REWRITE_TAC[FILTER_APPEND; FILTER] THEN
+    UNDISCH_TAC `tls_nonhello_msg m` THEN REWRITE_TAC[tls_nonhello_msg] THEN
+    STRIP_TAC THEN ASM_REWRITE_TAC[APPEND_NIL];
+    ALL_TAC] THEN
+  REWRITE_TAC[s2n_int_scheme; LET_DEF; LET_END_DEF] THEN
+  ASM_REWRITE_TAC[]);;
 
 (* the heap part depends on the messages only through "none yet"            *)
 
@@ -769,7 +795,7 @@ let S2N_HSL_REST_MSG_STMT =
     (R:byte list) (rest:byte list) (S:byte list) (inp:byte list)
     (m:byte list) (s:armstate).
      tls_nonhello_msg m /\ tls_prefix_len (tls_ev_msgs tr) /\
-     tls_sent_sh (tls_ev_msgs tr)
+     tls_sent_sh (tls_ev_msgs tr) /\ ~(HD m = tls_msg_certificate)
      ==> (s2n_hsl_rest pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv
             P cfg conn recvf sendf rctx sctx io iol inpf outpf live h
             (TlsGhost ss tr [EvMsg F m] ri ro R rest S inp) s <=>
@@ -781,14 +807,14 @@ let S2N_HSL_REST_MSG = prove
  (S2N_HSL_REST_MSG_STMT,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   FIRST_ASSUM(ASSUME_TAC o MATCH_MP TLS_MS_NONNIL_OF_SENT_SH) THEN
-  REWRITE_TAC[s2n_hsl_rest; s2n_hsl_int_core_nohio; tls_g_tr; tls_g_ri;
-              tls_g_rest; tls_g_inp; tls_g_S; tls_g_fl; tls_g_ss; tls_g_ro;
-              tls_g_R; APPEND_NIL; TLS_EV_MSGS_APPEND_MSG; tls_g_out;
-              tls_g_wire] THEN
+  REWRITE_TAC[s2n_hsl_rest; s2n_hsl_int_core_nohio; s2n_int_out; tls_g_tr;
+              tls_g_ri; tls_g_rest; tls_g_inp; tls_g_S; tls_g_fl; tls_g_ss;
+              tls_g_ro; tls_g_R; APPEND_NIL; TLS_EV_MSGS_APPEND_MSG;
+              tls_g_out; tls_g_wire] THEN
   ASM_SIMP_TAC[TLS_SRV_WIRE_APPEND_SENT; S2N_INT_SID_APPEND;
                S2N_INT_CH_APPEND; S2N_INT_MISC_MSG; S2N_INT_HASHES_MSG;
                S2N_INT_CHOICE_APPEND; S2N_INT_KEX_MSG; S2N_INT_HEAP_APPEND;
-               S2N_INT_FRESH_APPEND]);;
+               S2N_INT_FRESH_APPEND; S2N_INT_SCHEME_APPEND]);;
 
 (* ------------------------------------------------------------------------- *)
 (* The order of the events. tls_srv_next_event tr r, for an event r of a     *)

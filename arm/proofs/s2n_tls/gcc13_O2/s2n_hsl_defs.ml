@@ -113,7 +113,10 @@ let s2n_hsl_int_core_nohio = new_definition
     s2n_int_heap pc cfg conn live h
       (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
     s2n_int_fresh conn (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
-    s2n_int_suite pc conn s`;;
+    s2n_int_suite pc conn s /\
+    s2n_int_scheme pc conn (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g)))
+      s /\
+    s2n_int_out pc conn live h g s`;;
 
 let S2N_HSL_INT_CORE_SPLIT = prove
  (`!(pc:num) (ka:int64) (kl:num) (mds:num->int64)
@@ -205,7 +208,8 @@ let S2N_HSL_INT_CORE_NOHIO_CCS = prove
               tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp; APPEND_NIL;
               TLS_EV_MSGS_APPEND_CCS; tls_g_out; tls_g_wire] THEN
   REWRITE_TAC[tls_srv_wire; TLS_EV_MSGS_APPEND_CCS; s2n_int_misc;
-              s2n_int_hashes; s2n_int_kex; s2n_rel_hash_fl; S2N_ABSORBED_CCS;
+              s2n_int_out; s2n_int_hashes; s2n_int_kex; s2n_rel_hash_fl;
+              S2N_ABSORBED_CCS;
               S2N_ABSORBED_NIL; s2n_fl_msg; tls_g_tr; tls_g_fl; tls_g_ss;
               tls_g_ri; tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp;
               APPEND_NIL]);;

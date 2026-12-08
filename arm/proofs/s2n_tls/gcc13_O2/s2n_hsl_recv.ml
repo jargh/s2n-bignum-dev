@@ -458,7 +458,7 @@ let S2N_HSL_REST_RECV = prove
     (R:byte list) (rest:byte list) (S:byte list) (inp:byte list)
     (m:byte list) (s:armstate).
      tls_nonhello_msg m /\ tls_prefix_len (tls_ev_msgs tr) /\
-     tls_sent_sh (tls_ev_msgs tr)
+     tls_sent_sh (tls_ev_msgs tr) /\ ~(HD m = tls_msg_certificate)
      ==> (s2n_hsl_rest pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv
             P cfg conn recvf sendf rctx sctx io iol inpf outpf live h
             (TlsGhost ss tr [EvMsg T m] ri ro R rest S inp) s <=>
@@ -467,14 +467,14 @@ let S2N_HSL_REST_RECV = prove
             (TlsGhost ss tr [] ri ro R rest S inp) s)`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   FIRST_ASSUM(ASSUME_TAC o MATCH_MP TLS_MS_NONNIL_OF_SENT_SH) THEN
-  REWRITE_TAC[s2n_hsl_rest; s2n_hsl_int_core_nohio; tls_g_tr; tls_g_ri;
-              tls_g_rest; tls_g_inp; tls_g_S; tls_g_fl; tls_g_ss; tls_g_ro;
-              tls_g_R; APPEND_NIL; TLS_EV_MSGS_APPEND_MSG; tls_g_out;
-              tls_g_wire] THEN
+  REWRITE_TAC[s2n_hsl_rest; s2n_hsl_int_core_nohio; s2n_int_out; tls_g_tr;
+              tls_g_ri; tls_g_rest; tls_g_inp; tls_g_S; tls_g_fl; tls_g_ss;
+              tls_g_ro; tls_g_R; APPEND_NIL; TLS_EV_MSGS_APPEND_MSG;
+              tls_g_out; tls_g_wire] THEN
   ASM_SIMP_TAC[TLS_SRV_WIRE_APPEND_RECV; S2N_INT_SID_APPEND;
                S2N_INT_CH_APPEND; S2N_INT_MISC_RECV; S2N_INT_HASHES_RECV;
                S2N_INT_CHOICE_APPEND; S2N_INT_KEX_RECV; S2N_INT_HEAP_APPEND;
-               S2N_INT_FRESH_APPEND]);;
+               S2N_INT_FRESH_APPEND; S2N_INT_SCHEME_APPEND]);;
 
 
 (* ------------------------------------------------------------------------- *)

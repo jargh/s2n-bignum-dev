@@ -80,6 +80,10 @@ let TLS_NONHELLO_FINISHED = prove
   REWRITE_TAC[tls_nonhello_msg; tls_handshake; NOT_CONS_NIL; HD] THEN
   REWRITE_TAC[TLS_FIN_TYPE_NE]);;
 
+let TLS_NONCERT_FINISHED = prove
+ (`!body. ~(HD (tls_handshake (tls_msg_finished,body)) = tls_msg_certificate)`,
+  GEN_TAC THEN REWRITE_TAC[tls_handshake; HD; TLS_FIN_TYPE_NE]);;
+
 let TLS_OPT_ALL_FINISHED = prove
  (`!hl (f:byte list->bool) body.
      tls_opt_all f (tls_decode (tls_get_finished hl) body) <=>

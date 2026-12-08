@@ -613,8 +613,11 @@ let HSL_FINR_REST_TAC =
         (MP (SPEC `s':armstate` (REWRITE_RULE[s2n_hsl_blind2] bth))
             (CONJ ag rel)) in
       let nh = REWRITE_RULE[tls_msg_finished]
-                 (SPEC `body:byte list` TLS_NONHELLO_FINISHED) in
-      REWRITE_TAC[MATCH_MP S2N_HSL_REST_RECV (CONJ nh (CONJ pl sent))] THEN
+                 (SPEC `body:byte list` TLS_NONHELLO_FINISHED)
+      and nc = REWRITE_RULE[tls_msg_finished]
+                 (SPEC `body:byte list` TLS_NONCERT_FINISHED) in
+      REWRITE_TAC[MATCH_MP S2N_HSL_REST_RECV
+                    (CONJ nh (CONJ pl (CONJ sent nc)))] THEN
       ACCEPT_TAC old))));;
 
 let HSL_FINR_STUFFER_TAC =
