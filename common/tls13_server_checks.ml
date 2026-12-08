@@ -1466,8 +1466,8 @@ t128_check "2.9" "blocked on write needs a send callback that is not fair"
 (*   N8 (64) quic_transport_parameters: exit class X1 (definition changed).  *)
 (*   N9 (65) two chains of different key types: tls_cert_legal relaxed.      *)
 (*   N5 (61) pre_shared_key not last: the definitions never checked it (a    *)
-(*           relaxation, REL_PSK_LAST): the check passes on a124 as well;    *)
-(*           the text of T12 was wrong.                                      *)
+(*           relaxation, REL_PSK_LAST); the offer of a PSK is out of scope   *)
+(*           now (patch H8: exit class X1, like N8), whatever its position.  *)
 (*   N1 (57) Finished followed by bytes: a failed call that leaves the       *)
 (*           handshake complete: the failed outcome covers it, as before.    *)
 (* ========================================================================= *)
@@ -1510,8 +1510,19 @@ t128_check "N8e" "an unknown extension 0x7777 is ignored: accepted (control)"
 t128_check "N8f" "... and is not an exit (control)"
   (exitq nil_ms (ch_with (ch0_exts @ [ext 0x7777 [1;2]]))) "false";;
 
-(* ---- N5: pre_shared_key anywhere in the extensions is accepted (REL_PSK_  *)
-(* LAST); the same on a124 (the finding is a correction of the text of T12)  *)
+(* ---- N5: a pre_shared_key extension, anywhere in the extensions, makes a  *)
+(* ClientHello a class-X1 exit (patch H8: the offer of a PSK is not          *)
+(* claimed); before it the offer was accepted in any position (REL_PSK_LAST) *)
+
+let TLS_X1_PSK = prove
+ (`!P cfg ms ch. ~(tls_ch_ext ch tls_ext_pre_shared_key = NONE)
+                 ==> ~tls_ch_in_scope ch /\ tls_exit_ch P cfg ms ch`,
+  REWRITE_TAC[tls_exit_ch; tls_ch_in_scope] THEN MESON_TAC[]);;
+
+let TLS_NO_SRV_CH_OK_PSK = prove
+ (`!cfg ms ch. ~(tls_ch_ext ch tls_ext_pre_shared_key = NONE)
+               ==> ~tls_srv_ch_ok cfg ms ch`,
+  REWRITE_TAC[tls_srv_ch_ok; tls_ch_in_scope] THEN MESON_TAC[]);;
 
 let psk_e = ext 0x29 [0;1;0;0;0;0;0;0;0;0];;
 
@@ -1519,27 +1530,41 @@ let modes_e = ext 0x2d [1;1];;
 
 let chp l = ch_with (ch0_exts @ [modes_e; psk_e] @ l);;
 
-t128_check "N5a" "pre_shared_key last: accepted (control)"
-  (srvq nil_ms (chp [])) "true";;
+t128_check "N5a" "pre_shared_key last: exit X1"
+  (exitq nil_ms (chp [])) "true";;
 
-t128_check "N5b" "pre_shared_key followed by an unknown type 0x7777: accepted"
-  (srvq nil_ms (chp [ext 0x7777 [1;2]])) "true";;
+t128_check "N5b" "... and tls_srv_ch_ok does not accept it"
+  (srvq nil_ms (chp [])) "false";;
 
-t128_check "N5c" "... by GREASE 0x0a0a"
-  (srvq nil_ms (chp [ext 0x0a0a []])) "true";;
+t128_check "N5c" "pre_shared_key followed by an unknown type 0x7777: exit X1"
+  (exitq nil_ms (chp [ext 0x7777 [1;2]])) "true";;
 
-t128_check "N5d" "... by padding (21)"
-  (srvq nil_ms (chp [ext 0x15 [0;0;0]])) "true";;
+t128_check "N5d" "... by GREASE 0x0a0a: exit X1"
+  (exitq nil_ms (chp [ext 0x0a0a []])) "true";;
 
-t128_check "N5e" "... by post_handshake_auth (49)"
-  (srvq nil_ms (chp [ext 0x31 []])) "true";;
+t128_check "N5e" "... by padding (21): exit X1"
+  (exitq nil_ms (chp [ext 0x15 [0;0;0]])) "true";;
 
-t128_check "N5f"
-  "... by status_request (5): refused by the image, accepted here"
-  (srvq nil_ms (chp [ext 0x05 [1;0;0;0;0]])) "true";;
+t128_check "N5f" "... by post_handshake_auth (49): exit X1"
+  (exitq nil_ms (chp [ext 0x31 []])) "true";;
 
-t128_check "N5g" "none of them is an exit"
-  (exitq nil_ms (chp [ext 0x7777 [1;2]; ext 0x15 [0;0;0]])) "false";;
+t128_check "N5g" "... by status_request (5): exit X1, not accepted"
+  (srvq nil_ms (chp [ext 0x05 [1;0;0;0;0]])) "false";;
+
+t128_check "N5h" "pre_shared_key alone, no psk_key_exchange_modes: exit X1"
+  (exitq nil_ms (ch_with (ch0_exts @ [psk_e]))) "true";;
+
+t128_check "N5i" "psk_key_exchange_modes without pre_shared_key: no exit"
+  (exitq nil_ms (ch_with (ch0_exts @ [modes_e]))) "false";;
+
+t128_check "N5j" "... and it is accepted (control)"
+  (srvq nil_ms (ch_with (ch0_exts @ [modes_e]))) "true";;
+
+t128_check "N5k" "session_ticket (35), empty: no exit, accepted (control)"
+  (srvq nil_ms (ch_with (ch0_exts @ [ext 0x23 []]))) "true";;
+
+t128_check "N5l" "the RFC 8448 ClientHello is not an exit (control)"
+  (exitq nil_ms ch0) "false";;
 
 (* ---- N9: two chains of different key types, with a server_name --------- *)
 

@@ -543,27 +543,30 @@ let tls_ch_servable = new_definition
 
 (* The ClientHello is in the scope of the theorem: it offers TLS 1.3, no     *)
 (* early data (0-RTT is out of scope; the library rejects the extension      *)
-(* without a configuration for it, with S2N_ERR_UNSUPPORTED_EXTENSION) and   *)
-(* no quic_transport_parameters (type 57: the library, a TCP server, refuses *)
+(* without a configuration for it, with S2N_ERR_UNSUPPORTED_EXTENSION), no   *)
+(* quic_transport_parameters (type 57: the library, a TCP server, refuses    *)
 (* it with S2N_ERR_UNSUPPORTED_EXTENSION, finding 64 / N8: part of the exit  *)
 (* class X1 like early_data, although RFC 8446 asks a server to ignore       *)
-(* extensions that it does not know). A ClientHello that offers a PSK        *)
-(* (pre_shared_key) is in scope: with no tickets and no PSKs configured the  *)
-(* library ignores the offer and does a full handshake (QEMU run,            *)
-(* a probe script), so the ServerHello has no pre_shared_key and the         *)
-(* early secret is the one of no PSK. The library checks that the            *)
-(* pre_shared_key is the LAST extension only against the extension types of  *)
-(* its own table (finding 61 / N5): a PSK followed by unknown types, GREASE  *)
-(* or padding is accepted and served. The definitions do not check the       *)
-(* position at all (relaxation REL_PSK_LAST: wider than RFC 8446, 4.2.11,    *)
-(* and than the image, which refuses a PSK that is followed by a type of its *)
-(* table).                                                                   *)
+(* extensions that it does not know) and no pre_shared_key (type 41). A      *)
+(* ClientHello that offers a PSK is NOT CLAIMED, in the same class X1: a     *)
+(* server that has no PSK may decline the offer and do a full handshake,     *)
+(* which the library does when no tickets and no PSKs are configured (QEMU   *)
+(* run, a probe script), but its code for the extension (the identities and  *)
+(* the binders, a large piece of code with HMAC) is not covered, so the      *)
+(* claims say nothing about a client that offers a PSK (a resumption or a    *)
+(* dummy one). Earlier versions had the offer in scope, with the relaxation  *)
+(* REL_PSK_LAST for its position (finding 61 / N5: the library checks that   *)
+(* the extension is the last one only against the types of its own table):   *)
+(* with the offer an exit its position does not matter any more. The other   *)
+(* extensions that the library ignores (session_ticket, GREASE, padding,     *)
+(* ...) stay in scope.                                                       *)
 
 let tls_ch_in_scope = new_definition
  `tls_ch_in_scope ch <=>
     tls_opt_mem (word 0x0304:int16) (tls_ch_versions ch) /\
     tls_ch_ext ch tls_ext_early_data = NONE /\
-    tls_ch_ext ch (word 57:int16) = NONE`;;
+    tls_ch_ext ch (word 57:int16) = NONE /\
+    tls_ch_ext ch tls_ext_pre_shared_key = NONE`;;
 
 (* ------------------------------------------------------------------------- *)
 (* PART 5. The messages that the server may accept and send. Each predicate  *)
@@ -839,7 +842,8 @@ let tls_srv_ok = new_definition
 (* 8446 does not allow (class (b) of section 3.3 of the design): the theorem *)
 (* says nothing after such a message (tls_srv_exit, part 6). ms are the      *)
 (* messages before the ClientHello ch.                                       *)
-(*  X1  not in scope: TLS 1.3 not offered, early data or QUIC parameters;    *)
+(*  X1  not in scope: TLS 1.3 not offered, early data, QUIC parameters or a  *)
+(*      pre_shared_key extension (an offer of a PSK);                        *)
 (*  X2  signature_algorithms absent, empty or malformed (RFC 9.2 asks for an *)
 (*      abort): the library signs with a scheme that the client did not      *)
 (*      offer;                                                               *)

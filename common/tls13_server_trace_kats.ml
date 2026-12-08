@@ -671,7 +671,7 @@ let TLS_MS_CH_LAST = prove
 Printf.printf "3.3 lemmas proved: first %d last %d hyps\n%!"
   (length(hyp TLS_MS_CH1_FIRST)) (length(hyp TLS_MS_CH_LAST));;
 
-(* ---- 3.2 scope: a PSK offer stays in scope, early data does not -------- *)
+(* ---- 3.2 scope: neither early data nor a PSK offer is in scope --------- *)
 print_string "--- 3.2 scope\n";;
 Compute.add_thms [tls_exit_ch; tls_exit_msg; tls_x4; tls_x5; tls_ch_in_scope]
   ex_cs;;
@@ -734,9 +734,14 @@ rep "X-: the RFC 8448 ClientHello is not an exit" "false" (exitq `[]:(byte
   list)list` ch0);;
 rep "X1: + early_data" "true"
   (exitq `[]:(byte list)list` (ch_with (ch0_exts @ [ext 0x2a []])));;
-rep "3.2: + psk_key_exchange_modes + pre_shared_key: in scope" "false"
+rep "X1: + psk_key_exchange_modes + pre_shared_key (a PSK offer)" "true"
   (exitq `[]:(byte list)list`
      (ch_with (ch0_exts @ [ext 0x2d [1;1]; ext 0x29 [0;1;0;0;0;0;0;0;0;0]])));;
+rep "X1: + pre_shared_key alone" "true"
+  (exitq `[]:(byte list)list`
+     (ch_with (ch0_exts @ [ext 0x29 [0;1;0;0;0;0;0;0;0;0]])));;
+rep "X-: + psk_key_exchange_modes alone is not an exit" "false"
+  (exitq `[]:(byte list)list` (ch_with (ch0_exts @ [ext 0x2d [1;1]])));;
 let sv_th = prove(`tls_decode tls_get_supported_versions_client
    [word 2:byte; word 3; word 3] = SOME [word 0x0303:int16]`, TLS_KAT_TAC []);;
 Compute.add_thms [sv_th] ex_cs;;
