@@ -574,6 +574,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_recv_gen_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_extensions_recv_gen_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_recvgen.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_cdx.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_writev_alloc_tail_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsee_carve.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_carve_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
