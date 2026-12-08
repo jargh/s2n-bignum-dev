@@ -65,6 +65,7 @@
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_stmt.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_handlers.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_defs.ml";;
 needs "common/tls13_server_iter.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
@@ -699,9 +700,11 @@ let s2n_drv_inv_mid = new_definition
 
 (* ------------------------------------------------------------------------- *)
 (* The hypotheses of the statements on the handlers of the state machine of  *)
-(* the server (TOPLEVEL_DESIGN.md, 6.1): the contracts of toplevel_handlers. *)
-(* ml for the stack window N of a handler (the window of the caller less its *)
-(* frame) and the window cbw of the callbacks: the receive handlers that     *)
+(* the server (TOPLEVEL_DESIGN.md, 6.1): the REPAIRED contracts of           *)
+(* s2n_hsl_defs.ml (the forms _rep, which the lifts of the committed         *)
+(* theorems of the handlers prove: s2n_contracts_discharged_hsfin.ml) for    *)
+(* the stack window N of a handler (the window of the caller less its frame) *)
+(* and the window cbw of the callbacks: the receive handlers that            *)
 (* s2n_handshake_message_process calls through the relocated pointers of the *)
 (* state machine (the ClientHello, the client's Finished); the same and the  *)
 (* record of the client's change_cipher_spec, which s2n_handshake_read_io    *)
@@ -710,16 +713,134 @@ let s2n_drv_inv_mid = new_definition
 (* EncryptedExtensions, the Certificate, the CertificateVerify and the       *)
 (* Finished) and the change_cipher_spec record of the server. A handler is   *)
 (* called from each driver with at least n bytes of stack: n = 130624 is the *)
-(* window of s2n_handshake_message_process (130720) less its frame.         *)
+(* window of s2n_handshake_message_process (130720) less its frame.          *)
+(*                                                                           *)
+(* THE FOOT. The contract of a message handler has one more parameter, its   *)
+(* foot (a predicate of the stack pointer, the allocator state, the ghost    *)
+(* state, the body of a received message and the entry state: the hypothesis *)
+(* of blindness of that handler, which says what the rest of the invariant   *)
+(* does not depend on). The statements of the drivers do not define it: each *)
+(* handler has a foot variable ft_* (ft_ch, ft_cfin for the receive          *)
+(* handlers; ft_hrr, ft_sh, ft_ee, ft_cert, ft_cv, ft_fin for the send       *)
+(* handlers), universally quantified in the statement, and two hypotheses:   *)
+(* the contract with that foot and s2n_drv_footok, which says that the foot  *)
+(* holds at every state that satisfies the antecedent of the contract (the   *)
+(* invariant at the call, the next event of the abstract machine and the     *)
+(* state of handshake.io: F1 and F2 of s2n_hsl_defs.ml) so that the proof of *)
+(* a driver gets the foot from the facts at the call. The final theorem      *)
+(* instantiates ft_* with the foot of the lift of the handler and discharges *)
+(* the two hypotheses with the lift (the lemma S2N_HSL_*_CONTRACT of         *)
+(* s2n_contracts_discharged_hsfin.ml) and a lemma that the foot holds at     *)
+(* those states. The two change_cipher_spec contracts have the blindness     *)
+(* hypothesis inside (s2n_hsl_blind in the precondition) and no foot         *)
+(* parameter.                                                                *)
+(*                                                                           *)
+(* The numeric antecedent of the lemma of each lift (176 <= sk + n, 112 <=   *)
+(* sk + n, 1248 <= n, 1280 <= n for the change_cipher_spec send, the         *)
+(* change_cipher_spec receive, the Finished send and the Finished receive)   *)
+(* is kept in the conjunct, as the lemmas state it; the handlers whose lifts *)
+(* are not committed yet (the ClientHello, the HelloRetryRequest, the        *)
+(* ServerHello, the EncryptedExtensions, the Certificate and the             *)
+(* CertificateVerify) have none yet.                                         *)
 (* ------------------------------------------------------------------------- *)
+
+let s2n_drv_footok_send = new_definition
+ `s2n_drv_footok_send (off:num) (mt:byte) (sh:bool) (n:num) (cbw:num)
+    (pc:num) (imp:string->int64) (hs12:num) (sm12:num) (sk:num) (tlsb:int64)
+    (ea:int64) (el:num) (ev:num) (ka:int64) (kl:num) (conn:int64)
+    (blocked:int64) (io:int64) (iol:num) (eloc:int64) (fair_r:bool)
+    (fair_w:bool) (recvf:int64) (sendf:int64) (rctx:int64) (sctx:int64)
+    (inpf:num->byte list) (outpf:num->byte list) (intr:num->num)
+    (regions:(int64#num)list) (align:num) (heap_repr:H->armstate->bool)
+    (live:H->(int64#num)list) (alloc:H->num->int64#H) (free:H->int64->H)
+    (mdr:num->int64->num->byte list->bool) (mo:num->K) (mds:num->int64)
+    (H:tls_hashf) (HL:num->num) (aeadv:num->int64->(num#byte list)option)
+    (blkv:num->int64->num option) (cipv:num->int64->C option) (ao:num->L)
+    (aeads:num->int64) (SEAL:tls_sealf) (OPEN:tls_openf)
+    (kv:num->int64->kex_obj option) (kko:num->M) (pub:tls_pubf) (pt:tls_ptf)
+    (dh:tls_dhf) (ptv:num->byte list->bool) (kct:num->byte list->num->byte
+    list) (kss:num->byte list->num->byte list) (pkv:num->int64->num option)
+    (scv:num->int64->evp_sign_ctx option) (mpc:num->int64->int64)
+    (ksz:num->int32) (sko:num->N) (SIGN:evp_sign_ctx->byte list->num->byte
+    list) (dps:num->int32#int32) (xv:num->int64->x509_obj option) (xo:num->X)
+    (dhv:num->int64->bool) (dho:num->D) (rko:num->R) (ro:num->Q) (tl:int64)
+    (tt:int64) (P:tls_prims) (cfg:tls_cfg)
+    (foot:int64->H->tls_ghost->armstate->bool) <=>
+    !stackpointer returnaddress (h:H) g (s:armstate).
+     s2n_srv_env_hyp pc imp sk n cbw stackpointer tlsb ea el ev ka kl conn
+       blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr
+         regions
+       align heap_repr live alloc free mdr mo mds H HL aeadv blkv cipv ao
+       aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN
+       dps xv xo dhv dho rko ro tl tt /\
+     P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
+     tls_g_fl g = [] /\
+     tls_srv_next_event (tls_g_tr g) (s2n_hsl_send_ev mt sh) /\
+     aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
+     read PC s = word(pc + off) /\
+     read X30 s = returnaddress /\
+     read SP s = stackpointer /\
+     read X0 s = conn /\
+     read (memory :> bytes(ea,el)) s = ev /\
+     heap_repr h s /\
+     s2n_srv_inv_send_in pc imp hs12 sm12 pkv ka kl mds mdr blkv
+       aeadv cipv kv P cfg conn recvf sendf rctx sctx io iol inpf
+       outpf live h g s /\
+     s2n_srv_io_msg conn [mt; word 0; word 0; word 0] s /\
+     s2n_hsl_hio_ok conn live h (tls_g_tr g) s
+     ==> foot stackpointer h g s`;;
+
+let s2n_drv_footok_recv = new_definition
+ `s2n_drv_footok_recv (off:num) (mt:byte) (n:num) (cbw:num)
+    (pc:num) (imp:string->int64) (hs12:num) (sm12:num) (sk:num) (tlsb:int64)
+    (ea:int64) (el:num) (ev:num) (ka:int64) (kl:num) (conn:int64)
+    (blocked:int64) (io:int64) (iol:num) (eloc:int64) (fair_r:bool)
+    (fair_w:bool) (recvf:int64) (sendf:int64) (rctx:int64) (sctx:int64)
+    (inpf:num->byte list) (outpf:num->byte list) (intr:num->num)
+    (regions:(int64#num)list) (align:num) (heap_repr:H->armstate->bool)
+    (live:H->(int64#num)list) (alloc:H->num->int64#H) (free:H->int64->H)
+    (mdr:num->int64->num->byte list->bool) (mo:num->K) (mds:num->int64)
+    (H:tls_hashf) (HL:num->num) (aeadv:num->int64->(num#byte list)option)
+    (blkv:num->int64->num option) (cipv:num->int64->C option) (ao:num->L)
+    (aeads:num->int64) (SEAL:tls_sealf) (OPEN:tls_openf)
+    (kv:num->int64->kex_obj option) (kko:num->M) (pub:tls_pubf) (pt:tls_ptf)
+    (dh:tls_dhf) (ptv:num->byte list->bool) (kct:num->byte list->num->byte
+    list) (kss:num->byte list->num->byte list) (pkv:num->int64->num option)
+    (scv:num->int64->evp_sign_ctx option) (mpc:num->int64->int64)
+    (ksz:num->int32) (sko:num->N) (SIGN:evp_sign_ctx->byte list->num->byte
+    list) (dps:num->int32#int32) (xv:num->int64->x509_obj option) (xo:num->X)
+    (dhv:num->int64->bool) (dho:num->D) (rko:num->R) (ro:num->Q) (tl:int64)
+    (tt:int64) (P:tls_prims) (cfg:tls_cfg)
+    (foot:int64->H->tls_ghost->byte list->armstate->bool) <=>
+    !stackpointer returnaddress (h:H) g body (s:armstate).
+     s2n_srv_env_hyp pc imp sk n cbw stackpointer tlsb ea el ev ka kl conn
+       blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr
+         regions
+       align heap_repr live alloc free mdr mo mds H HL aeadv blkv cipv ao
+       aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN
+       dps xv xo dhv dho rko ro tl tt /\
+     P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
+     tls_srv_next_event (tls_g_tr g) (s2n_hsl_recv_ev mt) /\
+     aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
+     read PC s = word(pc + off) /\
+     read X30 s = returnaddress /\
+     read SP s = stackpointer /\
+     read X0 s = conn /\
+     read (memory :> bytes(ea,el)) s = ev /\
+     heap_repr h s /\
+     s2n_srv_inv_pend_in pc imp hs12 sm12 pkv ka kl mds mdr blkv
+       aeadv cipv kv P cfg conn recvf sendf rctx sctx io iol inpf
+       outpf live h g (tls_handshake (mt,body)) s /\
+     s2n_srv_io_body conn body s /\
+     s2n_hsl_hio_ok conn live h (tls_g_tr g) s
+     ==> foot stackpointer h g body s`;;
 
 let s2n_drv_hyps_mp = new_definition
  `s2n_drv_hyps_mp (n:num) (cbw:num)
-    (pc:num) (imp:string->int64) (hs12:num) (sm12:num) (sk:num)
-    (tlsb:int64) (ea:int64) (el:num) (ev:num) (ka:int64) (kl:num)
-    (conn:int64) (blocked:int64) (io:int64) (iol:num) (eloc:int64)
-    (fair_r:bool) (fair_w:bool) (recvf:int64) (sendf:int64) (rctx:int64)
-      (sctx:int64)
+    (pc:num) (imp:string->int64) (hs12:num) (sm12:num) (sk:num) (tlsb:int64)
+    (ea:int64) (el:num) (ev:num) (ka:int64) (kl:num) (conn:int64)
+    (blocked:int64) (io:int64) (iol:num) (eloc:int64) (fair_r:bool)
+    (fair_w:bool) (recvf:int64) (sendf:int64) (rctx:int64) (sctx:int64)
     (inpf:num->byte list) (outpf:num->byte list) (intr:num->num)
     (regions:(int64#num)list) (align:num) (heap_repr:H->armstate->bool)
     (live:H->(int64#num)list) (alloc:H->num->int64#H) (free:H->int64->H)
@@ -734,27 +855,40 @@ let s2n_drv_hyps_mp = new_definition
     (ksz:num->int32) (sko:num->N) (SIGN:evp_sign_ctx->byte list->num->byte
     list) (dps:num->int32#int32) (xv:num->int64->x509_obj option) (xo:num->X)
     (dhv:num->int64->bool) (dho:num->D) (rko:num->R) (ro:num->Q) (tl:int64)
-    (tt:int64) (P:tls_prims) (cfg:tls_cfg) <=>
-    s2n_hs_recv_contract_in s2n_establish_session (word 1) n cbw pc imp
-      hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r
-      fair_w recvf sendf rctx sctx inpf outpf intr regions align heap_repr
-      live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN
-      kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv
-      dho rko ro tl tt P cfg /\
-    s2n_hs_recv_contract_in s2n_tls13_client_finished_recv (word 20) n cbw
-      pc imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc
-      fair_r fair_w recvf sendf rctx sctx inpf outpf intr regions align
-      heap_repr live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads
-      SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps
-      xv xo dhv dho rko ro tl tt P cfg`;;
+    (tt:int64) (P:tls_prims) (cfg:tls_cfg)
+    (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
+    (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool) <=>
+    s2n_hs_recv_contract_rep s2n_establish_session (word 1) n cbw pc imp hs12
+      sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf
+      sendf rctx sctx inpf outpf intr regions align heap_repr live alloc free
+      mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv
+      kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+      ft_ch /\
+    s2n_drv_footok_recv s2n_establish_session (word 1) n cbw pc imp hs12 sm12
+      sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf sendf
+      rctx sctx inpf outpf intr regions align heap_repr live alloc free mdr mo
+      mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss
+      pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg ft_ch /\
+    (1280 <= n ==>
+     s2n_hs_recv_contract_rep s2n_tls13_client_finished_recv (word 20) n cbw pc
+       imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r
+       fair_w recvf sendf rctx sctx inpf outpf intr regions align heap_repr
+       live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv
+       kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko
+       ro tl tt P cfg ft_cfin) /\
+    s2n_drv_footok_recv s2n_tls13_client_finished_recv (word 20) n cbw pc imp
+      hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w
+      recvf sendf rctx sctx inpf outpf intr regions align heap_repr live alloc
+      free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh
+      ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+      ft_cfin`;;
 
 let s2n_drv_hyps_rio = new_definition
  `s2n_drv_hyps_rio (n:num) (cbw:num)
-    (pc:num) (imp:string->int64) (hs12:num) (sm12:num) (sk:num)
-    (tlsb:int64) (ea:int64) (el:num) (ev:num) (ka:int64) (kl:num)
-    (conn:int64) (blocked:int64) (io:int64) (iol:num) (eloc:int64)
-    (fair_r:bool) (fair_w:bool) (recvf:int64) (sendf:int64) (rctx:int64)
-      (sctx:int64)
+    (pc:num) (imp:string->int64) (hs12:num) (sm12:num) (sk:num) (tlsb:int64)
+    (ea:int64) (el:num) (ev:num) (ka:int64) (kl:num) (conn:int64)
+    (blocked:int64) (io:int64) (iol:num) (eloc:int64) (fair_r:bool)
+    (fair_w:bool) (recvf:int64) (sendf:int64) (rctx:int64) (sctx:int64)
     (inpf:num->byte list) (outpf:num->byte list) (intr:num->num)
     (regions:(int64#num)list) (align:num) (heap_repr:H->armstate->bool)
     (live:H->(int64#num)list) (alloc:H->num->int64#H) (free:H->int64->H)
@@ -769,33 +903,46 @@ let s2n_drv_hyps_rio = new_definition
     (ksz:num->int32) (sko:num->N) (SIGN:evp_sign_ctx->byte list->num->byte
     list) (dps:num->int32#int32) (xv:num->int64->x509_obj option) (xo:num->X)
     (dhv:num->int64->bool) (dho:num->D) (rko:num->R) (ro:num->Q) (tl:int64)
-    (tt:int64) (P:tls_prims) (cfg:tls_cfg) <=>
-    s2n_hs_recv_contract_in s2n_establish_session (word 1) n cbw pc imp
-      hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r
-      fair_w recvf sendf rctx sctx inpf outpf intr regions align heap_repr
-      live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN
-      kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv
-      dho rko ro tl tt P cfg /\
-    s2n_hs_recv_contract_in s2n_tls13_client_finished_recv (word 20) n cbw
-      pc imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc
-      fair_r fair_w recvf sendf rctx sctx inpf outpf intr regions align
-      heap_repr live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads
-      SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps
-      xv xo dhv dho rko ro tl tt P cfg /\
-    s2n_hs_ccs_recv_contract_in s2n_basic_ccs_recv n cbw pc imp hs12 sm12
-      sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf
-      sendf rctx sctx inpf outpf intr regions align heap_repr live alloc
-      free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub
-      pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro
-      tl tt P cfg`;;
+    (tt:int64) (P:tls_prims) (cfg:tls_cfg)
+    (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
+    (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool) <=>
+    s2n_hs_recv_contract_rep s2n_establish_session (word 1) n cbw pc imp hs12
+      sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf
+      sendf rctx sctx inpf outpf intr regions align heap_repr live alloc free
+      mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv
+      kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+      ft_ch /\
+    s2n_drv_footok_recv s2n_establish_session (word 1) n cbw pc imp hs12 sm12
+      sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf sendf
+      rctx sctx inpf outpf intr regions align heap_repr live alloc free mdr mo
+      mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss
+      pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg ft_ch /\
+    (1280 <= n ==>
+     s2n_hs_recv_contract_rep s2n_tls13_client_finished_recv (word 20) n cbw pc
+       imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r
+       fair_w recvf sendf rctx sctx inpf outpf intr regions align heap_repr
+       live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv
+       kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko
+       ro tl tt P cfg ft_cfin) /\
+    s2n_drv_footok_recv s2n_tls13_client_finished_recv (word 20) n cbw pc imp
+      hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w
+      recvf sendf rctx sctx inpf outpf intr regions align heap_repr live alloc
+      free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh
+      ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+      ft_cfin /\
+    (112 <= sk + n ==>
+     s2n_hs_ccs_recv_contract_rep s2n_basic_ccs_recv n cbw pc imp hs12 sm12 sk
+       tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf sendf
+       rctx sctx inpf outpf intr regions align heap_repr live alloc free mdr mo
+       mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss
+       pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg)`;;
 
 let s2n_drv_hyps_impl = new_definition
  `s2n_drv_hyps_impl (n:num) (cbw:num)
-    (pc:num) (imp:string->int64) (hs12:num) (sm12:num) (sk:num)
-    (tlsb:int64) (ea:int64) (el:num) (ev:num) (ka:int64) (kl:num)
-    (conn:int64) (blocked:int64) (io:int64) (iol:num) (eloc:int64)
-    (fair_r:bool) (fair_w:bool) (recvf:int64) (sendf:int64) (rctx:int64)
-      (sctx:int64)
+    (pc:num) (imp:string->int64) (hs12:num) (sm12:num) (sk:num) (tlsb:int64)
+    (ea:int64) (el:num) (ev:num) (ka:int64) (kl:num) (conn:int64)
+    (blocked:int64) (io:int64) (iol:num) (eloc:int64) (fair_r:bool)
+    (fair_w:bool) (recvf:int64) (sendf:int64) (rctx:int64) (sctx:int64)
     (inpf:num->byte list) (outpf:num->byte list) (intr:num->num)
     (regions:(int64#num)list) (align:num) (heap_repr:H->armstate->bool)
     (live:H->(int64#num)list) (alloc:H->num->int64#H) (free:H->int64->H)
@@ -810,64 +957,119 @@ let s2n_drv_hyps_impl = new_definition
     (ksz:num->int32) (sko:num->N) (SIGN:evp_sign_ctx->byte list->num->byte
     list) (dps:num->int32#int32) (xv:num->int64->x509_obj option) (xo:num->X)
     (dhv:num->int64->bool) (dho:num->D) (rko:num->R) (ro:num->Q) (tl:int64)
-    (tt:int64) (P:tls_prims) (cfg:tls_cfg) <=>
-    s2n_hs_recv_contract_in s2n_establish_session (word 1) n cbw pc imp
-      hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r
-      fair_w recvf sendf rctx sctx inpf outpf intr regions align heap_repr
-      live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN
-      kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv
-      dho rko ro tl tt P cfg /\
-    s2n_hs_recv_contract_in s2n_tls13_client_finished_recv (word 20) n cbw
-      pc imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc
-      fair_r fair_w recvf sendf rctx sctx inpf outpf intr regions align
-      heap_repr live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads
-      SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps
-      xv xo dhv dho rko ro tl tt P cfg /\
-    s2n_hs_ccs_recv_contract_in s2n_basic_ccs_recv n cbw pc imp hs12 sm12
-      sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf
-      sendf rctx sctx inpf outpf intr regions align heap_repr live alloc
-      free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub
-      pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro
-      tl tt P cfg /\
-    s2n_hs_send_contract_in s2n_server_hello_retry_send (word 2) F n cbw
-      pc imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc
-      fair_r fair_w recvf sendf rctx sctx inpf outpf intr regions align
-      heap_repr live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads
-      SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps
-      xv xo dhv dho rko ro tl tt P cfg /\
-    s2n_hs_send_contract_in s2n_server_hello_send (word 2) T n cbw pc imp
-      hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r
-      fair_w recvf sendf rctx sctx inpf outpf intr regions align heap_repr
-      live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN
-      kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv
-      dho rko ro tl tt P cfg /\
-    s2n_hs_send_contract_in s2n_encrypted_extensions_send (word 8) F n cbw
-      pc imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc
-      fair_r fair_w recvf sendf rctx sctx inpf outpf intr regions align
-      heap_repr live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads
-      SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps
-      xv xo dhv dho rko ro tl tt P cfg /\
-    s2n_hs_send_contract_in s2n_server_cert_send (word 11) F n cbw pc imp
-      hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r
-      fair_w recvf sendf rctx sctx inpf outpf intr regions align heap_repr
-      live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN
-      kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv
-      dho rko ro tl tt P cfg /\
-    s2n_hs_send_contract_in s2n_tls13_cert_verify_send (word 15) F n cbw
-      pc imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc
-      fair_r fair_w recvf sendf rctx sctx inpf outpf intr regions align
-      heap_repr live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads
-      SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps
-      xv xo dhv dho rko ro tl tt P cfg /\
-    s2n_hs_send_contract_in s2n_tls13_server_finished_send (word 20) F n
-      cbw pc imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc
-      fair_r fair_w recvf sendf rctx sctx inpf outpf intr regions align
-      heap_repr live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads
-      SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps
-      xv xo dhv dho rko ro tl tt P cfg /\
-    s2n_hs_ccs_send_contract_in s2n_ccs_send n cbw pc imp hs12 sm12 sk
-      tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf
-      sendf rctx sctx inpf outpf intr regions align heap_repr live alloc
-      free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub
-      pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro
-      tl tt P cfg`;;
+    (tt:int64) (P:tls_prims) (cfg:tls_cfg)
+    (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
+    (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
+    (ft_hrr:int64->H->tls_ghost->armstate->bool)
+    (ft_sh:int64->H->tls_ghost->armstate->bool)
+    (ft_ee:int64->H->tls_ghost->armstate->bool)
+    (ft_cert:int64->H->tls_ghost->armstate->bool)
+    (ft_cv:int64->H->tls_ghost->armstate->bool)
+    (ft_fin:int64->H->tls_ghost->armstate->bool) <=>
+    s2n_hs_recv_contract_rep s2n_establish_session (word 1) n cbw pc imp hs12
+      sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf
+      sendf rctx sctx inpf outpf intr regions align heap_repr live alloc free
+      mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv
+      kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+      ft_ch /\
+    s2n_drv_footok_recv s2n_establish_session (word 1) n cbw pc imp hs12 sm12
+      sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf sendf
+      rctx sctx inpf outpf intr regions align heap_repr live alloc free mdr mo
+      mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss
+      pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg ft_ch /\
+    (1280 <= n ==>
+     s2n_hs_recv_contract_rep s2n_tls13_client_finished_recv (word 20) n cbw pc
+       imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r
+       fair_w recvf sendf rctx sctx inpf outpf intr regions align heap_repr
+       live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv
+       kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko
+       ro tl tt P cfg ft_cfin) /\
+    s2n_drv_footok_recv s2n_tls13_client_finished_recv (word 20) n cbw pc imp
+      hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w
+      recvf sendf rctx sctx inpf outpf intr regions align heap_repr live alloc
+      free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh
+      ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+      ft_cfin /\
+    (112 <= sk + n ==>
+     s2n_hs_ccs_recv_contract_rep s2n_basic_ccs_recv n cbw pc imp hs12 sm12 sk
+       tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf sendf
+       rctx sctx inpf outpf intr regions align heap_repr live alloc free mdr mo
+       mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss
+       pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg) /\
+    s2n_hs_send_contract_rep s2n_server_hello_retry_send (word 2) F n cbw pc
+      imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r
+      fair_w recvf sendf rctx sctx inpf outpf intr regions align heap_repr live
+      alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub
+      pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt
+      P cfg ft_hrr /\
+    s2n_drv_footok_send s2n_server_hello_retry_send (word 2) F n cbw pc imp
+      hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w
+      recvf sendf rctx sctx inpf outpf intr regions align heap_repr live alloc
+      free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh
+      ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+      ft_hrr /\
+    s2n_hs_send_contract_rep s2n_server_hello_send (word 2) T n cbw pc imp hs12
+      sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf
+      sendf rctx sctx inpf outpf intr regions align heap_repr live alloc free
+      mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv
+      kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+      ft_sh /\
+    s2n_drv_footok_send s2n_server_hello_send (word 2) T n cbw pc imp hs12 sm12
+      sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf sendf
+      rctx sctx inpf outpf intr regions align heap_repr live alloc free mdr mo
+      mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss
+      pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg ft_sh /\
+    s2n_hs_send_contract_rep s2n_encrypted_extensions_send (word 8) F n cbw pc
+      imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r
+      fair_w recvf sendf rctx sctx inpf outpf intr regions align heap_repr live
+      alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub
+      pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt
+      P cfg ft_ee /\
+    s2n_drv_footok_send s2n_encrypted_extensions_send (word 8) F n cbw pc imp
+      hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w
+      recvf sendf rctx sctx inpf outpf intr regions align heap_repr live alloc
+      free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh
+      ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+      ft_ee /\
+    s2n_hs_send_contract_rep s2n_server_cert_send (word 11) F n cbw pc imp hs12
+      sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf
+      sendf rctx sctx inpf outpf intr regions align heap_repr live alloc free
+      mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv
+      kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+      ft_cert /\
+    s2n_drv_footok_send s2n_server_cert_send (word 11) F n cbw pc imp hs12 sm12
+      sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf sendf
+      rctx sctx inpf outpf intr regions align heap_repr live alloc free mdr mo
+      mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss
+      pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg ft_cert /\
+    s2n_hs_send_contract_rep s2n_tls13_cert_verify_send (word 15) F n cbw pc
+      imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r
+      fair_w recvf sendf rctx sctx inpf outpf intr regions align heap_repr live
+      alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub
+      pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt
+      P cfg ft_cv /\
+    s2n_drv_footok_send s2n_tls13_cert_verify_send (word 15) F n cbw pc imp
+      hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w
+      recvf sendf rctx sctx inpf outpf intr regions align heap_repr live alloc
+      free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh
+      ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+      ft_cv /\
+    (1248 <= n ==>
+     s2n_hs_send_contract_rep s2n_tls13_server_finished_send (word 20) F n cbw
+       pc imp hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r
+       fair_w recvf sendf rctx sctx inpf outpf intr regions align heap_repr
+       live alloc free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv
+       kko pub pt dh ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko
+       ro tl tt P cfg ft_fin) /\
+    s2n_drv_footok_send s2n_tls13_server_finished_send (word 20) F n cbw pc imp
+      hs12 sm12 sk tlsb ea el ev ka kl conn blocked io iol eloc fair_r fair_w
+      recvf sendf rctx sctx inpf outpf intr regions align heap_repr live alloc
+      free mdr mo mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh
+      ptv kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+      ft_fin /\
+    (176 <= sk + n ==>
+     s2n_hs_ccs_send_contract_rep s2n_ccs_send n cbw pc imp hs12 sm12 sk tlsb
+       ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf sendf rctx
+       sctx inpf outpf intr regions align heap_repr live alloc free mdr mo mds
+       H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv
+       scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg)`;;

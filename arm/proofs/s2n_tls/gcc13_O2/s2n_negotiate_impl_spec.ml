@@ -99,9 +99,10 @@
 (* 120000 bytes of the stack (the other 11072 bytes are for the frames of    *)
 (* the drivers and of the functions that call the callbacks) and the TLS 1.2 *)
 (* tables have their first message (s2n_drv_t12). The hypotheses on the      *)
-(* handlers are s2n_drv_hyps_impl: the contracts of toplevel_handlers.ml of  *)
-(* the send handlers, the receive handlers and the change_cipher_spec        *)
-(* handlers of the tables.                                                   *)
+(* handlers are s2n_drv_hyps_impl: the repaired contracts of s2n_hsl_defs.ml *)
+(* of the send handlers, the receive handlers and the change_cipher_spec     *)
+(* handlers of the tables (each message handler with its foot ft_* and the   *)
+(* hypothesis that it holds at the states of the call: toplevel_drivers.ml). *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -124,7 +125,16 @@ let S2N_NEGOTIATE_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    aeads SEAL OPEN kv (kko:num->M) pub pt dh ptv kct kss pkv scv mpc ksz
    (sko:num->N) SIGN dps xv (xo:num->X) dhv (dho:num->D) (rko:num->R)
    (ro:num->Q) tl tt
-   P cfg g.
+   P cfg
+   (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_hrr:int64->H->tls_ghost->armstate->bool)
+   (ft_sh:int64->H->tls_ghost->armstate->bool)
+   (ft_ee:int64->H->tls_ghost->armstate->bool)
+   (ft_cert:int64->H->tls_ghost->armstate->bool)
+   (ft_cv:int64->H->tls_ghost->armstate->bool)
+   (ft_fin:int64->H->tls_ghost->armstate->bool)
+   g.
      s2n_srv_env_hyp pc imp sk 130960 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -140,6 +150,7 @@ let S2N_NEGOTIATE_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
            blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv
            mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+           ft_ch ft_cfin ft_hrr ft_sh ft_ee ft_cert ft_cv ft_fin
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_negotiate_impl) /\
@@ -180,7 +191,16 @@ let S2N_NEGOTIATE_IMPL_LOOP_GCC13_O2_STMT =
    aeads SEAL OPEN kv (kko:num->M) pub pt dh ptv kct kss pkv scv mpc ksz
    (sko:num->N) SIGN dps xv (xo:num->X) dhv (dho:num->D) (rko:num->R)
    (ro:num->Q) tl tt
-   P cfg g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 (n:num).
+   P cfg
+   (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_hrr:int64->H->tls_ghost->armstate->bool)
+   (ft_sh:int64->H->tls_ghost->armstate->bool)
+   (ft_ee:int64->H->tls_ghost->armstate->bool)
+   (ft_cert:int64->H->tls_ghost->armstate->bool)
+   (ft_cv:int64->H->tls_ghost->armstate->bool)
+   (ft_fin:int64->H->tls_ghost->armstate->bool)
+   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 (n:num).
      s2n_srv_env_hyp pc imp sk 130960 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -196,6 +216,7 @@ let S2N_NEGOTIATE_IMPL_LOOP_GCC13_O2_STMT =
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
            blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv
            mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+           ft_ch ft_cfin ft_hrr ft_sh ft_ee ft_cert ft_cv ft_fin
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_negotiate_impl + 84) /\
@@ -275,7 +296,16 @@ let S2N_NEGOTIATE_IMPL_WRITE_GCC13_O2_STMT =
    aeads SEAL OPEN kv (kko:num->M) pub pt dh ptv kct kss pkv scv mpc ksz
    (sko:num->N) SIGN dps xv (xo:num->X) dhv (dho:num->D) (rko:num->R)
    (ro:num->Q) tl tt
-   P cfg g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 (n:num).
+   P cfg
+   (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_hrr:int64->H->tls_ghost->armstate->bool)
+   (ft_sh:int64->H->tls_ghost->armstate->bool)
+   (ft_ee:int64->H->tls_ghost->armstate->bool)
+   (ft_cert:int64->H->tls_ghost->armstate->bool)
+   (ft_cv:int64->H->tls_ghost->armstate->bool)
+   (ft_fin:int64->H->tls_ghost->armstate->bool)
+   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 (n:num).
      s2n_srv_env_hyp pc imp sk 130960 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -291,6 +321,7 @@ let S2N_NEGOTIATE_IMPL_WRITE_GCC13_O2_STMT =
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
            blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv
            mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+           ft_ch ft_cfin ft_hrr ft_sh ft_ee ft_cert ft_cv ft_fin
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_negotiate_impl + 84) /\
@@ -433,7 +464,16 @@ let S2N_NEGOTIATE_IMPL_READ_GCC13_O2_STMT =
    aeads SEAL OPEN kv (kko:num->M) pub pt dh ptv kct kss pkv scv mpc ksz
    (sko:num->N) SIGN dps xv (xo:num->X) dhv (dho:num->D) (rko:num->R)
    (ro:num->Q) tl tt
-   P cfg g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 (n:num).
+   P cfg
+   (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_hrr:int64->H->tls_ghost->armstate->bool)
+   (ft_sh:int64->H->tls_ghost->armstate->bool)
+   (ft_ee:int64->H->tls_ghost->armstate->bool)
+   (ft_cert:int64->H->tls_ghost->armstate->bool)
+   (ft_cv:int64->H->tls_ghost->armstate->bool)
+   (ft_fin:int64->H->tls_ghost->armstate->bool)
+   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 (n:num).
      s2n_srv_env_hyp pc imp sk 130960 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -449,6 +489,7 @@ let S2N_NEGOTIATE_IMPL_READ_GCC13_O2_STMT =
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
            blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv
            mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+           ft_ch ft_cfin ft_hrr ft_sh ft_ee ft_cert ft_cv ft_fin
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_negotiate_impl + 84) /\
@@ -589,7 +630,16 @@ let S2N_NEGOTIATE_IMPL_TAIL_GCC13_O2_STMT =
    aeads SEAL OPEN kv (kko:num->M) pub pt dh ptv kct kss pkv scv mpc ksz
    (sko:num->N) SIGN dps xv (xo:num->X) dhv (dho:num->D) (rko:num->R)
    (ro:num->Q) tl tt
-   P cfg g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 (n:num).
+   P cfg
+   (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_hrr:int64->H->tls_ghost->armstate->bool)
+   (ft_sh:int64->H->tls_ghost->armstate->bool)
+   (ft_ee:int64->H->tls_ghost->armstate->bool)
+   (ft_cert:int64->H->tls_ghost->armstate->bool)
+   (ft_cv:int64->H->tls_ghost->armstate->bool)
+   (ft_fin:int64->H->tls_ghost->armstate->bool)
+   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 (n:num).
      s2n_srv_env_hyp pc imp sk 130960 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -605,6 +655,7 @@ let S2N_NEGOTIATE_IMPL_TAIL_GCC13_O2_STMT =
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
            blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv
            mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+           ft_ch ft_cfin ft_hrr ft_sh ft_ee ft_cert ft_cv ft_fin
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_negotiate_impl + 328) /\

@@ -41,7 +41,8 @@
 (* the first message of the TLS 1.2 tables is the ClientHello (s2n_drv_t12:  *)
 (* a fact about the tables of the image, which the statement of the function *)
 (* needs for its first iteration) and the contracts of the handlers          *)
-(* (s2n_drv_hyps_impl), which the proofs of the handlers discharge.          *)
+(* (s2n_drv_hyps_impl, with the foot ft_* of each message handler), which    *)
+(* the lifts of the handlers discharge.                                      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_stmt.ml";;
@@ -57,7 +58,16 @@ let S2N_RUNS_CLOSED_NEG_STMT =
    aeads SEAL OPEN kv (kko:num->M) pub pt dh ptv kct kss pkv scv mpc ksz
    (sko:num->N) SIGN dps xv (xo:num->X) dhv (dho:num->D) (rko:num->R)
    (ro:num->Q) tl tt
-   P cfg oc g (s:armstate).
+   P cfg
+   (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_hrr:int64->H->tls_ghost->armstate->bool)
+   (ft_sh:int64->H->tls_ghost->armstate->bool)
+   (ft_ee:int64->H->tls_ghost->armstate->bool)
+   (ft_cert:int64->H->tls_ghost->armstate->bool)
+   (ft_cv:int64->H->tls_ghost->armstate->bool)
+   (ft_fin:int64->H->tls_ghost->armstate->bool)
+   oc g (s:armstate).
      s2n_srv_env_lib pc imp sk 131072 cbw tlsb ea el ev ka kl conn io
        iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr regions
          align
@@ -73,7 +83,8 @@ let S2N_RUNS_CLOSED_NEG_STMT =
        inpf outpf intr regions align heap_repr live alloc free mdr mo
        mds H HL aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv
        kct kss pkv scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt
-       P cfg /\
+       P cfg
+           ft_ch ft_cfin ft_hrr ft_sh ft_ee ft_cert ft_cv ft_fin /\
      s2n_runs pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
        fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol inpf outpf
        heap_repr live

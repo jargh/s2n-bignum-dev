@@ -75,11 +75,13 @@
 (* The window of the statement is 130832 bytes (the frame of                 *)
 (* s2n_negotiate_impl, 128 bytes, below its 130960) and the handlers are     *)
 (* called with n = 130624. The callbacks use at most 120000 bytes of stack.  *)
-(* The hypotheses on the handlers are s2n_drv_hyps_rio: the contracts of the *)
-(* receive handlers (the ClientHello, the client's Finished) and of the      *)
-(* receive of the change_cipher_spec record. It writes the stack window, the *)
-(* thread-local block, the region of AWS-LC, the callbacks' region, errno    *)
-(* and the regions of the allocator, not *blocked.                           *)
+(* The hypotheses on the handlers are s2n_drv_hyps_rio: the repaired         *)
+(* contracts (s2n_hsl_defs.ml) of the receive handlers (the ClientHello, the *)
+(* client's Finished: each with its foot ft_ch, ft_cfin and the hypothesis   *)
+(* that the foot holds at the states of the call, toplevel_drivers.ml) and   *)
+(* of the receive of the change_cipher_spec record. It writes the stack      *)
+(* window, the thread-local block, the region of AWS-LC, the callbacks'      *)
+(* region, errno and the regions of the allocator, not *blocked.             *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -100,7 +102,10 @@ let S2N_HANDSHAKE_READ_IO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    aeads SEAL OPEN kv (kko:num->M) pub pt dh ptv kct kss pkv scv mpc ksz
    (sko:num->N) SIGN dps xv (xo:num->X) dhv (dho:num->D) (rko:num->R)
    (ro:num->Q) tl tt
-   P cfg g.
+   P cfg
+   (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
+   g.
      s2n_srv_env_hyp pc imp sk 130832 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -116,6 +121,7 @@ let S2N_HANDSHAKE_READ_IO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
            blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv
            mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+           ft_ch ft_cfin
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_handshake_read_io) /\

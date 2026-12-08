@@ -78,11 +78,14 @@
 (* The window of the statement is 130720 bytes (the frame of                 *)
 (* s2n_handshake_read_io, 112 bytes, below its 130832) and the handlers are  *)
 (* called with n = 130624. The callbacks use at most 120000 bytes of stack.  *)
-(* The hypotheses on the handlers are s2n_drv_hyps_mp: the contracts of the  *)
-(* receive handlers of the ClientHello and of the client's Finished. It      *)
-(* writes the stack window, the thread-local block, the region of AWS-LC,    *)
-(* errno and the regions of the allocator, not the callbacks' region and not *)
-(* *blocked.                                                                 *)
+(* The hypotheses on the handlers are s2n_drv_hyps_mp: the repaired          *)
+(* contracts (s2n_hsl_defs.ml) of the receive handlers of the ClientHello    *)
+(* and of the client's Finished, each with its foot (ft_ch, ft_cfin: a       *)
+(* universally quantified predicate, with the hypothesis that it holds at    *)
+(* every state that satisfies the antecedent of the contract: toplevel_      *)
+(* drivers.ml). It writes the stack window, the thread-local block, the      *)
+(* region of AWS-LC, errno and the regions of the allocator, not the         *)
+(* callbacks' region and not *blocked.                                       *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -105,7 +108,10 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    aeads SEAL OPEN kv (kko:num->M) pub pt dh ptv kct kss pkv scv mpc ksz
    (sko:num->N) SIGN dps xv (xo:num->X) dhv (dho:num->D) (rko:num->R)
    (ro:num->Q) tl tt
-   P cfg g (hb:byte list) (d:byte list).
+   P cfg
+   (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
+   g (hb:byte list) (d:byte list).
      s2n_srv_env_hyp pc imp sk 130720 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -121,6 +127,7 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
            blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv
            mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+           ft_ch ft_cfin
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_handshake_message_process) /\
@@ -154,7 +161,10 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT =
    aeads SEAL OPEN kv (kko:num->M) pub pt dh ptv kct kss pkv scv mpc ksz
    (sko:num->N) SIGN dps xv (xo:num->X) dhv (dho:num->D) (rko:num->R)
    (ro:num->Q) tl tt
-   P cfg g (hb:byte list) (d:byte list) x29_0 x19_0 x20_0 x21_0 x22_0 x23_0
+   P cfg
+   (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
+   (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
+   g (hb:byte list) (d:byte list) x29_0 x19_0 x20_0 x21_0 x22_0 x23_0
      x24_0 x25_0 x26_0 (n:num).
      s2n_srv_env_hyp pc imp sk 130720 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
@@ -171,6 +181,7 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT =
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
            blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv
            mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt P cfg
+           ft_ch ft_cfin
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_handshake_message_process + 80) /\
