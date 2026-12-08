@@ -91,6 +91,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_process_client_hello_spec.ml";;
 needs
 "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_find_name_matching_certs_keep_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_process_gen_spec.ml";;
+needs
+"arm/proofs/s2n_tls/gcc13_O2/s2n_extension_is_missing_gcontract_spec.ml";;
 needs "arm/proofs/utils/alloc_contract.ml";;
 needs "arm/proofs/s2n_tls/crypto_kex_contracts.ml";;
 
@@ -364,8 +366,9 @@ let S2N_PROCESS_CLIENT_HELLO_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      tlsb ea el ev xa xl xv dv ka kl ko regions heap_repr live conn cx (d i) (R
      i cx) (E i cx)) /\ (s2n_elp_pdata_gcc13_O2 (s2n_elp_table_gcc13_O2 iana pt
      i) (s2n_extension_id_gcc13_O2(iana i)) = word 0 ==>
-     s2n_extension_is_missing_if_missing_contract_gcc13_O2 (mfn i) 256 pc tga
-     mmf msf tlsb ea el ev conn cx (word_add conn (word(wo i))) (wl i)
+     s2n_extension_is_missing_if_missing_gcontract_gcc13_O2 (mfn i) 256 pc
+     tga mmf msf tlsb ea el ev xa xl xv dv conn cx
+     (word_add conn (word(wo i))) (wl i)
      (s2n_elp_bytes_gcc13_O2 cx (wo i) (wl i)) (mb i cx) (mw' i cx) (merr i
      cx))) /\
      ~(conn = word 0) /\
@@ -520,6 +523,7 @@ let S2N_PROCESS_CLIENT_HELLO_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      S2N_CHV2_KEEPS_LIST ccx ccp /\ word_and (word (s2n_elp_bytes_gcc13_O2 ccp
      0 4):int32) (word S2N_CHV2_WORD_KEEP) = word_and (word
      (s2n_elp_bytes_gcc13_O2 ccx 0 4):int32) (word S2N_CHV2_WORD_KEEP) /\
+     mdr m' = mdr m /\
      (forall (sn:(byte)list) (flg:int32) (cv1:byte) (sv1:byte) (rf:byte)
      (htype2:int32) (a_cur:int64) (a_ptype:int32) (av0:byte) (sm:int32)
      (eds:int32) (sc:int64) (skg:int64) (skm:int64) (scv:int64) (cc:int64)
@@ -808,7 +812,9 @@ let S2N_PROCESS_CLIENT_HELLO_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           bytes(ka, kl)) s = m1 /\ s2n_elg_error_gcc13_O2 iana resp minv merr
           mb E pt i mm cx m1 e))) \/ (exists m' ccp. s2n_elg_reach_gcc13_O2 T
           iana resp minv wo wl mw' mb R pt ccx m n m' ccp /\ (exists m1.
-          read (memory :> bytes(ka, kl)) s = m1 /\ kv m1 = kv m') /\ (exists
+          read (memory :> bytes(ka, kl)) s = m1 /\ kv m1 = kv m' /\
+          (forall q a bs. ~(q = word 0) /\ mdr m q a bs ==> mdr m1 q a bs))
+          /\ (exists
           (sn:(byte)list) (flg:int32) (cv1:byte) (sv1:byte) (rf:byte)
           (htype2:int32) (a_cur:int64) (a_ptype:int32) (av0:byte) (sm:int32)
           (eds:int32) (sc:int64) (skg:int64) (skm:int64) (scv:int64) (cc:int64)

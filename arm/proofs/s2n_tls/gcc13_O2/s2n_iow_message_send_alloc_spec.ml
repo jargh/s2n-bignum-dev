@@ -30,9 +30,13 @@
 (* s2n_send_contract_of1 fair sendf n .. inp outp intr of s2n_io_fair.ml in  *)
 (* place of the committed one: the statement has three more variables, in    *)
 (* this order, the last: inp (the other decoder of the region (io,iol)),     *)
-(* fair and n, the window of the callback. The flush has 128 + n bytes of    *)
-(* stack: n <= sk + 4144 and 224 + n <= val stackpointer say that they fit   *)
-(* in the stack region, below the 96 bytes of frame of the function.         *)
+(* fair and n, the window of the callback. The stack region has the n bytes  *)
+(* of the window of the callback in addition to the sk + 4368 bytes of the   *)
+(* callees of the function and the allocator (the first record is written by *)
+(* the contract K3 on the first sk + 4368 bytes of the region below the      *)
+(* stack pointer, and each record is sent by the flush, which has 128 + n    *)
+(* bytes of stack): (sk + n) + 4368 <= val stackpointer is the only          *)
+(* condition on the stack pointer.                                           *)
 (*                                                                           *)
 (* The content type is neither change_cipher_spec (20, the record of which   *)
 (* uses the initial parameters: a separate statement) nor application_data   *)
@@ -79,9 +83,10 @@
 (* inp(read (memory :> bytes(io,iol)) s) = inp st (for a NULL connection the *)
 (* region is stated apart from the stack and the TLS block). The frame has   *)
 (* all of out (the allocation rewrites it), the regions of the allocator and *)
-(* the stack: 96 bytes of frame and 4272 below it, and below that the window *)
-(* of sk bytes of the allocator (the stack region is word_sub stackpointer   *)
-(* (word(sk + 4368)),sk + 4368).                                             *)
+(* the stack: 96 bytes of frame and 4272 below it for the callees of the     *)
+(* function, below that the window of sk bytes of the allocator and the      *)
+(* window of n bytes of the callback (the stack region is word_sub           *)
+(* stackpointer (word((sk + n) + 4368)),(sk + n) + 4368).                    *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_message_send_spec.ml";;
@@ -109,8 +114,7 @@ let S2N_IOW_HANDSHAKE_MESSAGE_SEND_ALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
    (heap_repr:H->armstate->bool) live alloc free fm ff sk tga errf eloc mmf
    msf slf tlsb ea el ev (inp:num->byte list) (fair:bool) (n:num).
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\ 4368 <= val stackpointer /\
-     n <= sk + 4144 /\ 224 + n <= val stackpointer /\
+     aligned 16 stackpointer /\ (sk + n) + 4368 <= val stackpointer /\
      allocator_model regions align heap_repr live alloc free /\
      malloc_contract fm ea el ev sk regions heap_repr live alloc /\
      free_contract ff ea el ev sk regions heap_repr live free /\
@@ -139,10 +143,11 @@ let S2N_IOW_HANDSHAKE_MESSAGE_SEND_ALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
      ALLPAIRS nonoverlapping
       [word 0,1; word pc,libs2n_size;
        word(pc + libs2n_data),libs2n_data_size; ea,el;
-       word_sub stackpointer (word(sk + 4368)),sk + 4368;
+       word_sub stackpointer (word((sk + n) + 4368)),(sk + n) + 4368;
        tlsb,libs2n_tls_size]
       regions /\
-     ALL (nonoverlapping (word_sub stackpointer (word(sk + 4368)),sk + 4368))
+     ALL (nonoverlapping
+           (word_sub stackpointer (word((sk + n) + 4368)),(sk + n) + 4368))
       [word 0,1; word pc,libs2n_size;
        word(pc + libs2n_data),libs2n_data_size; ea,el;
        tlsb,libs2n_tls_size] /\
@@ -150,7 +155,7 @@ let S2N_IOW_HANDSHAKE_MESSAGE_SEND_ALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
       [word 0,1; word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
        ea,el] /\
      ALL (nonoverlapping (io,iol))
-      [word_sub stackpointer (word(sk + 4368)),sk + 4368;
+      [word_sub stackpointer (word((sk + n) + 4368)),(sk + n) + 4368;
        tlsb,libs2n_tls_size] /\
      (~(conn = word 0)
       ==> ~(blocked = word 0) /\ ~(ct = word 20) /\ ~(ct = word 23) /\
@@ -159,7 +164,7 @@ let S2N_IOW_HANDSHAKE_MESSAGE_SEND_ALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
           val conn + s2n_connection_size <= 2 EXP 64 /\
           val irc <= val iwc /\ val iodata + val iwc <= 2 EXP 64 /\
           PAIRWISE nonoverlapping
-           [word_sub stackpointer (word(sk + 4368)),sk + 4368;
+           [word_sub stackpointer (word((sk + n) + 4368)),(sk + n) + 4368;
             tlsb,libs2n_tls_size; conn,s2n_connection_size;
             cpar,s2n_crypto_parameters_size; io,iol;
             eloc,4; blocked,4; ka,kl; cs,s2n_cipher_suite_size;
@@ -180,7 +185,8 @@ let S2N_IOW_HANDSHAKE_MESSAGE_SEND_ALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
             (CONS (word pc,libs2n_size) (CONS (ea,el) regions))) /\
           (~(cfg = word 0)
            ==> ALL (nonoverlapping (cfg,s2n_config_size))
-                (CONS (word_sub stackpointer (word(sk + 4368)),sk + 4368)
+                (CONS (word_sub stackpointer (word((sk + n) + 4368)),
+                       (sk + n) + 4368)
                  (CONS (tlsb,libs2n_tls_size)
                   (CONS (conn,s2n_connection_size)
                    (CONS (cpar,s2n_crypto_parameters_size)
@@ -540,10 +546,12 @@ let S2N_IOW_HANDSHAKE_MESSAGE_SEND_ALLOC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            (if conn = word 0
             then MAYCHANGE [memory :> bytes(word_sub stackpointer
-                                             (word(sk + 4368)),sk + 4368);
+                                             (word((sk + n) + 4368)),
+                                            (sk + n) + 4368);
                             memory :> bytes(tlsb,libs2n_tls_size)]
             else MAYCHANGE [memory :> bytes(word_sub stackpointer
-                                             (word(sk + 4368)),sk + 4368);
+                                             (word((sk + n) + 4368)),
+                                            (sk + n) + 4368);
                             memory :> bytes(tlsb,libs2n_tls_size);
                             memory :> bytes(blocked,4);
                             memory :> bytes(conn,4);
