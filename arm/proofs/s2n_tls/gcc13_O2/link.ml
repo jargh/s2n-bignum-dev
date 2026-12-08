@@ -561,6 +561,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_timer_start_ek_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_apply_error_blinding_ek_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_blinding_ek.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_find_name_matching_certs_keep_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_establish_session_gen_proof.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -1851,6 +1852,9 @@ let S2N_CONNECTION_APPLY_ERROR_BLINDING_EK_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 let S2N_CONN_FIND_NAME_MATCHING_CERTS_KEEP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close
    S2N_CONN_FIND_NAME_MATCHING_CERTS_KEEP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+
+let S2N_ESTABLISH_SESSION_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_ESTABLISH_SESSION_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 relative_report ();;
 
