@@ -150,7 +150,11 @@ let s2n_neg_post = new_definition
 (* and a handler: for a message that the server sends, the bytes of the      *)
 (* message (header and body) from its start to its write cursor, read cursor *)
 (* 0; for a message that the server receives, the unread bytes (the body,    *)
-(* the header having been parsed) between the cursors.                       *)
+(* the header having been parsed) between the cursors: the read cursor is    *)
+(* the 32-bit value that the code adds, zero-extended, to the blob pointer   *)
+(* (word rc with rc = val of the 32-bit read), the write cursor is that plus *)
+(* the length of the body, and the body is shorter than 2^24 bytes: the      *)
+(* length field of the header of a handshake message has 3 bytes.            *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_srv_io_msg = new_definition
@@ -169,21 +173,21 @@ let s2n_srv_io_msg = new_definition
 
 let s2n_srv_io_body = new_definition
  `s2n_srv_io_body (conn:int64) (body:byte list) (s:armstate) <=>
-    ?rc. read (memory :> bytes32
+    let rc = val(read (memory :> bytes32
                 (word_add conn
-                  (word s2n_connection__handshake__io__read_cursor))) s =
-         word rc /\
-         read (memory :> bytes32
-                (word_add conn
-                  (word s2n_connection__handshake__io__write_cursor))) s =
-         word(rc + LENGTH body) /\
-         read (memory :> bytelist
-                (word_add
-                  (read (memory :> bytes64
-                          (word_add conn
-                            (word s2n_connection__handshake__io__blob__data)))
-                        s) (word rc),
-                 LENGTH body)) s = body`;;
+                  (word s2n_connection__handshake__io__read_cursor))) s) in
+    read (memory :> bytes32
+           (word_add conn
+             (word s2n_connection__handshake__io__write_cursor))) s =
+    word(rc + LENGTH body) /\
+    read (memory :> bytelist
+           (word_add
+             (read (memory :> bytes64
+                     (word_add conn
+                       (word s2n_connection__handshake__io__blob__data))) s)
+             (word rc),
+            LENGTH body)) s = body /\
+    LENGTH body < 2 EXP 24`;;
 
 (* The invariant at a receive handler: the message m (header and body) that  *)
 (* the driver has parsed from the records read is the pending message of the *)

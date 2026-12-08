@@ -20,6 +20,7 @@
 needs "common/tls13_server_checks.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_stmt.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_handlers.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_drivers.ml";;
 
 t128_check "2.1"
   "s2n_runs and s2n_neg_post carry the callbacks and their contexts"
@@ -133,7 +134,8 @@ t140_check "5.6"
      [s2n_srv_io_ccs; s2n_int_stuffer; s2n_int_bufs; s2n_conn_suite;
       s2n_int_sid; s2n_int_ch; s2n_int_misc; s2n_int_hashes; s2n_int_secrets;
       s2n_int_choice; s2n_int_aead; s2n_int_kex; s2n_srv_int_core;
-      s2n_srv_int2; s2n_absorbed; s2n_rel_hash_fl])) "true";;
+      s2n_srv_int2; s2n_absorbed; s2n_rel_hash_fl; s2n_int_hio;
+      s2n_int_heap])) "true";;
 
 t140_check "5.7"
   "the hash relation of the memory part with no event in flight: s2n_rel_hash"
@@ -200,5 +202,176 @@ t146_check "1.5"
       s2n_srv_mem_in; s2n_srv_io_hmsg; s2n_srv_inv_send_in;
       s2n_srv_inv_pend_in; s2n_hs_send_contract_in; s2n_hs_recv_contract_in;
       s2n_hs_ccs_send_contract_in; s2n_hs_ccs_recv_contract_in])) "true";;
+
+(* ---- the heap part and the new conjuncts (toplevel_foot.ml, T159) ------- *)
+
+let t159_check id desc got expect =
+  Printf.printf "T159 %-6s %s %s (got %s, expected %s)\n%!" id
+    (if got = expect then "PASS" else "FAIL") desc got expect;;
+
+(* an equation f m1 = f m2 of the decoder named f, inside a term *)
+let t159_has_tie tm f =
+  can (find_term (fun t -> is_eq t &&
+         (let l = lhand t and r = rand t in
+          is_comb l && is_comb r &&
+          (try name_of(rator l) = f && name_of(rator r) = f &&
+               name_of(rand l) = "m1" && name_of(rand r) = "m2"
+           with Failure _ -> false)))) tm;;
+
+t159_check "1.1"
+  "the fields say that the type of the TLS 1.3 machine is a full handshake \
+   of the compatibility mode with its message number in the row"
+  (string_of_bool(forall (fun th ->
+     has_sub (def_rhs th)
+       `sm = 2 ==> ~(tls13_handshake_gcc13_O2 t = []) /\
+                   ODD(t DIV FULL_HANDSHAKE) /\
+                   ODD(t DIV MIDDLEBOX_COMPAT) /\
+                   mn < LENGTH(tls13_handshake_gcc13_O2 t)`)
+     [s2n_srv_fields; s2n_srv_fields_in])) "true";;
+
+t159_check "1.2"
+  "s2n_cfg_ok pins the callbacks of the APP rows of the contract audit"
+  (string_of_bool(forall (fun a -> has_sub (def_rhs s2n_cfg_ok) a)
+     [`read (memory :> bytes64
+              (word_add config (word s2n_config__early_data_cb))) s = word 0`;
+      `read (memory :> bytes64
+              (word_add config (word s2n_config__cache_delete))) s = word 0`;
+      `read (memory :> bytes64
+              (word_add conn (word s2n_connection__secret_cb))) s = word 0`;
+      `read (memory :> bytes64
+              (word_add conn
+                (word s2n_connection__async_offload_op__op_data_free))) s =
+       word 0`])) "true";;
+
+t159_check "1.3"
+  "the core of the internal part, between calls and inside, has the heap \
+   conjuncts: handshake.io (the messages of the trace) and the heap (the \
+   messages processed)"
+  (string_of_bool(forall (fun th ->
+     has_sub (def_rhs th)
+       `s2n_int_hio (conn:int64) (live:H->(int64#num)list) (h:H)
+          (tls_ev_msgs (tls_g_tr g)) (s:armstate)` &&
+     has_sub (def_rhs th)
+       `s2n_int_heap (pc:num) (cfg:tls_cfg) (conn:int64)
+          (live:H->(int64#num)list) (h:H)
+          (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) (s:armstate)`)
+     [s2n_srv_int_core; s2n_drv_int_core])) "true";;
+
+t159_check "1.4"
+  "the heap conjunct: the owned blocks are live and disjoint, the pointees \
+   that the invariant reads are in the image or in a live block apart from \
+   them"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_heap)
+       `ALL (\b. SND b = 0 \/ MEM b ((live:H->(int64#num)list) (h:H)))
+            (s2n_owned (conn:int64) (s:armstate))` &&
+     has_sub (def_rhs s2n_int_heap)
+       `s2n_int_shape (conn:int64) (s:armstate)` &&
+     has_sub (def_rhs s2n_int_heap)
+       `PAIRWISE nonoverlapping (s2n_owned (conn:int64) (s:armstate))` &&
+     has_sub (def_rhs s2n_int_heap)
+       `EX (contained (r:int64#num))
+           [word 0,4096; word pc,libs2n_size;
+            word(pc + libs2n_data),libs2n_data_size]` &&
+     has_sub (def_rhs s2n_int_heap)
+       `EX (contained (r:int64#num)) ((live:H->(int64#num)list) (h:H)) /\
+        ALL (nonoverlapping r) (s2n_owned (conn:int64) (s:armstate))`))
+  "true";;
+
+t159_check "1.5"
+  "the footprint and the owned blocks are definitions without hypotheses \
+   (and, but for the recursions, without free variables)"
+  (string_of_bool(
+     forall (fun th -> hyp th = [] && frees(concl th) = [])
+       [s2n_fp_be16; s2n_fp_cert; s2n_fp_default_certs;
+        s2n_fp_cfg_rel; s2n_fp_map_entry; s2n_fp_cfg_ok;
+        s2n_fp_suite; s2n_fp_config; s2n_fp_kex; s2n_fp_choice;
+        s2n_fp_foreign; s2n_fp_blk;
+        s2n_owned; s2n_int_shape;
+        s2n_int_hio; s2n_int_heap] &&
+     forall (fun th -> hyp th = [])
+       [s2n_fp_suites; s2n_fp_codes; s2n_fp_read_codes; s2n_fp_chain;
+        s2n_fp_certs; s2n_fp_map_only])) "true";;
+
+t159_check "1.6"
+  "the stored choices have the PRF algorithm of the suite in its struct, the \
+   hashes have the table of the digest algorithms, handshake.io has the \
+   room of the first message, and the key exchange says when the client's \
+   key object is NULL"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_choice)
+       `read (memory :> bytes32
+         (word_add
+           (read (memory :> bytes64
+                   (word_add
+                     (read (memory :> bytes64
+                             (word_add (conn:int64)
+                                       (word s2n_connection__secure)))
+                           (s:armstate))
+                     (word s2n_crypto_parameters__cipher_suite))) s)
+           (word s2n_cipher_suite__prf_alg))) s =
+        word(tls_suite_prf (cs:int16))` &&
+     has_sub (def_rhs s2n_int_hashes)
+       `read (memory :> bytes(word(pc + data_s2n_evp_mds),72)) (s:armstate) =
+        s2n_evp_mds_gcc13_O2 (mds:num->int64)` &&
+     has_sub (def_rhs s2n_int_hio)
+       `LENGTH(HD (ms:(byte list)list)) <= hsize` &&
+     has_sub (def_rhs s2n_int_hio) `17413 <= hsize` &&
+     has_sub (def_rhs s2n_int_kex)
+       `((peer:int64) = word 0 <=>
+         ~tls_has_share (ch:tls_client_hello) (grp:int16))`)) "true";;
+
+t159_check "1.7"
+  "the ties of the key agreement group keep the key objects of the \
+   certificates (pkv m1 = pkv m2)"
+  (string_of_bool(
+     can (find_term (fun t -> is_imp t &&
+            t159_has_tie (lhand t) "kko" && t159_has_tie (rand t) "pkv" &&
+            t159_has_tie (rand t) "xv" && t159_has_tie (rand t) "ro"))
+         (def_rhs s2n_lib_ties))) "true";;
+
+t159_check "1.8"
+  "the environment has the static and the initialised data of the library"
+  (string_of_bool(
+     has_sub (def_rhs s2n_srv_env) `s2n_lib_static pc s` &&
+     has_sub (def_rhs s2n_srv_env) `s2n_lib_init pc s` &&
+     forall (fun th -> hyp th = [] && frees(concl th) = [])
+       [s2n_lib_static; s2n_lib_init])) "true";;
+
+t159_check "1.9"
+  "the configuration facts that the EncryptedExtensions sender needs: the \
+   application protocol has a 0 byte, there are no QUIC transport \
+   parameters and no maximum fragment length is negotiated; the extensions \
+   requested are those of the last ClientHello; the static fields of the \
+   five types of the EncryptedExtensions and the count of their list"
+  (string_of_bool(
+     has_sub (def_rhs s2n_cfg_ok)
+       `MEM (word 0:byte)
+          (read (memory :> bytelist
+            (word_add conn (word s2n_connection__application_protocol),
+             s2n_connection__application_protocol_size)) s)` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `read (memory :> bytes32
+          (word_add conn
+            (word s2n_connection__our_quic_transport_parameters__size))) s =
+        word 0` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `read (memory :> bytes8
+          (word_add conn (word s2n_connection__negotiated_mfl_code))) s =
+        word 0` &&
+     has_sub (def_rhs s2n_int_ch)
+       `ODD(read (memory :> bytes
+              (word_add conn
+                (word s2n_connection__extension_requests_received),3)) s DIV
+            2 EXP s2n_extension_id_gcc13_O2 (word 16))
+        ==> ~(tls_ch_ext ch (word 16) = NONE)` &&
+     has_sub (def_rhs s2n_lib_static)
+       `read (memory :> bytes8(word(pc + data_extension_lists +
+          s2n_extension_type_list_size * 4 +
+          s2n_extension_type_list__count))) s = word 5` &&
+     has_sub (def_rhs s2n_lib_static)
+       `read (memory :> bytes16(word(pc +
+          data_s2n_quic_transport_parameters_extension +
+          s2n_extension_type__iana_value))) s = word 57`)) "true";;
 
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;

@@ -20,6 +20,7 @@ needs "common/tls13_server_machine.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/tls13_tables_rfc.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_recv_stuffer_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_send_stuffer_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_parse_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_negotiate"; "s2n_connection_size"; "s2n_connection__mode";
@@ -152,6 +153,30 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__handshake__end_of_messages";
    "s2n_connection__deserialized_conn";
    "s2n_connection__handshake__io__high_water_mark"; "APPLICATION_DATA";
+   "s2n_config__early_data_cb"; "s2n_config__cache_delete";
+   "s2n_connection__secret_cb";
+   "s2n_connection__async_offload_op__op_data_free";
+   "data_hello_retry_req_random"; "data_extension_lists";
+   "data_s2n_extension_ianas_to_ids";
+   "data_s2n_server_supported_versions_extension";
+   "data_s2n_server_cookie_extension"; "data_s2n_server_key_share_extension";
+   "data_s2n_server_psk_extension"; "s2n_extension_type_list_size";
+   "s2n_extension_type_list__count"; "s2n_extension_type__iana_value";
+   "s2n_extension_type__is_response"; "s2n_extension_type__minimum_version";
+   "data_s2n_ecc_curve_x25519"; "data_s2n_ecc_curve_secp521r1";
+   "data_s2n_ecc_curve_secp384r1"; "data_s2n_ecc_curve_secp256r1";
+   "data_s2n_tls13_chacha20_poly1305_sha256";
+   "data_s2n_tls13_aes_256_gcm_sha384"; "data_s2n_tls13_aes_128_gcm_sha256";
+   "data_s2n_server_server_name_extension";
+   "data_s2n_server_max_fragment_length_extension";
+   "data_s2n_server_alpn_extension";
+   "data_s2n_quic_transport_parameters_extension";
+   "data_s2n_server_early_data_indication_extension";
+   "s2n_connection__application_protocol";
+   "s2n_connection__our_quic_transport_parameters__size";
+   "s2n_connection__negotiated_mfl_code";
+   "s2n_cipher_suite__prf_alg"; "data_initialized";
+   "data_s2n_fips_mode_enabled";
    "S2N_ERR_IO_BLOCKED"];;
 
 (* ------------------------------------------------------------------------- *)
@@ -360,15 +385,32 @@ let s2n_map_only = define
 (* that makes the call that completes the handshake send one more record     *)
 (* and rotate the server's sending keys: legal in RFC 8446, 4.6.3, but not a *)
 (* message of the trace; found by the scan of the public setters of the      *)
-(* fourth revision). The configuration fields that the code *)
-(* reachable from s2n_negotiate reads, and the public setters, were scanned  *)
-(* for further settings of this kind (the scope survey: the field list, the  *)
-(* list of the setters and their dispositions; section 8 item 8 of the       *)
-(* design). The other conditions of section 8 of the design (no ALPN list,   *)
-(* no maximum fragment length, no OCSP or SCT, signatures below 2^16 bytes,  *)
-(* messages below the size of the buffers) are not read by this definition;  *)
-(* they are listed there. The security policy is s2n_cfg_rel's (a policy     *)
-(* with a TLS 1.3 suite and without KEM groups).                             *)
+(* fourth revision). The application's callbacks that the contracts of the   *)
+(* path guard (CONTRACT_AUDIT.md, the APP rows) are NULL: the key log, the   *)
+(* event callbacks, the asynchronous private key and offload callbacks (all  *)
+(* above), the early data callback and the session cache delete callback of  *)
+(* the configuration, the secret callback of the connection and the          *)
+(* op_data_free of its asynchronous offload operation (the last four are the *)
+(* first conjuncts of the tail: none of them is reached in the scope, but a  *)
+(* contract of a callee through such a pointer is an antecedent of the       *)
+(* statements, and NULL is what the final theorem can show for it). The last *)
+(* three conjuncts are about the connection and the EncryptedExtensions: the *)
+(* application protocol is a string (it has a 0 byte: no ALPN protocol is    *)
+(* negotiated, the connection is zeroed when it is made and only the         *)
+(* negotiation of an ALPN protocol writes it, which the configuration        *)
+(* without an ALPN list never does), there are no QUIC transport parameters  *)
+(* (size 0: only the QUIC setter sets it) and no maximum fragment length is  *)
+(* negotiated (code 0: a configuration that does not accept the extension    *)
+(* never sets it): the extensions of those kinds are not sent in the scope.  *)
+(* The configuration fields that the code reachable from s2n_negotiate       *)
+(* reads, and the public setters, were scanned for further settings of this  *)
+(* kind (the scope survey: the field list, the list of the setters and their *)
+(* dispositions; section 8 item 8 of the design). The other conditions of    *)
+(* section 8 of the design (no ALPN list, no maximum fragment length         *)
+(* setting, no OCSP or SCT, signatures below 2^16 bytes, messages below the  *)
+(* size of the buffers) are not read by this definition; they are listed     *)
+(* there. The security policy is s2n_cfg_rel's (a policy with a TLS 1.3      *)
+(* suite and without KEM groups).                                            *)
 
 let s2n_cfg_ok = new_definition
  `s2n_cfg_ok (pc:num) (conn:int64) (s:armstate) <=>
@@ -450,7 +492,28 @@ let s2n_cfg_ok = new_definition
           (read (memory :> bytes64 (word_add map (word s2n_map__table))) s)
           (val(read (memory :> bytes32
                      (word_add map (word s2n_map__capacity))) s))
-          (MAP SND (s2n_default_certs config s)) s)`;;
+          (MAP SND (s2n_default_certs config s)) s) /\
+    read (memory :> bytes64
+           (word_add config (word s2n_config__early_data_cb))) s = word 0 /\
+    read (memory :> bytes64
+           (word_add config (word s2n_config__cache_delete))) s = word 0 /\
+    read (memory :> bytes64
+           (word_add conn (word s2n_connection__secret_cb))) s = word 0 /\
+    read (memory :> bytes64
+           (word_add conn
+             (word s2n_connection__async_offload_op__op_data_free))) s =
+    word 0 /\
+    MEM (word 0:byte)
+        (read (memory :> bytelist
+          (word_add conn (word s2n_connection__application_protocol),
+           s2n_connection__application_protocol_size)) s) /\
+    read (memory :> bytes32
+           (word_add conn
+             (word s2n_connection__our_quic_transport_parameters__size))) s =
+    word 0 /\
+    read (memory :> bytes8
+           (word_add conn (word s2n_connection__negotiated_mfl_code))) s =
+    word 0`;;
 
 (* The position of the handshake in the tables (state machine sm, handshake  *)
 (* type t, message number mn) and the events done: before the ClientHello is *)
@@ -486,7 +549,29 @@ let s2n_rel_progress = new_definition
 (* (mode 0), not inside a call (negotiate_in_use 0), at the position (sm, t, *)
 (* mn) of the tables, and the protocol version 1.3 once the ServerHello is   *)
 (* sent; and the bytes read from the callback and not yet processed as a     *)
-(* record: the partial header, then the unread bytes of buffer_in.           *)
+(* record: the partial header, then the unread bytes of buffer_in. With the  *)
+(* TLS 1.3 state machine (sm = 2) the handshake type t has entries in the    *)
+(* table of handshakes (tls13_handshake t is not empty: a complete handshake *)
+(* of TLS13_RFC_COMPLETE_GCC13_O2 or one of the 4 prefixes of                *)
+(* TLS13_RFC_PREFIXES_GCC13_O2 in tls13_tables_rfc.ml; the other 225 types   *)
+(* have rows of CLIENT_HELLO only), is one of the full handshakes with the   *)
+(* server's Certificate (FULL_HANDSHAKE, not a PSK handshake: s2n_tls13_     *)
+(* secrets and the abstract machine require a Certificate and a Certificate  *)
+(* Verify before the server's Finished, tls_srv_auth_ok) in the middlebox    *)
+(* compatibility mode (MIDDLEBOX_COMPAT: QUIC is off, and the server sends   *)
+(* its change_cipher_spec record after the first ServerHello or HelloRetry   *)
+(* Request, which RFC 8446, D.4 requires when the ClientHello has a session  *)
+(* id, tls_srv_ccs_first) and the message number is in the entries of the    *)
+(* row (the last is APPLICATION_DATA). The drivers read the entry of the     *)
+(* table at the message number as the next event of the machine: with these  *)
+(* facts it is one that RFC 8446, A.2 allows after the trace (the lemma      *)
+(* TLS13_ENTRY_EVENT of tls13_entry_event.ml; with a type that only has      *)
+(* entries it need not be: a PSK type has no Certificate before the          *)
+(* Finished, a type without the compatibility mode sends no change_cipher_   *)
+(* spec record after a ServerHello whose ClientHello had a session id, and   *)
+(* the row after its last entry is CLIENT_HELLO again). The types of the     *)
+(* image in the scope are 35 and 51 (HELLO_RETRY_REQUEST added), the only    *)
+(* types at the states of the regressions.                                   *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_srv_fields = new_definition
@@ -505,7 +590,10 @@ let s2n_srv_fields = new_definition
      and mn = val(read (memory :> bytes32
                 (word_add conn
                   (word s2n_connection__handshake__message_number))) s) in
-     t < 256 /\ mn < 30 /\ s2n_rel_progress sm t mn tr) /\
+     t < 256 /\ mn < 30 /\ s2n_rel_progress sm t mn tr /\
+     (sm = 2 ==> ~(tls13_handshake_gcc13_O2 t = []) /\
+                 ODD(t DIV FULL_HANDSHAKE) /\ ODD(t DIV MIDDLEBOX_COMPAT) /\
+                 mn < LENGTH(tls13_handshake_gcc13_O2 t))) /\
     (tls_sent_sh (tls_ev_msgs tr)
      ==> read (memory :> bytes8
                 (word_add conn
@@ -699,6 +787,172 @@ let s2n_rel_rec = new_definition
 (* toplevel_internal.ml: it has s2n_srv_io_state, s2n_srv_out and            *)
 (* s2n_rel_rec above as its first parts.                                     *)
 
+(* The initialised data of the image that the committed theorems of the      *)
+(* handlers of the hello messages read through the library's own pointers    *)
+(* (TOPLEVEL_DESIGN.md 7.3): the bytes that are not relocated slots.         *)
+(*                                                                           *)
+(*  s2n_lib_static pc s (STATIC: the initialisers of the image, which the    *)
+(*  loader copies and nothing writes): the 32 bytes of the random of the     *)
+(*  HelloRetryRequest; the counts of the lists hello_retry_request_          *)
+(*  extensions (entry 1 of extension_lists) and tls13_server_hello_          *)
+(*  extensions (entry 3): 3; the types supported_versions (43, response,     *)
+(*  from version 0), cookie (44, not a response, from 34), key_share (51,    *)
+(*  response, 34) and pre_shared_key (41, response, 34) (the fields of an    *)
+(*  extension type are iana_value (16 bits), is_response (8 bits) and        *)
+(*  minimum_version (16 bits at 4)); the table of the ids of the 60 ianas    *)
+(*  of the extensions; the descriptors of the curves x25519 (29, nid 948,    *)
+(*  share of 32 bytes), secp521r1 (25, 716, 133), secp384r1 (24, 715, 97)    *)
+(*  and secp256r1 (23, 415, 65) (iana at 0, libcrypto nid at 4, share size   *)
+(*  at 16); the three TLS 1.3 cipher suites with their iana values and the   *)
+(*  algorithm of their PRF in s2n-tls (SHA-256: 4, SHA-384: 5); and, for     *)
+(*  the EncryptedExtensions, the count of the list (entry 4 of               *)
+(*  extension_lists: 5) and the fields of its five types: server_name (0,    *)
+(*  response, from version 0), max_fragment_length (1, response, 0), alpn    *)
+(*  (16, response, 0), quic_transport_parameters (57, not a response, 34)    *)
+(*  and early_data_indication (42, response, 0).                             *)
+(*                                                                           *)
+(*  s2n_lib_init pc s (INIT: what s2n_init leaves, the hypothesis that the   *)
+(*  library is initialised): the flag initialized is 1 and the FIPS mode is  *)
+(*  off (AWS-LC without FIPS). The table of the digest algorithms of AWS-LC  *)
+(*  (data_s2n_evp_mds) holds the objects of the decoders mds of the digest   *)
+(*  contracts: s2n_int_hashes has that fact, which names mds. The callbacks  *)
+(*  of the allocator (data_s2n_mem_malloc_cb and _free_cb) are NOT stated    *)
+(*  here: they are relocated slots (relocs.ml) that s2n_srv_env already says *)
+(*  hold the mlock implementations that the loader writes (and s2n_init      *)
+(*  leaves unless S2N_DONT_MLOCK is set), while the committed theorems of    *)
+(*  s2n_alloc, s2n_realloc and s2n_free are for the implementations without  *)
+(*  mlock: both cannot hold of one slot.                                     *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_lib_static = new_definition
+ `s2n_lib_static (pc:num) (s:armstate) <=>
+    read (memory :> bytes(word(pc + data_hello_retry_req_random),32)) s =
+    num_of_bytelist tls_hello_retry_request_random /\
+    read (memory :> bytes8(word(pc + data_extension_lists +
+          s2n_extension_type_list_size * 1 +
+          s2n_extension_type_list__count))) s = word 3 /\
+    read (memory :> bytes8(word(pc + data_extension_lists +
+          s2n_extension_type_list_size * 3 +
+          s2n_extension_type_list__count))) s = word 3 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_server_supported_versions_extension +
+          s2n_extension_type__iana_value))) s = word 43 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_server_supported_versions_extension +
+          s2n_extension_type__is_response))) s = word 1 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_server_supported_versions_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc + data_s2n_server_cookie_extension +
+          s2n_extension_type__iana_value))) s = word 44 /\
+    read (memory :> bytes8(word(pc + data_s2n_server_cookie_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc + data_s2n_server_cookie_extension +
+          s2n_extension_type__minimum_version))) s = word 34 /\
+    read (memory :> bytes16(word(pc + data_s2n_server_key_share_extension +
+          s2n_extension_type__iana_value))) s = word 51 /\
+    read (memory :> bytes8(word(pc + data_s2n_server_key_share_extension +
+          s2n_extension_type__is_response))) s = word 1 /\
+    read (memory :> bytes16(word(pc + data_s2n_server_key_share_extension +
+          s2n_extension_type__minimum_version))) s = word 34 /\
+    read (memory :> bytes16(word(pc + data_s2n_server_psk_extension +
+          s2n_extension_type__iana_value))) s = word 41 /\
+    read (memory :> bytes8(word(pc + data_s2n_server_psk_extension +
+          s2n_extension_type__is_response))) s = word 1 /\
+    read (memory :> bytes16(word(pc + data_s2n_server_psk_extension +
+          s2n_extension_type__minimum_version))) s = word 34 /\
+    (!i. i < 60
+         ==> read (memory :> bytes8(word(pc +
+               data_s2n_extension_ianas_to_ids + i))) s =
+             word(s2n_extension_id_gcc13_O2(word i))) /\
+    read (memory :> bytes16(word(pc + data_s2n_ecc_curve_x25519))) s =
+    word 29 /\
+    read (memory :> bytes32(word(pc + data_s2n_ecc_curve_x25519 + 4))) s =
+    word 948 /\
+    read (memory :> bytes8(word(pc + data_s2n_ecc_curve_x25519 + 16))) s =
+    word 32 /\
+    read (memory :> bytes16(word(pc + data_s2n_ecc_curve_secp521r1))) s =
+    word 25 /\
+    read (memory :> bytes32(word(pc + data_s2n_ecc_curve_secp521r1 + 4))) s =
+    word 716 /\
+    read (memory :> bytes8(word(pc + data_s2n_ecc_curve_secp521r1 + 16))) s =
+    word 133 /\
+    read (memory :> bytes16(word(pc + data_s2n_ecc_curve_secp384r1))) s =
+    word 24 /\
+    read (memory :> bytes32(word(pc + data_s2n_ecc_curve_secp384r1 + 4))) s =
+    word 715 /\
+    read (memory :> bytes8(word(pc + data_s2n_ecc_curve_secp384r1 + 16))) s =
+    word 97 /\
+    read (memory :> bytes16(word(pc + data_s2n_ecc_curve_secp256r1))) s =
+    word 23 /\
+    read (memory :> bytes32(word(pc + data_s2n_ecc_curve_secp256r1 + 4))) s =
+    word 415 /\
+    read (memory :> bytes8(word(pc + data_s2n_ecc_curve_secp256r1 + 16))) s =
+    word 65 /\
+    read (memory :> bytelist(word(pc +
+          data_s2n_tls13_aes_128_gcm_sha256 + s2n_cipher_suite__iana_value),
+          2)) s = [word 0x13; word 0x01] /\
+    read (memory :> bytes32(word(pc + data_s2n_tls13_aes_128_gcm_sha256 +
+          s2n_cipher_suite__prf_alg))) s = word 4 /\
+    read (memory :> bytelist(word(pc +
+          data_s2n_tls13_aes_256_gcm_sha384 + s2n_cipher_suite__iana_value),
+          2)) s = [word 0x13; word 0x02] /\
+    read (memory :> bytes32(word(pc + data_s2n_tls13_aes_256_gcm_sha384 +
+          s2n_cipher_suite__prf_alg))) s = word 5 /\
+    read (memory :> bytelist(word(pc +
+          data_s2n_tls13_chacha20_poly1305_sha256 +
+          s2n_cipher_suite__iana_value),2)) s = [word 0x13; word 0x03] /\
+    read (memory :> bytes32(word(pc + data_s2n_tls13_chacha20_poly1305_sha256 +
+          s2n_cipher_suite__prf_alg))) s = word 4 /\
+    read (memory :> bytes8(word(pc + data_extension_lists +
+          s2n_extension_type_list_size * 4 +
+          s2n_extension_type_list__count))) s = word 5 /\
+    read (memory :> bytes16(word(pc + data_s2n_server_server_name_extension +
+          s2n_extension_type__iana_value))) s = word 0 /\
+    read (memory :> bytes8(word(pc + data_s2n_server_server_name_extension +
+          s2n_extension_type__is_response))) s = word 1 /\
+    read (memory :> bytes16(word(pc + data_s2n_server_server_name_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_server_max_fragment_length_extension +
+          s2n_extension_type__iana_value))) s = word 1 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_server_max_fragment_length_extension +
+          s2n_extension_type__is_response))) s = word 1 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_server_max_fragment_length_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc + data_s2n_server_alpn_extension +
+          s2n_extension_type__iana_value))) s = word 16 /\
+    read (memory :> bytes8(word(pc + data_s2n_server_alpn_extension +
+          s2n_extension_type__is_response))) s = word 1 /\
+    read (memory :> bytes16(word(pc + data_s2n_server_alpn_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_quic_transport_parameters_extension +
+          s2n_extension_type__iana_value))) s = word 57 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_quic_transport_parameters_extension +
+          s2n_extension_type__is_response))) s = word 0 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_quic_transport_parameters_extension +
+          s2n_extension_type__minimum_version))) s = word 34 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_server_early_data_indication_extension +
+          s2n_extension_type__iana_value))) s = word 42 /\
+    read (memory :> bytes8(word(pc +
+          data_s2n_server_early_data_indication_extension +
+          s2n_extension_type__is_response))) s = word 1 /\
+    read (memory :> bytes16(word(pc +
+          data_s2n_server_early_data_indication_extension +
+          s2n_extension_type__minimum_version))) s = word 0`;;
+
+let s2n_lib_init = new_definition
+ `s2n_lib_init (pc:num) (s:armstate) <=>
+    read (memory :> bytes8(word(pc + data_initialized))) s = word 1 /\
+    read (memory :> bytes8(word(pc + data_s2n_fips_mode_enabled))) s =
+    word 0`;;
+
 (* The writable data of the image, as the loader leaves it and as the code   *)
 (* of s2n_negotiate and its callees need it: the relocated slots (the GOT    *)
 (* slots and the pointers of the tables and of the extension lists) for the  *)
@@ -718,7 +972,8 @@ let s2n_srv_env = new_definition
     read (memory :> bytes(word(pc + data_handshakes),32768)) s = hs12 /\
     read (memory :> bytes(word(pc + data_state_machine),504)) s = sm12 /\
     read (memory :> bytes8(word(pc + data_s_s2n_stack_traces_enabled))) s =
-    word 0`;;
+    word 0 /\
+    s2n_lib_static pc s /\ s2n_lib_init pc s`;;
 
 (* THE MEMORY PART OF THE INVARIANT.                                         *)
 

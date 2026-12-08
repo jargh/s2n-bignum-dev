@@ -28,6 +28,17 @@
 (*    owns its blob (the flag alloced), the blob is NULL or a live block of  *)
 (*    the allocator of the size of the blob; the stuffer `in` is NULL or the *)
 (*    view of buffer_in after the 5 bytes of the record header;              *)
+(*  - s2n_int_hio: handshake.io owns its blob (the flag alloced) and, until  *)
+(*    the handshake is complete (the driver resizes it to size 0 and a NULL  *)
+(*    blob at the end of the call that completes it), the blob is a live     *)
+(*    block that is not the connection, of at least 17413 bytes (the size    *)
+(*    of a connection that is made) with room for the first message once a   *)
+(*    message is in the trace;                                               *)
+(*  - s2n_int_heap (toplevel_foot.ml): the blocks that the connection owns   *)
+(*    are live and pairwise disjoint, and what the invariant reads through   *)
+(*    pointers outside them (the configuration and what it points to, the    *)
+(*    tables of the policy, the suite, the curve and the scheme chosen) is   *)
+(*    in the image or in a live block apart from them;                       *)
 (*  - s2n_int_sid: the session id of the connection is that of the last      *)
 (*    ClientHello of the trace (the ServerHello echoes it);                  *)
 (*  - s2n_int_ch: the ClientHello that the connection keeps (the body of the *)
@@ -81,7 +92,11 @@
 (*    otherwise the server's pointer is NULL and so is the client's, except  *)
 (*    while the last message processed is a ClientHello (its key share       *)
 (*    handler has stored the client's public key: the states inside a call,  *)
-(*    between the processing of the hello and the ServerHello);              *)
+(*    between the processing of the hello and the ServerHello): then the     *)
+(*    client's key object is NULL exactly if the hello has no key share for  *)
+(*    the group that the connection stored as its choice (the stored curve:  *)
+(*    the state in which the HelloRetryRequest is sent), and otherwise it is *)
+(*    the public key of that share;                                          *)
 (*                                                                           *)
 (* s2n_srv_int_core is the conjunction of these with s2n_srv_out and         *)
 (* s2n_rel_rec (the part of the invariant at a receive handler too, where    *)
@@ -95,6 +110,8 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_mem.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_foot.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_alg_to_evp_md_spec.ml";;
 needs "common/tls13_server_absorbed.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_hashes_new_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_update_handshake_hashes_spec.ml";;
@@ -116,6 +133,11 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__header_in"; "s2n_connection__buffer_in";
    "s2n_connection__in"; "s2n_connection__out"; "s2n_connection__alert_in";
    "s2n_connection__handshake__io";
+   "s2n_connection__handshake__io__blob__data";
+   "s2n_connection__handshake__io__blob__size";
+   "s2n_connection__handshake__io__alloced"; "data_s2n_evp_mds";
+   "s2n_connection__extension_requests_received";
+   "s2n_cipher_suite__prf_alg";
    "s2n_connection__kex_params__server_ecc_evp_params";
    "s2n_connection__kex_params__client_ecc_evp_params";
    "s2n_ecc_evp_params__negotiated_curve"; "s2n_ecc_evp_params__evp_pkey";
@@ -178,6 +200,39 @@ let s2n_int_bufs = new_definition
      in ind = word 0 \/ (ind = word_add bd (word 5) /\ insz + 5 <= bsz))`;;
 
 (* ------------------------------------------------------------------------- *)
+(* handshake.io, the stuffer that the handlers of the messages write: it     *)
+(* owns its blob (the flag alloced, which the stuffer of a fresh connection  *)
+(* has with an empty blob and s2n_connection_wipe resizes to 17413 bytes), a *)
+(* live block of the allocator that is not the connection, until the         *)
+(* handshake is complete: the call that completes it resizes handshake.io    *)
+(* to 0 bytes (the blob is NULL, the flag stays), so that nothing is said    *)
+(* when the transcript has both Finished messages. With a message in the     *)
+(* trace the blob has room for the first message (the ClientHello with its  *)
+(* header: the blob held it when the message was read). It has at least      *)
+(* 17413 bytes, S2N_LARGE_RECORD_LENGTH, the size that s2n_connection_wipe   *)
+(* gives it (a fresh connection: the proof of the wipe), and the stuffer     *)
+(* functions of the handlers only make it larger, never smaller, before the  *)
+(* end of the handshake: the 4 bytes of a header, the 300 bytes of the       *)
+(* EncryptedExtensions and the hash that the handlers write are in it. ms    *)
+(* are the messages of the trace.                                            *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_int_hio = new_definition
+ `s2n_int_hio (conn:int64) (live:H->(int64#num)list) (h:H)
+              (ms:(byte list)list) (s:armstate) <=>
+    let hdata = read (memory :> bytes64
+          (word_add conn (word s2n_connection__handshake__io__blob__data))) s
+    and hsize = val(read (memory :> bytes32
+          (word_add conn (word s2n_connection__handshake__io__blob__size))) s)
+    and hflags = read (memory :> bytes8
+          (word_add conn (word s2n_connection__handshake__io__alloced))) s in
+    bit 0 hflags /\
+    (~(tls_nfin ms = 2)
+     ==> ~(hdata = word 0) /\ MEM (hdata,hsize) (live h) /\
+         ~(hdata = conn) /\ 17413 <= hsize /\
+         (~(ms = []) ==> LENGTH(HD ms) <= hsize))`;;
+
+(* ------------------------------------------------------------------------- *)
 (* The cipher suite stored in the connection (the 16-bit big-endian IANA     *)
 (* value of the struct s2n_cipher_suite that the pointer in the secure       *)
 (* crypto parameters points to; 0 for the null suite of a new connection).   *)
@@ -235,17 +290,32 @@ let s2n_int_ch = new_definition
                         (SUB_LIST(38,LENGTH m - 38) m)) /\
          read (memory :> bytelist
                (word_add conn (word s2n_connection__client_hello__random),
-                32)) s = SUB_LIST(6,32) m)`;;
+                32)) s = SUB_LIST(6,32) m /\
+         tls_opt_all
+          (\ch. (ODD(read (memory :> bytes
+                      (word_add conn
+                        (word s2n_connection__extension_requests_received),
+                       3)) s DIV
+                    2 EXP s2n_extension_id_gcc13_O2 (word 0))
+                 ==> ~(tls_ch_ext ch (word 0) = NONE)) /\
+                (ODD(read (memory :> bytes
+                      (word_add conn
+                        (word s2n_connection__extension_requests_received),
+                       3)) s DIV
+                    2 EXP s2n_extension_id_gcc13_O2 (word 16))
+                 ==> ~(tls_ch_ext ch (word 16) = NONE)))
+          (tls_ms_ch ms))`;;
 
 (* ------------------------------------------------------------------------- *)
-(* The handshake hashes. The eight states are those of the committed         *)
-(* representation (their contexts are the pointers in the states, the        *)
-(* workspace has the algorithm and flag that it holds); the bytes absorbed   *)
-(* are those of s2n_rel_hash_fl for the PRF of the stored suite once a       *)
-(* message is in the trace (the transcript, bss the bytes of each state),    *)
-(* and none otherwise (the other algorithms are not required from the        *)
-(* processing of the ClientHello on, and the transcript digest leaves the    *)
-(* workspace consistent with no bytes).                                      *)
+(* The handshake hashes. The table of the digest algorithms of AWS-LC in     *)
+(* the data of the image (what s2n_init leaves) holds the objects mds. The   *)
+(* eight states are those of the committed representation (their contexts    *)
+(* are the pointers in the states, the workspace has the algorithm and flag  *)
+(* that it holds); the bytes absorbed are those of s2n_rel_hash_fl for the   *)
+(* PRF of the stored suite once a message is in the trace (the transcript,   *)
+(* bss the bytes of each state), and none otherwise (the other algorithms    *)
+(* are not required from the processing of the ClientHello on, and the       *)
+(* transcript digest leaves the workspace consistent with no bytes).         *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_int_hashes = new_definition
@@ -266,6 +336,8 @@ let s2n_int_hashes = new_definition
     let bss = (\a. if a = prf /\ ~(ms = [])
                    then s2n_absorbed (tls_p_H P a) ms fl else []) in
     ~(hs = word 0) /\
+    read (memory :> bytes(word(pc + data_s2n_evp_mds),72)) s =
+    s2n_evp_mds_gcc13_O2 mds /\
     s2n_handshake_hashes_gcc13_O2 pc mds mdr
       (read (memory :> bytes(ka,kl)) s) hs ctx bss
       (val(read (memory :> bytes32 (word_add hs (word (440 + 8)))) s))
@@ -315,7 +387,12 @@ let s2n_int_secrets = new_definition
 (* ------------------------------------------------------------------------- *)
 (* The stored choices. The certificates of the configuration at the default  *)
 (* slots are those of cfg in the same order (s2n_cfg_rel, in s2n_srv_mem):   *)
-(* the certificate of the stored pointer is the one of cfg at its slot.      *)
+(* the certificate of the stored pointer is the one of cfg at its slot. The  *)
+(* struct of the stored cipher suite, which is one of the static objects of  *)
+(* the image (inside the data segment: its contents are those of the loader, *)
+(* s2n_lib_static), has as the algorithm of its PRF (the field prf_alg, the  *)
+(* s2n-tls number of the hash) that of the suite: the entry of the byte      *)
+(* required_hash_algs that s2n_int_hashes asks for.                          *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_certs_at = define
@@ -347,7 +424,16 @@ let s2n_int_choice = new_definition
                 (read (memory :> bytes16 curve) s) cert
                 (read (memory :> bytes16 sch) s))
             (s2n_certs_at (s2n_default_certs config s) (tls_cfg_certs cfg)
-                          chk))`;;
+                          chk) /\
+         read (memory :> bytes32
+           (word_add (read (memory :> bytes64
+                       (word_add (read (memory :> bytes64
+                                   (word_add conn
+                                     (word s2n_connection__secure))) s)
+                                 (word s2n_crypto_parameters__cipher_suite)))
+                       s)
+                     (word s2n_cipher_suite__prf_alg))) s =
+         word(tls_suite_prf cs))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The AEAD contexts of the session keys (and the cipher contexts that the   *)
@@ -489,7 +575,12 @@ let s2n_int_kex = new_definition
     and peer = read (memory :> bytes64
                 (word_add conn (word
                   (s2n_connection__kex_params__client_ecc_evp_params +
-                   s2n_ecc_evp_params__evp_pkey)))) s in
+                   s2n_ecc_evp_params__evp_pkey)))) s
+    and grp = read (memory :> bytes16
+                (read (memory :> bytes64
+                  (word_add conn (word
+                    (s2n_connection__kex_params__server_ecc_evp_params +
+                     s2n_ecc_evp_params__negotiated_curve)))) s)) s in
     let m = read (memory :> bytes(ka,kl)) s in
     let ko = kv m own and kp = kv m peer in
     let k = s2n_kex_priv ko and pp = s2n_kex_pub kp in
@@ -518,17 +609,23 @@ let s2n_int_kex = new_definition
           shm) /\
     (~tls_opt_all (\sh. ~tls_sh_is_hrr sh) shm
      ==> own = word 0 /\
-         (peer = word 0 \/
-          (~(ms = []) /\ ~(LAST ms = []) /\
-           HD(LAST ms) = tls_msg_client_hello /\ ~tls_sent_sh ms /\
-           tls_opt_all
-            (\ch. tls_opt_all
-                   (\ks. EX (\(h,cx).
-                               kp = SOME(Kex_pkey(Evp_pkey_public
-                                                    (tls_group_nid h) pp)) /\
-                               pp = tls_p_pt P (tls_group_nid h) cx) ks)
-                   (tls_ch_shares ch))
-            (tls_ms_ch ms))))`;;
+         ((~(ms = []) /\ ~(LAST ms = []) /\
+           HD(LAST ms) = tls_msg_client_hello /\ ~tls_sent_sh ms)
+          ==> tls_opt_all
+               (\ch. (peer = word 0 <=> ~tls_has_share ch grp) /\
+                     (~(peer = word 0)
+                      ==> tls_opt_all
+                           (\ks. EX (\(h,cx).
+                                       h = grp /\
+                                       kp = SOME(Kex_pkey(Evp_pkey_public
+                                              (tls_group_nid h) pp)) /\
+                                       pp = tls_p_pt P (tls_group_nid h) cx)
+                                    ks)
+                           (tls_ch_shares ch)))
+               (tls_ms_ch ms)) /\
+         (~(~(ms = []) /\ ~(LAST ms = []) /\
+            HD(LAST ms) = tls_msg_client_hello /\ ~tls_sent_sh ms)
+          ==> peer = word 0))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* THE INTERNAL PART. s2n_srv_int_core is what holds between calls and at a  *)
@@ -562,7 +659,10 @@ let s2n_srv_int_core = new_definition
       (tls_g_ss g) s /\
     s2n_int_kex P ka kl kv conn
       (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) (tls_g_fl g)
-      (tls_g_ss g) s`;;
+      (tls_g_ss g) s /\
+    s2n_int_hio conn live h (tls_ev_msgs (tls_g_tr g)) s /\
+    s2n_int_heap pc cfg conn live h
+      (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s`;;
 
 let s2n_srv_int2 = new_definition
  `s2n_srv_int2 (pc:num) (ka:int64) (kl:num) (mds:num->int64)

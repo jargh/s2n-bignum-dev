@@ -343,7 +343,11 @@ let s2n_lib_libc = new_definition
 (* tls13_cert_verify_send): mo determines pkv, scv and sko. ro is the        *)
 (* residual that every group keeps; the groups of kex (kko) and signing      *)
 (* (sko) do not determine each other's context decoders (EVP_PKEY_CTX_new    *)
-(* creates a context that both kv and scv see).                              *)
+(* creates a context that both kv and scv see). The key objects of the       *)
+(* certificates of the configuration (pkv, which s2n_cfg_rel reads) are kept *)
+(* by the calls of the key exchange: kko determines pkv (the key agreement   *)
+(* creates and frees its own keys and contexts and does not touch the        *)
+(* private keys of the certificates).                                        *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_lib_ties = new_definition
@@ -365,7 +369,8 @@ let s2n_lib_ties = new_definition
     (!m1 m2. kko m1 = kko m2
              ==> mdr m1 = mdr m2 /\ aeadv m1 = aeadv m2 /\
                  blkv m1 = blkv m2 /\ cipv m1 = cipv m2 /\
-                 xv m1 = xv m2 /\ dhv m1 = dhv m2 /\ ro m1 = ro m2) /\
+                 pkv m1 = pkv m2 /\ xv m1 = xv m2 /\ dhv m1 = dhv m2 /\
+                 ro m1 = ro m2) /\
     (!m1 m2. sko m1 = sko m2
              ==> aeadv m1 = aeadv m2 /\ blkv m1 = blkv m2 /\
                  cipv m1 = cipv m2 /\ xv m1 = xv m2 /\ dhv m1 = dhv m2 /\
