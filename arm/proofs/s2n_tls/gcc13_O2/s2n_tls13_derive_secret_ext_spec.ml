@@ -64,6 +64,18 @@
 (* the code writes only that one, and the caller needs the Finished key of   *)
 (* the first call to survive the second.                                     *)
 (*                                                                           *)
+(* The regions that are written after the extraction of the Handshake Secret *)
+(* must not touch what the result claims about the connection (the extract   *)
+(* secret and its type, and the key-share fields that                        *)
+(* s2n_tcss_wiped_gcc13_O2 says are wiped): the output out (its blob head)   *)
+(* and the region fr,frl of the callbacks are stated apart from the whole    *)
+(* connection, and the output buffer odata,olen apart from the ten key-share *)
+(* fields, which the extraction wipes before the method writes the buffer    *)
+(* (the buffer is a slot inside the connection for the caller, so it cannot  *)
+(* be stated apart from the whole connection). The configuration is stated   *)
+(* apart from the allocator's regions, as the caller has it: the callbacks   *)
+(* read its flags byte after the extraction, whose frame has the regions.    *)
+(*                                                                           *)
 (* The only caller of s2n_tls13_derive_secret in the image is                *)
 (* s2n_tls13_secrets_update, which uses this statement, so no other proof    *)
 (* has to be restated; the committed statement stays for the paths where est *)
@@ -164,7 +176,8 @@ let S2N_TLS13_DERIVE_SECRET_EXT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      ALL (nonoverlapping (conn,s2n_connection_size))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           tlsb,libs2n_tls_size; ea,el; ka,kl; word 0,1; sec,8;
-          word_add cs (word s2n_cipher_suite__prf_alg),4] /\
+          word_add cs (word s2n_cipher_suite__prf_alg),4;
+          out,12; fr,frl] /\
      ALL (nonoverlapping (word_add conn (word s2n_connection__secure),8))
          [out,12; odata,olen] /\
      ALL (nonoverlapping (sec,8))
@@ -296,10 +309,22 @@ let S2N_TLS13_DERIVE_SECRET_EXT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                 (word_add hs
                   (word s2n_handshake_hashes__transcript_hash_digest),48))
               regions /\
+          ALL (nonoverlapping (odata,olen))
+              [word_add conn (word s2n_wak_sekey),8;
+               word_add conn (word s2n_wak_cekey),8;
+               word_add conn (word s2n_wak_skkey),8;
+               word_add conn (word s2n_wak_ckkey),8;
+               word_add conn (word s2n_wak_spub),24;
+               word_add conn (word s2n_wak_spriv),24;
+               word_add conn (word s2n_wak_sss),24;
+               word_add conn (word s2n_wak_cpub),24;
+               word_add conn (word s2n_wak_cpriv),24;
+               word_add conn (word s2n_wak_css),24] /\
           (~(config = word 0)
            ==> ALL (nonoverlapping (config,s2n_config_size))
                 [word_sub stackpointer (word(sk + 1968)),sk + 1968;
                  tlsb,libs2n_tls_size; ka,kl; conn,s2n_connection_size] /\
+               ALL (nonoverlapping (config,s2n_config_size)) regions /\
                (~(override = word 0 /\ cpolicy = word 0)
                 ==> ALL (nonoverlapping
                           ((if override = word 0 then cpolicy
