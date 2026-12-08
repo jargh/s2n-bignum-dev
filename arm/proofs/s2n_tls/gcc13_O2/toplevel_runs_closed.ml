@@ -17,7 +17,9 @@
 (* two states after a failure that no statement describes (s2n_drv_wfail:   *)
 (* the driver has found that the error of its write path is not of the type *)
 (* blocked, and goes on with one more read; s2n_drv_wfail2: the state right *)
-(* after the call of the driver when it has returned a failure).            *)
+(* after the call of the driver when it has returned a failure), or the     *)
+(* state right after a failed call of a callee of the drivers whose         *)
+(* statement does not give the error code (s2n_drv_ufail).                  *)
 (*                                                                           *)
 (* S2N_RUNS_CLOSED_NEG_STMT says what that makes of the runs (s2n_runs of    *)
 (* toplevel_stmt.ml): from a state of a run, at which the application has    *)
@@ -148,7 +150,8 @@ let S2N_RUNS_CLOSED_NEG_STMT =
                 s2n_drv_wfail pc tlsb P cfg fair_r fair_w io iol inpf outpf
                   g s' \/
                 s2n_drv_wfail2 pc tlsb P cfg fair_r fair_w io iol inpf outpf
-                  g s')
+                  g s' \/
+                s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s')
           s`;;
 
 let () =

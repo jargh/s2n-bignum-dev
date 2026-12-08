@@ -57,23 +57,61 @@
 (* the rejected message and what follows it in its record are bytes of the   *)
 (* view that the failed outcome does not constrain). A ClientHello that the  *)
 (* handler found in a class X1 to X6 leaves through s2n_drv_escape (the      *)
-(* receive handler need not return with the invariant), as does a            *)
-(* ClientHello followed in its record by the beginning of another message    *)
-(* (X7: the tail stays in handshake.io, and the loop of s2n_negotiate_impl   *)
-(* then takes that tail for a message that it is sending). Open point: a     *)
-(* handler is called as soon as its message is complete, so that the bytes   *)
-(* of the record after that message are still unread in in; the contracts of *)
-(* the handlers (s2n_hs_recv_contract_in) state the record consumed, which   *)
-(* the proof of this statement can use for records that end with their first *)
-(* message, the report says what to do for the others.                       *)
+(* receive handler need not return with the invariant), as does a record     *)
+(* whose first message is followed by at least one more byte of the record   *)
+(* (the class X9, TLS_X9_OF_MID; for a ClientHello and the beginning of      *)
+(* another message it is the echo X7: the tail stays in handshake.io, and    *)
+(* the loop of s2n_negotiate_impl then takes that tail for a message that it *)
+(* is sending). A handler or s2n_finish_read that returns a failure leaves   *)
+(* through s2n_drv_ufail (the sites at offsets 584 and 680 of this function, *)
+(* toplevel_drivers.ml: the statements of the callees do not give the error  *)
+(* code, so that the failed clause of the postcondition cannot be proved     *)
+(* after them; the state right after the failed call is the end of the       *)
+(* claim).                                                                   *)
 (*                                                                           *)
-(* S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT is the loop over the     *)
-(* messages, from its head (offset 80: the registers of the loop, the        *)
-(* cursors of in, the invariant of the state with the bytes d left in in and *)
-(* the bytes hb in handshake.io), by induction on the length of d: each pass *)
-(* takes one complete message from hb ++ d (or all of it into handshake.io   *)
-(* when it is incomplete) and ends the call or comes back to the head with   *)
-(* the rest.                                                                 *)
+(* THE PRECONDITION beyond the invariant (the review of the first proof      *)
+(* attempt). (1) The server reads at the entry (tls_srv_reads: it waits for  *)
+(* the client, nothing is in flight and no change_cipher_spec record is owed *)
+(* after a HelloRetryRequest) and everything written has been sent (tls_g_S  *)
+(* g = tls_g_wire P g), as in the statement of s2n_handshake_read_io:        *)
+(* TLS_MP_HEAD_OK, which gives the head invariant at the return, needs them. *)
+(* With the case split of the proof on the exit classes (~tls_srv_exit:      *)
+(* otherwise the call leaves through s2n_drv_escape) the unprocessed bytes   *)
+(* hb ++ d are exactly one complete message or an incomplete tail (a         *)
+(* complete message followed by one more byte is the class X9), so that the  *)
+(* back edge of the loop, from offset 696 to offset 80, is never taken and   *)
+(* the proof needs no induction on the length of d. (2) The shape of the     *)
+(* record in `in` is in s2n_drv_inv_mid (s2n_drv_in_rec of                   *)
+(* toplevel_drivers.ml): the write cursor of header_in is 5, the write       *)
+(* cursor of `in` is the length of the content of the last record of ri      *)
+(* (which is not empty), so that at the call of a handler, when all the      *)
+(* bytes of the record have been read, the cursors of `in` are equal to it,  *)
+(* as the contracts of the handlers ask (s2n_srv_pending_in_h:               *)
+(* s2n_srv_record_consumed); `in` is not alloced (it is a view of buffer_in: *)
+(* s2n_record_wipe, called at the end, assumes it). (3) buffer_in has        *)
+(* nothing left to read (s2n_drv_buf_in: read cursor = write cursor), so     *)
+(* that after the wipe of the record the pending input is empty (rest = []); *)
+(* receive buffering is off in scope (s2n_cfg_ok of toplevel_mem.ml pins the *)
+(* bit 5 of s2n_connection__recv_buffering to 0): the callback is asked for  *)
+(* the bytes that the record lacks and no more. The statement of the entry   *)
+(* has, in addition, the shape of the record read: it is the last of         *)
+(* tls_g_ri g, a handshake record (type 22) with the content d (ri' are the  *)
+(* earlier records, p the protection), and the read cursor of `in` is 0 (the *)
+(* write cursor of `in` is then the length of d). The statement of the loop  *)
+(* has what is left of the record from the read cursor of `in`.              *)
+(*                                                                           *)
+(* S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT is the statement of the  *)
+(* label at the head of the loop over the messages (offset 80: the registers *)
+(* of the loop, the cursors of in, the invariant of the state with the bytes *)
+(* d left in in and the bytes hb in handshake.io): each pass takes one       *)
+(* complete message from hb ++ d (or all of it into handshake.io when it is  *)
+(* incomplete) and ends the call or comes back to the head with the rest. It *)
+(* keeps the form of a statement of a loop (the bound n on the length of d,  *)
+(* which an induction would use), but under ~tls_srv_exit a pass never comes *)
+(* back to the head (the precondition above, (1)): the proof of the main     *)
+(* statement uses it as the statement of the label at offset 80, with the    *)
+(* same hypotheses of the server reading (tls_srv_reads, tls_g_S g =         *)
+(* tls_g_wire P g).                                                          *)
 (*                                                                           *)
 (* The window of the statement is 130720 bytes (the frame of                 *)
 (* s2n_handshake_read_io, 112 bytes, below its 130832) and the handlers are  *)
@@ -122,8 +160,8 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    P cfg
    (ft_ch:int64->H->tls_ghost->byte list->armstate->bool)
    (ft_cfin:int64->H->tls_ghost->byte list->armstate->bool)
-   g (hb:byte list) (d:byte list) x29_0 x19_0 x20_0 x21_0 x22_0 x23_0
-     x24_0 x25_0 x26_0 x27_0 x28_0.
+   g (hb:byte list) (d:byte list) (ri':tls_rec list) (p:bool) x29_0 x19_0
+     x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 x28_0.
      s2n_srv_env_hyp pc imp sk 130720 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -155,7 +193,11 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                heap_repr h s /\
                s2n_drv_inv_mid pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
                  cipv kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
-                 live h g hb d s)
+                 live h g hb d s /\
+               tls_srv_reads P cfg g /\ tls_g_S g = tls_g_wire P g /\
+               tls_g_ri g = APPEND ri' [TlsRec (word 22) d p] /\
+               val(read (memory :> bytes32 (word_add conn
+                 (word s2n_connection__in__read_cursor))) s) = 0)
           (\s. (read PC s = returnaddress /\ read SP s = stackpointer /\
                 read X29 s = x29_0 /\ read X30 s = returnaddress /\
                 read X19 s = x19_0 /\ read X20 s = x20_0 /\
@@ -167,7 +209,8 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                        aeadv cipv kv P cfg fair_r fair_w conn recvf sendf rctx
                        sctx tlsb io iol inpf outpf heap_repr live g
                        (APPEND hb d) g' s) \/
-               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s)
+               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
+               s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28;
                       X29; X30; SP] ,,
@@ -249,6 +292,7 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT =
                  cipv kv P cfg
                  conn recvf sendf rctx sctx io iol inpf outpf live h g hb d s
                    /\
+               tls_srv_reads P cfg g /\ tls_g_S g = tls_g_wire P g /\
                LENGTH d <= n)
           (\s. (read PC s = returnaddress /\ read SP s = stackpointer /\
                 read X29 s = x29_0 /\ read X30 s = returnaddress /\
@@ -260,7 +304,8 @@ let S2N_HANDSHAKE_MESSAGE_PROCESS_LOOP_GCC13_O2_STMT =
                        aeadv cipv kv P cfg fair_r fair_w conn recvf sendf rctx
                        sctx tlsb io iol inpf outpf heap_repr live g
                        (APPEND hb d) g' s) \/
-               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s)
+               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
+               s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X29;
                       X30; SP] ,,

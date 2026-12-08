@@ -61,6 +61,15 @@
 (*    pointers in it). They hold when the step of the abstract machine from  *)
 (*    the entry ghost state to a failed state agrees with the bytes read     *)
 (*    and sent so far; nothing is claimed after them.                        *)
+(*  - s2n_drv_ufail: one more state that no statement describes after it:    *)
+(*    the state right after a call, in the body of a driver, of a callee     *)
+(*    that returned a failure and whose statement does not give the error    *)
+(*    code (the handler of a message, s2n_finish_read: the sites are listed  *)
+(*    in s2n_drv_ufail_sites). The code goes on to an error block that reads *)
+(*    s2n_errno. It holds when the step of the abstract machine from the     *)
+(*    entry ghost state to a failed state agrees with the bytes read and     *)
+(*    sent so far (the claim of wfail, without the error code); nothing is   *)
+(*    claimed after it.                                                      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_stmt.ml";;
@@ -79,7 +88,12 @@ let () = List.iter (fun n -> ignore(layout n))
    "data_tls13_handshakes"; "data_tls13_state_machine";
    "s2n_connection__handshake__state_machine";
    "s2n_connection__handshake__handshake_type";
-   "s2n_connection_size"; "tls_s2n_errno"];;
+   "s2n_connection_size"; "tls_s2n_errno";
+   "s2n_connection__header_in__write_cursor";
+   "s2n_connection__in__blob__data"; "s2n_connection__in__alloced";
+   "s2n_connection__in__read_cursor"; "s2n_connection__in__write_cursor";
+   "s2n_connection__buffer_in__read_cursor";
+   "s2n_connection__buffer_in__write_cursor"];;
 
 (* ------------------------------------------------------------------------- *)
 (* The TLS 1.2 tables, which the invariant has as ghosts (hs12: the table of *)
@@ -512,6 +526,120 @@ let S2N_DRV_WFAIL2_NOT_AT_ENTRY = prove
   ASM_SIMP_TAC[MOD_LT]);;
 
 (* ------------------------------------------------------------------------- *)
+(* THE UNCLAIMED CONTINUATION AFTER A CALLEE THAT FAILED (the review of the  *)
+(* statement of s2n_handshake_message_process: the failure of a handler). A  *)
+(* callee of a driver whose statement says that it failed and no more (the   *)
+(* result is -1: the contracts of the handlers of the state machine, and any *)
+(* callee whose statement does not give s2n_errno) leaves the driver at the  *)
+(* test of its result, from which the code goes to its error block. That     *)
+(* block reads s2n_errno (the error blinding, the type of the error: blocked *)
+(* or not), so that what comes after depends on a value that no statement    *)
+(* fixes, and the postconditions of the drivers (s2n_drv_mp_post,            *)
+(* s2n_drv_rd_post, s2n_drv_post) say of the error of a failed call that it  *)
+(* is not of the type blocked or not IO_BLOCKED, which no proof of the       *)
+(* statement can show after such a callee. The statements stop at the        *)
+(* instruction right after the call, with s2n_drv_ufail, as for the escape   *)
+(* and the continuations above: nothing is claimed after it.                 *)
+(*                                                                           *)
+(* s2n_drv_ufail_sites lists the offsets from pc of those instructions. Each *)
+(* is the instruction after a bl or blr of a driver (it tests the result of  *)
+(* the callee, which has bit 31 set when the callee failed with -1). The     *)
+(* list is part of this definition and not of the statements, so that the    *)
+(* proof of a statement can add a site without changing any statement (the   *)
+(* callee and the site are told to the main session; the lemmas below are    *)
+(* then proved again: S2N_DRV_UFAIL_SITES_SMALL and                          *)
+(* S2N_DRV_UFAIL_SITES_NOT_ENTRIES say what a site must satisfy). The sites  *)
+(* now:                                                                      *)
+(*  - 584 of s2n_handshake_message_process: after the call of the handler   *)
+(*    of the message through the relocated pointer of the table (the blr at *)
+(*    580);                                                                 *)
+(*  - 680 of s2n_handshake_message_process: after s2n_finish_read (the bl   *)
+(*    at 676);                                                              *)
+(*  - 848 of s2n_negotiate_impl: after the call of the send handler through *)
+(*    the relocated pointer of the table (the blr at 844).                  *)
+(*                                                                           *)
+(* s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s: s is at a     *)
+(* site, the result X0 of the callee is negative (bit 31 set), and the bytes *)
+(* read and sent so far (the contents of the callbacks' region, as in        *)
+(* s2n_drv_escape) are those of a ghost state g' that the entry ghost state  *)
+(* g reaches by a step with the outcome failed: the messages accepted are    *)
+(* legal, what has been sent conforms to them and the ties of the region     *)
+(* hold. It says nothing of s2n_errno. It is false at the entry of every     *)
+(* statement and at the heads of the loops (S2N_DRV_UFAIL_NOT_AT_ENTRY and   *)
+(* S2N_DRV_UFAIL_SITES_NOT_ENTRIES: the PC is not a site), and a             *)
+(* continuation of a ghost state is one of it (S2N_DRV_UFAIL_CONT: the       *)
+(* statements of the iterations compose with those that contain them).       *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_drv_ufail_sites = new_definition
+ `(s2n_drv_ufail_sites:num list) =
+    [s2n_handshake_message_process + 584;
+     s2n_handshake_message_process + 680;
+     s2n_negotiate_impl + 848]`;;
+
+let s2n_drv_ufail = new_definition
+ `s2n_drv_ufail (pc:num) (P:tls_prims) (cfg:tls_cfg)
+    (fair_r:bool) (fair_w:bool) (io:int64) (iol:num)
+    (inpf:num->byte list) (outpf:num->byte list) (g:tls_ghost)
+    (s:armstate) <=>
+    (?e. MEM e s2n_drv_ufail_sites /\ read PC s = word(pc + e)) /\
+    bit 31 (read X0 s) /\
+    ?g'. tls_step P cfg fair_r fair_w g g' OcFailed /\
+         inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g' /\
+         outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g'`;;
+
+let S2N_DRV_UFAIL_CONT = prove
+ (`!pc P cfg fr fw io iol inpf outpf g g1 s.
+     tls_cont P cfg g g1 /\
+     s2n_drv_ufail pc P cfg fr fw io iol inpf outpf g1 s
+     ==> s2n_drv_ufail pc P cfg fr fw io iol inpf outpf g s`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_drv_ufail] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC (CONJUNCTS_THEN2 ASSUME_TAC
+    (CONJUNCTS_THEN2 ASSUME_TAC (X_CHOOSE_THEN `g':tls_ghost`
+       STRIP_ASSUME_TAC)))) THEN
+  ASM_REWRITE_TAC[] THEN EXISTS_TAC `g':tls_ghost` THEN ASM_REWRITE_TAC[] THEN
+  MATCH_MP_TAC TLS_CONT_STEP THEN EXISTS_TAC `g1:tls_ghost` THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_DRV_UFAIL_SITES_SMALL = prove
+ (`!e. MEM e s2n_drv_ufail_sites ==> e < 2 EXP 24`,
+  GEN_TAC THEN REWRITE_TAC[s2n_drv_ufail_sites; MEM] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN ARITH_TAC);;
+
+let S2N_DRV_UFAIL_SITES_NOT_ENTRIES = prove
+ (`!e. MEM e s2n_drv_ufail_sites
+       ==> ~(e = s2n_negotiate) /\
+           ~(e = s2n_negotiate_impl) /\
+           ~(e = s2n_negotiate_impl + 84) /\
+           ~(e = s2n_negotiate_impl + 328) /\
+           ~(e = s2n_handshake_read_io) /\
+           ~(e = s2n_handshake_message_process) /\
+           ~(e = s2n_handshake_message_process + 80)`,
+  GEN_TAC THEN REWRITE_TAC[s2n_drv_ufail_sites; MEM] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN ARITH_TAC);;
+
+let S2N_DRV_UFAIL_NOT_AT_ENTRY = prove
+ (`!pc P cfg fr fw io iol inpf outpf g s b.
+     read PC s = word(pc + b) /\ pc + 2 EXP 24 <= 2 EXP 64 /\
+     b < 2 EXP 24 /\ (!e. MEM e s2n_drv_ufail_sites ==> ~(b = e))
+     ==> ~s2n_drv_ufail pc P cfg fr fw io iol inpf outpf g s`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[s2n_drv_ufail] THEN
+  DISCH_THEN(X_CHOOSE_THEN `e:num` STRIP_ASSUME_TAC o CONJUNCT1) THEN
+  SUBGOAL_THEN `e < 2 EXP 24` ASSUME_TAC THENL
+   [ASM_MESON_TAC[S2N_DRV_UFAIL_SITES_SMALL]; ALL_TAC] THEN
+  SUBGOAL_THEN `pc + b < 2 EXP 64 /\ pc + e < 2 EXP 64` STRIP_ASSUME_TAC THENL
+   [ASM_ARITH_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN `pc + b = pc + e` ASSUME_TAC THENL
+   [SUBGOAL_THEN `word(pc + b) = word(pc + e):int64` MP_TAC THENL
+     [ASM_MESON_TAC[]; ALL_TAC] THEN
+    DISCH_THEN(MP_TAC o AP_TERM `val:int64->num`) THEN
+    REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
+    ASM_SIMP_TAC[MOD_LT];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `(b:num) = e` MP_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+  ASM_MESON_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
 (* The postcondition of s2n_negotiate_impl: that of s2n_negotiate            *)
 (* (s2n_neg_post) with the memory part of a state inside a call.             *)
 (* ------------------------------------------------------------------------- *)
@@ -647,13 +775,43 @@ let s2n_drv_mp_post = new_definition
 (* The ghost state has the record in ri (and its bytes in R, nothing in      *)
 (* rest) and nothing in flight; its view is tls_view_mid for the bytes u =   *)
 (* hb ++ d, and hb is an incomplete message (a complete one is never left in *)
-(* handshake.io between two records: the code would not process it). The    *)
+(* handshake.io between two records: the code would not process it). The     *)
 (* messages already processed are in tr. At the head of the loop over the    *)
 (* messages d is what is left in `in`.                                       *)
+(*                                                                           *)
+(* What the invariant says of the stuffers beyond the header and the bytes d *)
+(* (the review of the first proof attempt: the statement had only irc <= iwc *)
+(* and the bytes of d):                                                      *)
+(*  - the write cursor of `in` is the length of the content of the last     *)
+(*    record read, s2n_rec_len (LAST ri), and ri is not empty               *)
+(*    (s2n_drv_in_rec). The contracts of the handlers state the record      *)
+(*    consumed at their call (s2n_srv_pending_in_h:                         *)
+(*    s2n_srv_record_consumed, the header complete and both cursors of `in` *)
+(*    at s2n_rec_len (LAST ri), since the pending input with the header     *)
+(*    complete is not the rest of the record); a driver calls a handler as  *)
+(*    soon as its message is complete, so the cursors are equal to the      *)
+(*    length of the record at that call only if the message ends the        *)
+(*    record, and a message followed by more bytes of its record is the     *)
+(*    class X9, which leaves through the escape;                            *)
+(*  - the stuffer buffer_in has nothing left to read (s2n_drv_buf_in: read  *)
+(*    cursor = write cursor): the bytes after the record that the callback  *)
+(*    delivered would be in it, and the pending input after the wipe of the *)
+(*    record (s2n_srv_pending_in: the unread bytes of buffer_in, once       *)
+(*    header_in is empty) would not be empty, which the ghost state says    *)
+(*    (rest is empty). It follows from the configuration, in which receive  *)
+(*    buffering is off (the bit 5 of the byte                               *)
+(*    s2n_connection__recv_buffering is 0: s2n_cfg_ok of toplevel_mem.ml):  *)
+(*    the callback is asked for the bytes that the record lacks and no more *)
+(*    (s2n_read_full_record_spec.ml);                                       *)
+(*  - `in` is not alloced (the bit 0 of its flags byte, at conn + 1748: it  *)
+(*    is a view of buffer_in), which the statement of s2n_record_wipe,      *)
+(*    called at the end of the call, assumes (s2n_drv_in_rec).              *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_drv_in_rec = new_definition
- `s2n_drv_in_rec (conn:int64) (d:byte list) (s:armstate) <=>
+ `s2n_drv_in_rec (conn:int64) (ri:tls_rec list) (d:byte list)
+                 (s:armstate) <=>
+    ~(ri = []) /\
     val(read (memory :> bytes32
           (word_add conn (word s2n_connection__header_in__write_cursor))) s)
     = 5 /\
@@ -664,17 +822,29 @@ let s2n_drv_in_rec = new_definition
      and iwc = val(read (memory :> bytes32
                    (word_add conn (word s2n_connection__in__write_cursor))) s)
      in irc <= iwc /\
+        iwc = s2n_rec_len (LAST ri) /\
         read (memory :> bytelist(word_add idata (word irc),iwc - irc)) s =
-        d)`;;
+        d) /\
+    ~bit 0 (read (memory :> bytes8
+          (word_add conn (word s2n_connection__in__alloced))) s)`;;
+
+let s2n_drv_buf_in = new_definition
+ `s2n_drv_buf_in (conn:int64) (s:armstate) <=>
+    read (memory :> bytes32
+      (word_add conn (word s2n_connection__buffer_in__read_cursor))) s =
+    read (memory :> bytes32
+      (word_add conn (word s2n_connection__buffer_in__write_cursor))) s`;;
 
 let s2n_drv_mem_mid = new_definition
  `s2n_drv_mem_mid (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
     (pkv:num->int64->num option) (ka:int64) (kl:num) (conn:int64)
     (recvf:int64) (sendf:int64) (rctx:int64) (sctx:int64)
-    (cfg:tls_cfg) (tr:tls_ev list) (d:byte list) (s:armstate) <=>
+    (cfg:tls_cfg) (tr:tls_ev list) (ri:tls_rec list) (d:byte list)
+    (s:armstate) <=>
     s2n_srv_env pc imp hs12 sm12 s /\
     s2n_srv_fields_in conn tr s /\
-    s2n_drv_in_rec conn d s /\
+    s2n_drv_in_rec conn ri d s /\
+    s2n_drv_buf_in conn s /\
     s2n_srv_cb conn recvf sendf rctx sctx s /\
     s2n_cfg_rel pkv ka kl conn cfg s /\
     s2n_cfg_ok pc conn s`;;
@@ -696,7 +866,7 @@ let s2n_drv_inv_mid = new_definition
     inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g /\
     outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g /\
     s2n_drv_mem_mid pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
-      (tls_g_tr g) d s /\
+      (tls_g_tr g) (tls_g_ri g) d s /\
     s2n_srv_hs_in conn hb s /\
     s2n_drv_int_core pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g
       s /\

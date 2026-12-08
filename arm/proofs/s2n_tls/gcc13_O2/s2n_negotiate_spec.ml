@@ -68,6 +68,13 @@
 (* reading of the clock may have changed it, and the application reads       *)
 (* s2n_errno.                                                                *)
 (*                                                                           *)
+(* A third kind of state leaves the statement too: s2n_drv_ufail, the state  *)
+(* right after a call, in the body of a driver, of a callee that returned a  *)
+(* failure and whose statement does not give the error code (the handler of  *)
+(* a message, s2n_finish_read: the sites are listed in toplevel_drivers.ml). *)
+(* The error blocks that follow read s2n_errno, so that the failed clause of *)
+(* the postcondition is not proved after them.                               *)
+(*                                                                           *)
 (* The wrapper writes the flag, the timing fields and the event of the       *)
 (* connection (conn+4114, conn+4216 to conn+4280), which no part of the      *)
 (* invariant reads except the flag: s2n_srv_inv has it 0, s2n_drv_inv        *)
@@ -164,7 +171,8 @@ let S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                s2n_drv_wfail pc tlsb P cfg fair_r fair_w io iol inpf outpf
                  g s \/
                s2n_drv_wfail2 pc tlsb P cfg fair_r fair_w io iol inpf outpf
-                 g s)
+                 g s \/
+               s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28;
                       X29; X30; SP] ,,

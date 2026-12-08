@@ -52,25 +52,35 @@
 (* type is an error.                                                         *)
 (*                                                                           *)
 (* The statement is for the call from the loop of s2n_negotiate_impl at a    *)
-(* position where the server waits for the client (the state of A.2 after    *)
-(* the trace is S_START or S_WAIT_FINISHED), with everything written already *)
-(* sent (the loop flushes before it reads: the bytes sent are those of the   *)
-(* records written) and nothing in flight, from the invariant inside a call  *)
-(* (s2n_drv_head). The postcondition (s2n_drv_rd_post) has three outcomes:   *)
-(* the record was read and processed (result 0: the invariant at the next    *)
-(* head, tls_cont, and tls_rd_shape: ri grows by the record and tr by the    *)
-(* events that it carries, the shared secret, the records written and the    *)
-(* bytes sent do not change and at least one byte of input was consumed);    *)
-(* the call is blocked on read (result -1, s2n_errno IO_BLOCKED, errno 11:   *)
-(* the partial record is kept, tls_step with the outcome blocked on read,    *)
-(* the trace and the records read are those of the call); the call failed    *)
-(* (result -1, an error that is not of the type blocked: tls_step with the   *)
-(* outcome failed). A record that starts with a byte of 128 or more (X0) and *)
-(* a change_cipher_spec record that drops a fragment of a ClientHello (X8)   *)
-(* leave through s2n_drv_escape, as does the exit of a ClientHello that a    *)
-(* handler found in a class X1 to X6 (the handlers, called through           *)
-(* s2n_handshake_message_process, only know the invariant at their call:     *)
-(* toplevel_handlers.ml).                                                    *)
+(* position where the server waits for the client (tls_srv_reads: the state  *)
+(* of A.2 after the trace is S_START or S_WAIT_FINISHED, nothing is in       *)
+(* flight, and no change_cipher_spec record is owed after a                  *)
+(* HelloRetryRequest: the position of the loop at which the peer writes;     *)
+(* s2n_handshake_message_process, which this function calls, needs all       *)
+(* three), with everything written already sent (the loop flushes before it  *)
+(* reads: the bytes sent are those of the records written), from the         *)
+(* invariant inside a call (s2n_drv_head). The postcondition                 *)
+(* (s2n_drv_rd_post) has three outcomes: the record was read and processed   *)
+(* (result 0: the invariant at the next head, tls_cont, and tls_rd_shape: ri *)
+(* grows by the record and tr by the events that it carries, the shared      *)
+(* secret, the records written and the bytes sent do not change and at least *)
+(* one byte of input was consumed); the call is blocked on read (result -1,  *)
+(* s2n_errno IO_BLOCKED, errno 11: the partial record is kept, tls_step with *)
+(* the outcome blocked on read, the trace and the records read are those of  *)
+(* the call); the call failed (result -1, an error that is not of the type   *)
+(* blocked: tls_step with the outcome failed). A record that starts with a   *)
+(* byte of 128 or more (X0) and a change_cipher_spec record that drops a     *)
+(* fragment of a ClientHello (X8) leave through s2n_drv_escape, as does the  *)
+(* exit of a ClientHello that a handler found in a class X1 to X6 (the       *)
+(* handlers, called through s2n_handshake_message_process, only know the     *)
+(* invariant at their call: toplevel_handlers.ml).                           *)
+(*                                                                           *)
+(* A handler or s2n_finish_read that s2n_handshake_message_process calls and *)
+(* that returns a failure leaves through s2n_drv_ufail                       *)
+(* (toplevel_drivers.ml): the state right after that call, in the body of    *)
+(* that function, where the claim ends (the statements of the callees do not *)
+(* give the error code). The disjunct is that of the statement of that       *)
+(* function, with the entry ghost state of this one (S2N_DRV_UFAIL_CONT).    *)
 (*                                                                           *)
 (* The window of the statement is 130832 bytes (the frame of                 *)
 (* s2n_negotiate_impl, 128 bytes, below its 130960) and the handlers are     *)
@@ -149,7 +159,7 @@ let S2N_HANDSHAKE_READ_IO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                s2n_drv_head pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
                  kv P cfg
                  conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
-               tls_in_wait P cfg g /\ tls_g_S g = tls_g_wire P g)
+               tls_srv_reads P cfg g /\ tls_g_S g = tls_g_wire P g)
           (\s. (read PC s = returnaddress /\ read SP s = stackpointer /\
                 read X29 s = x29_0 /\ read X30 s = returnaddress /\
                 read X19 s = x19_0 /\ read X20 s = x20_0 /\
@@ -161,7 +171,8 @@ let S2N_HANDSHAKE_READ_IO_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                        aeadv cipv kv P cfg fair_r fair_w conn recvf sendf rctx
                        sctx tlsb eloc io iol inpf outpf heap_repr live g g' s)
                          \/
-               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s)
+               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
+               s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28;
                       X29; X30; SP] ,,

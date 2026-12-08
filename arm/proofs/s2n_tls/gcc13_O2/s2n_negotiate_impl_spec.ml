@@ -56,6 +56,19 @@
 (* flushes (nothing else is sent: no tickets, no key update), handshake.io   *)
 (* is resized to 0, *blocked is set to 0 and the result is 0.                *)
 (*                                                                           *)
+(* A callee whose statement does not give the error code and that returns a  *)
+(* failure (the handler of a message called through the relocated pointer of *)
+(* the tables, and, in s2n_handshake_read_io, the handlers and               *)
+(* s2n_finish_read of s2n_handshake_message_process) leaves through          *)
+(* s2n_drv_ufail (toplevel_drivers.ml): the state right after the failed     *)
+(* call, at one of the sites of s2n_drv_ufail_sites (in this function: the   *)
+(* call of the send handler, offset 848), where the claim ends, since the    *)
+(* error blocks that follow read s2n_errno, which the statement of the       *)
+(* callee does not fix. Every statement of this file has that disjunct (the  *)
+(* READ statement and the TAIL statement too: the sites of the former are in *)
+(* the callees of s2n_handshake_read_io, those of the latter are to be       *)
+(* listed when its callees are).                                             *)
+(*                                                                           *)
 (* The fields that differ from the invariant between two calls (s2n_srv_inv) *)
 (* are those of the wrapper: negotiate_in_use is 1 (s2n_negotiate sets it    *)
 (* before it calls this function and clears it after), and the timing fields *)
@@ -90,7 +103,8 @@
 (* is a continuation of this one), at the end of the loop if the exchange is *)
 (* complete, with the return of the function (blocked or failed outcomes),   *)
 (* in an exit, or (the write and loop statements) at the instruction of      *)
-(* offset 1076 after an error of the write path (s2n_drv_wfail).             *)
+(* offset 1076 after an error of the write path (s2n_drv_wfail), or (all of  *)
+(* them) at a site of s2n_drv_ufail, after a callee that failed.             *)
 (*                                                                           *)
 (* The window of the statements (stack below the stack pointer) is 130960    *)
 (* bytes: the 131072 of the statement of s2n_negotiate less its frame of 112 *)
@@ -194,7 +208,8 @@ let S2N_NEGOTIATE_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                   inpf outpf heap_repr live h' g g' oc s) \/
                s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
                s2n_drv_wfail pc tlsb P cfg fair_r fair_w io iol inpf outpf
-                 g s)
+                 g s \/
+               s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28;
                       X29; X30; SP] ,,
@@ -299,7 +314,8 @@ let S2N_NEGOTIATE_IMPL_LOOP_GCC13_O2_STMT =
         inpf outpf heap_repr live h' g g' oc s) \/
                s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
                s2n_drv_wfail pc tlsb P cfg fair_r fair_w io iol inpf outpf
-                 g s)
+                 g s \/
+               s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X29;
                       X30; SP] ,,
@@ -467,7 +483,8 @@ let S2N_NEGOTIATE_IMPL_WRITE_GCC13_O2_STMT =
                   (oc = OcBlockedWrite \/ oc = OcFailed)) \/
                s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
                s2n_drv_wfail pc tlsb P cfg fair_r fair_w io iol inpf outpf
-                 g s)
+                 g s \/
+               s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X29;
                       X30; SP] ,,
@@ -633,7 +650,8 @@ let S2N_NEGOTIATE_IMPL_READ_GCC13_O2_STMT =
         cfg fair_r fair_w conn recvf sendf rctx sctx blocked tlsb eloc io iol
         inpf outpf heap_repr live h' g g' oc s /\
                   (oc = OcBlockedRead \/ oc = OcFailed)) \/
-               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s)
+               s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s \/
+               s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X29;
                       X30; SP] ,,
@@ -724,19 +742,20 @@ let S2N_NEGOTIATE_IMPL_TAIL_GCC13_O2_STMT =
                  kv P cfg
                  conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
                tls_in_done P cfg g)
-          (\s. read PC s = returnaddress /\ read SP s = stackpointer /\
-               read X29 s = x29_0 /\ read X30 s = returnaddress /\
-               read X19 s = x19_0 /\ read X20 s = x20_0 /\
-               read X21 s = x21_0 /\ read X22 s = x22_0 /\
-               read X23 s = x23_0 /\ read X24 s = x24_0 /\
-               read X25 s = x25_0 /\ read X26 s = x26_0 /\
-               read X27 s = x27_0 /\
-               ?h' g' oc.
-                 s2n_drv_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
-                   cipv kv P
-       cfg fair_r fair_w conn recvf sendf rctx sctx blocked tlsb eloc io iol
-       inpf outpf heap_repr live h' g g' oc s /\
-                 (oc = OcDone \/ oc = OcBlockedWrite \/ oc = OcFailed))
+          (\s. (read PC s = returnaddress /\ read SP s = stackpointer /\
+                read X29 s = x29_0 /\ read X30 s = returnaddress /\
+                read X19 s = x19_0 /\ read X20 s = x20_0 /\
+                read X21 s = x21_0 /\ read X22 s = x22_0 /\
+                read X23 s = x23_0 /\ read X24 s = x24_0 /\
+                read X25 s = x25_0 /\ read X26 s = x26_0 /\
+                read X27 s = x27_0 /\
+                ?h' g' oc.
+                  s2n_drv_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
+                    cipv kv P
+        cfg fair_r fair_w conn recvf sendf rctx sctx blocked tlsb eloc io iol
+        inpf outpf heap_repr live h' g g' oc s /\
+                  (oc = OcDone \/ oc = OcBlockedWrite \/ oc = OcFailed)) \/
+               s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X29;
                       X30; SP] ,,
