@@ -43,6 +43,14 @@
 (* needs for its first iteration) and the contracts of the handlers          *)
 (* (s2n_drv_hyps_impl, with the foot ft_* of each message handler), which    *)
 (* the lifts of the handlers discharge.                                      *)
+(*                                                                           *)
+(* The statement has the registers of the call too: the ghosts x19_0 to      *)
+(* x28_0 and x29_0 are the values of X19 to X28 and X29 at the call (the     *)
+(* state s of the run), and the return disjunct, like that of the statement  *)
+(* of the function, says that at the return SP, X30 and those registers are  *)
+(* those of the call (S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT:  *)
+(* the frame of that statement lets the callee-saved registers change, since *)
+(* its escape and failure disjuncts hold inside the call).                   *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_stmt.ml";;
@@ -67,7 +75,8 @@ let S2N_RUNS_CLOSED_NEG_STMT =
    (ft_cert:int64->H->tls_ghost->armstate->bool)
    (ft_cv:int64->H->tls_ghost->armstate->bool)
    (ft_fin:int64->H->tls_ghost->armstate->bool)
-   oc g (s:armstate).
+   oc g (s:armstate) x29_0 x19_0 x20_0 x21_0 x22_0 x23_0
+     x24_0 x25_0 x26_0 x27_0 x28_0.
      s2n_srv_env_lib pc imp sk 131072 cbw tlsb ea el ev ka kl conn io
        iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr regions
          align
@@ -100,10 +109,22 @@ let S2N_RUNS_CLOSED_NEG_STMT =
      read PC s = word(pc + s2n_negotiate) /\
      read X30 s = returnaddress /\
      read SP s = stackpointer /\
+     read X29 s = x29_0 /\ read X19 s = x19_0 /\
+     read X20 s = x20_0 /\ read X21 s = x21_0 /\
+     read X22 s = x22_0 /\ read X23 s = x23_0 /\
+     read X24 s = x24_0 /\ read X25 s = x25_0 /\
+     read X26 s = x26_0 /\ read X27 s = x27_0 /\
+     read X28 s = x28_0 /\
      read X0 s = conn /\ read X1 s = blocked /\
      read (memory :> bytes(ea,el)) s = ev
      ==> eventually arm
-          (\s'. (read PC s' = returnaddress /\
+          (\s'. (read PC s' = returnaddress /\ read SP s' = stackpointer /\
+                 read X29 s' = x29_0 /\ read X30 s' = returnaddress /\
+                 read X19 s' = x19_0 /\ read X20 s' = x20_0 /\
+                 read X21 s' = x21_0 /\ read X22 s' = x22_0 /\
+                 read X23 s' = x23_0 /\ read X24 s' = x24_0 /\
+                 read X25 s' = x25_0 /\ read X26 s' = x26_0 /\
+                 read X27 s' = x27_0 /\ read X28 s' = x28_0 /\
                  ?h' g' oc'.
                    s2n_neg_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
                      cipv kv P cfg fair_r fair_w conn recvf sendf rctx sctx
@@ -168,10 +189,14 @@ let S2N_RUNS_CLOSED_NEG = prove
   X_GEN_TAC `s':armstate` THEN BETA_TAC THEN
   DISCH_THEN(CONJUNCTS_THEN2 DISJ_CASES_TAC (K ALL_TAC)) THENL
    [DISJ1_TAC THEN
-    FIRST_ASSUM(CONJUNCTS_THEN2 ASSUME_TAC
-      (X_CHOOSE_THEN `h':H` (X_CHOOSE_THEN `g':tls_ghost`
-         (X_CHOOSE_THEN `oc':tls_oc` ASSUME_TAC)))) THEN
-    CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+    FIRST_ASSUM(fun th ->
+      let cs = CONJUNCTS th in
+      if length cs > 1 && is_exists(concl(last cs))
+      then MAP_EVERY ASSUME_TAC (butlast cs) THEN
+           X_CHOOSE_THEN `h':H` (X_CHOOSE_THEN `g':tls_ghost`
+             (X_CHOOSE_THEN `oc':tls_oc` ASSUME_TAC)) (last cs)
+      else NO_TAC) THEN
+    REPEAT CONJ_TAC THEN TRY(FIRST_ASSUM ACCEPT_TAC) THEN
     MAP_EVERY EXISTS_TAC [`h':H`; `g':tls_ghost`; `oc':tls_oc`] THEN
     CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
     DISCH_TAC THEN

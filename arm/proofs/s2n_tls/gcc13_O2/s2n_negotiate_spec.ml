@@ -73,6 +73,17 @@
 (* invariant reads except the flag: s2n_srv_inv has it 0, s2n_drv_inv        *)
 (* (toplevel_drivers.ml, the invariant that s2n_negotiate_impl has at its    *)
 (* call) has it 1.                                                           *)
+(*                                                                           *)
+(* THE REGISTERS. The states of the postcondition that are inside the        *)
+(* function or its callees (the escape, the continuations after a failure)   *)
+(* have the callee-saved registers X19 to X29 and SP at values that differ   *)
+(* from those of the entry: the frame lets them change, as the frames of the *)
+(* statements between labels do, and the postcondition says that at the      *)
+(* RETURN they are those of the entry: x19_0 to x28_0 and x29_0 are the      *)
+(* values at the entry of X19 to X28 and X29, SP is the stack pointer of the *)
+(* call and X30 the return address. That is what the preservation of the     *)
+(* callee-saved registers means for a statement with unclaimed states; at    *)
+(* the states that are not returns nothing is claimed about them.            *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -103,7 +114,7 @@ let S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    (ft_cert:int64->H->tls_ghost->armstate->bool)
    (ft_cv:int64->H->tls_ghost->armstate->bool)
    (ft_fin:int64->H->tls_ghost->armstate->bool)
-   g.
+   g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 x28_0.
      s2n_srv_env_hyp pc imp sk 131072 cbw stackpointer tlsb ea el ev ka kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
               intr
@@ -125,13 +136,25 @@ let S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read PC s = word(pc + s2n_negotiate) /\
                read X30 s = returnaddress /\
                read SP s = stackpointer /\
+               read X29 s = x29_0 /\ read X19 s = x19_0 /\
+               read X20 s = x20_0 /\ read X21 s = x21_0 /\
+               read X22 s = x22_0 /\ read X23 s = x23_0 /\
+               read X24 s = x24_0 /\ read X25 s = x25_0 /\
+               read X26 s = x26_0 /\ read X27 s = x27_0 /\
+               read X28 s = x28_0 /\
                read X0 s = conn /\ read X1 s = blocked /\ read (memory :>
                  bytes(ea,el)) s = ev /\
                heap_repr h s /\
                s2n_srv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
                  kv P cfg conn recvf sendf rctx sctx io iol inpf outpf live h g
                    s)
-          (\s. (read PC s = returnaddress /\
+          (\s. (read PC s = returnaddress /\ read SP s = stackpointer /\
+                read X29 s = x29_0 /\ read X30 s = returnaddress /\
+                read X19 s = x19_0 /\ read X20 s = x20_0 /\
+                read X21 s = x21_0 /\ read X22 s = x22_0 /\
+                read X23 s = x23_0 /\ read X24 s = x24_0 /\
+                read X25 s = x25_0 /\ read X26 s = x26_0 /\
+                read X27 s = x27_0 /\ read X28 s = x28_0 /\
                 ?h' g' oc.
                   s2n_neg_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
                     cipv kv P cfg fair_r fair_w conn recvf sendf rctx sctx
@@ -143,6 +166,8 @@ let S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                s2n_drv_wfail2 pc tlsb P cfg fair_r fair_w io iol inpf outpf
                  g s)
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
+           MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28;
+                      X29; X30; SP] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk +
              131072)),sk + 131072);
                       memory :> bytes(blocked,4);
