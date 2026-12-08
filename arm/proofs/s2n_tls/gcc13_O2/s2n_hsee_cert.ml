@@ -1599,3 +1599,117 @@ let S2N_HSEE_CERTS_AT_MEM_CS = prove
     REWRITE_TAC[MEM] THEN DISCH_TAC THEN DISJ2_TAC THEN
     FIRST_X_ASSUM MATCH_MP_TAC THEN EXISTS_TAC `chk:int64` THEN
     ASM_REWRITE_TAC[]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The blocks of the allocator that the stored choice reaches (the           *)
+(* configuration, the chain and key and the struct of its private key:       *)
+(* s2n_int_heap), the private key and the configuration as s2n_cfg_ok has    *)
+(* them: the EVP key is not NULL and has the functions size and sign of the  *)
+(* image, the flag verify_after_sign (bit 5 of the byte at offset 1; the     *)
+(* theorem of the handler reads it as bit 13 of the first word) is clear and *)
+(* no asynchronous operation is in progress.                                 *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HSEE_VERIFY_BIT = prove
+ (`!(a:int64) (s:armstate).
+     bit 13 (read (memory :> bytes32 a) s) <=>
+     bit 5 (read (memory :> bytes8 (word_add a (word 1))) s)`,
+  REPEAT GEN_TAC THEN
+  MP_TAC(SPECL [`a:int64`; `4`; `read (memory :> bytes(a,4)) s`; `0`;
+                `s:armstate`] S2N_HSEE_READ_BYTES32) THEN
+  MP_TAC(SPECL [`a:int64`; `4`; `read (memory :> bytes(a,4)) s`; `1`;
+                `s:armstate`] S2N_HSEE_READ_BYTES8) THEN
+  ANTS_TAC THENL [CONJ_TAC THENL [REFL_TAC; ARITH_TAC]; ALL_TAC] THEN
+  DISCH_THEN SUBST1_TAC THEN
+  ANTS_TAC THENL [CONJ_TAC THENL [REFL_TAC; ARITH_TAC]; ALL_TAC] THEN
+  REWRITE_TAC[WORD_ADD_0] THEN DISCH_THEN SUBST1_TAC THEN
+  SPEC_TAC(`read (memory :> bytes(a,4)) s`,`d:num`) THEN
+  GEN_TAC THEN
+  REWRITE_TAC[BIT_WORD; DIMINDEX_32; DIMINDEX_8; DIV_DIV; EXP;
+              MULT_CLAUSES] THEN
+  CONV_TAC NUM_REDUCE_CONV);;
+
+let S2N_HSEE_HEAP_BLOCKS = prove
+ (`!pc cfg (conn:int64) (live:H->(int64#num)list) (h:H) ms (s:armstate)
+    (config:int64) (cak:int64) (pkey:int64) (t:num).
+     read (memory :> bytes64
+       (word_add conn (word s2n_connection__config))) s = config
+     ==> read (memory :> bytes64
+           (word_add cak (word s2n_cert_chain_and_key__private_key))) s = pkey
+     ==> MEM (t,cak) (s2n_default_certs config s)
+     ==> s2n_int_heap pc cfg conn live h ms s
+     ==> MEM (config,s2n_config_size) (live h) /\
+         MEM (cak,s2n_cert_chain_and_key_size) (live h) /\
+         MEM (pkey,48) (live h)`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(SUBST_ALL_TAC o SYM) THEN DISCH_THEN(SUBST_ALL_TAC o SYM) THEN
+  DISCH_TAC THEN
+  REWRITE_TAC[s2n_int_heap; LET_DEF; LET_END_DEF] THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  W(fun (asl,_) ->
+    let l = snd(find (fun (_,th) -> let c = concl th in
+        is_comb c && has_const_named "ALL" c &&
+        (try fst(dest_const(fst(strip_comb(rand c)))) = "s2n_default_certs"
+         with _ -> false)) asl) in
+    let am = EQ_MP (SYM (ISPECL [rand(rator(concl l)); rand(concl l)]
+                                ALL_MEM)) l in
+    let inst = REWRITE_RULE[SND] (CONV_RULE(DEPTH_CONV BETA_CONV)
+      (MP (SPEC `(t:num,cak:int64)` am)
+          (ASSUME `MEM (t:num,cak:int64) (s2n_default_certs
+            (read (memory :> bytes64
+              (word_add (conn:int64) (word 8))) (s:armstate)) s)`))) in
+    STRIP_ASSUME_TAC inst) THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_HSEE_CFG_OK_PKEY = prove
+ (`!pc (conn:int64) (s:armstate) (t:num) (cak:int64) (config:int64)
+    (pkey:int64) (epk:int64).
+     read (memory :> bytes64
+       (word_add conn (word s2n_connection__config))) s = config
+     ==> read (memory :> bytes64
+           (word_add cak (word s2n_cert_chain_and_key__private_key))) s = pkey
+     ==> read (memory :> bytes64 pkey) s = epk
+     ==> MEM (t,cak) (s2n_default_certs config s)
+     ==> s2n_cfg_ok pc conn s
+     ==> ~(epk = word 0) /\
+         read (memory :> bytes64
+           (word_add pkey (word s2n_pkey__size))) s =
+         word(pc + s2n_pkey_evp_size) /\
+         read (memory :> bytes64
+           (word_add pkey (word s2n_pkey__sign))) s =
+         word(pc + s2n_pkey_evp_sign)`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(SUBST_ALL_TAC o SYM) THEN DISCH_THEN(SUBST_ALL_TAC o SYM) THEN
+  DISCH_THEN(SUBST_ALL_TAC o SYM) THEN DISCH_TAC THEN
+  REWRITE_TAC[s2n_cfg_ok; LET_DEF; LET_END_DEF] THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  W(fun (asl,_) ->
+    let l = snd(find (fun (_,th) -> let c = concl th in
+        is_comb c && has_const_named "ALL" c &&
+        (try fst(dest_const(fst(strip_comb(rand c)))) = "s2n_default_certs"
+         with _ -> false)) asl) in
+    let am = EQ_MP (SYM (ISPECL [rand(rator(concl l)); rand(concl l)]
+                                ALL_MEM)) l in
+    let inst = REWRITE_RULE[SND; LET_DEF; LET_END_DEF; WORD_ADD_0]
+      (CONV_RULE(DEPTH_CONV BETA_CONV)
+        (MP (SPEC `(t:num,cak:int64)` am)
+            (ASSUME `MEM (t:num,cak:int64) (s2n_default_certs
+              (read (memory :> bytes64
+                (word_add (conn:int64) (word 8))) (s:armstate)) s)`))) in
+    let cs = CONJUNCTS inst in
+    ACCEPT_TAC(CONJ (el 2 cs) (CONJ (el 3 cs) (el 4 cs)))));;
+
+let S2N_HSEE_CFG_OK_VFY = prove
+ (`!pc (conn:int64) (s:armstate) (config:int64).
+     read (memory :> bytes64
+       (word_add conn (word s2n_connection__config))) s = config
+     ==> s2n_cfg_ok pc conn s
+     ==> ~bit 13 (read (memory :> bytes32 config) s) /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__handshake__async_state))) s = word 0`,
+  REPEAT GEN_TAC THEN DISCH_THEN(SUBST_ALL_TAC o SYM) THEN
+  REWRITE_TAC[s2n_cfg_ok; LET_DEF; LET_END_DEF] THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  CONJ_TAC THENL
+   [REWRITE_TAC[S2N_HSEE_VERIFY_BIT] THEN FIRST_ASSUM ACCEPT_TAC;
+    FIRST_ASSUM ACCEPT_TAC]);;

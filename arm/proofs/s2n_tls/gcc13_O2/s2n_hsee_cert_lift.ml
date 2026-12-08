@@ -236,7 +236,21 @@ let hsee_cert_memat_tm =
       (word_add (conn:int64) (word 8))) (s:armstate)) s)
     (tls_cfg_certs (cfg:tls_cfg)) (chk:int64))`;;
 
+(* the block x of the allocator does not wrap around the address space *)
+
+let hsee_cert_nowrap_tac x =
+  hsl_with_asm (hsl_asm_is
+    `ALL (\(a:int64,n:num). val a + n < 2 EXP 64) (regions:(int64#num)list)`)
+   (fun allr ->
+  W(fun (asl,_) ->
+    let ex = snd(find (fun (_,th) -> hsl_is_ex_contained x th) asl) in
+    MATCH_ACCEPT_TAC (MATCH_MP S2N_HSL_EX_NOWRAP (CONJ ex allr))));;
+
 let HSEE_CERT_GAP_TAC =
+  hsl_with_asm (hsl_is_app "s2n_hsl_int_core_nohio") (fun th ->
+    STRIP_ASSUME_TAC(REWRITE_RULE[s2n_hsl_int_core_nohio; tls_g_tr; tls_g_fl;
+      tls_g_ss; tls_g_ri; tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp;
+      APPEND_NIL] th)) THEN
   hsl_with_asm (hsl_is_app "s2n_hsee_cert_gap") (fun gth ->
   hsl_with_asm (hsl_asm_is
     `read (memory :> bytes64 (word_add conn (word 1432))) s = chk`)
@@ -267,6 +281,8 @@ let HSEE_CERT_GAP_TAC =
   hsl_with_asm (hsl_is_app "s2n_int_hio") (fun hio ->
   hsl_with_asm (hsl_asm_is `~(tls_nfin (tls_ev_msgs tr) = 2)`) (fun nf ->
   hsl_with_asm (hsl_asm_is `wc = word 4:int32`) (fun w4 ->
+  hsl_with_asm (hsl_is_app "s2n_int_heap") (fun hp ->
+  hsl_with_asm hsl_is_all_live_blocks (fun allb ->
   hsl_with_asm (hsl_asm_is
     `MAP SND (chain:(int64#byte list)list) = tls_cert_chain cert`)
    (fun mp ->
@@ -287,9 +303,22 @@ let HSEE_CERT_GAP_TAC =
       let oz = MATCH_MP S2N_HSEE_CFG_OK_CHK (CONJ cok memt) in
       let sz24 = TRANS (SYM (fld 24)) (CONJUNCT1 oz)
       and sz48 = TRANS (SYM (fld 48)) (CONJUNCT2 oz) in
+      let cfgt = `read (memory :> bytes64
+                    (word_add (conn:int64) (word 8))) (s:armstate)`
+      and pkt = `read (memory :> bytes64
+                   (word_add (chk:int64) (word 8))) (s:armstate)` in
+      let hb = MP (MP (MP (MP (ISPECL [`pc:num`; `cfg:tls_cfg`;
+                  `conn:int64`; `live:H->(int64#num)list`; `h:H`;
+                  `tls_ev_msgs tr`; `s:armstate`; cfgt; `chk:int64`; pkt;
+                  `t:num`] S2N_HSEE_HEAP_BLOCKS) (REFL cfgt)) (REFL pkt))
+                  memt) hp in
+      let memchk = CONJUNCT1(CONJUNCT2 hb) in
       MAP_EVERY ASSUME_TAC
-        (r :: nov @ [el 2 gs; sz24; sz48; CONJUNCT1 cr; CONJUNCT2 cr] @
-         CONJUNCTS st))
+        (r :: nov @ [sz24; sz48; CONJUNCT1 cr; CONJUNCT2 cr] @
+         CONJUNCTS st) THEN
+      STRIP_ASSUME_TAC(hsl_blockfacts allb memchk (lhand(concl memchk))) THEN
+      SUBGOAL_THEN `val(chk:int64) + 88 <= 2 EXP 64` ASSUME_TAC THENL
+       [hsee_cert_nowrap_tac `chk:int64`; ALL_TAC])
       (MATCH_MP S2N_HSEE_CERTS_AT_MEM memat) THEN
     SUBGOAL_THEN `val(wc:int32) = 4` ASSUME_TAC THENL
      [REWRITE_TAC[w4] THEN CONV_TAC WORD_REDUCE_CONV; ALL_TAC] THEN
@@ -313,7 +342,7 @@ let HSEE_CERT_GAP_TAC =
                  s2n_chain_room (tls_cert_chain cert)`;
                 `s2n_chain_room (tls_cert_chain cert) + 20 <= 17413`] THEN
       ARITH_TAC;
-      ALL_TAC])))))))))))))))));;
+      ALL_TAC])))))))))))))))))));;
 
 let HSEE_CERT_ENV_TAC =
   hsl_with_asm (hsl_is_app "s2n_srv_env") (fun th ->
@@ -930,7 +959,7 @@ let HSEE_CERT_INV_FACT_TAC =
                 (end_itlist CONJ [inv0;
                    REWRITE_RULE[S2N_HSEE_SEND_EV_CERT] nx; ev; nonh; plen;
                    ok]) in
-    ASSUME_TAC inv))))));;
+    MAP_EVERY ASSUME_TAC [inv; ev]))))));;
 
 (* ------------------------------------------------------------------------- *)
 (* The frame of the contract from that of the theorem: the stack window is   *)
@@ -1420,4 +1449,5 @@ let HSEE_CERT_POST_TAC =
   HSEE_CERT_STRIP_TAC THEN HSEE_CERT_LEGAL_TAC THEN
   HSEE_CERT_INV_FACT_TAC THEN
   HSEE_CERT_STRUCT_TAC THENL
-   [REFL_TAC; hsee_cert_post_io_tac; HSEE_CERT_INV_TAC];;
+   [REFL_TAC; hsee_cert_post_io_tac; HSEE_CERT_INV_TAC;
+    REWRITE_TAC[S2N_HSEE_SEND_EV_CERT] THEN FIRST_ASSUM ACCEPT_TAC];;

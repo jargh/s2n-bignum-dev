@@ -1128,6 +1128,46 @@ let hsee_cv_d4_tac =
                    S2N_HSEE_KSZ_ALL) kth in
     MAP_EVERY ASSUME_TAC [gp; kb])))));;
 
+(* the facts that the gap had and the invariant gives: the live blocks of   *)
+(* the configuration, the chain and key and its private key (s2n_int_heap),  *)
+(* the private key and the configuration (s2n_cfg_ok)                        *)
+
+let hsee_cv_gapfacts_tac =
+  W(fun (asl,_) ->
+    let gs = hsee_cv_gs asl in
+  hsl_with_asm (hsl_asm_is
+    `MEM cert (s2n_certs_at (s2n_default_certs config s) (tls_cfg_certs cfg)
+      cak)`)
+   (fun memat ->
+  hsl_with_asm (hsl_is_app "s2n_cfg_ok") (fun cok ->
+  hsl_with_asm (hsl_is_app "s2n_int_heap") (fun hp ->
+  hsl_with_asm (hsl_asm_is
+    `read (memory :> bytes64 (word_add conn (word 8))) s = config`)
+   (fun gcfg ->
+  hsl_with_asm (hsl_asm_is
+    `read (memory :> bytes64 (word_add cak (word 8))) s = pkey`)
+   (fun gpk ->
+  hsl_with_asm (hsl_asm_is `read (memory :> bytes64 pkey) s = epk`)
+   (fun gepk ->
+    X_CHOOSE_THEN `ts:num` (fun memt ->
+      let sp1 = ISPECL [`pc:num`; `cfg:tls_cfg`; `conn:int64`;
+                        `live:H->(int64#num)list`; `h:H`;
+                        `tls_ev_msgs tr`; `s:armstate`; `config:int64`;
+                        `cak:int64`; `pkey:int64`; `ts:num`]
+                       S2N_HSEE_HEAP_BLOCKS in
+      let hb = MP (MP (MP (MP sp1 gcfg) gpk) memt) hp in
+      let sp2 = ISPECL [`pc:num`; `conn:int64`; `s:armstate`; `ts:num`;
+                        `cak:int64`; `config:int64`; `pkey:int64`;
+                        `epk:int64`] S2N_HSEE_CFG_OK_PKEY in
+      let ok = MP (MP (MP (MP (MP sp2 gcfg) gpk) gepk) memt) cok in
+      let sp3 = ISPECL [`pc:num`; `conn:int64`; `s:armstate`;
+                        `config:int64`] S2N_HSEE_CFG_OK_VFY in
+      let vf = MP (MP sp3 gcfg) cok in
+      MAP_EVERY ASSUME_TAC
+        (map (REWRITE_RULE gs)
+           (CONJUNCTS hb @ CONJUNCTS ok @ CONJUNCTS vf)))
+    (MATCH_MP S2N_HSEE_CERTS_AT_MEM memat))))))));;
+
 let hsee_cv_gap_inst_tac =
   hsl_with_asm (fun th -> is_forall(concl th) &&
       has_const_named "s2n_certs_at" (concl th) &&
@@ -1327,7 +1367,7 @@ let HSEE_CV_LEGAL_TAC =
                 (end_itlist CONJ [inv0;
                    REWRITE_RULE[S2N_HSEE_SEND_EV_CV] nx; ev; nonh; plen; ok])
                      in
-    MAP_EVERY ASSUME_TAC [sigf'; wfs; ok; inv]))))))))))))))));;
+    MAP_EVERY ASSUME_TAC [sigf'; wfs; ok; inv; ev]))))))))))))))));;
 
 let hsee_cv_stuffer_facts_tac =
   W(fun (asl,_) ->
@@ -1547,6 +1587,7 @@ let HSEE_CV_PRE_TAC =
   hsee_cv_hl_tac THEN hsee_cv_hashes_tac THEN hsee_cv_subst_fn_ghosts THEN
   hsee_cv_lib_tac THEN hsee_cv_triple_tac THEN hsee_cv_mdref_tac THEN
   hsee_cv_heapfacts_tac THEN hsee_cv_secfacts_tac THEN
+  hsee_cv_gapfacts_tac THEN
   hsee_cv_memfacts_tac THEN HSEE_CV_BLOCKS_TAC THEN HSEE_CV_PAIRS_TAC THEN
   hsee_cv_nov0_tac THEN hsee_cv_okbl_tac THEN hsee_cv_novea_tac THEN
   hsee_cv_carve_tac THEN hsee_cv_cfacts_tac THEN hsee_cv_mode_tac THEN
@@ -1604,14 +1645,15 @@ let hsee_cv_success_tac =
         then ACCEPT_TAC th else NO_TAC);
       hsee_cv_rest_tac;
       hsee_cv_stuffer_tac;
-      hsee_cv_hio_tac]];;
+      hsee_cv_hio_tac];
+    REWRITE_TAC[S2N_HSEE_SEND_EV_CV] THEN FIRST_ASSUM ACCEPT_TAC];;
 
 let HSEE_CV_POST_TAC =
   MAP_EVERY X_GEN_TAC [`s:armstate`; `s':armstate`] THEN
   CONV_TAC(DEPTH_CONV BETA_CONV) THEN STRIP_TAC THEN
   HSEE_PRE_FACTS_TAC THEN HSEE_FIELDS_TAC THEN HSEE_CV_FOOT_TAC THEN
-  hsee_cv_st0_tac THEN
-  hsee_cv_next_tac THEN hsee_cv_core_tac THEN hsee_cv_suite_tac THEN
+  hsee_cv_next_tac THEN hsee_cv_core_tac THEN hsee_cv_gapfacts_tac THEN
+  hsee_cv_st0_tac THEN hsee_cv_suite_tac THEN
   hsee_cv_ph_tac THEN hsee_cv_prfval_tac THEN hsee_cv_hl_tac THEN
   hsee_cv_hashes_tac THEN hsee_cv_subst_fn_ghosts THEN
   hsee_cv_heapfacts_tac THEN hsee_cv_secfacts_tac THEN

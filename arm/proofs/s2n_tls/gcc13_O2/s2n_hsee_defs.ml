@@ -46,36 +46,26 @@ let () = ignore(map layout
 (* has it, and the callback of ALPN takes it from the data segment of the    *)
 (* library: s2n_hsee_ee_sx_spec.ml).                                         *)
 (*                                                                           *)
-(* The gap, in words (c is the connection, cc its 4280 bytes at s):          *)
-(*  1. the configuration of the connection (the s2n_config_size bytes at     *)
-(*     the pointer in the connection, which the should-send callback of the  *)
-(*     QUIC extension reads) is apart from the stack window of the handler,  *)
-(*     the thread-local block, the connection and the blob of handshake.io   *)
-(*     (the invariant has the configuration in a block of the allocator      *)
-(*     that is apart from the blocks that the connection owns: s2n_int_heap; *)
-(*     the rest follows from the environment, by a lemma of the heap part).  *)
+(* The gap: none. That the configuration of the connection (the              *)
+(* s2n_config_size bytes at the pointer in the connection, which the         *)
+(* should-send callback of the QUIC extension reads) is apart from the       *)
+(* stack window of the handler, the thread-local block, the connection and   *)
+(* the blob of handshake.io follows from the invariant (the lemma            *)
+(* S2N_HSEE_HEAP_CONFIG and the tactic HSEE_EE_CFGSEP_TAC of                 *)
+(* s2n_hsee_ee.ml): the configuration is a block of the allocator            *)
+(* (s2n_int_heap), the blocks of the allocator are pairwise disjoint and     *)
+(* apart from the stack window and the thread-local block (the               *)
+(* environment), and the blob of handshake.io has at least 17413 bytes       *)
+(* (s2n_int_hio) where the configuration has s2n_config_size.                *)
 (* The room of the message in handshake.io (the write cursor is 4 after the  *)
 (* header and the blob has at least 17413 bytes: s2n_int_hio, with the       *)
-(* message not after the Finished of the client) is not in the gap.          *)
+(* message not after the Finished of the client) is not needed either.       *)
 (*                                                                           *)
 (* The footprint W: the stack window of the handler, the thread-local block, *)
 (* the blob of handshake.io from the write cursor to its end, the 9 bytes of *)
 (* the write cursor, the high water mark and the flags of handshake.io, the  *)
 (* 3 bytes of the requests sent.                                             *)
 (* ------------------------------------------------------------------------- *)
-
-let s2n_hsee_ee_gap = new_definition
- `s2n_hsee_ee_gap (conn:int64) (tlsb:int64) (sk:num) (n:num) (sp:int64)
-    (s:armstate) <=>
-    ALL (nonoverlapping (read (memory :> bytes64 (word_add conn
-                          (word s2n_connection__config))) s,
-                         s2n_config_size))
-        [word_sub sp (word(sk + n)),sk + n; tlsb,libs2n_tls_size;
-         conn,s2n_connection_size;
-         read (memory :> bytes64 (word_add conn
-           (word s2n_connection__handshake__io__blob__data))) s,
-         val(read (memory :> bytes32 (word_add conn
-           (word s2n_connection__handshake__io__blob__size))) s)]`;;
 
 let s2n_hsee_ee_foot = new_definition
  `s2n_hsee_ee_foot (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
@@ -106,5 +96,4 @@ let s2n_hsee_ee_foot = new_definition
            (word_add conn
              (word s2n_connection__handshake__io__write_cursor))) s);
        word_add conn (word s2n_connection__handshake__io__write_cursor),9;
-       word_add conn (word s2n_connection__extension_requests_sent),3] s /\
-    s2n_hsee_ee_gap conn tlsb sk n sp s`;;
+       word_add conn (word s2n_connection__extension_requests_sent),3] s`;;

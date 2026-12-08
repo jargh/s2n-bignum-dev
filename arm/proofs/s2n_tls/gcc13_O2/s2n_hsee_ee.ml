@@ -850,9 +850,80 @@ let HSEE_EE_FOOT_TAC =
       STRIP_ASSUME_TAC(REWRITE_RULE[s2n_hsee_ee_foot] th)
     else NO_TAC);;
 
-let hsee_gap_conjuncts gth =
-  let gs = CONJUNCTS(REWRITE_RULE[s2n_hsee_ee_gap; tls_g_tr] gth) in
-  if length gs = 1 then gs else failwith "hsee_gap_conjuncts";;
+(* ------------------------------------------------------------------------- *)
+(* The configuration of the connection is a block of the allocator           *)
+(* (s2n_int_heap), so it is apart from the stack window and the thread-local *)
+(* block (the regions of the allocator are apart from them) and from the     *)
+(* other blocks of the connection (the blocks of the allocator are pairwise  *)
+(* disjoint, and the configuration is smaller than the blob of handshake.io).*)
+
+let S2N_HSEE_HEAP_CONFIG = prove
+ (`!pc cfg (conn:int64) (live:H->(int64#num)list) (h:H) ms (s:armstate).
+     s2n_int_heap pc cfg conn live h ms s
+     ==> MEM (read (memory :> bytes64
+                (word_add conn (word s2n_connection__config))) s,
+              s2n_config_size) (live h)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_int_heap; LET_DEF; LET_END_DEF] THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  ASM_REWRITE_TAC[]);;
+
+let hsee_cfgsep_conn_blk = `(conn:int64,4280)`
+and hsee_cfgsep_blob_blk = `(bdata:int64,val(bsize:int32))`;;
+
+let HSEE_EE_CFGSEP_TAC =
+  hsl_with_asm (hsl_is_app "s2n_hsl_int_core_nohio") (fun th ->
+    STRIP_ASSUME_TAC(REWRITE_RULE[s2n_hsl_int_core_nohio; tls_g_tr; tls_g_fl;
+      tls_g_ss; tls_g_ri; tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp;
+      APPEND_NIL] th)) THEN
+  hsl_with_asm (hsl_is_app "s2n_int_heap") (fun hp ->
+  hsl_with_asm hsl_is_all_live_blocks (fun allb ->
+  hsl_with_asm (hsl_asm_is `PAIRWISE nonoverlapping ((live:H->(int64#num)list)
+    (h:H))`) (fun pw ->
+  hsl_with_asm (hsl_asm_is
+    `read (memory :> bytes64 (word_add conn (word 8))) s =
+     word(cc DIV 2 EXP (8 * 8))`) (fun cfgth ->
+  hsl_with_asm (hsl_asm_is
+    `read (memory :> bytes32 (word_add conn (word 1880))) s = bsize`)
+   (fun bsth ->
+  hsl_with_asm (hsl_is_mem_of hsee_conn_v) (fun memc ->
+  hsl_with_asm (hsl_is_mem_of hsee_bdata_v) (fun memb ->
+  hsl_with_asm (hsl_is_app "s2n_int_hio") (fun hio ->
+  hsl_with_asm (hsl_asm_is `~(tls_nfin (tls_ev_msgs tr) = 2)`) (fun nf ->
+    let cap = REWRITE_RULE[bsth]
+      (MP (SPECL [`conn:int64`; `live:H->(int64#num)list`; `h:H`;
+                  `tls_ev_msgs tr`; `s:armstate`] S2N_HSEE_HIO_CAP)
+          (CONJ (REWRITE_RULE[tls_g_tr] hio) nf)) in
+    let memcfg = REWRITE_RULE[cfgth] (MATCH_MP S2N_HSEE_HEAP_CONFIG hp) in
+    let cfgb = lhand(concl memcfg) in
+    let cfgp = fst(dest_pair cfgb) in
+    let neq1_tm = mk_neg(mk_eq(cfgb,hsee_cfgsep_conn_blk))
+    and neq2_tm = mk_neg(mk_eq(cfgb,hsee_cfgsep_blob_blk)) in
+    ASSUME_TAC cap THEN
+    STRIP_ASSUME_TAC(hsl_blockfacts allb memcfg cfgb) THEN
+    SUBGOAL_THEN neq1_tm ASSUME_TAC THENL
+     [DISCH_THEN(MP_TAC o AP_TERM `SND:int64#num->num`) THEN
+      REWRITE_TAC[SND] THEN CONV_TAC NUM_REDUCE_CONV;
+      ALL_TAC] THEN
+    SUBGOAL_THEN neq2_tm ASSUME_TAC THENL
+     [DISCH_THEN(MP_TAC o AP_TERM `SND:int64#num->num`) THEN
+      REWRITE_TAC[SND] THEN MP_TAC cap THEN ARITH_TAC;
+      ALL_TAC] THEN
+    hsl_with_asm (hsl_asm_is neq1_tm) (fun neq1 ->
+    hsl_with_asm (hsl_asm_is neq2_tm) (fun neq2 ->
+      ASSUME_TAC (MATCH_MP S2N_HSL_PAIRWISE_NONOV
+        (CONJ pw (CONJ memcfg (CONJ memc neq1)))) THEN
+      ASSUME_TAC (MATCH_MP S2N_HSL_PAIRWISE_NONOV
+        (CONJ pw (CONJ memcfg (CONJ memb neq2)))))) THEN
+    W(fun (asl,_) ->
+      let wanted th =
+        hsl_is_all_nov_regions th &&
+        (let x = fst(dest_pair(rand(rand(rator(concl th))))) in
+         x = `word_sub (sp:int64) (word(sk + n))` || x = `tlsb:int64`) in
+      let alls = filter wanted (map snd asl) in
+      let exc = snd(find (fun (_,th) -> hsl_is_ex_contained cfgp th) asl) in
+      MAP_EVERY (fun a ->
+        ASSUME_TAC (MATCH_MP EX_CONTAINED_NONOVERLAPPING (CONJ exc a)))
+        alls))))))))));;
 
 (* the gap (the configuration apart from the regions that the handler       *)
 (* writes), the room, and what the invariant gives: the application         *)
@@ -887,13 +958,7 @@ let HSEE_GAP_TAC =
         MP_TAC(REWRITE_RULE[bsth] cap) THEN ARITH_TAC)));
       ALL_TAC] THEN
     hsee_slice64 8 THEN
-    hsl_with_asm (hsl_is_app "s2n_hsee_ee_gap") (fun gth ->
-    hsl_with_asm (hsl_asm_is
-      `read (memory :> bytes64 (word_add conn (word 8))) s =
-       word(cc DIV 2 EXP (8 * 8))`) (fun cfgth ->
-      MAP_EVERY ASSUME_TAC
-        (CONJUNCTS(REWRITE_RULE[ALL; cfgth; bdth; bsth]
-           (el 0 (hsee_gap_conjuncts gth)))))) THEN
+    HSEE_EE_CFGSEP_TAC THEN
     hsl_with_asm (hsl_is_app "s2n_cfg_ok") (fun cok ->
       MAP_EVERY ASSUME_TAC
         (CONJUNCTS(MATCH_MP S2N_HSEE_EE_CFG (CONJ cok cth)))) THEN
@@ -1668,7 +1733,7 @@ let hsee_inv_tac2 =
                 (end_itlist CONJ [inv0;
                    REWRITE_RULE[S2N_HSEE_SEND_EV_EE] nx; ev; nonh; plen;
                    ok]) in
-    ASSUME_TAC inv)))))));;
+    MAP_EVERY ASSUME_TAC [inv; ev])))))));;
 
 (* ------------------------------------------------------------------------- *)
 (* The fields of handshake.io that the handler keeps (the blob, its size,    *)
@@ -2077,7 +2142,13 @@ let HSEE_EE_SUCCESS_TAC =
   hsee_kept8 1768 THEN hsee_kept32 1776 THEN hsee_kept32 1780 THEN
   hsee_kept32 1784 THEN hsee_kept8 1788 THEN
   hsee_hdr_tac THEN
-  HSEE_EE_STRUCT_TAC THENL [REFL_TAC; hsee_io_tac; HSEE_EE_INV_TAC];;
+  HSEE_EE_STRUCT_TAC THENL
+   [REFL_TAC; hsee_io_tac; HSEE_EE_INV_TAC;
+    REWRITE_TAC[S2N_HSEE_SEND_EV_EE; tls_encrypted_extensions] THEN
+    FIRST_ASSUM(fun th ->
+      if hsl_is_app "tls_ev_event" th
+      then ACCEPT_TAC(REWRITE_RULE[tls_encrypted_extensions] th)
+      else NO_TAC)];;
 
 (* the postcondition and the frame of the contract from those of the theorem *)
 

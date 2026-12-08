@@ -26,10 +26,11 @@
 (*     handler writes (the stack window, the thread-local block, the         *)
 (*     connection and the blob of handshake.io);                             *)
 (*  2. the struct s2n_cert_chain_and_key (88 bytes) and the head pointer of  *)
-(*     the chain (8 bytes) are apart from that memory;                       *)
-(*  3. the struct s2n_cert_chain_and_key does not wrap around the address    *)
-(*     space.                                                                *)
-(* The invariant gives the rest, so that it is not in the gap: the room in   *)
+(*     the chain (8 bytes) are apart from that memory.                       *)
+(* The invariant gives the rest, so that it is not in the gap: the data      *)
+(* pointer of every certificate of the chain is not NULL (s2n_chain_rel),    *)
+(* the struct s2n_cert_chain_and_key is a block of the allocator, which does *)
+(* not wrap around the address space (s2n_int_heap), the room in             *)
 (* handshake.io for the whole message (the blob has at least 17413 bytes     *)
 (* and the write cursor is 4 after the header: s2n_int_hio; the chain room   *)
 (* of each certificate of the configuration is at most 17393: s2n_cfg_rel),  *)
@@ -100,8 +101,7 @@ let s2n_hsee_cert_gap = new_definition
             val(read (memory :> bytes32 (word_add conn
               (word s2n_connection__handshake__io__blob__size))) s)])
         [s2n_hsee_chk conn s,s2n_cert_chain_and_key_size;
-         s2n_hsee_cert_head conn s,8] /\
-    val(s2n_hsee_chk conn s) + s2n_cert_chain_and_key_size <= 2 EXP 64`;;
+         s2n_hsee_cert_head conn s,8]`;;
 
 let s2n_hsee_cert_foot = new_definition
  `s2n_hsee_cert_foot (pc:num) (imp:string->int64) (hs12:num) (sm12:num)

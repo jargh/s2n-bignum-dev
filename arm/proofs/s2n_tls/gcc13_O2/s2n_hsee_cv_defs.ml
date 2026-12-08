@@ -34,17 +34,21 @@
 (* The gap, in words (conn the connection, sch the stored signature scheme,  *)
 (* cak the chain and key, pkey its private key, cert any certificate of the  *)
 (* configuration at the pointer cak, as s2n_int_choice has it):              *)
-(*  1. the configuration, the chain and key and the private key struct are   *)
-(*     live blocks of the allocator (the invariant names only the            *)
-(*     connection, the working space of the PRF, the handshake hashes and    *)
-(*     the crypto parameters), and the pointers of the six blocks are        *)
-(*     pairwise distinct, and also distinct from the crypto parameters sec;  *)
-(*  2. the private key: its EVP_PKEY pointer is not NULL, and the struct has *)
-(*     the functions of the EVP implementation in its fields size and sign;  *)
-(*  3. the configuration does not verify after signing (bit 13 of its first  *)
-(*     word), and the asynchronous state of the handshake is 0 (the          *)
-(*     configuration has no asynchronous callback in scope);                 *)
-(*  4. the stored scheme struct is a struct of the image's data, whose       *)
+(*  1. the pointers of the six blocks of the handler and of the crypto       *)
+(*     parameters sec are pairwise distinct (they are blocks of the          *)
+(*     allocator, of different sizes except for the blob of handshake.io,    *)
+(*     which has at least 17413 bytes: s2n_int_heap has them as live        *)
+(*     blocks, so that the invariant implies it; the derivation is not made  *)
+(*     in this file);                                                        *)
+(*  2. (nothing: the configuration, the chain and key and the private key    *)
+(*     struct are live blocks (s2n_int_heap); the EVP_PKEY pointer of the    *)
+(*     private key is not NULL and the struct has the functions of the EVP   *)
+(*     implementation in its fields size and sign, the configuration does    *)
+(*     not verify after signing (bit 13 of its first word) and the           *)
+(*     asynchronous state of the handshake is 0 (s2n_cfg_ok: the lemmas      *)
+(*     S2N_HSEE_HEAP_BLOCKS, S2N_HSEE_CFG_OK_PKEY and S2N_HSEE_CFG_OK_VFY of *)
+(*     s2n_hsee_cert.ml);                                                    *)
+(*  3. the stored scheme struct is a struct of the image's data, whose       *)
 (*     fields agree with its IANA value as the table of the image has them:  *)
 (*     the hash algorithm is that of the scheme (tls_scheme_halg, not 0),    *)
 (*     the signature algorithm is not 226 (ML-DSA) and is 224 or 225 (RSA-   *)
@@ -55,9 +59,9 @@
 (*     invariant places it in the image or in a block of the allocator that  *)
 (*     is apart from the blocks of the connection; its value, the FIPS mode  *)
 (*     and the table of the EVP algorithms are in the invariant as well);    *)
-(*  5. (nothing: the callbacks of malloc and free are the ones without      *)
+(*  4. (nothing: the callbacks of malloc and free are the ones without      *)
 (*     mlock and the library is initialized, s2n_lib_init);                  *)
-(*  6. (nothing: the signature that the key of a certificate of the          *)
+(*  5. (nothing: the signature that the key of a certificate of the          *)
 (*     configuration can make has at most 17405 bytes, which the size of     *)
 (*     handshake.io less the 4 bytes of the header of the message and the 4  *)
 (*     of the algorithm and the length allows, by the last conjunct of       *)
@@ -152,19 +156,7 @@ let s2n_hsee_cv_gap = new_definition
     let sga = read (memory :> bytes32
           (word_add sch (word s2n_signature_scheme__sig_alg))) s in
     let iana = read (memory :> bytes16 sch) s in
-    MEM (config,s2n_config_size) (live h) /\
-    MEM (cak,s2n_cert_chain_and_key_size) (live h) /\
-    MEM (pkey,48) (live h) /\
     PAIRWISE (\x y. ~(x = y)) [conn; hs; bdata; config; cak; pkey; sec] /\
-    ~(epk = word 0) /\
-    read (memory :> bytes64 (word_add pkey (word s2n_pkey__size))) s =
-    word(pc + s2n_pkey_evp_size) /\
-    read (memory :> bytes64 (word_add pkey (word s2n_pkey__sign))) s =
-    word(pc + s2n_pkey_evp_sign) /\
-    ~bit 13 (read (memory :> bytes32 config) s) /\
-    read (memory :> bytes32
-           (word_add conn (word s2n_connection__handshake__async_state))) s =
-    word 0 /\
     contained (sch,24) (word(pc + libs2n_data),libs2n_data_size) /\
     val(read (memory :> bytes32
            (word_add sch (word s2n_signature_scheme__hash_alg))) s) =
