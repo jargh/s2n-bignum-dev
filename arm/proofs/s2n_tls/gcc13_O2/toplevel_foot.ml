@@ -20,7 +20,9 @@
 (* internal part read through pointers into memory that is not the           *)
 (* connection's, in the order and with the structure of the definitions of   *)
 (* s2n_cfg_rel, s2n_cfg_ok, s2n_conn_suite and s2n_int_choice (each region   *)
-(* is one read, so that the read set is the explicit list), and s2n_int_heap *)
+(* is one read, so that the read set is the explicit list; the regions of    *)
+(* the whole chain of the policy, s2n_pol_regions of toplevel_mem.ml, are    *)
+(* in it too), and s2n_int_heap                                              *)
 (* says that every one of them is a static object of the image (the policy   *)
 (* tables, the suites, the curves and the signature schemes: B7 of the       *)
 (* ClientHello analysis) or lies inside a live block of the allocator model  *)
@@ -98,14 +100,11 @@ let () = List.iter (fun n -> ignore(layout n))
    "libs2n_size"; "libs2n_data"; "libs2n_data_size";
    "s2n_cipher_suite__record_alg"; "s2n_cipher_suite_size"];;
 
-(* The record algorithm of a cipher suite (the struct that the field         *)
-(* record_alg of the suite points to, 24 bytes in the data of the image: the *)
+(* The record algorithm of a cipher suite is the struct that the field      *)
+(* record_alg of the suite points to: 24 bytes in the data of the image (the *)
 (* cipher object, the hmac algorithm, the flags and, at the offset 16, the   *)
-(* 64-bit encryption limit: the number of bytes that a key encrypts), which  *)
-(* offsets.ml does not name.                                                 *)
-
-install_layout ["s2n_record_algorithm__encryption_limit",16;
-                "s2n_record_algorithm_size",24];;
+(* 64-bit encryption limit: the number of bytes that a key encrypts); its    *)
+(* layout is installed in toplevel_mem.ml.                                   *)
 
 (* ------------------------------------------------------------------------- *)
 (* The regions that the two reads of s2n_rd_be16 and the arrays of the       *)
@@ -148,7 +147,10 @@ let s2n_fp_read_codes = define
 (* the next link (s2n_chain_rel); for a certificate with key (s2n_cert_rel   *)
 (* without the read of AWS-LC's region by pkv) the chain and the key         *)
 (* structure, the pointer to the key object, the head of the chain and the   *)
-(* key type and the key number of the leaf.                                  *)
+(* key type and the key number of the leaf. Also the extents of the structs  *)
+(* that the callees of the Certificate and CertificateVerify messages read:  *)
+(* the chain and key struct (88 bytes), the private key struct (48) and each *)
+(* node of the chain (112 bytes).                                            *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_fp_chain = define
@@ -157,11 +159,12 @@ let s2n_fp_chain = define
   (s2n_fp_chain link (CONS c cs) s =
      CONS (link,8)
       (let p = read (memory :> bytes64 link) s in
-       CONS (word_add p (word s2n_cert__raw__size),4)
+       CONS (p,s2n_cert_size)
+       (CONS (word_add p (word s2n_cert__raw__size),4)
         (CONS (word_add p (word s2n_cert__raw__data),8)
          (CONS (read (memory :> bytes64
                        (word_add p (word s2n_cert__raw__data))) s,LENGTH c)
-               (s2n_fp_chain (word_add p (word s2n_cert__next)) cs s)))))`;;
+               (s2n_fp_chain (word_add p (word s2n_cert__next)) cs s))))))`;;
 
 let s2n_fp_cert = new_definition
  `s2n_fp_cert (chk:int64) (cert:tls_cert) (s:armstate) : (int64#num)list =
@@ -173,6 +176,7 @@ let s2n_fp_cert = new_definition
                 (word_add cch (word s2n_cert_chain__head))) s in
     APPEND [word_add chk (word s2n_cert_chain_and_key__cert_chain),8;
             word_add chk (word s2n_cert_chain_and_key__private_key),8;
+            chk,s2n_cert_chain_and_key_size; pkey,48;
             word_add pkey (word s2n_pkey__pkey),8;
             word_add cch (word s2n_cert_chain__head),8;
             word_add leaf (word s2n_cert__pkey_type),4;
@@ -263,7 +267,10 @@ let s2n_fp_cfg_rel = new_definition
 (* and callbacks, and, if there is a domain-name map, the map, its table and *)
 (* the values of the entries that are in use (s2n_map_entry_ok: the size of  *)
 (* the key and, when it is not 0, the value and the four pointers that it    *)
-(* points to).                                                               *)
+(* points to, which are the 32 bytes of the value block). Also the extents   *)
+(* that the lookup of a name reads in whole: the map struct (24 bytes), its  *)
+(* table (48 bytes an entry) and, of an entry in use, the pointer to the     *)
+(* bytes of the key with the bytes, and the block of the value (32 bytes).   *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_fp_map_entry = new_definition
@@ -276,8 +283,14 @@ let s2n_fp_map_entry = new_definition
       then []
       else let v = read (memory :> bytes64
                      (word_add e (word s2n_map_entry__value))) s in
-           CONS (word_add e (word s2n_map_entry__value),8)
-            (MAP (\j. (word_add v (word(8 * j)),8)) [0;1;2;3]))`;;
+           CONS (word_add e (word s2n_map_entry__key),8)
+            (CONS (read (memory :> bytes64
+                    (word_add e (word s2n_map_entry__key))) s,
+                   val(read (memory :> bytes32
+                     (word_add e (word (s2n_map_entry__key + s2n_blob__size))))
+                     s))
+             (CONS (word_add e (word s2n_map_entry__value),8)
+               [v,32])))`;;
 
 let s2n_fp_map_only = define
  `(s2n_fp_map_only (tbl:int64) 0 (s:armstate) = ([]:(int64#num)list)) /\
@@ -291,6 +304,10 @@ let s2n_fp_cfg_ok = new_definition
     let map = read (memory :> bytes64
                 (word_add config (word s2n_config__domain_name_to_cert_map)))
                 s in
+    let tbl = read (memory :> bytes64
+                (word_add map (word s2n_map__table))) s
+    and cap = val(read (memory :> bytes32
+                (word_add map (word s2n_map__capacity))) s) in
     APPEND
      [word_add config (word s2n_config__use_tickets),1;
       word_add config (word s2n_config__quic_enabled),1;
@@ -313,12 +330,9 @@ let s2n_fp_cfg_ok = new_definition
      (APPEND (s2n_fp_default_certs config)
        (if map = word 0 then []
         else APPEND [word_add map (word s2n_map__table),8;
-                     word_add map (word s2n_map__capacity),4]
-               (s2n_fp_map_only
-                 (read (memory :> bytes64
-                         (word_add map (word s2n_map__table))) s)
-                 (val(read (memory :> bytes32
-                        (word_add map (word s2n_map__capacity))) s)) s)))`;;
+                     word_add map (word s2n_map__capacity),4;
+                     map,24; tbl,48 * cap]
+               (s2n_fp_map_only tbl cap s)))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The regions that the internal part reads through the pointers that the    *)
@@ -393,8 +407,9 @@ let s2n_fp_foreign = new_definition
     APPEND (s2n_fp_config conn s)
      (APPEND (s2n_fp_cfg_rel cfg conn s)
       (APPEND (s2n_fp_cfg_ok conn s)
-       (APPEND (s2n_fp_suite conn s)
-        (APPEND (s2n_fp_kex conn s) (s2n_fp_choice ms conn s)))))`;;
+       (APPEND (s2n_pol_regions conn s)
+        (APPEND (s2n_fp_suite conn s)
+         (APPEND (s2n_fp_kex conn s) (s2n_fp_choice ms conn s))))))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The blocks that the connection owns: the connection, the PRF working      *)
@@ -408,10 +423,6 @@ let s2n_fp_foreign = new_definition
 (* is the empty region at address 0 (the empty region is apart from every    *)
 (* region), so that the facts about pairs of blocks are plain conjuncts.     *)
 (* ------------------------------------------------------------------------- *)
-
-let s2n_fp_blk = new_definition
- `s2n_fp_blk (p:int64) (n:num) : int64#num =
-    (p, if p = word 0 then 0 else n)`;;
 
 let s2n_owned = new_definition
  `s2n_owned (conn:int64) (s:armstate) : (int64#num)list =
@@ -469,6 +480,65 @@ let s2n_int_shape = new_definition
          s2n_connection__handshake__io]`;;
 
 (* ------------------------------------------------------------------------- *)
+(* The blobs of the five stuffers other than handshake.io (the data and      *)
+(* the allocated size: the shape that the callees of the read and send       *)
+(* chains need; handshake.io has them in s2n_int_hio). For each of the       *)
+(* five, the end of the blob does not wrap, and when the stuffer owns its    *)
+(* blob (the flag alloced) the size is at most the allocated size, a NULL    *)
+(* blob has no allocated bytes, and the blob is a live block with its        *)
+(* allocated size (in the allocator that the deployment assumes, without     *)
+(* mlock, it is allocated with the size that was asked for). header_in and   *)
+(* alert_in are views of the connection, not owning; buffer_in and out are   *)
+(* growable stuffers (bits 0 and 1 of the flags byte), untainted until       *)
+(* they have a blob, and with a blob of a growable kind (bit 0 of the byte   *)
+(* at the offset 16 of the blob); in, the stuffer of the record that is      *)
+(* read, owns an empty blob or is a view; a buffer_in that has a blob has    *)
+(* at least the 16384 bytes that the first read allocates (the handlers of   *)
+(* the handshake never shrink it). Established by s2n_connection_wipe (the   *)
+(* blobs are empty) and by the first read (buffer_in) and the first write    *)
+(* (out), which allocate exactly the size asked for; kept by the handlers    *)
+(* of the handshake, which only move the cursors.                            *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_int_blobs = new_definition
+ `s2n_int_blobs (conn:int64) (live:H->(int64#num)list) (h:H)
+                (s:armstate) <=>
+    ALL (\off.
+          let st = word_add conn (word off) in
+          let data = read (memory :> bytes64 st) s
+          and size = val(read (memory :> bytes32 (word_add st (word 8))) s)
+          and alc = val(read (memory :> bytes32 (word_add st (word 12))) s)
+          and fl = read (memory :> bytes8 (word_add st (word 36))) s in
+          val data + size < 2 EXP 64 /\
+          (bit 0 fl
+           ==> size <= alc /\ (data = word 0 ==> alc = 0) /\
+               (~(data = word 0) ==> MEM (data,alc) (live h))))
+        [s2n_connection__header_in; s2n_connection__buffer_in;
+         s2n_connection__in; s2n_connection__out;
+         s2n_connection__alert_in] /\
+    ~bit 0 (read (memory :> bytes8
+              (word_add conn (word (s2n_connection__header_in + 36)))) s) /\
+    ~bit 0 (read (memory :> bytes8
+              (word_add conn (word (s2n_connection__alert_in + 36)))) s) /\
+    ALL (\off.
+          let st = word_add conn (word off) in
+          let data = read (memory :> bytes64 st) s
+          and grow = read (memory :> bytes8 (word_add st (word 16))) s
+          and fl = read (memory :> bytes8 (word_add st (word 36))) s in
+          bit 0 fl /\ bit 1 fl /\
+          (data = word 0 ==> ~bit 2 fl) /\
+          (~(data = word 0) ==> bit 0 grow))
+        [s2n_connection__buffer_in; s2n_connection__out] /\
+    (let st = word_add conn (word s2n_connection__in) in
+     bit 0 (read (memory :> bytes8 (word_add st (word 36))) s)
+     ==> read (memory :> bytes64 st) s = word 0 /\
+         read (memory :> bytes32 (word_add st (word 8))) s = word 0 /\
+         read (memory :> bytes32 (word_add st (word 12))) s = word 0) /\
+    (let st = word_add conn (word s2n_connection__buffer_in) in
+     ~(read (memory :> bytes64 st) s = word 0)
+     ==> 16384 <= val(read (memory :> bytes32 (word_add st (word 8))) s))`;;
+
+(* ------------------------------------------------------------------------- *)
 (* THE HEAP CONJUNCT of the internal part (a conjunct of s2n_srv_int_core    *)
 (* and of s2n_drv_int_core): the blocks that the connection owns are live    *)
 (* and pairwise disjoint (the empty regions of absent blocks excepted), and  *)
@@ -476,18 +546,29 @@ let s2n_int_shape = new_definition
 (* is not the connection's is in the image (the code and read-only data, or  *)
 (* the writable data), or in the first page (a NULL pointer that the code    *)
 (* reads through: the curve of the key exchange before it is chosen), or in  *)
-(* a live block and apart from the blocks that the connection owns. ms are   *)
-(* the messages that the stored choices are about (those of the trace and of *)
-(* the event in flight, as in s2n_int_choice).                               *)
+(* a live block and apart from the blocks that the connection owns. The     *)
+(* configuration, the chain-and-key struct of each default certificate and   *)
+(* its private key struct (48 bytes) are whole blocks of the allocator. ms   *)
+(* are the messages that the stored choices are about (those of the trace    *)
+(* and of the event in flight, as in s2n_int_choice).                        *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_int_heap = new_definition
  `s2n_int_heap (pc:num) (cfg:tls_cfg) (conn:int64)
     (live:H->(int64#num)list) (h:H) (ms:(byte list)list)
     (s:armstate) <=>
-    s2n_int_shape conn s /\
+    s2n_int_shape conn s /\ s2n_int_blobs conn live h s /\
     ALL (\b. SND b = 0 \/ MEM b (live h)) (s2n_owned conn s) /\
     PAIRWISE nonoverlapping (s2n_owned conn s) /\
+    (let config = read (memory :> bytes64
+                    (word_add conn (word s2n_connection__config))) s in
+     MEM (config,s2n_config_size) (live h) /\
+     ALL (\p. MEM (SND p,s2n_cert_chain_and_key_size) (live h) /\
+              MEM (read (memory :> bytes64
+                    (word_add (SND p)
+                      (word s2n_cert_chain_and_key__private_key))) s,48)
+                  (live h))
+         (s2n_default_certs config s)) /\
     ALL (\r. EX (contained r) [word 0,4096; word pc,libs2n_size;
                                word(pc + libs2n_data),libs2n_data_size] \/
              (EX (contained r) (live h) /\

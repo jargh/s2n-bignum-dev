@@ -22,6 +22,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_recv_stuffer_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_send_stuffer_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_parse_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/relocs_env.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_static_tables.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_negotiate"; "s2n_connection_size"; "s2n_connection__mode";
@@ -79,8 +80,10 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_send_stuffer_spec.ml";;
 
 (* The fields of structures that offsets.ml does not have: the same numbers  *)
 (* as the specs of s2n_send_cert_chain, s2n_is_sig_scheme_valid_for_auth,    *)
-(* s2n_pkey_evp_size, s2n_signature_scheme_validate_for_send, s2n_prf_new    *)
-(* and s2n_handshake_hashes_new install.                                     *)
+(* s2n_pkey_evp_size, s2n_signature_scheme_validate_for_send, s2n_prf_new,   *)
+(* s2n_handshake_hashes_new, s2n_record_algorithm (the encryption limit),    *)
+(* s2n_cert_status_should_send, s2n_server_sct_list_should_send and          *)
+(* s2n_is_sig_scheme_valid_for_auth install.                                 *)
 
 install_layout
  ["s2n_ecc_named_curve__iana_id",0;
@@ -98,6 +101,24 @@ install_layout
   "s2n_cert__info__public_key_nid",64;
   "s2n_pkey__pkey",0;
   "s2n_signature_scheme__iana_value",0;
+  "s2n_signature_scheme_size",56;
+  "s2n_signature_scheme__hash_alg",16;
+  "s2n_signature_scheme__sig_alg",20;
+  "s2n_signature_scheme__minimum_protocol_version",24;
+  "s2n_signature_scheme__maximum_protocol_version",25;
+  "s2n_signature_scheme__libcrypto_nid",26;
+  "s2n_signature_scheme__signature_curve",32;
+  "s2n_record_algorithm_size",24;
+  "s2n_record_algorithm__cipher",0;
+  "s2n_record_algorithm__hmac_alg",8;
+  "s2n_record_algorithm__flags",12;
+  "s2n_record_algorithm__encryption_limit",16;
+  "s2n_cert_chain_and_key_size",88;
+  "s2n_cert_chain_and_key__ocsp_status__size",24;
+  "s2n_cert_chain_and_key__sct_list__size",48;
+  "s2n_cert_size",112;
+  "s2n_pkey__size",8;
+  "s2n_pkey__sign",16;
   "s2n_prf_working_space_size",560;
   "s2n_handshake_hashes_size",496];;
 
@@ -177,6 +198,14 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__our_quic_transport_parameters__size";
    "s2n_connection__negotiated_mfl_code";
    "s2n_cipher_suite__prf_alg"; "data_initialized";
+   "s2n_cipher_suite__key_exchange_alg"; "s2n_cipher_suite__record_alg";
+   "s2n_cipher_suite__auth_method"; "s2n_cipher_suite_size";
+   "s2n_cipher_suite__minimum_required_tls_version";
+   "s2n_security_policy_size";
+   "s2n_security_policy__strongly_preferred_groups";
+   "s2n_cipher_preferences_size"; "data_s2n_rsa";
+   "data_s2n_null_sig_scheme";
+   "data_security_policy_selection"; "s2n_connection__psk_params__chosen_psk";
    "data_s2n_mem_malloc_cb"; "data_s2n_mem_free_cb";
    "s2n_mem_malloc_no_mlock_impl"; "s2n_mem_free_no_mlock_impl";
    "data_s2n_fips_mode_enabled";
@@ -198,6 +227,28 @@ let () = List.iter (fun n -> ignore(layout n))
    "data_s2n_psk_key_exchange_modes_extension";
    "data_s2n_client_early_data_indication_extension";
    "data_s2n_client_ems_extension"; "data_s2n_client_psk_extension";
+   "s2n_connection__extension_requests_received";
+   "s2n_connection__handshake__async_state"; "s2n_config__verify_after_sign";
+   "s2n_config__verify_after_sign_bit"; "S2N_EXTENSION_LIST_CERTIFICATE";
+   "s2n_config__accept_mfl"; "s2n_config__accept_mfl_bit";
+   "s2n_connection__multirecord_send"; "s2n_connection__ktls_send_enabled";
+   "s2n_connection__multirecord_send_bit";
+   "s2n_connection__ktls_send_enabled_bit";
+   "s2n_connection__reader_warning_out";
+   "s2n_config__send_buffer_size_override";
+   "s2n_connection__max_outgoing_fragment_length";
+   "s2n_crypto_parameters__server_sequence_number";
+   "data_s2n_null_cipher_suite"; "data_s2n_record_alg_null";
+   "data_s2n_null_cipher";
+   "s2n_connection__cookie__data"; "s2n_connection__cookie__size";
+   "data_s2n_in_unit_test_value";
+   "S2N_EXTENSION_LIST_EMPTY"; "data_s2n_cert_status_extension";
+   "data_s2n_server_sct_list_extension"; "s2n_pkey_evp_size";
+   "s2n_pkey_evp_sign";
+   "s2n_connection__kex_params__server_ecc_evp_params";
+   "s2n_connection__kex_params__mutually_supported_curves";
+   "s2n_connection__kex_params__client_ecc_evp_params";
+   "s2n_connection__kex_params__server_kem_group_params";
    "S2N_ERR_IO_BLOCKED"];;
 
 (* ------------------------------------------------------------------------- *)
@@ -214,8 +265,22 @@ let () = List.iter (fun n -> ignore(layout n))
 (* configuration, the bytes of the certificates of its chain, the private    *)
 (* key (the AWS-LC key of its pkey, with the key number that the signing     *)
 (* contracts give it: pkv) and the signature schemes of the policy, a        *)
-(* superset of those that the key can make.                                  *)
+(* superset of those that the key can make. The certificates of the          *)
+(* configuration have lengths in 1 to 2^24 - 1 (the length of a certificate  *)
+(* in the message is 3 bytes), and the whole chain, with the 4 bytes of the  *)
+(* header and the 16 of the callbacks that the handler of the Certificate    *)
+(* message leaves, fits in the 17413 bytes of handshake.io (so the message   *)
+(* is written with no growth of the blob: the chain of 17393 bytes or more   *)
+(* is outside the scope).                                                    *)
 (* ------------------------------------------------------------------------- *)
+
+(* The room that the Certificate message of TLS 1.3 needs in handshake.io   *)
+(* for the certificates of a chain: 3 bytes of length, the certificate and   *)
+(* 2 bytes of extensions each (s2n_scc_room_gcc13_O2 T).                     *)
+
+let s2n_chain_room = define
+ `(s2n_chain_room ([]:(byte list)list) = 0) /\
+  (s2n_chain_room (CONS c cs) = 5 + LENGTH c + s2n_chain_room cs)`;;
 
 let s2n_rd_be16 = new_definition
  `s2n_rd_be16 (a:int64) (s:armstate) =
@@ -357,19 +422,23 @@ let s2n_cfg_rel = new_definition
                          (word s2n_signature_preferences__signature_schemes)))
                        s) (val(read (memory :> bytes8 sp) s)) s in
      s2n_certs_rel pkv ka kl schemes (s2n_default_certs config s)
-                   (tls_cfg_certs cfg) s)`;;
+                   (tls_cfg_certs cfg) s) /\
+    ALL (\cert. ALL (\c. 1 <= LENGTH c /\ LENGTH c < 2 EXP 24)
+                    (tls_cert_chain cert) /\
+               s2n_chain_room (tls_cert_chain cert) + 20 <= 17413)
+        (tls_cfg_certs cfg)`;;
 
 (* The domain-name map of a configuration holds the certificate chains that  *)
 (* the library picks by the server_name of the ClientHello: the entries      *)
 (* (48 bytes each from the table, free when the size of the key is 0) have   *)
 (* as value the address of an array of 4 pointers to chains, one for each    *)
-(* certificate type (the probe of the image shows the 32 bytes). They must   *)
-(* all be NULL or default certificates, which s2n_cfg_rel lists (item 1.9:   *)
-(* a second certificate of the same key type is chosen by SNI and its chain  *)
-(* sent: dumps/fresh_extracert).                                             *)
+(* certificate type (the probe of the image shows the 32 bytes). Each must   *)
+(* be NULL or the default certificate of its own type, which s2n_cfg_rel    *)
+(* lists (item 1.9: a second certificate of the same key type is chosen by   *)
+(* SNI and its chain sent: dumps/fresh_extracert).                           *)
 
 let s2n_map_entry_ok = new_definition
- `s2n_map_entry_ok (tbl:int64) (n:num) (defs:int64 list) (s:armstate) <=>
+ `s2n_map_entry_ok (tbl:int64) (n:num) (config:int64) (s:armstate) <=>
     (let e = word_add tbl (word(48 * n)) in
      read (memory :> bytes32
             (word_add e (word (s2n_map_entry__key + s2n_blob__size)))) s =
@@ -378,14 +447,242 @@ let s2n_map_entry_ok = new_definition
                  (word_add e (word s2n_map_entry__value))) s in
       ALL (\j. read (memory :> bytes64 (word_add v (word (8 * j)))) s =
                word 0 \/
-               MEM (read (memory :> bytes64 (word_add v (word (8 * j)))) s)
-                   defs)
+               read (memory :> bytes64 (word_add v (word (8 * j)))) s =
+               read (memory :> bytes64
+                 (word_add config
+                   (word(s2n_config__default_certs_by_type + 8 * j)))) s)
           [0;1;2;3]))`;;
 
 let s2n_map_only = define
- `(s2n_map_only (tbl:int64) 0 (defs:int64 list) (s:armstate) <=> T) /\
-  (s2n_map_only tbl (SUC n) defs s <=>
-     s2n_map_entry_ok tbl n defs s /\ s2n_map_only tbl n defs s)`;;
+ `(s2n_map_only (tbl:int64) 0 (config:int64) (s:armstate) <=> T) /\
+  (s2n_map_only tbl (SUC n) config s <=>
+     s2n_map_entry_ok tbl n config s /\ s2n_map_only tbl n config s)`;;
+
+(* ------------------------------------------------------------------------- *)
+(* THE SECURITY POLICY of the connection is a static object of the image:    *)
+(* the setters of the policy take the names of the entries of the table      *)
+(* security_policy_selection (216 entries, 200 different policies) or the    *)
+(* default policy, and everything that the chain of the ClientHello reads    *)
+(* through the policy is in the image: the policy (72 bytes), its cipher     *)
+(* preferences (24), the array of the suites (8 bytes each), each suite (104 *)
+(* bytes), the key exchange of the suite (its flag byte and its two          *)
+(* function pointers, 1 and 16 bytes) and its record algorithm (24), the     *)
+(* signature preferences (16), the array of the schemes, each scheme (56)    *)
+(* and the number of its curve (4 bytes at the offset 4 of the curve), the   *)
+(* ECC preferences (16), the array of the curves and each curve (8), and the *)
+(* strongly preferred groups (16 bytes and the array of their ids, 2 bytes   *)
+(* each). s2n_pol_regions lists these regions (a NULL pointer gives an empty *)
+(* region: the signature, ECC and group preferences, the key exchange of a   *)
+(* TLS 1.3 suite, the record algorithm of an unavailable suite, a scheme     *)
+(* without a curve), s2n_pol_static says that they lie in the image: in the *)
+(* code and read-only data (10 regions of the 200 policies: a few of the     *)
+(* structs are there) or in the writable data, and not at address 0; and    *)
+(* that the policy, the cipher preferences, the array and the suites, the   *)
+(* functions of the key exchanges and the record algorithms, the regions     *)
+(* that the selection of the cipher suite requires in the writable data     *)
+(* (s2n_pol_data_regions), are there.                                        *)
+(* s2n_pol_closed says that every suite, scheme and curve that the arrays    *)
+(* point to is one of the objects of s2n_static_tables.ml (a scheme is not   *)
+(* NULL and not the null scheme), whose fields s2n_lib_static_tab states,    *)
+(* and s2n_pol_no_rsa is a condition of the scope                            *)
+(* of the statement: no suite of the policy has the key exchange RSA (the    *)
+(* model of the ClientHello chain selects the signature algorithm without    *)
+(* the RSA branch of the image): 115 of the 200 policies, and 40 of the 80   *)
+(* named policies that the scope covers, have a suite with it. These three   *)
+(* are conjuncts of s2n_cfg_ok below, established by the application's       *)
+(* choice of the policy (the configuration and the connection are made with  *)
+(* the setters, which only point to the static policies) and kept because    *)
+(* nothing writes the data of the image except the loader's own (the         *)
+(* statement of every handler excludes it). Regions that the chain reads     *)
+(* are in s2n_fp_foreign (toplevel_foot.ml).                                 *)
+(* ------------------------------------------------------------------------- *)
+
+(* the region (p,n), empty if p is NULL, and the region (p + off,n)          *)
+
+let s2n_fp_blk = new_definition
+ `s2n_fp_blk (p:int64) (n:num) : int64#num =
+    (p, if p = word 0 then 0 else n)`;;
+
+let s2n_fp_blko = new_definition
+ `s2n_fp_blko (p:int64) (off:num) (n:num) : int64#num =
+    (word_add p (word off), if p = word 0 then 0 else n)`;;
+
+(* the policy of the connection: its own if it has one, else that of its    *)
+(* configuration                                                             *)
+
+let s2n_policy_of = new_definition
+ `s2n_policy_of (conn:int64) (s:armstate) : int64 =
+    let override = read (memory :> bytes64
+          (word_add conn (word s2n_connection__security_policy_override))) s in
+    if override = word 0
+    then read (memory :> bytes64
+          (word_add (read (memory :> bytes64
+                     (word_add conn (word s2n_connection__config))) s)
+                    (word s2n_config__security_policy))) s
+    else override`;;
+
+(* the n pointers of the array at arr *)
+
+let s2n_pol_arr = define
+ `(s2n_pol_arr (arr:int64) 0 (s:armstate) = ([]:int64 list)) /\
+  (s2n_pol_arr arr (SUC n) s =
+     CONS (read (memory :> bytes64 arr) s)
+          (s2n_pol_arr (word_add arr (word 8)) n s))`;;
+
+(* the suites, the schemes and the curves of the policy, as lists of        *)
+(* pointers (the schemes and the curves of a policy without the preferences  *)
+(* are none)                                                                 *)
+
+let s2n_pol_cp = new_definition
+ `s2n_pol_cp (conn:int64) (s:armstate) : int64 =
+    read (memory :> bytes64
+      (word_add (s2n_policy_of conn s)
+                (word s2n_security_policy__cipher_preferences))) s`;;
+
+let s2n_pol_sp = new_definition
+ `s2n_pol_sp (conn:int64) (s:armstate) : int64 =
+    read (memory :> bytes64
+      (word_add (s2n_policy_of conn s)
+                (word s2n_security_policy__signature_preferences))) s`;;
+
+let s2n_pol_ep = new_definition
+ `s2n_pol_ep (conn:int64) (s:armstate) : int64 =
+    read (memory :> bytes64
+      (word_add (s2n_policy_of conn s)
+                (word s2n_security_policy__ecc_preferences))) s`;;
+
+let s2n_pol_gp = new_definition
+ `s2n_pol_gp (conn:int64) (s:armstate) : int64 =
+    read (memory :> bytes64
+      (word_add (s2n_policy_of conn s)
+                (word s2n_security_policy__strongly_preferred_groups))) s`;;
+
+let s2n_pol_suite_list = new_definition
+ `s2n_pol_suite_list (conn:int64) (s:armstate) : int64 list =
+    let cp = s2n_pol_cp conn s in
+    s2n_pol_arr (read (memory :> bytes64
+                  (word_add cp (word s2n_cipher_preferences__suites))) s)
+                (val(read (memory :> bytes16 cp) s)) s`;;
+
+let s2n_pol_scheme_list = new_definition
+ `s2n_pol_scheme_list (conn:int64) (s:armstate) : int64 list =
+    let sp = s2n_pol_sp conn s in
+    if sp = word 0 then []
+    else s2n_pol_arr (read (memory :> bytes64
+                       (word_add sp
+                         (word s2n_signature_preferences__signature_schemes)))
+                       s)
+                     (val(read (memory :> bytes8 sp) s)) s`;;
+
+let s2n_pol_curve_list = new_definition
+ `s2n_pol_curve_list (conn:int64) (s:armstate) : int64 list =
+    let ep = s2n_pol_ep conn s in
+    if ep = word 0 then []
+    else s2n_pol_arr (read (memory :> bytes64
+                       (word_add ep (word s2n_ecc_preferences__ecc_curves)))
+                       s)
+                     (val(read (memory :> bytes8 ep) s)) s`;;
+
+(* the regions read through a suite and through a scheme *)
+
+let s2n_pol_suite_regions = new_definition
+ `s2n_pol_suite_regions (cs:int64) (s:armstate) : (int64#num)list =
+    let kx = read (memory :> bytes64
+               (word_add cs (word s2n_cipher_suite__key_exchange_alg))) s
+    and ra = read (memory :> bytes64
+               (word_add cs (word s2n_cipher_suite__record_alg))) s in
+    [cs,s2n_cipher_suite_size; s2n_fp_blk kx 1; s2n_fp_blko kx 24 16;
+     s2n_fp_blk ra s2n_record_algorithm_size]`;;
+
+let s2n_pol_scheme_regions = new_definition
+ `s2n_pol_scheme_regions (sc:int64) (s:armstate) : (int64#num)list =
+    if sc = word 0 then []
+    else [sc,s2n_signature_scheme_size;
+          s2n_fp_blko (read (memory :> bytes64
+                        (word_add sc
+                          (word s2n_signature_scheme__signature_curve))) s)
+                      4 4]`;;
+
+let s2n_pol_regions = new_definition
+ `s2n_pol_regions (conn:int64) (s:armstate) : (int64#num)list =
+    let pol = s2n_policy_of conn s in
+    let cp = s2n_pol_cp conn s
+    and sp = s2n_pol_sp conn s
+    and ep = s2n_pol_ep conn s
+    and gp = s2n_pol_gp conn s in
+    APPEND [pol,s2n_security_policy_size;
+            cp,s2n_cipher_preferences_size;
+            read (memory :> bytes64
+              (word_add cp (word s2n_cipher_preferences__suites))) s,
+            8 * val(read (memory :> bytes16 cp) s)]
+     (APPEND (ITLIST (\cs acc. APPEND (s2n_pol_suite_regions cs s) acc)
+                     (s2n_pol_suite_list conn s) ([]:(int64#num)list))
+      (APPEND (if sp = word 0 then []
+               else [sp,16;
+                     read (memory :> bytes64
+                       (word_add sp
+                         (word s2n_signature_preferences__signature_schemes)))
+                       s,
+                     8 * val(read (memory :> bytes8 sp) s)])
+       (APPEND (ITLIST (\sc acc. APPEND (s2n_pol_scheme_regions sc s) acc)
+                       (s2n_pol_scheme_list conn s) ([]:(int64#num)list))
+        (APPEND (if ep = word 0 then []
+                 else [ep,16;
+                       read (memory :> bytes64
+                         (word_add ep (word s2n_ecc_preferences__ecc_curves)))
+                         s,
+                       8 * val(read (memory :> bytes8 ep) s)])
+         (APPEND (MAP (\cu. s2n_fp_blk cu 8) (s2n_pol_curve_list conn s))
+                 (if gp = word 0 then []
+                  else [gp,16;
+                        read (memory :> bytes64 (word_add gp (word 8))) s,
+                        2 * val(read (memory :> bytes8 gp) s)]))))))`;;
+
+(* the regions of the chain that the selection of the cipher suite reads   *)
+(* (s2n_set_cipher_as_server) and that lie in the writable data segment, in *)
+(* all 200 policies: the policy, its cipher preferences with the array of   *)
+(* the suites, each suite, the functions of its key exchange, its record    *)
+(* algorithm                                                                 *)
+
+let s2n_pol_data_regions = new_definition
+ `s2n_pol_data_regions (conn:int64) (s:armstate) : (int64#num)list =
+    let cp = s2n_pol_cp conn s in
+    APPEND [s2n_policy_of conn s,s2n_security_policy_size;
+            cp,s2n_cipher_preferences_size;
+            read (memory :> bytes64
+              (word_add cp (word s2n_cipher_preferences__suites))) s,
+            8 * val(read (memory :> bytes16 cp) s)]
+     (ITLIST (\cs acc. APPEND (s2n_pol_suite_regions cs s) acc)
+             (s2n_pol_suite_list conn s) ([]:(int64#num)list))`;;
+
+let s2n_pol_static = new_definition
+ `s2n_pol_static (pc:num) (conn:int64) (s:armstate) <=>
+    ALL (\r. SND r = 0 \/
+             (~(FST r = word 0) /\
+              EX (contained r) [word pc,libs2n_size;
+                                word(pc + libs2n_data),libs2n_data_size]))
+        (s2n_pol_regions conn s) /\
+    ALL (\r. SND r = 0 \/
+             (~(FST r = word 0) /\
+              contained r (word(pc + libs2n_data),libs2n_data_size)))
+        (s2n_pol_data_regions conn s)`;;
+
+let s2n_pol_closed = new_definition
+ `s2n_pol_closed (pc:num) (conn:int64) (s:armstate) <=>
+    ALL (\cs. EX (\t. cs = word(pc + FST t)) s2n_static_suites_gcc13_O2)
+        (s2n_pol_suite_list conn s) /\
+    ALL (\sc. ~(sc = word(pc + data_s2n_null_sig_scheme)) /\
+              EX (\t. sc = word(pc + FST t)) s2n_static_schemes_gcc13_O2)
+        (s2n_pol_scheme_list conn s) /\
+    ALL (\cu. EX (\t. cu = word(pc + FST t)) s2n_static_curves_gcc13_O2)
+        (s2n_pol_curve_list conn s)`;;
+
+let s2n_pol_no_rsa = new_definition
+ `s2n_pol_no_rsa (pc:num) (conn:int64) (s:armstate) <=>
+    ALL (\cs. ~(read (memory :> bytes64
+                  (word_add cs (word s2n_cipher_suite__key_exchange_alg))) s =
+                word(pc + data_s2n_rsa)))
+        (s2n_pol_suite_list conn s)`;;
 
 (* The scope of version 1 as flags of the configuration and of the          *)
 (* connection (item 1.9 of the second review): no tickets, no QUIC, no       *)
@@ -431,7 +728,23 @@ let s2n_map_only = define
 (* setting, no OCSP or SCT, signatures below 2^16 bytes, messages below the  *)
 (* size of the buffers) are not read by this definition; they are listed     *)
 (* there. The security policy is s2n_cfg_rel's (a policy with a TLS 1.3      *)
-(* suite and without KEM groups).                                            *)
+(* suite and without KEM groups). The next three conjuncts say that it is a  *)
+(* static policy of the image, whose suites, schemes and curves are those of *)
+(* the static tables, and that it has no RSA key exchange suite (s2n_pol_*   *)
+(* above). The last ones are about what the handlers of the ClientHello and  *)
+(* of the Certificate and CertificateVerify messages read: the default       *)
+(* certificate of type 3 (ML-DSA) is NULL, the flag verify_after_sign is     *)
+(* off, no asynchronous operation is in progress (async_state 0), the        *)
+(* parameters of the KEM groups of the server and of the client are NULL     *)
+(* (the policy has no KEM group), the maximum fragment length is not         *)
+(* accepted (accept_mfl off), the send buffer has no size override, the     *)
+(* connection does not send several records at once (multirecord_send) or   *)
+(* through the kernel (kTLS), has no warning alert to send (reader_warning_  *)
+(* out 0), the cookie of the connection is empty (a client's), and the       *)
+(* chain-and-key struct of each                                              *)
+(* default certificate has no OCSP response and no SCT list (the sizes are   *)
+(* 0) and a private key whose pkey object is not NULL and whose functions    *)
+(* size and sign are those of EVP keys.                                      *)
 
 let s2n_cfg_ok = new_definition
  `s2n_cfg_ok (pc:num) (conn:int64) (s:armstate) <=>
@@ -513,7 +826,7 @@ let s2n_cfg_ok = new_definition
           (read (memory :> bytes64 (word_add map (word s2n_map__table))) s)
           (val(read (memory :> bytes32
                      (word_add map (word s2n_map__capacity))) s))
-          (MAP SND (s2n_default_certs config s)) s) /\
+          config s) /\
     read (memory :> bytes64
            (word_add config (word s2n_config__early_data_cb))) s = word 0 /\
     read (memory :> bytes64
@@ -534,7 +847,64 @@ let s2n_cfg_ok = new_definition
     word 0 /\
     read (memory :> bytes8
            (word_add conn (word s2n_connection__negotiated_mfl_code))) s =
-    word 0`;;
+    word 0 /\
+    s2n_pol_static pc conn s /\ s2n_pol_closed pc conn s /\
+    s2n_pol_no_rsa pc conn s /\
+    read (memory :> bytes64
+           (word_add config
+             (word(s2n_config__default_certs_by_type + 24)))) s = word 0 /\
+    ~bit s2n_config__verify_after_sign_bit
+       (read (memory :> bytes8
+         (word_add config (word s2n_config__verify_after_sign))) s) /\
+    read (memory :> bytes32
+           (word_add conn (word s2n_connection__handshake__async_state))) s =
+    word 0 /\
+    ALL (\off. read (memory :> bytes64 (word_add conn (word off))) s = word 0)
+        [s2n_connection__kex_params__server_kem_group_params;
+         s2n_connection__kex_params__server_kem_group_params__kem_params;
+         s2n_connection__kex_params__server_kem_group_params__ecc_params;
+         s2n_connection__kex_params__client_kem_group_params;
+         s2n_connection__kex_params__client_kem_group_params__kem_params;
+         s2n_connection__kex_params__client_kem_group_params__ecc_params] /\
+    ~bit s2n_config__accept_mfl_bit
+       (read (memory :> bytes8
+         (word_add config (word s2n_config__accept_mfl))) s) /\
+    read (memory :> bytes32
+           (word_add config (word s2n_config__send_buffer_size_override))) s =
+    word 0 /\
+    ~bit s2n_connection__multirecord_send_bit
+       (read (memory :> bytes8
+         (word_add conn (word s2n_connection__multirecord_send))) s) /\
+    ~bit s2n_connection__ktls_send_enabled_bit
+       (read (memory :> bytes8
+         (word_add conn (word s2n_connection__ktls_send_enabled))) s) /\
+    read (memory :> bytes8
+           (word_add conn (word s2n_connection__reader_warning_out))) s =
+    word 0 /\
+    read (memory :> bytes64
+           (word_add conn (word s2n_connection__cookie__data))) s = word 0 /\
+    read (memory :> bytes32
+           (word_add conn (word s2n_connection__cookie__size))) s = word 0 /\
+    ALL (\p. read (memory :> bytes32
+               (word_add (SND p)
+                 (word s2n_cert_chain_and_key__ocsp_status__size))) s =
+             word 0 /\
+             read (memory :> bytes32
+               (word_add (SND p)
+                 (word s2n_cert_chain_and_key__sct_list__size))) s =
+             word 0 /\
+             (let pkey = read (memory :> bytes64
+                           (word_add (SND p)
+                             (word s2n_cert_chain_and_key__private_key))) s in
+              ~(read (memory :> bytes64
+                   (word_add pkey (word s2n_pkey__pkey))) s = word 0) /\
+              read (memory :> bytes64
+                (word_add pkey (word s2n_pkey__size))) s =
+              word(pc + s2n_pkey_evp_size) /\
+              read (memory :> bytes64
+                (word_add pkey (word s2n_pkey__sign))) s =
+              word(pc + s2n_pkey_evp_sign)))
+        (s2n_default_certs config s)`;;
 
 (* The position of the handshake in the tables (state machine sm, handshake  *)
 (* type t, message number mn) and the events done: before the ClientHello is *)
@@ -592,8 +962,20 @@ let s2n_rel_progress = new_definition
 (* spec record after a ServerHello whose ClientHello had a session id, and   *)
 (* the row after its last entry is CLIENT_HELLO again). The types of the     *)
 (* image in the scope are 35 and 51 (HELLO_RETRY_REQUEST added), the only    *)
-(* types at the states of the regressions.                                   *)
+(* types at the states of the regressions. Before the TLS 1.3 machine is     *)
+(* chosen the type is 0 (the connection is as s2n_connection_wipe makes it). *)
 (* ------------------------------------------------------------------------- *)
+
+(* The server's HelloRetryRequest in the trace (the second message) has no   *)
+(* cookie extension (the machine allows one: RFC 8446, 4.2.2; the image      *)
+(* never sends it, the handler of the extension is not called).              *)
+
+let tls_hrr_nocookie = new_definition
+ `tls_hrr_nocookie (ms:(byte list)list) <=>
+    tls_has_hrr ms
+    ==> tls_opt_all (\hrr. tls_hrr_cookie hrr = NONE)
+          (tls_dec_typed tls_msg_server_hello tls_get_server_hello
+                         (EL 1 ms))`;;
 
 let s2n_srv_fields = new_definition
  `s2n_srv_fields (conn:int64) (tr:tls_ev list) (s:armstate) <=>
@@ -614,12 +996,14 @@ let s2n_srv_fields = new_definition
      t < 256 /\ mn < 30 /\ s2n_rel_progress sm t mn tr /\
      (sm = 2 ==> ~(tls13_handshake_gcc13_O2 t = []) /\
                  ODD(t DIV FULL_HANDSHAKE) /\ ODD(t DIV MIDDLEBOX_COMPAT) /\
-                 mn < LENGTH(tls13_handshake_gcc13_O2 t))) /\
+                 mn < LENGTH(tls13_handshake_gcc13_O2 t)) /\
+     (~(sm = 2) ==> t = 0)) /\
     (tls_sent_sh (tls_ev_msgs tr)
      ==> read (memory :> bytes8
                 (word_add conn
                   (word s2n_connection__actual_protocol_version))) s =
-         word 34)`;;
+         word 34) /\
+    tls_hrr_nocookie (tls_ev_msgs tr)`;;
 
 (* The callbacks of the connection: the receive and send functions and their *)
 (* contexts, which the application sets and the call may not change (item    *)
@@ -830,7 +1214,11 @@ let s2n_rel_rec = new_definition
 (*  extension_lists: 5) and the fields of its five types: server_name (0,    *)
 (*  response, from version 0), max_fragment_length (1, response, 0), alpn    *)
 (*  (16, response, 0), quic_transport_parameters (57, not a response, 34)    *)
-(*  and early_data_indication (42, response, 0).                             *)
+(*  and early_data_indication (42, response, 0); for the Certificate        *)
+(*  message the count of its list (entry S2N_EXTENSION_LIST_CERTIFICATE: 2), *)
+(*  the count of the empty list (0) and the types cert_status (5, response,  *)
+(*  0) and sct_list (18, response, 0); the flag of the unit test API         *)
+(*  (data_s2n_in_unit_test_value) is 0.                                      *)
 (*                                                                           *)
 (*  s2n_lib_init pc s (INIT: what s2n_init leaves, the hypothesis that the   *)
 (*  library is initialised): the flag initialized is 1 and the FIPS mode is  *)
@@ -849,7 +1237,13 @@ let s2n_rel_rec = new_definition
 (*  not say what the loader writes in the two slots (its list of the         *)
 (*  relocated slots is s2n_srv_env_relocated of relocs_env.ml). The final    *)
 (*  theorem has to say that after s2n_init the two slots hold the functions  *)
-(*  without mlock.                                                           *)
+(*  without mlock. s2n_init also chooses the record algorithm of every      *)
+(*  suite of the static tables: the field record_alg, 0 in the file, is one  *)
+(*  of the record algorithms of the tables (s2n_static_ras_gcc13_O2) or 0    *)
+(*  for a suite whose cipher is not available.                               *)
+(*                                                                           *)
+(*  s2n_lib_static_tab pc s (STATIC): the static tables of the image         *)
+(*  (s2n_static_tables.ml), defined below the types of the extensions.       *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_lib_static = new_definition
@@ -973,7 +1367,31 @@ let s2n_lib_static = new_definition
           s2n_extension_type__is_response))) s = word 1 /\
     read (memory :> bytes16(word(pc +
           data_s2n_server_early_data_indication_extension +
-          s2n_extension_type__minimum_version))) s = word 0`;;
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes8(word(pc + data_extension_lists +
+          s2n_extension_type_list_size * S2N_EXTENSION_LIST_CERTIFICATE +
+          s2n_extension_type_list__count))) s = word 2 /\
+    read (memory :> bytes8(word(pc + data_extension_lists +
+          s2n_extension_type_list_size * S2N_EXTENSION_LIST_EMPTY +
+          s2n_extension_type_list__count))) s = word 0 /\
+    read (memory :> bytes16(word(pc + data_s2n_cert_status_extension +
+          s2n_extension_type__iana_value))) s = word 5 /\
+    read (memory :> bytes8(word(pc + data_s2n_cert_status_extension +
+          s2n_extension_type__is_response))) s = word 1 /\
+    read (memory :> bytes16(word(pc + data_s2n_cert_status_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes16(word(pc + data_s2n_server_sct_list_extension +
+          s2n_extension_type__iana_value))) s = word 18 /\
+    read (memory :> bytes8(word(pc + data_s2n_server_sct_list_extension +
+          s2n_extension_type__is_response))) s = word 1 /\
+    read (memory :> bytes16(word(pc + data_s2n_server_sct_list_extension +
+          s2n_extension_type__minimum_version))) s = word 0 /\
+    read (memory :> bytes8(word(pc + data_s2n_in_unit_test_value))) s =
+    word 0 /\
+    read (memory :> bytes32(word(pc + data_s2n_record_alg_null +
+          s2n_record_algorithm__hmac_alg))) s = word 0 /\
+    read (memory :> bytes32(word(pc + data_s2n_record_alg_null +
+          s2n_record_algorithm__flags))) s = word 0`;;
 
 let s2n_lib_init = new_definition
  `s2n_lib_init (pc:num) (s:armstate) <=>
@@ -983,7 +1401,17 @@ let s2n_lib_init = new_definition
     read (memory :> bytes64(word(pc + data_s2n_mem_malloc_cb))) s =
     word(pc + s2n_mem_malloc_no_mlock_impl) /\
     read (memory :> bytes64(word(pc + data_s2n_mem_free_cb))) s =
-    word(pc + s2n_mem_free_no_mlock_impl)`;;
+    word(pc + s2n_mem_free_no_mlock_impl) /\
+    read (memory :> bytes64(word(pc + data_s2n_null_cipher_suite +
+          s2n_cipher_suite__record_alg))) s =
+    word(pc + data_s2n_record_alg_null) /\
+    ALL (\t. read (memory :> bytes64(word(pc + FST t +
+                     s2n_cipher_suite__record_alg))) s = word 0 \/
+             EX (\r. read (memory :> bytes64(word(pc + FST t +
+                          s2n_cipher_suite__record_alg))) s =
+                     word(pc + FST r))
+                s2n_static_ras_gcc13_O2)
+        s2n_static_suites_gcc13_O2`;;
 
 (* The types of the extensions of the ClientHello (list 0 of the extension   *)
 (* lists, 20 types, in the data of the image): the IANA value, whether the   *)
@@ -1178,6 +1606,67 @@ let s2n_lib_static_ch = new_definition
           data_s2n_client_psk_extension +
           s2n_extension_type__minimum_version))) s = word 34`;;
 
+(* The static tables of the image that the ClientHello chain reads through   *)
+(* the policy (s2n_static_tables.ml: the suites, the key exchange structs,   *)
+(* the signature schemes, the curves and the record algorithms), with the    *)
+(* fields that the chain and the later handlers use, as the file of the     *)
+(* image has them: for a suite the IANA value, the authentication method,    *)
+(* the hash of the PRF and the minimum protocol version; for a key exchange  *)
+(* struct the flag is_ephemeral; for a scheme the IANA value, the hash and   *)
+(* signature algorithms, the minimum and maximum versions and the libcrypto  *)
+(* nid; for a curve the IANA value and the nid; for a record algorithm the   *)
+(* encryption limit. Also the table of the security policies: its 216        *)
+(* entries have a name and the entry after them has none                     *)
+(* (security_policy_selection, 24 bytes per entry). The pointers of these    *)
+(* objects are relocated slots, in s2n_srv_env_relocated.                    *)
+
+let s2n_lib_static_tab = new_definition
+ `s2n_lib_static_tab (pc:num) (s:armstate) <=>
+    ALL (\(a,iana,auth,prf,minv).
+          read (memory :> bytes16(word(pc + a +
+                  s2n_cipher_suite__iana_value))) s = word iana /\
+          read (memory :> bytes32(word(pc + a +
+                  s2n_cipher_suite__auth_method))) s = word auth /\
+          read (memory :> bytes32(word(pc + a +
+                  s2n_cipher_suite__prf_alg))) s = word prf /\
+          read (memory :> bytes8(word(pc + a +
+                  s2n_cipher_suite__minimum_required_tls_version))) s =
+          word minv)
+        s2n_static_suites_gcc13_O2 /\
+    ALL (\(a,eph). read (memory :> bytes8(word(pc + a +
+                          s2n_kex__is_ephemeral))) s = word eph)
+        s2n_static_kexs_gcc13_O2 /\
+    ALL (\(a,iana,hash,sigalg,minv,maxv,nid).
+          read (memory :> bytes16(word(pc + a +
+                  s2n_signature_scheme__iana_value))) s = word iana /\
+          read (memory :> bytes32(word(pc + a +
+                  s2n_signature_scheme__hash_alg))) s = word hash /\
+          read (memory :> bytes32(word(pc + a +
+                  s2n_signature_scheme__sig_alg))) s = word sigalg /\
+          read (memory :> bytes8(word(pc + a +
+                  s2n_signature_scheme__minimum_protocol_version))) s =
+          word minv /\
+          read (memory :> bytes8(word(pc + a +
+                  s2n_signature_scheme__maximum_protocol_version))) s =
+          word maxv /\
+          read (memory :> bytes16(word(pc + a +
+                  s2n_signature_scheme__libcrypto_nid))) s = word nid)
+        s2n_static_schemes_gcc13_O2 /\
+    ALL (\(a,iana,nid).
+          read (memory :> bytes16(word(pc + a +
+                  s2n_ecc_named_curve__iana_id))) s = word iana /\
+          read (memory :> bytes32(word(pc + a + 4))) s = word nid)
+        s2n_static_curves_gcc13_O2 /\
+    ALL (\(a,lim).
+          read (memory :> bytes64(word(pc + a +
+                  s2n_record_algorithm__encryption_limit))) s = word lim)
+        s2n_static_ras_gcc13_O2 /\
+    (!i. i < 216
+         ==> ~(read (memory :> bytes64(word(pc +
+                  data_security_policy_selection + 24 * i))) s = word 0)) /\
+    read (memory :> bytes64(word(pc + data_security_policy_selection +
+                                 24 * 216))) s = word 0`;;
+
 (* The writable data of the image, as the loader leaves it and as the code   *)
 (* of s2n_negotiate and its callees need it: the relocated slots (the GOT    *)
 (* slots and the pointers of the tables and of the extension lists) for the  *)
@@ -1198,7 +1687,8 @@ let s2n_srv_env = new_definition
     read (memory :> bytes(word(pc + data_state_machine),504)) s = sm12 /\
     read (memory :> bytes8(word(pc + data_s_s2n_stack_traces_enabled))) s =
     word 0 /\
-    s2n_lib_static pc s /\ s2n_lib_static_ch pc s /\ s2n_lib_init pc s`;;
+    s2n_lib_static pc s /\ s2n_lib_static_ch pc s /\
+    s2n_lib_static_tab pc s /\ s2n_lib_init pc s`;;
 
 (* THE MEMORY PART OF THE INVARIANT.                                         *)
 

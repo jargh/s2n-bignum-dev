@@ -383,7 +383,10 @@ t159_check "2.1"
        `s2n_int_fresh (conn:int64)
           (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) (s:armstate)` &&
      has_sub (def_rhs th)
-       `s2n_int_suite (pc:num) (conn:int64) (s:armstate)`)
+       `s2n_int_suite (pc:num) (conn:int64) (s:armstate)` &&
+     has_sub (def_rhs th)
+       `s2n_int_scheme (pc:num) (conn:int64)
+          (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) (s:armstate)`)
      [s2n_srv_int_core; s2n_drv_int_core])) "true";;
 
 t159_check "2.2"
@@ -431,7 +434,170 @@ t159_check "2.4"
 t159_check "2.5"
   "the new definitions have no hypothesis and no free variable"
   (string_of_bool(forall (fun th -> hyp th = [] && frees(concl th) = [])
-     [s2n_int_fresh; s2n_int_suite; s2n_blob_within; s2n_sni_ptr;
+     [s2n_int_fresh; s2n_int_suite; s2n_int_scheme; s2n_blob_within;
+      s2n_sni_ptr;
       s2n_lib_static_ch; s2n_srv_env_relocated])) "true";;
+
+t159_check "3.1"
+  "the policy chain: the static policy, its static tables and the scope \
+   conditions are conjuncts of s2n_cfg_ok; the definitions of the chain \
+   have no hypothesis and no free variable"
+  (string_of_bool(
+     has_sub (def_rhs s2n_cfg_ok)
+       `s2n_pol_static (pc:num) conn (s:armstate)` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `s2n_pol_closed (pc:num) conn (s:armstate)` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `s2n_pol_no_rsa (pc:num) conn (s:armstate)` &&
+     forall (fun th -> hyp th = [] && frees(concl th) = [])
+       [s2n_fp_blk; s2n_fp_blko; s2n_policy_of; s2n_pol_cp; s2n_pol_sp;
+        s2n_pol_ep; s2n_pol_gp; s2n_pol_suite_list; s2n_pol_scheme_list;
+        s2n_pol_curve_list; s2n_pol_suite_regions; s2n_pol_scheme_regions;
+        s2n_pol_regions; s2n_pol_data_regions; s2n_pol_static;
+        s2n_pol_closed; s2n_pol_no_rsa;
+        tls_hrr_nocookie; s2n_lib_static_tab;
+        s2n_static_suites_gcc13_O2; s2n_static_kexs_gcc13_O2;
+        s2n_static_schemes_gcc13_O2; s2n_static_curves_gcc13_O2;
+        s2n_static_ras_gcc13_O2] &&
+     hyp s2n_pol_arr = [] && hyp s2n_chain_room = []))
+  "true";;
+
+t159_check "3.2"
+  "the static tables: 37 suites, 4 key exchange structs, 21 schemes, 4 \
+   curves and 19 record algorithms, in the environment (the fields) and in \
+   s2n_lib_init (the record algorithm slots)"
+  (string_of_bool(
+     let n th = length(dest_list(rhs(concl th))) in
+     n s2n_static_suites_gcc13_O2 = 37 && n s2n_static_kexs_gcc13_O2 = 4 &&
+     n s2n_static_schemes_gcc13_O2 = 21 && n s2n_static_curves_gcc13_O2 = 4 &&
+     n s2n_static_ras_gcc13_O2 = 19 &&
+     has_sub (def_rhs s2n_srv_env)
+       `s2n_lib_static_tab (pc:num) (s:armstate)` &&
+     has_sub (def_rhs s2n_lib_init)
+       `EX (\r. read (memory :> bytes64(word(pc + FST (t:num#num#num#num#num) +
+                        s2n_cipher_suite__record_alg))) (s:armstate) =
+                word(pc + FST (r:num#num)))
+           s2n_static_ras_gcc13_O2`)) "true";;
+
+t159_check "3.3"
+  "the fields: the type is 0 before the TLS 1.3 machine, and the \
+   HelloRetryRequest of the trace has no cookie (both forms)"
+  (string_of_bool(forall (fun th ->
+     has_sub (def_rhs th) `~(sm = 2) ==> t = 0` &&
+     has_sub (def_rhs th) `tls_hrr_nocookie (tls_ev_msgs (tr:tls_ev list))`)
+     [s2n_srv_fields; s2n_srv_fields_in])) "true";;
+
+t159_check "3.4"
+  "what a ClientHello handler finds: the bitmap of the extensions received, \
+   the curves at the first hello, the client curve after the \
+   HelloRetryRequest, the curves of the first hello in the policy, the \
+   matches of the server name by type of certificate"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_fresh)
+       `read (memory :> bytes
+         (word_add conn
+           (word s2n_connection__extension_requests_received),3)) (s:armstate)
+        = 0` &&
+     has_sub (def_rhs s2n_int_fresh)
+       `tls_has_hrr ms /\ LENGTH (chs:(byte list)list) = 1
+        ==> ~bit 4 (fl:byte) /\
+            read (memory :> bytes64
+              (word_add conn
+                (word s2n_connection__kex_params__client_ecc_evp_params)))
+              (s:armstate) = word 0` &&
+     has_sub (def_rhs s2n_int_fresh)
+       `MEM (p:int64) (s2n_pol_curve_list conn (s:armstate))` &&
+     has_sub (def_rhs s2n_int_fresh) `(k:num) MOD 4` &&
+     has_sub (def_rhs s2n_int_fresh)
+       `MEM (word 0:byte)
+          (read (memory :> bytelist
+            (word_add conn (word s2n_connection__server_name),
+             s2n_connection__server_name_size)) (s:armstate))`)) "true";;
+
+t159_check "3.5"
+  "the foreign list has the policy chain, the heap part says that the \
+   configuration, the chain-and-key structs and the private keys are whole \
+   blocks, s2n_int_suite has the stored curves and s2n_int_scheme the \
+   stored scheme"
+  (string_of_bool(
+     has_sub (def_rhs s2n_fp_foreign)
+       `s2n_pol_regions (conn:int64) (s:armstate)` &&
+     has_sub (def_rhs s2n_int_heap)
+       `MEM (config:int64,s2n_config_size)
+            ((live:H->(int64#num)list) (h:H))` &&
+     has_sub (def_rhs s2n_int_heap)
+       `MEM (SND (p:num#int64),s2n_cert_chain_and_key_size)
+            ((live:H->(int64#num)list) (h:H))` &&
+     has_sub (def_rhs s2n_int_scheme)
+       `~(hash = 0) /\ ~(sigalg = 226)` &&
+     has_sub (def_rhs s2n_int_suite)
+       `p = word 0 \/ MEM (p:int64) (s2n_pol_curve_list conn (s:armstate))`))
+  "true";;
+
+t159_check "3.6"
+  "the configuration facts of the Certificate and CertificateVerify handlers: \
+   no certificate of type 3, verify_after_sign off, no asynchronous \
+   operation, no KEM group, no OCSP response and SCT list, an EVP private \
+   key; the certificates of the configuration fit in handshake.io"
+  (string_of_bool(
+     has_sub (def_rhs s2n_cfg_ok)
+       `read (memory :> bytes64
+          (word_add config
+            (word(s2n_config__default_certs_by_type + 24)))) (s:armstate) =
+        word 0` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `read (memory :> bytes32
+          (word_add conn (word s2n_connection__handshake__async_state)))
+          (s:armstate) = word 0` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `read (memory :> bytes32
+          (word_add (SND (p:num#int64))
+            (word s2n_cert_chain_and_key__ocsp_status__size))) (s:armstate) =
+        word 0` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `read (memory :> bytes64
+          (word_add (pkey:int64) (word s2n_pkey__sign))) (s:armstate) =
+        word(pc + s2n_pkey_evp_sign)` &&
+     has_sub (def_rhs s2n_cfg_rel)
+       `s2n_chain_room (tls_cert_chain (cert:tls_cert)) + 20 <= 17413`))
+  "true";;
+
+t159_check "3.7"
+  "the blobs of the five stuffers: owned blobs are live with their allocated \
+   size, buffer_in and out are growable, the alloced-empty in, and the end \
+   of every blob does not wrap (handshake.io too)"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_heap)
+       `s2n_int_blobs (conn:int64) (live:H->(int64#num)list) (h:H)
+          (s:armstate)` &&
+     has_sub (def_rhs s2n_int_blobs)
+       `size <= alc /\ (data = word 0 ==> alc = 0) /\
+        (~(data = word 0) ==> MEM (data,alc) ((live:H->(int64#num)list) h))` &&
+     has_sub (def_rhs s2n_int_hio) `val (hdata:int64) + hsize < 2 EXP 64` &&
+     hyp s2n_int_blobs = [] && frees(concl s2n_int_blobs) = []))
+  "true";;
+
+t159_check "3.8"
+  "the output buffer and the first send: the cores have s2n_int_out (flags \
+   byte 3, the empty out of the first send with the null suite of the \
+   initial parameters and the room of the largest record), and s2n_cfg_ok \
+   has the conditions of the send path"
+  (string_of_bool(forall (fun th ->
+     has_sub (def_rhs th)
+       `s2n_int_out (pc:num) (conn:int64) (live:H->(int64#num)list) (h:H)
+          (g:tls_ghost) (s:armstate)`)
+     [s2n_srv_int_core; s2n_drv_int_core] &&
+     has_sub (def_rhs s2n_int_out) `MIN (mfl:num) 16384 + 22 <= osize` &&
+     has_sub (def_rhs s2n_int_out) `tls_g_S (g:tls_ghost) = []` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `read (memory :> bytes32
+          (word_add config (word s2n_config__send_buffer_size_override)))
+          (s:armstate) = word 0` &&
+     has_sub (def_rhs s2n_cfg_ok)
+       `read (memory :> bytes8
+          (word_add conn (word s2n_connection__reader_warning_out)))
+          (s:armstate) = word 0` &&
+     hyp s2n_int_out = [] && frees(concl s2n_int_out) = []))
+  "true";;
 
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;

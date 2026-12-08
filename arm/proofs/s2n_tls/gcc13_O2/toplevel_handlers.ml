@@ -60,12 +60,14 @@ let s2n_srv_fields_in = new_definition
      t < 256 /\ mn < 30 /\ s2n_rel_progress sm t mn tr /\
      (sm = 2 ==> ~(tls13_handshake_gcc13_O2 t = []) /\
                  ODD(t DIV FULL_HANDSHAKE) /\ ODD(t DIV MIDDLEBOX_COMPAT) /\
-                 mn < LENGTH(tls13_handshake_gcc13_O2 t))) /\
+                 mn < LENGTH(tls13_handshake_gcc13_O2 t)) /\
+     (~(sm = 2) ==> t = 0)) /\
     (tls_sent_sh (tls_ev_msgs tr)
      ==> read (memory :> bytes8
                 (word_add conn
                   (word s2n_connection__actual_protocol_version))) s =
-         word 34)`;;
+         word 34) /\
+    tls_hrr_nocookie (tls_ev_msgs tr)`;;
 
 (* The record that the driver has read and consumed: its header is complete  *)
 (* and the stuffer `in` has read all that is left of its fragment, which is  *)
