@@ -573,6 +573,58 @@ let s2n_hsl_recv_ev = new_definition
     else RecvChangeCipherSpec`;;
 
 (* ------------------------------------------------------------------------- *)
+(* WHAT A RECEIVE HANDLER KEEPS (the review of the proof of                  *)
+(* s2n_handshake_message_process). The postcondition of the contract of a    *)
+(* receive handler has the invariant s2n_srv_inv_send_in and nothing else,   *)
+(* but the driver, after the handler, hashes the message that is in          *)
+(* handshake.io (s2n_finish_read hashes the bytes of the stuffer from the    *)
+(* start to its write cursor: those that the driver copied there; a handler  *)
+(* reads the body and moves the read cursor) and looks at the record that    *)
+(* it has consumed (the cursors of `in`, the write cursor of header_in, the  *)
+(* cursors of buffer_in). s2n_hsl_keepv conn s is the list of those values   *)
+(* (as numbers: the write cursor of header_in, the two cursors of buffer_in, *)
+(* the data pointer, the two cursors and the flags byte of `in`, the data    *)
+(* pointer and the write cursor of handshake.io) and the bytes of            *)
+(* handshake.io up to its write cursor. The contract has a ghost kept, the   *)
+(* value at the entry (a conjunct of the precondition), and says that it is  *)
+(* the value at the return when the handler succeeds. The footprints of the  *)
+(* handlers do not have those fields (they write the read cursor of          *)
+(* handshake.io, not its write cursor nor its bytes); the lemmas of          *)
+(* s2n_hsl_keep.ml give what the driver needs from the equality: the message *)
+(* is still in handshake.io (s2n_srv_io_sending), the record is consumed     *)
+(* (s2n_drv_in_rec with no bytes left) and buffer_in has nothing left to     *)
+(* read (s2n_drv_buf_in).                                                    *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_hsl_keepv = new_definition
+ `s2n_hsl_keepv (conn:int64) (s:armstate) : (num list)#(byte list) =
+    let hdata = read (memory :> bytes64
+          (word_add conn
+            (word s2n_connection__handshake__io__blob__data))) s
+    and hwc = val(read (memory :> bytes32
+          (word_add conn
+            (word s2n_connection__handshake__io__write_cursor))) s) in
+    ([val(read (memory :> bytes32
+          (word_add conn
+            (word s2n_connection__header_in__write_cursor))) s);
+      val(read (memory :> bytes32
+          (word_add conn
+            (word s2n_connection__buffer_in__read_cursor))) s);
+      val(read (memory :> bytes32
+          (word_add conn
+            (word s2n_connection__buffer_in__write_cursor))) s);
+      val(read (memory :> bytes64
+          (word_add conn (word s2n_connection__in__blob__data))) s);
+      val(read (memory :> bytes32
+          (word_add conn (word s2n_connection__in__read_cursor))) s);
+      val(read (memory :> bytes32
+          (word_add conn (word s2n_connection__in__write_cursor))) s);
+      val(read (memory :> bytes8
+          (word_add conn (word s2n_connection__in__alloced))) s);
+      val hdata; hwc],
+     read (memory :> bytelist(hdata,hwc)) s)`;;
+
+(* ------------------------------------------------------------------------- *)
 (* The repaired contracts of the handlers of the messages: those of          *)
 (* toplevel_handlers.ml (_in) with the extra conjuncts F1 (the abstract      *)
 (* machine allows the event of the message type next), F2 (s2n_hsl_hio_ok)   *)
@@ -662,6 +714,11 @@ let s2n_hs_send_contract_rep = new_definition
 (* s2n_hsl_abs.ml). So the antecedent says it and the postcondition has no   *)
 (* exit disjunct: the handler fails (X0 = -1) or succeeds with the message   *)
 (* in flight.                                                                *)
+(*                                                                           *)
+(* The postcondition of a success also says that the handler keeps what the  *)
+(* driver needs after it: s2n_hsl_keepv conn s has the same value as at the  *)
+(* entry (the message in handshake.io, the cursors of the record consumed,   *)
+(* of header_in and of buffer_in).                                           *)
 
 let s2n_hs_recv_contract_rep = new_definition
  `s2n_hs_recv_contract_rep (off:num) (mt:byte) (n:num) (cbw:num)
@@ -686,7 +743,7 @@ let s2n_hs_recv_contract_rep = new_definition
     (dhv:num->int64->bool) (dho:num->D) (rko:num->R) (ro:num->Q) (tl:int64)
     (tt:int64) (P:tls_prims) (cfg:tls_cfg)
     (foot:int64->H->tls_ghost->byte list->armstate->bool) <=>
-    !stackpointer returnaddress (h:H) g body.
+    !stackpointer returnaddress (h:H) g body (kept:(num list)#(byte list)).
      s2n_srv_env_hyp pc imp sk n cbw stackpointer tlsb ea el ev ka kl conn
        blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr
          regions
@@ -709,12 +766,14 @@ let s2n_hs_recv_contract_rep = new_definition
                  outpf live h g (tls_handshake (mt,body)) s /\
                s2n_srv_io_body conn body s /\
                s2n_hsl_hio_ok conn live h (tls_g_tr g) s /\
-               foot stackpointer h g body s)
+               foot stackpointer h g body s /\
+               s2n_hsl_keepv conn s = kept)
           (\s. read PC s = returnaddress /\
                ?h'. heap_repr h' s /\
                     MEM (conn,s2n_connection_size) (live h') /\
                     (read X0 s = word 0xffffffff \/
                      read X0 s = word 0 /\
+                     s2n_hsl_keepv conn s = kept /\
                      s2n_srv_inv_send_in pc imp hs12 sm12 pkv ka kl mds mdr
                        blkv aeadv cipv kv P cfg conn recvf sendf rctx sctx io
                        iol inpf outpf live h'
