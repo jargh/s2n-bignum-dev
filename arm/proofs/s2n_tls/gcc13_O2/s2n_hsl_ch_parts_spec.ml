@@ -204,6 +204,55 @@ let S2N_HCP_FIELDS_IN_STMT =
     ==> s2n_srv_fields_in conn tr s1`;;
 
 (* ------------------------------------------------------------------------- *)
+(* PART 1b. s2n_srv_fl_pos: the position of the handshake with the hello in  *)
+(* flight (D1b-xiii (b), the post of the receive handler                     *)
+(* s2n_hs_recv_contract_rep). The state machine is 2 and the type is that of *)
+(* S2N_HCP_FIELDS_IN, the message number is the entry's (the chain keeps     *)
+(* it), and the entries of the row of the new type up to the message number  *)
+(* + 1 have the events of the trace and of the hello (s2n_rel_progress). It  *)
+(* holds when the entry of the row of the entry type at the message number   *)
+(* is the ClientHello (message type 1: the premise of the dispatch, which    *)
+(* the contract of the handler has to give; without it a second hello after  *)
+(* a HelloRetryRequest whose change_cipher_spec record is not sent yet would *)
+(* not be at its place in the row); at the first hello (the state machine of *)
+(* TLS 1.2) the trace is empty and the message number 0.                     *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HCP_FL_POS_STMT =
+ `!(conn:int64) (tr:tls_ev list) (body:byte list) (ch:tls_client_hello)
+   (u:int32) (s0:armstate) (s1:armstate).
+    s2n_srv_fields_in conn tr s0 /\
+    S2N_HCP_AGREE conn s0 s1 /\
+    S2N_HCP_TR_SHAPE tr /\
+    (val(read (memory :> bytes32
+            (word_add conn (word s2n_connection__handshake__state_machine)))
+          s0) = 2
+     ==> tls13_sm_message_type_gcc13_O2
+           (EL (val(read (memory :> bytes32
+                   (word_add conn
+                     (word s2n_connection__handshake__message_number))) s0))
+               (tls13_handshake_row_gcc13_O2
+                 (val(read (memory :> bytes32
+                   (word_add conn
+                     (word s2n_connection__handshake__handshake_type))) s0))))
+         = 1) /\
+    tls_msg_ch (tls_handshake (word 1:byte,body)) = SOME ch /\
+    read (memory :> bytes32
+           (word_add conn (word s2n_connection__handshake__state_machine)))
+         s1 = word 2 /\
+    read (memory :> bytes32
+           (word_add conn (word s2n_connection__handshake__handshake_type)))
+         s1 = word_or (word_and u (word 176)) (word 35) /\
+    (u = read (memory :> bytes32
+          (word_add conn (word s2n_connection__handshake__handshake_type)))
+          s0 \/
+     u = word_or (read (memory :> bytes32
+          (word_add conn (word s2n_connection__handshake__handshake_type)))
+          s0) (word 16))
+    ==> s2n_srv_fl_pos conn tr [EvMsg T (tls_handshake (word 1:byte,body))]
+          s1`;;
+
+(* ------------------------------------------------------------------------- *)
 (* PART 2. s2n_int_misc: the early data state is 2 once a hello is in the    *)
 (* messages processed; the counters and the pointers are kept; the protocol  *)
 (* version is established only once a ServerHello is in the messages (a      *)
@@ -898,6 +947,8 @@ let S2N_HCP_TYPES = assume_spec S2N_HCP_TYPES_STMT;;
 let S2N_HCP_TYPES0 = assume_spec S2N_HCP_TYPES0_STMT;;
 
 let S2N_HCP_FIELDS_IN = assume_spec S2N_HCP_FIELDS_IN_STMT;;
+
+let S2N_HCP_FL_POS = assume_spec S2N_HCP_FL_POS_STMT;;
 
 let S2N_HCP_INT_MISC = assume_spec S2N_HCP_INT_MISC_STMT;;
 

@@ -1689,7 +1689,7 @@ let s2n_hcpa_cfg_rd (cfb:thm) cfg w k =
     w w)) in
   EQT_ELIM(REWRITE_CONV[S2N_HCPA_BYTES_AS_WORD; bs] g);;
 
-let s2n_hcpa_fi_derive (hs:thm list) : thm =
+let s2n_hcpa_fi_parts (hs:thm list) =
   let [ent;cok;fre;agr;shp;c0e;chain;e1e;h2a;h2d;g1e;ed2a;ed2n;
        fla;flb;fl6;fl1;wk;pcs;atm;cfb;sm;typ] = hs in
   let (pk,cci,ccx,kps,c2eq,cn1,cn2) = s2n_hcpa_chain8 chain in
@@ -1801,10 +1801,28 @@ let s2n_hcpa_fi_derive (hs:thm list) : thm =
                         ccx_2028)) `word 16:int32`))))) in
   let u_disj = MATCH_MP S2N_HCPA_U_DISJ (CONJ d2 htype_x) in
   let av_th = TRANS (s2n_hcpa_pc_rd pcs 1 163) a_av in
+  (ent,agr,shp,sm,typ',u_disj,av_th);;
+
+let s2n_hcpa_fi_derive (hs:thm list) : thm =
+  let (ent,agr,shp,sm,typ',u_disj,av_th) = s2n_hcpa_fi_parts hs in
   let fi_b = SPECL [`conn:int64`;`tr:tls_ev list`;`htype:int32`;
                     `s0:armstate`;`s1:armstate`] S2N_HCP_FIELDS_IN in
   MP fi_b (CONJ ent (CONJ agr (CONJ shp (CONJ sm
     (CONJ typ' (CONJ u_disj av_th))))));;
+
+(* FL_POS: the facts of FIELDS_IN (the first 23), the premise of the        *)
+(* dispatch and the decode of the message                                    *)
+let s2n_hcpa_flp_derive (hs:thm list) : thm =
+  let n = length hs in
+  let hs23 = map (fun i -> el i hs) (0 -- 22) in
+  let mt = el 23 hs and msgch = el 24 hs in
+  assert (n = 25);
+  let (ent,agr,shp,sm,typ',u_disj,av_th) = s2n_hcpa_fi_parts hs23 in
+  ignore av_th;
+  let b = SPECL [`conn:int64`;`tr:tls_ev list`;`body:byte list`;
+                 `ch:tls_client_hello`;`htype:int32`;`s0:armstate`;
+                 `s1:armstate`] S2N_HCP_FL_POS in
+  MP b (end_itlist CONJ [ent;agr;shp;mt;msgch;sm;typ';u_disj]);;
 
 let s2n_hcpa_sub664 k =
   let sp = SPECL [`cn:num`;`664`;`16`;mk_small_numeral k;`8`] S2N_HCK_ELP_SUB
@@ -3531,6 +3549,9 @@ let S2N_HCPA_MISC = s2n_hcpa_prove S2N_HCPA_MISC_STMT s2n_hcpa_misc_derive;;
 
 let S2N_HCPA_FIELDS_IN =
   s2n_hcpa_prove S2N_HCPA_FIELDS_IN_STMT s2n_hcpa_fi_derive;;
+
+let S2N_HCPA_FL_POS =
+  s2n_hcpa_prove S2N_HCPA_FL_POS_STMT s2n_hcpa_flp_derive;;
 
 let S2N_HCPA_CFG_OK_T =
   s2n_hcpa_prove S2N_HCPA_CFG_OK_T_STMT s2n_hcpa_cfgt_derive;;

@@ -37,12 +37,13 @@
 (* from the facts of the chain and applies it): MISC (S2N_HCP_INT_MISC: the  *)
 (* early data state 2, and the protocol version not established before a     *)
 (* ServerHello); FIELDS_IN (S2N_HCP_FIELDS_IN: state machine, handshake type *)
-(* of the table, version); CFG_OK_T (S2N_HCP_CFG_OK_T: bits of the first     *)
-(* word, flags, fragment code, NUL of the protocol, KEM slots, the flags     *)
-(* that only a client or the early data set); BUFS (S2N_HCP_INT_BUFS: the    *)
-(* read cursor); SID (S2N_HCP_INT_SID: the session id from the decode of the *)
-(* hello); OUT (S2N_HCP_INT_OUT: the output buffer); HEAP (S2N_HCP_INT_HEAP: *)
-(* the new block is the raw message of the parse); HASHES                    *)
+(* of the table, version); FL_POS (S2N_HCP_FL_POS: the position of the       *)
+(* handshake with the hello in flight); CFG_OK_T (S2N_HCP_CFG_OK_T: bits of  *)
+(* the first word, flags, fragment code, NUL of the protocol, KEM slots, the *)
+(* flags that only a client or the early data set); BUFS (S2N_HCP_INT_BUFS:  *)
+(* the read cursor); SID (S2N_HCP_INT_SID: the session id from the decode of *)
+(* the hello); OUT (S2N_HCP_INT_OUT: the output buffer); HEAP                *)
+(* (S2N_HCP_INT_HEAP: the new block is the raw message of the parse); HASHES *)
 (* (S2N_HCP_INT_HASHES: the one-hot required hash algorithms from the PRF of *)
 (* the suite, and the keyed HMAC of the initial parameters kept with their   *)
 (* block); KEX (S2N_HCP_INT_KEX: client curve NULL if the key is NULL,       *)
@@ -214,6 +215,88 @@ let S2N_HCPA_FIELDS_IN_STMT =
       (s2n_client_auth_type_gcc13_O2 cov ctype fov ftype mode)
       (bit 2 (word_zx fl:byte) \/ bit 1 fflags)
     ==> s2n_srv_fields_in conn tr s1`;;
+
+(* ------------------------------------------------------------------------- *)
+(* S2N_HCPA_FL_POS. The position of the handshake with the ClientHello in    *)
+(* flight (s2n_srv_fl_pos, the post of the receive handler): the row of the  *)
+(* new type up to the message number plus one has the events of the trace    *)
+(* and of the hello, from the facts of S2N_HCPA_FIELDS_IN, the entry of the  *)
+(* row at the message number (the dispatch: the ClientHello) and the decode  *)
+(* of the message.                                                           *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HCPA_FL_POS_STMT =
+ `!(pc:num) (hs12:num) (conn:int64) (tr:tls_ev list) (s0:armstate)
+   (s1:armstate) (c0e:num) (c0:num) (cci:num) (ccx:num) (ccp:num) (cn:num)
+   (c1:num) (c2:num) (v:num) (u:num) (a1:num) (b1:num) (d1:num) (e1:num)
+   (f1:num) (g1:num) (kd:num) (htype2:int32) (eds2:int32) (e2:int32)
+   (secure:int64) (eds:int32) (async:int64) (psk:int64) (widx:int16)
+   (mode:int32) (cv:byte) (sv:byte) (ap:num) (scs:int64) (maxed:int32)
+   (pv:byte) (cs:int64) (pdata:int64) (psz:int32) (pal:byte list)
+   (fl:int32) (cfg:int64) (cb:int64) (sm:int32) (htype:int32) (cov:byte)
+   (ctype:int32) (fov:byte) (ftype:int32) (fflags:byte) (prf:int32)
+   (fle:byte) (flg:int32) (flg1:int32) (flg6:int32) (sn:byte list)
+   (mfound:byte list->bool) (lst:bool) (body:byte list)
+   (ch:tls_client_hello).
+    s2n_srv_fields_in conn tr s0 /\
+    s2n_cfg_ok pc conn s0 /\
+    s2n_int_fresh conn (tls_ev_msgs tr) s0 /\
+    S2N_HCP_AGREE conn s0 s1 /\
+    S2N_HCP_TR_SHAPE tr /\
+    read (memory :> bytes(conn,s2n_connection_size)) s0 = c0e /\
+    S2N_HCPA_CHAIN c0e c0 cci ccx ccp cn c1 c2 v u a1 b1 d1 e1 f1 g1 /\
+    e1 = val (if ~(kd = 0 \/ kd = 1 \/ kd = 3)
+              then word_or htype2 (word 16) else htype2) /\
+    word(s2n_elp_bytes_gcc13_O2 ccp 2028 4) = htype2 /\
+    (s2n_elp_bytes_gcc13_O2 ccp 2028 4 = s2n_elp_bytes_gcc13_O2 ccx 2028 4 \/
+     s2n_elp_bytes_gcc13_O2 ccp 2028 4 =
+     val(word_or (word(s2n_elp_bytes_gcc13_O2 ccx 2028 4):int32)
+                 (word 16))) /\
+    g1 = val (if ~(kd = 0 \/ kd = 1 \/ kd = 3)
+              then (if eds2 = word 1 then word 4 else eds2) else eds2) /\
+    word(s2n_elp_bytes_gcc13_O2 ccp 4120 4) = eds2 /\
+    s2n_elp_bytes_gcc13_O2 ccp 4120 4 = 2 /\
+    word(s2n_elp_bytes_gcc13_O2 ccp 0 4) = flg /\
+    word(s2n_elp_bytes_gcc13_O2 cn 0 4) = flg1 /\
+    flg6 = S2N_CHV2_FNMC_W0 sn mfound flg (s2n_elp_bytes_gcc13_O2 ccp 1440 66)
+    /\
+    flg1 = (if lst then word_or flg6 (word 8) else flg6) /\
+    word_and flg (word S2N_CHV2_WORD_KEEP) =
+    word_and (word(s2n_elp_bytes_gcc13_O2 ccx 0 4):int32)
+             (word S2N_CHV2_WORD_KEEP) /\
+    S2N_CHV2_ES_PIECES conn cn s1 /\
+    S2N_CHV2_ES_ATOMS pc cn eds async secure psk widx mode cv sv ap scs maxed
+      pv cs pdata psz pal fl cfg cb sm htype cov ctype fov ftype fflags prf
+      hs12 fle s1 /\
+    read (memory :> bytes(cfg,s2n_config_size)) s1 =
+    read (memory :> bytes(cfg,s2n_config_size)) s0 /\
+    read (memory :> bytes32
+      (word_add conn (word s2n_connection__handshake__state_machine))) s1 =
+    word 2 /\
+    read (memory :> bytes32
+      (word_add conn (word s2n_connection__handshake__handshake_type))) s1 =
+    s2n_conn_tls13_handshake_type_gcc13_O2 htype psk
+      (s2n_early_data_aor_state_gcc13_O2 eds async
+        (s2n_early_data_ok_gcc13_O2 secure psk widx maxed pv
+          (s2n_connection_protocol_version_gcc13_O2 (word S2N_TLS13) mode cv
+            sv) cs scs ap psz pdata pal) mode fl cfg cb e2) mode
+      (s2n_client_auth_type_gcc13_O2 cov ctype fov ftype mode)
+      (bit 2 (word_zx fl:byte) \/ bit 1 fflags) /\
+    (val(read (memory :> bytes32
+            (word_add conn (word s2n_connection__handshake__state_machine)))
+          s0) = 2
+     ==> tls13_sm_message_type_gcc13_O2
+           (EL (val(read (memory :> bytes32
+                   (word_add conn
+                     (word s2n_connection__handshake__message_number))) s0))
+               (tls13_handshake_row_gcc13_O2
+                 (val(read (memory :> bytes32
+                   (word_add conn
+                     (word s2n_connection__handshake__handshake_type))) s0))))
+         = 1) /\
+    tls_msg_ch (tls_handshake (word 1:byte,body)) = SOME ch
+    ==> s2n_srv_fl_pos conn tr [EvMsg T (tls_handshake (word 1:byte,body))]
+          s1`;;
 
 (* ------------------------------------------------------------------------- *)
 (* S2N_HCPA_CFG_OK_T. The bits of the first word of the connection that the  *)
@@ -787,6 +870,8 @@ let S2N_HCPA_SNI_STMT =
 let S2N_HCPA_MISC = assume_spec S2N_HCPA_MISC_STMT;;
 
 let S2N_HCPA_FIELDS_IN = assume_spec S2N_HCPA_FIELDS_IN_STMT;;
+
+let S2N_HCPA_FL_POS = assume_spec S2N_HCPA_FL_POS_STMT;;
 
 let S2N_HCPA_CFG_OK_T = assume_spec S2N_HCPA_CFG_OK_T_STMT;;
 

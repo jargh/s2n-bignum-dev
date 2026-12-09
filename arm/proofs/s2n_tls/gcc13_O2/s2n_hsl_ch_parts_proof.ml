@@ -714,6 +714,223 @@ let S2N_HCP_FIELDS_IN = prove
           ASM_REWRITE_TAC[]])]));;
 
 (* ------------------------------------------------------------------------- *)
+(* S2N_HCP_FL_POS: the position of the handshake after a ClientHello in      *)
+(* flight (s2n_srv_fl_pos): the row of the new type up to the message number *)
+(* + 1 has the events of the trace and of the hello.                         *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HCP_EVENT_CH = prove
+ (`!m ch. tls_msg_ch m = SOME ch
+          ==> tls_ev_event (EvMsg T m) = SOME(HandshakeEvent RecvClientHello)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[tls_msg_ch; tls_ev_event; tls_server_event_of] THEN
+  SPEC_TAC(`tls_decode tls_get_handshake m`,`d:(byte#byte list)option`) THEN
+  REWRITE_TAC[FORALL_OPTION_THM; FORALL_PAIR_THM; tls_msg_ch_aux;
+              tls_server_handshake_event; option_DISTINCT] THEN
+  REPEAT GEN_TAC THEN
+  ASM_CASES_TAC `p1:byte = tls_msg_client_hello` THEN
+  ASM_REWRITE_TAC[option_DISTINCT; tls_opt_map]);;
+
+let S2N_HCP_NORCCS_APPEND_CH = prove
+ (`!(tr:tls_ev list) (m:byte list).
+     tls_ev_event (EvMsg T m) = SOME(HandshakeEvent RecvClientHello)
+     ==> tls_no_rccs (MAP tls_ev_event (APPEND tr [EvMsg T m])) =
+         APPEND (tls_no_rccs (MAP tls_ev_event tr))
+                [SOME(HandshakeEvent RecvClientHello)]`,
+  REPEAT STRIP_TAC THEN
+  ASM_REWRITE_TAC[MAP_APPEND; MAP; tls_no_rccs; FILTER_APPEND; FILTER;
+                  S2N_HCP_TREC_DIST; option_INJ; option_DISTINCT;
+                  S2N_HCP_TREC_INJ]);;
+
+let s2n_hcp_msgt_th t k =
+  TLS13_RFC_CONV_GCC13_O2
+    (parse_term (Printf.sprintf
+      "tls13_sm_message_type_gcc13_O2 \
+       (EL %d (tls13_handshake_row_gcc13_O2 %d))" k t));;
+
+let s2n_hcp_flp_tab t0 t1 =
+  let n0 = s2n_hcp_len_of t0 and n1 = s2n_hcp_len_of t1 in
+  s2n_hcp_tab_of t0 @ s2n_hcp_tab_of t1 @
+  map (fun k -> s2n_hcp_rec_th t1 k) (n1 -- n0) @
+  map (fun k -> s2n_hcp_msgt_th t0 k) (0 -- (n0 - 1));;
+
+let s2n_hcp_flp_pair_goal t0 t1 =
+  let n0 = s2n_hcp_len_of t0 in
+  parse_term (Printf.sprintf
+   "!E:(tls_server_record_event option)list.
+      (E = [] \\/
+       E = [SOME(HandshakeEvent RecvClientHello);
+            SOME(HandshakeEvent SendHelloRetryRequest)] \\/
+       E = [SOME(HandshakeEvent RecvClientHello);
+            SOME(HandshakeEvent SendHelloRetryRequest);
+            SOME SendChangeCipherSpec])
+      ==> !mn. mn < %d
+          ==> (tls_opt_all (\\rs. E = tls_no_rccs (MAP SOME rs))
+                (tls13_rfc_records_of_gcc13_O2 %d 0
+                  (SUB_LIST(0,mn) (tls13_handshake_row_gcc13_O2 %d))) /\\
+               tls13_sm_message_type_gcc13_O2
+                 (EL mn (tls13_handshake_row_gcc13_O2 %d)) = 1
+               ==> tls_opt_all
+                    (\\rs. APPEND E [SOME(HandshakeEvent RecvClientHello)] =
+                          tls_no_rccs (MAP SOME rs))
+                    (tls13_rfc_records_of_gcc13_O2 %d 0
+                      (SUB_LIST(0,mn + 1)
+                        (tls13_handshake_row_gcc13_O2 %d))))"
+   n0 t0 t0 t0 t1 t1);;
+
+let s2n_hcp_flp_pair_tac tab =
+  GEN_TAC THEN DISCH_THEN(REPEAT_TCL DISJ_CASES_THEN SUBST1_TAC) THEN
+  CONV_TAC EXPAND_CASES_CONV THEN
+  REWRITE_TAC (tab @ [tls_opt_all; tls_no_rccs; MAP; FILTER; APPEND; CONS_11;
+                      NOT_CONS_NIL; S2N_HCP_TREC_DIST; S2N_HCP_TREC_INJ;
+                      option_DISTINCT; option_INJ; ARITH; LENGTH]);;
+
+let s2n_hcp_flp_pairs = [(35,35); (35,51); (51,51)];;
+
+let s2n_hcp_flp_pair_thms =
+  map (fun (t0,t1) ->
+        ((t0,t1),
+         prove(s2n_hcp_flp_pair_goal t0 t1,
+               s2n_hcp_flp_pair_tac (s2n_hcp_flp_tab t0 t1))))
+      s2n_hcp_flp_pairs;;
+
+let s2n_hcp_flp_goal t0 t1 = parse_term (Printf.sprintf
+  "!mn (tr:tls_ev list) (m:byte list).
+     S2N_HCP_TR_SHAPE tr /\\ mn < LENGTH(tls13_handshake_gcc13_O2 %d) /\\
+     s2n_rel_progress 2 %d mn tr /\\
+     tls13_sm_message_type_gcc13_O2
+       (EL mn (tls13_handshake_row_gcc13_O2 %d)) = 1 /\\
+     tls_ev_event (EvMsg T m) = SOME(HandshakeEvent RecvClientHello)
+     ==> s2n_rel_progress 2 %d (mn + 1) (APPEND tr [EvMsg T m])" t0 t0 t0 t1);;
+
+let s2n_hcp_flp_full_tac t0 pair_th =
+  let l0 = s2n_hcp_len_th t0 in
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  FIRST_ASSUM(fun th ->
+    if concl th = `tls_ev_event (EvMsg T m) =
+                  SOME(HandshakeEvent RecvClientHello)`
+    then ASSUME_TAC(MP (SPECL [`tr:tls_ev list`; `m:byte list`]
+                          S2N_HCP_NORCCS_APPEND_CH) th)
+    else failwith "no") THEN
+  MP_TAC(SPEC `tls_no_rccs (MAP tls_ev_event (tr:tls_ev list))` pair_th) THEN
+  ANTS_TAC THENL
+   [UNDISCH_TAC `S2N_HCP_TR_SHAPE (tr:tls_ev list)` THEN
+    REWRITE_TAC[S2N_HCP_TR_SHAPE]; ALL_TAC] THEN
+  DISCH_THEN(MP_TAC o SPEC `mn:num`) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[l0; s2n_rel_progress; COND_CLAUSES]) THEN
+  REWRITE_TAC[l0; s2n_rel_progress; COND_CLAUSES] THEN
+  ASM_REWRITE_TAC[];;
+
+let s2n_hcp_flp_full_thms =
+  map (fun ((t0,t1),pth) ->
+        ((t0,t1), prove(s2n_hcp_flp_goal t0 t1, s2n_hcp_flp_full_tac t0 pth)))
+      s2n_hcp_flp_pair_thms;;
+
+let S2N_HCP_FLPOS_PURE = prove
+ (`!t0 (u:int32) mn (tr:tls_ev list) (m:byte list).
+     S2N_HCP_TR_SHAPE tr /\ (t0 = 35 \/ t0 = 51) /\
+     mn < LENGTH(tls13_handshake_gcc13_O2 t0) /\
+     s2n_rel_progress 2 t0 mn tr /\
+     tls13_sm_message_type_gcc13_O2
+       (EL mn (tls13_handshake_row_gcc13_O2 t0)) = 1 /\
+     tls_ev_event (EvMsg T m) = SOME(HandshakeEvent RecvClientHello) /\
+     (u = word t0 \/ u = word_or (word t0) (word 16))
+     ==> s2n_rel_progress 2
+           (val(word_or (word_and u (word 176)) (word 35):int32))
+           (mn + 1) (APPEND tr [EvMsg T m])`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  FIRST_X_ASSUM(DISJ_CASES_THEN SUBST_ALL_TAC o
+    check (fun th -> is_disj(concl th) &&
+                     can (find_term (fun t -> t = `35`)) (concl th) &&
+                     not(can (find_term (fun t -> t = `u:int32`))
+                           (concl th)))) THEN
+  FIRST_X_ASSUM(DISJ_CASES_THEN SUBST_ALL_TAC o
+    check (fun th -> is_disj(concl th) &&
+                     can (find_term (fun t -> t = `u:int32`)) (concl th))) THEN
+  CONV_TAC(TOP_DEPTH_CONV WORD_RED_CONV) THEN
+  FIRST (map (fun (_,th) ->
+    MP_TAC(SPECL [`mn:num`; `tr:tls_ev list`; `m:byte list`] th) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN NO_TAC; DISCH_THEN ACCEPT_TAC])
+    s2n_hcp_flp_full_thms));;
+
+let S2N_HCP_FLPOS_PURE0 = prove
+ (`!(u:int32) (m:byte list).
+     tls_ev_event (EvMsg T m) = SOME(HandshakeEvent RecvClientHello) /\
+     (u = word 0 \/ u = word_or (word 0) (word 16))
+     ==> s2n_rel_progress 2
+           (val(word_or (word_and u (word 176)) (word 35):int32))
+           (0 + 1) (APPEND [] [EvMsg T m])`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  FIRST_X_ASSUM(DISJ_CASES_THEN SUBST_ALL_TAC o
+    check (fun th -> is_disj(concl th))) THEN
+  CONV_TAC(TOP_DEPTH_CONV WORD_RED_CONV) THEN
+  FIRST (map (fun (_,th) ->
+    MP_TAC(SPECL [`0`; `[]:tls_ev list`; `m:byte list`] th) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[S2N_HCP_TR_SHAPE; tls_no_rccs; MAP; FILTER] THEN
+      REWRITE_TAC(s2n_hcp_tab_of 35 @ s2n_hcp_tab_of 51 @
+        [s2n_rel_progress; COND_CLAUSES; tls_opt_all; tls_no_rccs; MAP;
+         FILTER; ARITH; LENGTH; s2n_hcp_msgt_th 35 0; s2n_hcp_msgt_th 51 0])
+      THEN NO_TAC;
+      DISCH_THEN ACCEPT_TAC])
+    s2n_hcp_flp_full_thms));;
+
+let S2N_HCP_FL_POS = prove
+ (S2N_HCP_FL_POS_STMT,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th ->
+    let [hfi; hag; hsh; hmt; hch; hsm; hty; hu] = CONJUNCTS th in
+    let m = `tls_handshake (word 1:byte,body)` in
+    let hev = MP (SPECL [m; `ch:tls_client_hello`] S2N_HCP_EVENT_CH) hch in
+    let fc = CONJUNCTS(REWRITE_RULE[s2n_srv_fields_in; LET_DEF; LET_END_DEF]
+                         hfi) in
+    let is_rel th = try fst(dest_const(fst(strip_comb(concl th)))) =
+                          "s2n_rel_progress" with Failure _ -> false in
+    let rel = find is_rel fc in
+    let sm0 = `val (read (memory :> bytes32 (word_add conn
+      (word s2n_connection__handshake__state_machine))) s0)` in
+    let hA = find (fun th -> is_imp(concl th) &&
+                   lhand(concl th) = mk_eq(sm0,`2`)) fc in
+    let hB = find (fun th -> is_imp(concl th) && is_neg(lhand(concl th)))
+                  fc in
+    let tyn = `val (read (memory :> bytes32 (word_add conn
+      (word s2n_connection__handshake__handshake_type))) s0)` in
+    let mnn = `val (read (memory :> bytes32 (word_add conn
+      (word s2n_connection__handshake__message_number))) s0)` in
+    let ag_mn = s2n_hcp_agree_eq hag
+      `read (memory :> bytes32 (word_add conn
+         (word s2n_connection__handshake__message_number))) s1` in
+    REWRITE_TAC[s2n_srv_fl_pos; LET_DEF; LET_END_DEF; NOT_CONS_NIL;
+                hsm; hty; ag_mn] THEN
+    SUBGOAL_THEN `val (word 2:int32) = 2` ASSUME_TAC THENL
+     [REWRITE_TAC[VAL_WORD; DIMINDEX_32] THEN CONV_TAC NUM_REDUCE_CONV;
+      ALL_TAC] THEN
+    ASM_CASES_TAC (mk_eq(sm0,`2`)) THENL
+     [POP_ASSUM(fun case ->
+        let a = CONJUNCTS(MP hA case) in
+        let t35 = el 0 a and lenok = last a in
+        let rel2 = REWRITE_RULE[case] rel in
+        let mt = MP hmt case in
+        let hu' = REWRITE_RULE[GSYM WORD_VAL] hu in
+        let inst = MP (REWRITE_RULE[WORD_VAL]
+          (SPECL [tyn; `u:int32`; mnn; `tr:tls_ev list`; m]
+                 S2N_HCP_FLPOS_PURE))
+          (end_itlist CONJ [hsh; t35; lenok; rel2; mt; hev; hu]) in
+        ignore hu';
+        ASM_REWRITE_TAC[] THEN ACCEPT_TAC inst);
+      POP_ASSUM(fun case ->
+        let t0z = MP hB case in
+        let rel0 = REWRITE_RULE[case; s2n_rel_progress; COND_CLAUSES] rel in
+        let [mn0; tr0] = CONJUNCTS rel0 in
+        let tyz = REWRITE_RULE[VAL_EQ_0] t0z in
+        let hu0 = REWRITE_RULE[tyz] hu in
+        let inst = MP (REWRITE_RULE[mn0; tr0]
+          (SPECL [`u:int32`; m] S2N_HCP_FLPOS_PURE0)) (CONJ hev hu0) in
+        ASM_REWRITE_TAC[mn0; tr0] THEN ACCEPT_TAC inst)]));;
+
+(* ------------------------------------------------------------------------- *)
 (* The bits of the first word of the connection that the callbacks keep.     *)
 (* ------------------------------------------------------------------------- *)
 

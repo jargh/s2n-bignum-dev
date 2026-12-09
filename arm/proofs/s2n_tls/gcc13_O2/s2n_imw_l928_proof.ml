@@ -78,8 +78,20 @@ let S2N_IMX_SLOT_LOCAL = prove
     REWRITE_TAC[WORD_SUB_REFL; VAL_WORD_0] THEN ASM_ARITH_TAC;
     FIRST_ASSUM ACCEPT_TAC]);;
 
-(* the local is apart from the fixed regions of the environment *)
+(* the local is apart from the fixed regions of the environment (the list   *)
+(* of the antecedent of the lift: the TLS block, *blocked, errno, the        *)
+(* region of the callbacks, the image, the data of the image, the first      *)
+(* page, the region of the events)                                           *)
 let S2N_IMX_LOCAL_APART_TAC =
+  SUBGOAL_THEN
+   `nonoverlapping (word_sub stackpointer (word(sk + 130960)):int64,
+                    sk + 130960) (word 0:int64,1)` ASSUME_TAC THENL
+   [MATCH_MP_TAC S2N_IMW_NONOV_SYM THEN MATCH_MP_TAC CONTAINED_NONOVERLAPPING
+    THEN EXISTS_TAC `(word 0:int64,4096)` THEN CONJ_TAC THENL
+     [MATCH_MP_TAC CONTAINED_VAL_SUB THEN
+      REWRITE_TAC[WORD_SUB_REFL; VAL_WORD_0] THEN ARITH_TAC;
+      FIRST_ASSUM ACCEPT_TAC];
+    ALL_TAC] THEN
   MAP_EVERY (fun x ->
     SUBGOAL_THEN
       (mk_comb(mk_comb(`nonoverlapping:int64#num->int64#num->bool`,
@@ -92,7 +104,9 @@ let S2N_IMX_LOCAL_APART_TAC =
       ALL_TAC])
    [`(tlsb:int64),(libs2n_tls_size:num)`; `(blocked:int64),4`;
     `(eloc:int64),4`; `(ka:int64),(kl:num)`; `(io:int64),(iol:num)`;
-    `(word pc:int64),(libs2n_size:num)`; `(ea:int64),(el:num)`];;
+    `(word pc:int64),(libs2n_size:num)`;
+    `(word (pc + libs2n_data):int64),(libs2n_data_size:num)`;
+    `(word 0:int64),1`; `(ea:int64),(el:num)`];;
 
 (* ... and from the regions of the allocator *)
 let S2N_IMX_LOCAL_REGIONS_TAC =
@@ -267,7 +281,9 @@ let S2N_IMX_L928_CALL_TAC =
     let inv = snd(find (fun (_,th) ->
       has_const_named "s2n_drv_inv" (concl th) &&
       rand(concl th) = `s4:armstate`) asl) in
-    ASSUME_TAC(el 4 (CONJUNCTS(MATCH_MP S2N_IMW_INV_PARTS inv)))) THEN
+    ASSUME_TAC(find (fun th ->
+      concl th = `s2n_srv_env pc imp hs12 sm12 (s4:armstate)`)
+      (CONJUNCTS(MATCH_MP S2N_IMW_INV_PARTS inv)))) THEN
   MP_TAC(s2n_imw_spec S2N_IMW_ENV_BLIND_ENV
           ["n",`130960`; "P",imwP; "s",`s4:armstate`]) THEN
   ANTS_TAC THENL
@@ -414,6 +430,9 @@ let S2N_IMX_L928_B_TAC =
       inpf (read (memory :> bytes(io,iol)) s6) = tls_g_inp gc' /\
       outpf (read (memory :> bytes(io,iol)) s6) = tls_g_S gc' /\
       tls_head_ok (s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps) cfg gc' /\
+      (tls_g_fl gc' = [] ==>
+       tls_g_S gc' = tls_g_wire (s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN
+                                  dps) gc') /\
       s2n_imw_bpost pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
         (cipv:num->int64->C option) kv
         (s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps) cfg conn recvf sendf
