@@ -1051,6 +1051,18 @@ t159_check "3.24c"
      hyp s2n_lib_rng = [] && frees(concl s2n_lib_rng) = []))
   "true";;
 
+t159_check "3.24d"
+  "H-AEAD-KEYS: the ties of the AEAD group keep the key objects of the \
+   certificates and the signing contexts and objects (pkv, scv, sko), as \
+   those of the digest and the key agreement groups do"
+  (string_of_bool(
+     can (find_term (fun t -> is_imp t &&
+            t159_has_tie (lhand t) "ao" && t159_has_tie (rand t) "pkv" &&
+            t159_has_tie (rand t) "scv" && t159_has_tie (rand t) "sko" &&
+            t159_has_tie (rand t) "mdr" && t159_has_tie (rand t) "kv" &&
+            t159_has_tie (rand t) "ro"))
+         (def_rhs s2n_lib_ties))) "true";;
+
 t159_check "3.25"
   "a static suite that is available (bit 0 of its first byte) has a record \
    algorithm that is not NULL: s2n_init sets both together (the last \

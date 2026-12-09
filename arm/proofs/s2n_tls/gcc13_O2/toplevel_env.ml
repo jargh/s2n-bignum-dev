@@ -379,7 +379,13 @@ let s2n_lib_libc = new_definition
 (* certificates of the configuration (pkv, which s2n_cfg_rel reads) are kept *)
 (* by the calls of the key exchange: kko determines pkv (the key agreement   *)
 (* creates and frees its own keys and contexts and does not touch the        *)
-(* private keys of the certificates).                                        *)
+(* private keys of the certificates). The same holds of the AEAD group: ao   *)
+(* determines pkv, scv and sko too (H-AEAD-KEYS, a hypothesis about the      *)
+(* library: the calls of the record layer, EVP_AEAD_CTX_init, _seal, _open,  *)
+(* _cleanup and _free and the allocation of their contexts, do not touch the *)
+(* private keys of the certificates nor the signing contexts; without it a   *)
+(* protected record would leave the key objects of the configuration         *)
+(* undetermined).                                                            *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_lib_ties = new_definition
@@ -397,7 +403,8 @@ let s2n_lib_ties = new_definition
                  dhv m1 = dhv m2 /\ ro m1 = ro m2) /\
     (!m1 m2. ao m1 = ao m2
              ==> mdr m1 = mdr m2 /\ kv m1 = kv m2 /\ xv m1 = xv m2 /\
-                 dhv m1 = dhv m2 /\ ro m1 = ro m2) /\
+                 dhv m1 = dhv m2 /\ ro m1 = ro m2 /\ pkv m1 = pkv m2 /\
+                 scv m1 = scv m2 /\ sko m1 = sko m2) /\
     (!m1 m2. kko m1 = kko m2
              ==> mdr m1 = mdr m2 /\ aeadv m1 = aeadv m2 /\
                  blkv m1 = blkv m2 /\ cipv m1 = cipv m2 /\
