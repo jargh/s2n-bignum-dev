@@ -154,7 +154,10 @@ let s2n_fpl_fresh_c = new_definition
        s2n_connection__server_name_size;
      word_add conn
        (word s2n_connection__handshake__early_data_async_state__conn),8;
-     word_add conn (word s2n_connection__client_hello),832]`;;
+     word_add conn (word s2n_connection__client_hello),832;
+     word_add conn
+       (word s2n_connection__handshake_params__peer_sig_scheme_list__len),1;
+     word_add conn (word(s2n_connection__server_name + 255)),1]`;;
 
 let s2n_fpl_fresh_sni = new_definition
  `s2n_fpl_fresh_sni (conn:int64) (s:armstate) : (int64#num)list =
@@ -625,6 +628,14 @@ let S2N_AGREE_POL_NO_SPG = prove
     [s2n_fpl_pol; s2n_pol_regions] [s2n_pol_no_spg]
     [S2N_POL_BASE_EQ; S2N_POL_PTRS_EQ]);;
 
+let S2N_AGREE_POL_ECC_LE4 = prove
+ (`!(conn:int64) (s:armstate) (s':armstate).
+     s2n_agree (s2n_fpl_pol conn s) s s'
+     ==> (s2n_pol_ecc_le4 conn s' <=> s2n_pol_ecc_le4 conn s)`,
+  S2N_AGREE_CASE_TAC `s2n_pol_ep (conn:int64) (s:armstate) = word 0`
+    [s2n_fpl_pol; s2n_pol_regions] [s2n_pol_ecc_le4]
+    [S2N_POL_BASE_EQ; S2N_POL_PTRS_EQ]);;
+
 let S2N_AGREE_POL_NO_RSA = prove
  (`!pc (conn:int64) (s:armstate) (s':armstate).
      s2n_agree (s2n_fpl_pol conn s) s s'
@@ -785,7 +796,8 @@ let S2N_AGREE_CFG_OK = prove
    [s2n_cfg_ok; ALL]
    [S2N_MAP_ONLY_AGREE; S2N_AGREE_DEFAULT_CERTS; S2N_CFGOK_CERTS_AGREE_N;
     S2N_AGREE_POL_STATIC; S2N_AGREE_POL_CLOSED; S2N_AGREE_POL_NO_RSA;
-    S2N_AGREE_POL_NO_SPG; S2N_AGREE_POL_ECDHE_ONLY; S2N_AGREE_POL_TLS13]);;
+    S2N_AGREE_POL_NO_SPG; S2N_AGREE_POL_ECDHE_ONLY; S2N_AGREE_POL_TLS13;
+    S2N_AGREE_POL_ECC_LE4]);;
 
 (* ----------------------------------------------------------------------- *)
 (* The position at a head state (s2n_srv_pos_ok): it reads the state       *)

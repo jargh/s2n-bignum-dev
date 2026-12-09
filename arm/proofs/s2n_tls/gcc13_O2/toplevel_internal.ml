@@ -169,6 +169,7 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__handshake_params__wc_sni_match_exists";
    "s2n_connection__server_name"; "s2n_connection__psk_params__chosen_psk";
    "s2n_connection__server_name_size";
+   "s2n_connection__handshake_params__peer_sig_scheme_list__len";
    "s2n_connection__handshake__early_data_async_state__conn";
    "s2n_cipher_suite__record_alg"; "s2n_cipher_suite_size";
    "s2n_connection__extension_requests_received";
@@ -853,7 +854,13 @@ let s2n_int_kex = new_definition
 (* byte of h (the callback copies h; a name that starts with a 0 byte is the *)
 (* empty name: the invariant ties the name to the hello, so that the second  *)
 (* hello after a HelloRetryRequest, which has the same extension data,       *)
-(* leaves the name and the flags as they are).                               *)
+(* leaves the name and the flags as they are). The byte count of the        *)
+(* signature schemes that the client sent (conn + 1412, a byte: 0 before the *)
+(* first hello) is at most 128, and the last byte of the server name (conn + *)
+(* 2383) is 0 in every state: the name is copied with fewer than 256 bytes   *)
+(* into the buffer of 256 bytes, which is zero at creation (the conjunct     *)
+(* that the buffer has a 0 byte does not say it after a prefix is            *)
+(* overwritten).                                                             *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_sni_ptr = new_definition
@@ -978,7 +985,14 @@ let s2n_int_fresh = new_definition
                               (word_add conn
                                 (word s2n_connection__server_name))) s =
                             HD h)
-              (tls_ms_ch ms))`;;
+              (tls_ms_ch ms)) /\
+    val(read (memory :> bytes8
+      (word_add conn
+        (word s2n_connection__handshake_params__peer_sig_scheme_list__len)))
+      s) <= 128 /\
+    read (memory :> bytes8
+      (word_add conn (word(s2n_connection__server_name + 255)))) s =
+    word 0`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The output buffer `out` and the first send. The stuffer has the flags     *)

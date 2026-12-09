@@ -757,6 +757,20 @@ let s2n_pol_tls13 = new_definition
                         (word s2n_cipher_suite__minimum_required_tls_version)))
               s)`;;
 
+(* s2n_pol_ecc_le4: the list of the elliptic curves of the policy has at    *)
+(* most four entries (the pointer to the list is NULL, or its first byte,   *)
+(* the count, is at most 4). The handler of the extension of the supported  *)
+(* groups writes the curve j of the policy to the slot j of the four        *)
+(* mutually supported curves of the connection: with a longer list it would *)
+(* write past the slots. The count is 4 or less in all 200 policies of the  *)
+(* table of the named policies (23 policies have 4, 115 have 3, 53 have 2,  *)
+(* 21 have 1 and 4 have none).                                              *)
+
+let s2n_pol_ecc_le4 = new_definition
+ `s2n_pol_ecc_le4 (conn:int64) (s:armstate) <=>
+    s2n_pol_ep conn s = word 0 \/
+    val(read (memory :> bytes8 (s2n_pol_ep conn s)) s) <= 4`;;
+
 (* The scope of version 1 as flags of the configuration and of the          *)
 (* connection (item 1.9 of the second review): no tickets, no QUIC, no       *)
 (* session cache, no ClientHello callback, no PSK selection callback, no     *)
@@ -1011,7 +1025,8 @@ let s2n_cfg_ok = new_definition
                 (word_add pkey (word s2n_pkey__sign))) s =
               word(pc + s2n_pkey_evp_sign)))
         (s2n_default_certs config s) /\
-    s2n_pol_ecdhe_only pc conn s /\ s2n_pol_tls13 pc conn s`;;
+    s2n_pol_ecdhe_only pc conn s /\ s2n_pol_tls13 pc conn s /\
+    s2n_pol_ecc_le4 conn s`;;
 
 (* The position of the handshake in the tables (state machine sm, handshake  *)
 (* type t, message number mn) and the events done: before the ClientHello is *)

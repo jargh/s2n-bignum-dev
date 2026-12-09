@@ -1133,4 +1133,42 @@ t159_check "3.34"
         S2N_HSL_KEEPO_PENDING_IN]))
   "true";;
 
+(* the body of a definition under its lets *)
+let rec t159_let_body tm =
+  match tm with
+    Comb(Comb(Const("LET",_),l),_) when is_abs l ->
+      t159_let_body (snd(dest_abs l))
+  | Comb(Const("LET_END",_),b) -> t159_let_body b
+  | _ -> tm;;
+
+t159_check "3.35"
+  "the list of the elliptic curves of the policy has at most four entries \
+   (the pointer to the list is NULL or its count byte is at most 4): \
+   s2n_pol_ecc_le4 is the last conjunct of s2n_cfg_ok"
+  (string_of_bool(
+     aconv (last(conjuncts(t159_let_body(def_rhs s2n_cfg_ok))))
+       `s2n_pol_ecc_le4 (conn:int64) (s:armstate)` &&
+     aconv (def_rhs s2n_pol_ecc_le4)
+       `s2n_pol_ep (conn:int64) (s:armstate) = word 0 \/
+        val(read (memory :> bytes8 (s2n_pol_ep conn s)) s) <= 4` &&
+     hyp s2n_pol_ecc_le4 = [] && frees(concl s2n_pol_ecc_le4) = []))
+  "true";;
+
+t159_check "3.36"
+  "the byte count of the signature schemes of the client (conn + 1412) is at \
+   most 128 and the last byte of the server name (conn + 2383) is 0: the \
+   last two conjuncts of s2n_int_fresh, in every state"
+  (string_of_bool(
+     let l = conjuncts(t159_let_body(def_rhs s2n_int_fresh)) in
+     let n = length l in
+     aconv (el (n - 2) l)
+       `val(read (memory :> bytes8 (word_add (conn:int64)
+          (word s2n_connection__handshake_params__peer_sig_scheme_list__len)))
+          (s:armstate)) <= 128` &&
+     aconv (el (n - 1) l)
+       `read (memory :> bytes8 (word_add (conn:int64)
+          (word(s2n_connection__server_name + 255)))) (s:armstate) = word 0` &&
+     hyp s2n_int_fresh = [] && frees(concl s2n_int_fresh) = []))
+  "true";;
+
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;
