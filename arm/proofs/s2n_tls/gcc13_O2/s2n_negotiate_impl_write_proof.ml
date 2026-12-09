@@ -45,8 +45,44 @@ let s2n_imw_l176_il = s2n_imw_ilist S2N_IMW_L176
    "gF",`s2n_imw_flushed (s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps) g`;
    "t0",`val(ht32:int32)`; "m0",`val(mn32:int32)`];;
 
+(* the handshake is not complete at a position where this side writes: the *)
+(* premise of the lift of s2n_flush (S2N_IMW_NFIN_SW)                       *)
+let S2N_IMW_WRITE_NFIN_TAC =
+  SUBGOAL_THEN `val(sm32:int32) = 2` ASSUME_TAC THENL
+   [FIRST_ASSUM(fun th ->
+      if concl th = `sm32 = word 2:int32` then SUBST1_TAC th else NO_TAC) THEN
+    REWRITE_TAC[VAL_WORD; DIMINDEX_32] THEN CONV_TAC NUM_REDUCE_CONV;
+    ALL_TAC] THEN
+  W(fun (asl,w) ->
+    let find f = snd(find (fun (_,th) -> f (concl th)) asl) in
+    let sm = find (fun c -> c = `val(sm32:int32) = 2`) in
+    let absth = find (fun c ->
+      c = `tls_inv_abs
+             (s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps) cfg g`)
+    and tdisj = MP (find (fun c ->
+      c = `val(sm32:int32) = 2
+           ==> val(ht32:int32) = 35 \/ val ht32 = 51`)) sm
+    and lenth = CONJUNCT2 (MP (find (fun c ->
+      c = `val(sm32:int32) = 2
+           ==> ~(tls13_handshake_gcc13_O2 (val(ht32:int32)) = []) /\
+               val(mn32:int32) < LENGTH(tls13_handshake_gcc13_O2 (val ht32))`))
+      sm)
+    and relp = REWRITE_RULE[sm] (find (fun c ->
+      c = `s2n_rel_progress (val(sm32:int32)) (val(ht32:int32))
+             (val(mn32:int32)) (tls_g_tr g)`))
+    and wr = find (fun c -> c = `tls13_sm_writer_gcc13_O2 i = 83`)
+    and ieq = find (fun c ->
+      c = `EL (val(mn32:int32))
+              (tls13_handshake_row_gcc13_O2 (val(ht32:int32))) = i`) in
+    let wr' = REWRITE_RULE[SYM ieq] wr in
+    let th = MP (SPECL [imwP; `cfg:tls_cfg`; `g:tls_ghost`;
+                        `val(ht32:int32)`; `val(mn32:int32)`] S2N_IMW_NFIN_SW)
+                (end_itlist CONJ [absth; tdisj; lenth; relp; wr']) in
+    ASSUME_TAC th);;
+
 let S2N_IMW_WRITE_PRE_TAC =
-  S2N_IMW_START_TAC THEN S2N_IMW_IDX_TAC THEN S2N_IMW_PHASE1_TAC THEN
+  S2N_IMW_START_TAC THEN S2N_IMW_IDX_TAC THEN S2N_IMW_WRITE_NFIN_TAC THEN
+  S2N_IMW_PHASE1_TAC THEN
   ARM_STEPS_TAC ex (18--19) THEN S2N_ADRP_TAC THEN
   ARM_STEPS_TAC ex (20--22) THEN
   S2N_PLT_TAC ex 22 THEN S2N_CALL_TAC "tls_errno" ex [`read X30 s`] 27 THEN

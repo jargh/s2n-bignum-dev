@@ -31,9 +31,11 @@
 (*    type of the entry for the event in flight), HB_NIL (no handshake bytes *)
 (*    pend at such a position, outside the exit classes), IN_DONE (the end   *)
 (*    of the table is the end of the handshake), FLIGHT_NONNIL (the message  *)
-(*    in flight is not empty) and CCS_PRE (the invariant of a head with      *)
-(*    nothing in flight and no bytes pending is that of a call of the        *)
-(*    handler of the change_cipher_spec record, with handshake.io empty);    *)
+(*    in flight is not empty), CCS_PRE (the invariant of a head with nothing *)
+(*    in flight and no bytes pending is that of a call of the handler of the *)
+(*    change_cipher_spec record, with handshake.io empty) and NFIN_SW (at a  *)
+(*    position where this side writes the trace has fewer than two Finished  *)
+(*    messages: the handshake is not complete);                              *)
 (*  - the blindness of the invariant, of its form inside a handler and of    *)
 (*    the postcondition of the blocked outcome to the stack window, the TLS  *)
 (*    block, *blocked and errno (the ENV_BLIND lemmas; ENV_BLIND_ENV: the    *)
@@ -327,6 +329,26 @@ let () = if frees S2N_IMW_CCS_PRE_STMT <> []
 
 let S2N_IMW_CCS_PRE = assume_spec S2N_IMW_CCS_PRE_STMT;;
 
+(* at a position where this side writes the trace has fewer than two        *)
+(* Finished messages: the handshake is not complete (a pure fact of the     *)
+(* table: the entries that the server writes come before the Finished of   *)
+(* the client; the lifts of the calls of the iteration have it as a         *)
+(* premise)                                                                  *)
+let S2N_IMW_NFIN_SW_STMT =
+ `!P cfg (g:tls_ghost) (t:num) (mn:num).
+    tls_inv_abs P cfg g /\
+    (t = 35 \/ t = 51) /\
+    mn < LENGTH(tls13_handshake_gcc13_O2 t) /\
+    s2n_rel_progress 2 t mn (tls_g_tr g) /\
+    tls13_sm_writer_gcc13_O2
+      (EL mn (tls13_handshake_row_gcc13_O2 t)) = 83
+    ==> ~(tls_nfin (tls_ev_msgs (tls_g_tr g)) = 2)`;;
+
+let () = if frees S2N_IMW_NFIN_SW_STMT <> []
+         then failwith "S2N_IMW_NFIN_SW_STMT: free variables";;
+
+let S2N_IMW_NFIN_SW = assume_spec S2N_IMW_NFIN_SW_STMT;;
+
 let S2N_IMW_ENV_BLIND_INV_STMT =
  `!(n:num) (cbw:num)
     (pc:num) (imp:string->int64) (hs12:num) (sm12:num) (sk:num)
@@ -580,7 +602,8 @@ let S2N_IMW_FLUSH_STMT =
        aeadv blkv cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv
        scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
-     128 + cbw <= n
+     128 + cbw <= n /\
+     ~(tls_nfin (tls_ev_msgs (tls_g_tr g)) = 2)
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_flush) /\
