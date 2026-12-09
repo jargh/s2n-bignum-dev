@@ -44,7 +44,8 @@
 (*    unread bytes of buffer_in from brc - avail are ub (avail bytes of the  *)
 (*    view of in followed by the bytes after the read cursor), and the       *)
 (*    record is not complete in in (avail = 0 or avail < len). When the      *)
-(*    header is not complete (hwc < 5) in is empty (ir = iw). The data of in *)
+(*    header is not complete (hwc < 5) in is empty (ir = iw) and the read   *)
+(*    cursor of buffer_in is brc = hwc. The data of in                      *)
 (*    is inside the block of buffer_in (a view) or empty.                    *)
 (*                                                                           *)
 (* The postcondition differs as follows. The stream is hb (the header bytes  *)
@@ -92,12 +93,60 @@
 (* more: the stuffer in (bytes of it, cin), the status, the version bytes    *)
 (* (cv), the sequence number, the MAC state (macv) and the state of AWS-LC;  *)
 (* the stuffer in of the outcome of the fragment incomplete is the view of   *)
-(* the bytes received. When the header parses badly (an established version  *)
-(* with a content type outside 20 to 23, or a version that is not the        *)
-(* expected one) the stream has the 5 bytes of the header (5 <= hwc + ucnt + *)
-(* m) and, if the receive is not buffered (bit 21 of cfl clear) and bytes    *)
-(* were received (m not 0), exactly the 5: the callback is asked only for    *)
-(* the bytes that the header lacks.                                          *)
+(* the bytes received. The outcome of the failed allocation keeps the same   *)
+(* (cp, spp, cr0 to cr9, in, the status, the version bytes, the sequence     *)
+(* number, the MAC state and AWS-LC), the counters wire_bytes_in and         *)
+(* read_closed, header_in as it was except for its read cursor (0 after the  *)
+(* reread) and buffer_in as it was (empty). The outcomes in which the error  *)
+(* blinding is applied (the header rejected, and the record that does not    *)
+(* parse, the first disjunct of the complete record) keep the connection     *)
+(* except for what the blinding writes: its write timer and delay (in cr0),  *)
+(* the bytes of in from its read cursor and the word read_closed with the    *)
+(* one after it (in cr8): the ghosts cra, crb and crc are the bytes of cr0   *)
+(* and crd those of cr8 that it does not write; cp and spp are also kept     *)
+(* when the header is rejected, but not when the record does not parse (the  *)
+(* tail may write them). In the outcomes with a complete header (rejected,   *)
+(* fragment incomplete, complete record) the bits 1 to 7 of the byte at      *)
+(* s2n_connection__client_hello__legacy_record_version + 1 (the flag         *)
+(* record_version_recorded, whose bit 0 the header parse sets) are as they   *)
+(* were (the ghost cvb). While the header is incomplete at the start (hwc <  *)
+(* 5) the fragment starts at the offset 5 of the block of buffer_in (off =   *)
+(* 5) in the outcomes of the fragment incomplete and of the complete record  *)
+(* if the block has room for it after the header (5 + len <= bsize1), and at *)
+(* 0 (after the compaction of the bytes that are there) if it has not; for   *)
+(* hwc = 5 it is the read cursor after the rewind of the view of in, brc -   *)
+(* (iw - ir), if the block has room for len bytes after it, and 0 if it has  *)
+(* not. When the header parses badly (an established version with a content  *)
+(* type outside 20 to 23, or a version that is not the expected one) the     *)
+(* stream has the 5 bytes of the header (5 <= hwc + ucnt + m) and, if the    *)
+(* receive is not buffered (bit 21 of cfl clear) and bytes were received (m  *)
+(* not 0), exactly the 5: the callback is asked only for the bytes that the  *)
+(* header lacks.                                                             *)
+(*                                                                           *)
+(* The flags of buffer_in (the byte at s2n_connection__buffer_in__alloced)   *)
+(* and the allocated size and the flags of in (the word at                   *)
+(* s2n_connection__in__blob__allocated and the byte at                       *)
+(* s2n_connection__in__alloced) are given in the three outcomes that keep    *)
+(* the connection except for the blinding and the view of the fragment,      *)
+(* together with the AWS-LC region. The header rejected: the flags of        *)
+(* buffer_in are bfl, the blob of in (its data and size, the fields at       *)
+(* s2n_connection__in and s2n_connection__in__blob__size) is as it was       *)
+(* (idata, isize) and its allocated size is iall (the blinding writes only   *)
+(* the cursors and the flags byte of in), the flags byte of in is word_and   *)
+(* ifl 0xfb (the blinding clears its tainted bit), and the region (ka,kl)    *)
+(* has contents am' with the tie rko am' = rko am of the contract of the     *)
+(* blinding. The fragment incomplete: the flags of buffer_in are word_or bfl *)
+(* 4 (the view of the fragment marks it), and in is a view (no allocated     *)
+(* size, flags 0). The record that does not parse (the blinding after a      *)
+(* failed parse, or no blinding after a failed parse of the type of a        *)
+(* decrypted record): the flags of buffer_in are word_or bfl 4, in is the    *)
+(* view of the fragment as it was set up before the parse (data bd + off,    *)
+(* size len, allocated size 0), the flags byte of in is 0 (the blinding      *)
+(* clears the tainted bit that the parse sets) or 4 (no blinding), and the   *)
+(* region (ka,kl) has contents am' that come from am by the frame of the     *)
+(* parse (s2n_hmac_frame for the null cipher, aead_frame for an AEAD: both   *)
+(* keep the decoder ko) to some am1, and then by the blinding with the tie   *)
+(* rko am' = rko am1 (am' = am1 without blinding).                           *)
 (*                                                                           *)
 (* The stack window of the receive callback is a parameter cbw (with         *)
 (* 256 <= cbw): the callback contract s2n_recv_contract_of1 is at the        *)
@@ -112,6 +161,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_codes_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_buffer_in_heap_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_in_init_free0_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_shift_spec.ml";;
+needs "arm/proofs/s2n_tls/crypto_aead_contracts.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["got_malloc"; "got_free"; "data_s2n_mem_malloc_cb";
@@ -262,13 +312,174 @@ let rfh_c3_tm =
    read (memory :> bytes64(word_add conn
           (word s2n_connection__wire_bytes_in))) s = word_add wb (word m)`;;
 
+(* The outcomes in which the error blinding is applied (the header          *)
+(* rejected, the record that does not parse) keep the connection except for *)
+(* what the blinding writes: its write timer and delay (8 bytes at 104 and  *)
+(* at 120, in cr0 of the other outcomes), the bytes of in from its read     *)
+(* cursor, and read_closed with the word after it (2120 to 2127, the first  *)
+(* 4 bytes of cr8): the new ghosts cra, crb, crc (cr0 without the 16 bytes  *)
+(* of the timer and the delay) and crd (cr8 without its first 4 bytes). The *)
+(* pointers cp and spp are also kept when the header is rejected, not when  *)
+(* the record does not parse (the tail may write them)                      *)
+
+let rfh_kept_bl_tm =
+  `read (memory :> bytes(conn,104)) s = cra /\
+   read (memory :> bytes(word_add conn (word 112),8)) s = crb /\
+   read (memory :> bytes(word_add conn (word 128),448)) s = crc /\
+   read (memory :> bytes(word_add conn (word 592),1032)) s = cr1 /\
+   read (memory :> bytes(word_add conn (word 1629),27)) s = cr2 /\
+   read (memory :> bytes(word_add conn (word 1668),4)) s = cr3 /\
+   read (memory :> bytes(word_add conn (word 1752),40)) s = cr5 /\
+   read (memory :> bytes(word_add conn (word 1796),300)) s = cr6 /\
+   read (memory :> bytes(word_add conn (word 2104),16)) s = cr7 /\
+   read (memory :> bytes(word_add conn (word 2128),1457)) s = crd /\
+   read (memory :> bytes(word_add conn (word 3587),693)) s = cr9`;;
+
+let rfh_kept_hd_tm =
+  `read (memory :> bytes64(word_add conn (word s2n_connection__client))) s =
+   cp /\
+   read (memory :> bytes64(word_add conn (word s2n_connection__server))) s =
+   spp /\
+   read (memory :> bytes(conn,104)) s = cra /\
+   read (memory :> bytes(word_add conn (word 112),8)) s = crb /\
+   read (memory :> bytes(word_add conn (word 128),448)) s = crc /\
+   read (memory :> bytes(word_add conn (word 592),1032)) s = cr1 /\
+   read (memory :> bytes(word_add conn (word 1629),27)) s = cr2 /\
+   read (memory :> bytes(word_add conn (word 1668),4)) s = cr3 /\
+   read (memory :> bytes(word_add conn (word 1752),40)) s = cr5 /\
+   read (memory :> bytes(word_add conn (word 1796),300)) s = cr6 /\
+   read (memory :> bytes(word_add conn (word 2104),16)) s = cr7 /\
+   read (memory :> bytes(word_add conn (word 2128),1457)) s = crd /\
+   read (memory :> bytes(word_add conn (word 3587),693)) s = cr9`;;
+
+(* The record version byte at s2n_connection__client_hello__legacy_record_  *)
+(* version + 1 (the flag record_version_recorded: bit 0) is only changed in *)
+(* its bit 0 by a header that is complete in the call (ghost cvb: its       *)
+(* value at the start)                                                      *)
+
+let rfh_ver_tm =
+  `!i. 1 <= i /\ i < 8
+       ==> (bit i (read (memory :> bytes8(word_add conn (word 3586))) s) <=>
+            bit i (cvb:byte))`;;
+
+(* The flags of buffer_in and of in, and the region of AWS-LC, after the    *)
+(* blinding (the header rejected, the record that does not parse) or the    *)
+(* view of the fragment (the fragment incomplete)                           *)
+
+let rfh_dw_bad_tm =
+  `read (memory :> bytes8(word_add conn
+          (word s2n_connection__buffer_in__alloced))) s = (bfl:byte) /\
+   read (memory :> bytes64(word_add conn
+          (word s2n_connection__in))) s = (idata:int64) /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__in__blob__size))) s = (isize:int32) /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__in__blob__allocated))) s = (iall:int32) /\
+   read (memory :> bytes8(word_add conn
+          (word s2n_connection__in__alloced))) s =
+   word_and (ifl:byte) (word 0xfb) /\
+   (?am'. read (memory :> bytes(ka:int64,kl:num)) s = am' /\
+          (rko:num->R) am' = rko (am:num))`;;
+
+let rfh_dw_frag_tm =
+  `read (memory :> bytes8(word_add conn
+          (word s2n_connection__buffer_in__alloced))) s =
+   word_or (bfl:byte) (word 4) /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__in__blob__allocated))) s = word 0 /\
+   read (memory :> bytes8(word_add conn
+          (word s2n_connection__in__alloced))) s = word 0`;;
+
+let rfh_dw_cfail_tm =
+  `read (memory :> bytes8(word_add conn
+          (word s2n_connection__buffer_in__alloced))) s =
+   word_or (bfl:byte) (word 4) /\
+   read (memory :> bytes64(word_add conn
+          (word s2n_connection__in))) s =
+   word_add (bd:int64) (word(off:num)) /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__in__blob__size))) s = word_zx(len:int16) /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__in__blob__allocated))) s = word 0 /\
+   (read (memory :> bytes8(word_add conn
+           (word s2n_connection__in__alloced))) s = word 0 \/
+    read (memory :> bytes8(word_add conn
+           (word s2n_connection__in__alloced))) s = word 4) /\
+   (?am'. read (memory :> bytes(ka:int64,kl:num)) s = am' /\
+          ?am1. (c:int64 = word(pc + data_s2n_null_cipher)
+                 ==> s2n_hmac_frame (mdr:num->int64->num->byte list->bool)
+                      (ko:num->K) (am:num) [(ictx:int64); (octx:int64)] am1) /\
+                (~(c = word(pc + data_s2n_null_cipher))
+                 ==> aead_frame (aeadv:num->int64->(num#byte list)option)
+                      (blkv:num->int64->num option)
+                      (cipv:num->int64->C option) ko am {(actx:int64)} {} {}
+                      am1) /\
+                (rko:num->R) am' = rko am1)`;;
+
+(* While the header is incomplete (hwc < 5, and then brc = hwc), the        *)
+(* fragment starts at the offset 5 of the block of buffer_in if the block   *)
+(* has room for it after the header (5 + len <= bsize1), and at 0 (after    *)
+(* the compaction of the bytes that are there) if it has not. When the      *)
+(* header is complete at the start (hwc = 5) it starts at the read cursor   *)
+(* after the rewind of the bytes of in, brc - (iw - ir), if the block has   *)
+(* room for the fragment after it, and at 0 if it has not                   *)
+
+let rfh_offpos_tm =
+  `(val(hwc:int32) < 5
+    ==> (5 + val(len:int16) <= val(bsize1:int32) ==> off = 5) /\
+        (~(5 + val len <= val bsize1) ==> off = 0)) /\
+   (val hwc = 5
+    ==> ((val(brc:int32) - (val(iw:int32) - val(ir:int32))) + val len <=
+         val bsize1 ==> off = val brc - (val iw - val ir)) /\
+        (~((val brc - (val iw - val ir)) + val len <= val bsize1)
+         ==> off = 0))`;;
+
+(* The outcome of the failed allocation (the first receive of an empty      *)
+(* buffer_in, shape A) keeps all of the connection but the stuffers that    *)
+(* the code touches before the call: header_in has its read cursor 0 after  *)
+(* the reread, buffer_in is as it was (empty), and the counters are as they *)
+(* were                                                                     *)
+
+let rfh_alloc_tm =
+  `read (memory :> bytes(word_add conn (word s2n_connection__in),40)) s =
+   cin /\
+   read (memory :> bytes32(word_add conn (word s2n_connection__in_status))) s =
+   isv /\
+   read (memory :> bytes(word_add conn (word 3585),2)) s = cv /\
+   read (memory :> bytelist(seqp,8)) s = seq /\
+   read (memory :> bytes(mac,432)) s = macv /\
+   read (memory :> bytes(ka,kl)) s = am /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__header_in__read_cursor))) s = word 0 /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__header_in__write_cursor))) s = hwc /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__header_in__high_water_mark))) s = hhwm /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__buffer_in__read_cursor))) s = word 0 /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__buffer_in__write_cursor))) s = word 0 /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__buffer_in__high_water_mark))) s = word 0 /\
+   read (memory :> bytes8(word_add conn
+          (word s2n_connection__buffer_in__alloced))) s = bfl /\
+   read (memory :> bytes64(word_add conn
+          (word s2n_connection__wire_bytes_in))) s = wb /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__read_closed))) s = rcl`;;
+
 (* the ghosts of the new facts of the precondition *)
 
 let rfh_new_ghost_pre =
  [`read (memory :> bytes(word_add conn (word s2n_connection__in),40)) s =
    cin`;
   `read (memory :> bytes(word_add conn (word 3585),2)) s = cv`;
-  `read (memory :> bytes(mac,432)) s = macv`];;
+  `read (memory :> bytes8(word_add conn (word 3586))) s = cvb`;
+  `read (memory :> bytes(mac,432)) s = macv`;
+  `read (memory :> bytes(conn,104)) s = cra`;
+  `read (memory :> bytes(word_add conn (word 112),8)) s = crb`;
+  `read (memory :> bytes(word_add conn (word 128),448)) s = crc`;
+  `read (memory :> bytes(word_add conn (word 2128),1457)) s = crd`];;
 
 let rfh_pat_bdata = `bdata:int64`;;
 let rfh_pat_idata = `idata:int64`;;
@@ -365,6 +576,7 @@ let S2N_READ_FULL_RECORD_HEAP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
     `val(iw:int32) - val(ir:int32) = 0 \/
      val(iw:int32) - val(ir:int32) < val(len:int16)`;
     `val(hwc:int32) < 5 ==> ir:int32 = iw`;
+    `val(hwc:int32) < 5 ==> val(brc:int32) = val hwc`;
     `bit 0 (ifl:byte) ==> idata:int64 = word 0 /\ isize:int32 = word 0 /\
                           iall:int32 = word 0`;
     `~(val(isize:int32) = 0)
@@ -437,10 +649,23 @@ let S2N_READ_FULL_RECORD_HEAP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
   let b1' = mk_conj(rfh_set rc_f `word w:int32`
                       (rfh_set wc_f `word w:int32` b1),
                     list_mk_conj [blocked; kept; c1x]) in
-  let b2' = mk_conj(b2,hdrm) in
+  let ver = rfh_at s1 rfh_ver_tm in
+  let b2' = mk_conj(b2,list_mk_conj [hdrm; rfh_at s1 rfh_kept_hd_tm; ver;
+                                     rfh_at s1 rfh_dw_bad_tm]) in
   let b3' = mk_conj(rfh_set rc_f wcf (rfh_set wc_f wcf b3),
-                    list_mk_conj [blocked; kept; c3x]) in
+                    list_mk_conj [blocked; kept; c3x; ver; rfh_offpos_tm;
+                                  rfh_at s1 rfh_dw_frag_tm]) in
   let b4' = rfh_set hwm_f `word hF:int32` (rfh_set wc_f wcf b4) in
+  (* the record that does not parse (the first disjunct of the outcome with
+     the decrypted record) keeps what the blinding does not write *)
+  let x0m1 = rfh_at s1 `read X0 s = word 0xffffffff` in
+  let kbl = rfh_at s1 rfh_kept_bl_tm in
+  let dwc = rfh_at s1 rfh_dw_cfail_tm in
+  let b4' = rfc_map
+   (fun t -> is_disj t && is_conj(lhand t) && lhand(lhand t) = x0m1 &&
+             is_exists(rand t))
+   (fun t -> mk_disj(mk_conj(lhand t,mk_conj(kbl,dwc)),rand t)) b4' in
+  let b4' = mk_conj(b4',mk_conj(ver,rfh_offpos_tm)) in
   let extra34 = vsubst [m,`m:num`]
    `off + ((val(hwc:int32) + (val(bwc:int32) - val(brc:int32)) + m) - 5) <=
     val(bsize1:int32)` in
@@ -481,6 +706,8 @@ let S2N_READ_FULL_RECORD_HEAP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
     read (memory :> bytes8(word_add conn
            (word s2n_connection__buffer_in__blob__growable))) s = bg /\
     read (memory :> bytes(io,iol)) s = st` in
+  let alloc_br = mk_conj(alloc_br,
+    mk_conj(rfh_at s1 rfh_kept_tm,rfh_at s1 rfh_alloc_tm)) in
   let heap_ok = rfh_at s1
    `(if bdata:int64 = word 0 then
        heap_repr (h1:H) s /\ live h1 = CONS (pb:int64,16384) (live (h:H)) /\

@@ -42,7 +42,14 @@
 (*    and the byte is not written without an alert (the statement of         *)
 (*    s2n_iow_flush_fair_wb_spec.ml has the counter for the flush itself;    *)
 (*    the invariant of the drivers ties the counter to the bytes sent, and   *)
-(*    its other fields to the byte, in the blocked outcome);                 *)
+(*    its other fields to the byte, in the blocked outcome); and the state   *)
+(*    of AWS-LC is as after the record that was written (the same clause as  *)
+(*    on success: the invariant has the contexts of the keys); and the       *)
+(*    record state at (sa,sl) is the one after the first record, nxt sv      *)
+(*    (word TLS_HANDSHAKE) of its data (the function increments the          *)
+(*    sequence number when it has written the record, before the flush;      *)
+(*    for an AEAD cipher the invariant ties the sequence number of the       *)
+(*    secure parameters to the number of protected records written);         *)
 (*  - the frame has no region of the length of the unread message at the     *)
 (*    write cursor of out (the frame of the statement it is derived from     *)
 (*    has bytes(odata + owc, iwc - irc)): the function writes only inside    *)
@@ -375,6 +382,9 @@ let S2N_HANDSHAKE_MESSAGE_SEND_OB_FAIR_HWM_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STM
                      read (memory :> bytes32(word_add conn
                        (word s2n_connection__handshake__io__read_cursor))) s =
                      word(val irc + MIN (LENGTH xl) mx) /\
+                     read (memory :> bytes(sa,sl)) s =
+                     nxt sv (word TLS_HANDSHAKE)
+                       (SUB_LIST(0,MIN (LENGTH xl) mx) xl) /\
                      read (memory :> bytes32(word_add tlsb
                        (word tls_s2n_errno))) s =
                      (if read (memory :> bytes32 eloc) s = word 11
@@ -386,6 +396,12 @@ let S2N_HANDSHAKE_MESSAGE_SEND_OB_FAIR_HWM_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STM
                      read (memory :> bytes8(word_add conn
                        (word s2n_connection__reader_warning_out))) s =
                      word 0 /\
+                     (?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                           aead_frame aeadv blkv cipv ko mst {actx} {} {} m' /\
+                           (~(c = word(pc + data_s2n_null_cipher))
+                            ==> aeadv m' actx = SOME(a,k)) /\
+                           (c = word(pc + data_s2n_null_cipher)
+                            ==> aeadv m' actx = aeadv mst actx)) /\
                      ?m. m < LENGTH(APPEND p (rcd sv (word TLS_HANDSHAKE)
                        (SUB_LIST(0,MIN (LENGTH xl) mx) xl))) /\
                          outp(read (memory :> bytes(io,iol)) s) =

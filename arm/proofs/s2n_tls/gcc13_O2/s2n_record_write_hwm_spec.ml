@@ -19,7 +19,12 @@
 (* write cursor <= high water mark <= size, with s2n_stuffer_wipe            *)
 (* overwriting hwm bytes) needs this clause. The ghost ohwm comes right      *)
 (* after owc in the quantifier of the contract; every other parameter is     *)
-(* that of contract2.                                                        *)
+(* that of contract2. The AWS-LC part of the success clause has a second     *)
+(* clause: for the null cipher, the context of the key is as before          *)
+(* (c = word(pc + data_s2n_null_cipher) ==> aeadv m' actx = aeadv m actx):   *)
+(* the function does not call AWS-LC for it (the theorem has the region as   *)
+(* it was), and the invariant of the connection needs the state of the AEAD  *)
+(* context of the initial parameters after the plain records.                *)
 (*                                                                           *)
 (* s2n_records_hwm_gcc13_O2 rcd nxt sv w h l is the high water mark of out   *)
 (* after the records of the fragments l (content type and data, as in        *)
@@ -238,7 +243,9 @@ let s2n_record_write_writev_contract3_gcc13_O2 = new_definition
                 (?m'. read (memory :> bytes(ka,kl)) s = m' /\
                       aead_frame aeadv blkv cipv ko m {actx} {} {} m' /\
                       (~(c = word(pc + data_s2n_null_cipher))
-                       ==> aeadv m' actx = SOME(a,k)))))
+                       ==> aeadv m' actx = SOME(a,k)) /\
+                      (c = word(pc + data_s2n_null_cipher)
+                       ==> aeadv m' actx = aeadv m actx))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18; X30] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word 4096),4096);
                       memory :> bytes(tlsb,libs2n_tls_size);

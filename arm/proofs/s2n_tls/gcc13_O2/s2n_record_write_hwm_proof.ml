@@ -22,10 +22,13 @@
 (*    postcondition that it is MAX ohwm (owc + the length of the record) on  *)
 (*    success): the contract has the same ghost, and S2N_RWD3_RESULT is the  *)
 (*    result lemma S2N_RWD_RESULT of the committed discharge with that       *)
-(*    clause. The tactics of s2n_contracts_discharged_writev.ml are reused   *)
+(*    clause and with m' = m for the null cipher (the theorem says that the  *)
+(*    region of AWS-LC is as it was), from which the clause (c = word(pc +   *)
+(*    data_s2n_null_cipher) ==> aeadv m' actx = aeadv m actx) of contract3   *)
+(*    follows. The tactics of s2n_contracts_discharged_writev.ml are reused  *)
 (*    where they do not mention the mark (the hypotheses, the view, the      *)
-(*    fields); the instance of the theorem, the post and the main tactic     *)
-(*    are the committed ones with the mark.                                  *)
+(*    fields); the instance of the theorem, the post and the main tactic are *)
+(*    the committed ones with the mark.                                      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_write_hwm_spec.ml";;
@@ -74,7 +77,8 @@ let S2N_RWD3_RESULT = prove
          read (bytelist(seqp,8)) M = tls_uint 8 (tls_num seq + 1) /\
          (?m'. read (bytes(ka,kl)) M = m' /\
                aead_frame aeadv blkv cipv ko m {actx} {} {} m' /\
-               (~null ==> aeadv m' actx = SOME(a,k)))`,
+               (~null ==> aeadv m' actx = SOME(a,k)) /\
+               (null ==> m' = m))`,
   REPEAT GEN_TAC THEN
   REWRITE_TAC[s2n_record_writev_result_gcc13_O2] THEN
   REPEAT(COND_CASES_TAC THENL
@@ -159,7 +163,10 @@ let S2N_RECORD_WRITE_CONTRACT3_CONTRACT2 = prove
     REPEAT CONJ_TAC THENL
      [GEN_TAC THEN BETA_TAC THEN STRIP_TAC THEN
       REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;
-      GEN_TAC THEN BETA_TAC THEN CONV_TAC TAUT;
+      GEN_TAC THEN BETA_TAC THEN STRIP_TAC THENL
+       [ASM_REWRITE_TAC[];
+        ASM_REWRITE_TAC[] THEN DISJ2_TAC THEN EXISTS_TAC `m':num` THEN
+        ASM_REWRITE_TAC[]];
       ACCEPT_TAC th]));;
 
 (* ------------------------------------------------------------------------- *)
@@ -230,7 +237,16 @@ let s2n_rwd3_post_tac =
           with _ -> false)
       then MP_TAC(MATCH_MP S2N_RWD_SEQ_NXT th) else failwith "no") THEN
     ASM_REWRITE_TAC[];
-    EXISTS_TAC `m':num` THEN ASM_REWRITE_TAC[]];;
+    EXISTS_TAC `m':num` THEN REPEAT CONJ_TAC THEN
+    TRY(ASM_REWRITE_TAC[] THEN NO_TAC) THEN
+    DISCH_TAC THEN
+    FIRST_ASSUM(fun th ->
+      match concl th with
+        Comb(Comb(Const("==>",_),a),b) when is_eq b && lhs b = `m':num` ->
+          (fun (asl,w as g) ->
+             let ath = snd(find (fun (_,t) -> concl t = a) asl) in
+             REWRITE_TAC[MP th ath] g)
+      | _ -> NO_TAC)];;
 
 let s2n_rwd3_main_tac =
   FIRST_X_ASSUM(SUBST_ALL_TAC o check (fun th -> concl th = `sl = 8`)) THEN

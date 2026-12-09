@@ -16,17 +16,22 @@
 (* buffer with room for the first record, so it says nothing at the first    *)
 (* call. Here the first call of s2n_record_writev allocates the buffer and   *)
 (* writes the first record, given by the contract                            *)
-(* s2n_iow_writev_contract3_gcc13_O2 of s2n_iow_writev_alloc_spec.ml (an     *)
-(* antecedent: the allocator is that of the drivers, regions, align,         *)
-(* heap_repr, live, alloc, free, with the contracts of malloc and free, and  *)
-(* alloc h n = (ob,h1) for n = s2n_iow_bufsize_gcc13_O2 mfl ovr htype, the   *)
-(* size of the buffer); the later records go through the contract            *)
+(* s2n_iow_writev_contract3_aead_gcc13_O2 of                                 *)
+(* s2n_iow_writev_alloc_aead_spec.ml (the contract of                        *)
+(* s2n_iow_writev_alloc_spec.ml with the clause that the AEAD context of the *)
+(* key is as before; an antecedent: the allocator is that of the drivers,    *)
+(* regions, align, heap_repr, live, alloc, free, with the contracts of       *)
+(* malloc and free, and alloc h n = (ob,h1) for n = s2n_iow_bufsize_gcc13_O2 *)
+(* mfl ovr htype, the size of the buffer); the later records go through the  *)
+(* contract                                                                  *)
 (* s2n_record_write_writev_contract3_gcc13_O2 of                             *)
 (* s2n_record_write_hwm_spec.ml (the committed contract2 with the high water *)
 (* mark of out), and the flush of every record through the fair variant of   *)
-(* the statement of s2n_iow_flush_spec.ml (s2n_iow_flush_fair_spec.ml: the   *)
-(* byte reader_warning_out is 0, so no alert is pending; the flush leaves    *)
-(* the high water mark of out open, and its cursors after a failure).        *)
+(* the statement of s2n_iow_flush_spec.ml with the counter wire_bytes_out    *)
+(* after a failure (s2n_iow_flush_fair_wb_spec.ml,                           *)
+(* s2n_iow_flush_fair_spec.ml: the byte reader_warning_out is 0, so no alert *)
+(* is pending; the flush leaves the high water mark of out open, and its     *)
+(* cursors after a failure).                                                 *)
 (*                                                                           *)
 (* The send callback of the connection meets the contract                    *)
 (* s2n_send_contract_of1 fair sendf n .. inp outp intr of s2n_io_fair.ml in  *)
@@ -38,7 +43,9 @@
 (* the contract K3 on the first sk + 4368 bytes of the region below the      *)
 (* stack pointer, and each record is sent by the flush, which has 128 + n    *)
 (* bytes of stack): (sk + n) + 4368 <= val stackpointer is the only          *)
-(* condition on the stack pointer.                                           *)
+(* condition on the stack pointer, and 48 <= n (the fair flush needs it:     *)
+(* s2n_stuffer_skip_read writes the 48 bytes below the frame of              *)
+(* s2n_connection_send_stuffer, which the window of the callback covers).    *)
 (*                                                                           *)
 (* The content type is neither change_cipher_spec (20, the record of which   *)
 (* uses the initial parameters: a separate statement) nor application_data   *)
@@ -57,9 +64,10 @@
 (* records appended, blocked is set to 0, the read cursor of handshake.io is *)
 (* iwc, wire_bytes_out and the record state (sa,sl) are updated, the view    *)
 (* cv1 of the connection and the contents of the live blocks of h are as     *)
-(* before, AWS-LC's region has changed as the aead_frame says, and the high  *)
-(* water mark of out is the largest length of the records,                   *)
-(* s2n_records_hwm_gcc13_O2 rcd nxt sv 0 0 of the fragments                  *)
+(* before, AWS-LC's region has changed as the aead_frame says (and, for the  *)
+(* null cipher, the AEAD context actx of the key is as before: aeadv m' actx *)
+(* = aeadv mst actx), and the high water mark of out is the largest length   *)
+(* of the records, s2n_records_hwm_gcc13_O2 rcd nxt sv 0 0 of the fragments  *)
 (* (s2n_record_write_hwm_spec.ml: every record is written at the write       *)
 (* cursor 0 because the flush rewrites out, and the allocation starts the    *)
 (* mark at 0), at most n: so that the cursors and the mark of out are those  *)
@@ -84,9 +92,12 @@
 (* number m of bytes sent, its write cursor and high water mark the length   *)
 (* of the record, the read cursor of handshake.io is irc plus the length of  *)
 (* the chunk, and the output of the callback has the m first bytes of the    *)
-(* record appended); or a later record failed (the message is longer than    *)
-(* mx): then out is the block and some prefix of the records has been sent,  *)
-(* with no code and no cursors, as in the committed statement.               *)
+(* record appended; wire_bytes_out is wbo plus m and reader_warning_out is   *)
+(* still 0; AWS-LC's region has changed as for the success, aead_frame and,  *)
+(* for the null cipher, aeadv m' actx = aeadv mst actx); or a later record   *)
+(* failed (the message is longer than mx): then out is the block and some    *)
+(* prefix of the records has been sent, with no code and no cursors, as in   *)
+(* the committed statement.                                                  *)
 (*                                                                           *)
 (* On every path the call leaves inp of the region (io,iol) as it was,       *)
 (* inp(read (memory :> bytes(io,iol)) s) = inp st (for a NULL connection the *)
@@ -108,6 +119,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_message_send_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_writev_alloc_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_io_fair.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_write_hwm_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_writev_alloc_aead_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_handshake_message_send"; "s2n_connection__out";
@@ -132,6 +144,7 @@ let
    msf slf tlsb ea el ev (inp:num->byte list) (fair:bool) (n:num).
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\ (sk + n) + 4368 <= val stackpointer /\
+     48 <= n /\
      allocator_model regions align heap_repr live alloc free /\
      malloc_contract fm ea el ev sk regions heap_repr live alloc /\
      free_contract ff ea el ev sk regions heap_repr live free /\
@@ -146,7 +159,7 @@ let
       aeadv blkv cipv ko SEAL conn ct cfg ovr mfl htype mode spv ip cp spp cpar
       cs ra c flg cty fiv riv tag ivp ivb keyp actx encf a k cv1 mx rcd nxt
       sa sl /\
-     s2n_iow_writev_contract3_gcc13_O2
+     s2n_iow_writev_contract3_aead_gcc13_O2
       (word(pc + s2n_record_writev)) pc tga mmf msf slf tlsb ea el ev ka kl
       aeadv blkv cipv ko SEAL regions align heap_repr live alloc free fm ff
       sk conn ct cfg ovr mfl htype mode spv ip cp spp cpar cs ra c flg cty
@@ -436,7 +449,9 @@ let
                           (word s2n_connection__handshake__io__alloced))) s =
                    word_or iofl (word 4) /\
                    (?m'. read (memory :> bytes(ka,kl)) s = m' /\
-                         aead_frame aeadv blkv cipv ko mst {actx} {} {} m') \/
+                         aead_frame aeadv blkv cipv ko mst {actx} {} {} m' /\
+                         (c = word(pc + data_s2n_null_cipher)
+                          ==> aeadv m' actx = aeadv mst actx)) \/
                    read X0 s = word 0xffffffff /\
                    (read (memory :> bytes(io,iol)) s = st /\
                     inp(read (memory :> bytes(io,iol)) s) = inp st /\
@@ -526,6 +541,10 @@ let
                      word_or iofl (word 4) /\
                      LENGTH(rcd sv ct (SUB_LIST(0,MIN (LENGTH xl) mx) xl)) <=
                      s2n_iow_bufsize_gcc13_O2 mfl ovr htype /\
+                     (?m'. read (memory :> bytes(ka,kl)) s = m' /\
+                           aead_frame aeadv blkv cipv ko mst {actx} {} {} m' /\
+                           (c = word(pc + data_s2n_null_cipher)
+                            ==> aeadv m' actx = aeadv mst actx)) /\
                      ?m. m < LENGTH(rcd sv ct (SUB_LIST(0,MIN (LENGTH xl) mx)
                        xl)) /\
                          outp(read (memory :> bytes(io,iol)) s) =
@@ -545,7 +564,13 @@ let
                                 (word s2n_connection__out__high_water_mark))) s
                                   =
                          word(LENGTH(rcd sv ct (SUB_LIST(0,MIN (LENGTH xl) mx)
-                           xl)))) \/
+                           xl))) /\
+                         read (memory :> bytes64(word_add conn
+                                (word s2n_connection__wire_bytes_out))) s =
+                         word_add wbo (word m) /\
+                         read (memory :> bytes8(word_add conn
+                                (word s2n_connection__reader_warning_out))) s
+                                  = word 0) \/
                     (mx < LENGTH xl /\
                      heap_repr h1 s /\ ~(ob = word 0) /\
                      live h1 = CONS (ob,s2n_iow_bufsize_gcc13_O2 mfl ovr htype)

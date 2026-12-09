@@ -51,11 +51,19 @@
 (* (the one at s2n_connection__buffer_in__alloced) is as it was at the       *)
 (* point, and the cipher structures are apart from the owned regions.        *)
 (*                                                                           *)
-(* The hypothesis that the first byte of the header is below 128 is not      *)
-(* made: the code up to the label never looks at it (the test for an SSL    *)
-(* 2.0 header comes after the label). The outcome of the header incomplete  *)
-(* keeps the rest of the connection (as the statement of the heap file: the *)
-(* client and server pointers and the regions cr0 to cr9).                  *)
+(* The hypothesis that, while the header is incomplete (hwc < 5), the read   *)
+(* cursor of buffer_in is brc = hwc (as in the statement of the heap file)   *)
+(* is made, and the label says that then the read cursor of buffer_in is 5   *)
+(* (rcF = 5), and that a receive that is not buffered (bit 21 of cfl clear)  *)
+(* and that has received bytes (m not 0) has delivered just the bytes that   *)
+(* the header lacked: buffer_in has no unread byte after the header (wcF =   *)
+(* rcF). The hypothesis that the first byte of the header is below 128       *)
+(* is not made: the code up to the label never looks at it (the test for an  *)
+(* SSL 2.0 header comes after the label). The outcome of the header          *)
+(* incomplete keeps the rest of the connection (as the statement of the heap *)
+(* file: the client and server pointers and the regions cr0 to cr9, in, the  *)
+(* status, the version bytes and the keys), and so does the outcome of the   *)
+(* failed allocation.                                                        *)
 (*                                                                           *)
 (* The stack window of the receive callback is a parameter cbw (256 <= cbw), *)
 (* as in the statement of the heap file, with the stack region skh + 4368 +  *)
@@ -111,6 +119,8 @@ let rfp_min_label (s1:term) (m:term) : term =
        word hF /\
        val(bhwm:int32) <= hF /\ rcF <= wcF /\ wcF <= hF /\
        hF <= val(bsize1:int32) /\
+       (val(hwc:int32) < 5 ==> rcF = 5) /\
+       (~bit 21 (cfl:int32) /\ ~(m = 0) ==> wcF = rcF) /\
        wcF - rcF = (val(hwc:int32) + (val(bwc:int32) - val(brc:int32)) + m)
                    - 5 /\
        read (memory :> bytelist(word_add (bd:int64) (word rcF),wcF - rcF))
@@ -183,6 +193,7 @@ let rfp_build (mk_label:term->term->term) (mk_frame:term->term) : term =
          val(bsize:int32) <= val ball /\
          val bdata + val bsize < 2 EXP 64 /\ 5 <= val bsize`;
     `256 <= cbw`;
+    `val(hwc:int32) < 5 ==> val(brc:int32) = val hwc`;
     `bd:int64 = (if bdata:int64 = word 0 then pb else bdata)`;
     `bsize1:int32 = (if bdata:int64 = word 0 then word 16384
                      else (bsize:int32))`;
@@ -248,6 +259,8 @@ let rfp_build (mk_label:term->term->term) (mk_frame:term->term) : term =
     read (memory :> bytes8(word_add conn
            (word s2n_connection__buffer_in__blob__growable))) s = bg /\
     read (memory :> bytes(io,iol)) s = st` in
+  let alloc_br = mk_conj(alloc_br,
+    mk_conj(rfh_at s1 rfh_kept_tm,rfh_at s1 rfh_alloc_tm)) in
   let heap_ok = rfh_at s1
    `(if bdata:int64 = word 0 then
        heap_repr (h1:H) s /\ live h1 = CONS (pb:int64,16384) (live (h:H)) /\
