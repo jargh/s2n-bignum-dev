@@ -26,6 +26,13 @@
 (*  - the antecedent has the high water mark of out at most its size as the  *)
 (*     invariant of a stuffer says;                                          *)
 (*                                                                           *)
+(*  - on success the flags byte of the stuffer handshake.io (the bits        *)
+(*     alloced, growable and tainted) is the old one with the bit tainted    *)
+(*     set when the records are written, since s2n_stuffer_raw_read, which   *)
+(*     reads them, sets it (word_or iofl (word 4)), and the old one for QUIC *)
+(*     (the message is read by s2n_quic_write_handshake_message, which does  *)
+(*     not change it);                                                       *)
+(*                                                                           *)
 (*  - on success the high water mark of out is s2n_message_hwm_gcc13_O2 q    *)
 (*     rcd nxt sv ct mx xl (val owc) (val ohwm), and at most the size of the *)
 (*     buffer. For QUIC (q) the message is written at the write cursor, and  *)
@@ -355,6 +362,10 @@ let S2N_HANDSHAKE_MESSAGE_SEND_CCS_HWM_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                     (bit 2 cfl \/ ~(cfg = word 0) /\ bit 1 fflags)
                     rcd nxt sv (word TLS_CHANGE_CIPHER_SPEC) mx xl
                     (val owc) (val ohwm) <= val osize /\
+                   read (memory :> bytes8(word_add conn
+                          (word s2n_connection__handshake__io__alloced))) s =
+                   (if bit 2 cfl \/ ~(cfg = word 0) /\ bit 1 fflags
+                    then iofl else word_or iofl (word 4)) /\
                    read (memory :> bytes32(word_add conn
                      (word s2n_connection__handshake__io__read_cursor))) s =
                    iwc /\

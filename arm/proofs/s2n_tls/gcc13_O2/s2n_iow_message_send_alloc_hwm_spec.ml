@@ -63,7 +63,11 @@
 (* (s2n_record_write_hwm_spec.ml: every record is written at the write       *)
 (* cursor 0 because the flush rewrites out, and the allocation starts the    *)
 (* mark at 0), at most n: so that the cursors and the mark of out are those  *)
-(* of a valid stuffer, read cursor 0 <= write cursor 0 <= mark <= n.         *)
+(* of a valid stuffer, read cursor 0 <= write cursor 0 <= mark <= n. After   *)
+(* the read of the message (s2n_stuffer_raw_read, which taints the stuffer)  *)
+(* the flags byte of handshake.io is its old value with the tainted bit (bit *)
+(* 2) set, word_or iofl (word 4), in every outcome with a message to send,   *)
+(* the failures included (its alloced and growable bits are unchanged).      *)
 (*                                                                           *)
 (* On failure the result is -1 and one of: nothing was sent (the data        *)
 (* pointer of handshake.io is NULL: S2N_ERR_NULL; the first call of          *)
@@ -428,11 +432,17 @@ let
                       (s2n_handshake_chunks_gcc13_O2 mx xl (LENGTH xl) 0)) /\
                    read (memory :> bytes(word_add conn (word 4),1748)) s = cv1
                      /\
+                   read (memory :> bytes8(word_add conn
+                          (word s2n_connection__handshake__io__alloced))) s =
+                   word_or iofl (word 4) /\
                    (?m'. read (memory :> bytes(ka,kl)) s = m' /\
                          aead_frame aeadv blkv cipv ko mst {actx} {} {} m') \/
                    read X0 s = word 0xffffffff /\
                    (read (memory :> bytes(io,iol)) s = st /\
                     inp(read (memory :> bytes(io,iol)) s) = inp st /\
+                    read (memory :> bytes8(word_add conn
+                           (word s2n_connection__handshake__io__alloced))) s =
+                    word_or iofl (word 4) /\
                     (heap_repr h s /\
                      read (memory :> bytes64(word_add conn (word
                        s2n_connection__out))) s =
@@ -511,6 +521,9 @@ let
                       then word_or cfl (word 64) else cfl) /\
                      (fair ==> ~(read (memory :> bytes32 eloc) s = word 11)) /\
                      inp(read (memory :> bytes(io,iol)) s) = inp st /\
+                     read (memory :> bytes8(word_add conn
+                            (word s2n_connection__handshake__io__alloced))) s =
+                     word_or iofl (word 4) /\
                      LENGTH(rcd sv ct (SUB_LIST(0,MIN (LENGTH xl) mx) xl)) <=
                      s2n_iow_bufsize_gcc13_O2 mfl ovr htype /\
                      ?m. m < LENGTH(rcd sv ct (SUB_LIST(0,MIN (LENGTH xl) mx)
@@ -550,6 +563,9 @@ let
                      read (memory :> bytes8(word_add conn
                             (word s2n_connection__out__alloced))) s = word 3 /\
                      inp(read (memory :> bytes(io,iol)) s) = inp st /\
+                     read (memory :> bytes8(word_add conn
+                            (word s2n_connection__handshake__io__alloced))) s =
+                     word_or iofl (word 4) /\
                      ?m. outp(read (memory :> bytes(io,iol)) s) =
                          APPEND (outp st)
                           (SUB_LIST(0,m)
