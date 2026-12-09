@@ -50,6 +50,12 @@
 (* objects of AWS-LC, as in s2n_process_client_hello_gen_spec.ml (g): the    *)
 (* contract of the lookup of the domain-name map is the committed one for    *)
 (* the pair (ko,kv) and the post gives kv m1 = kv m' in the success branch.  *)
+(* (B10) The facts about the entries of the parsed table that the extension  *)
+(* callbacks need (the entries and the pointers apart from the image, the    *)
+(* stack and the regions) are stated for the block of the message that was   *)
+(* allocated: they are guarded by ~(p = word 0), because a failed allocation *)
+(* makes the parse fail (the callbacks are not called) and the entries would *)
+(* then lie in (word 0, n), where the image may be.                          *)
 (*                                                                           *)
 (* WHERE THE INVARIANT GIVES EACH GROUP OF THE ANTECEDENT (as in             *)
 (* s2n_establish_session_gen_spec.ml; the groups of                          *)
@@ -518,7 +524,8 @@ let S2N_CLIENT_HELLO_RECV_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (word_add conn (word(wo i))) (wl i)
      (s2n_elp_bytes_gcc13_O2 cx (wo i) (wl i)) (mb i cx) (mw' i cx) (merr i
      cx))) /\ (~((word_add conn (word
-     s2n_connection__client_hello__extensions)) = word 0) ==> val (word_add
+     s2n_connection__client_hello__extensions)) = word 0) ==>
+     ~(p = word 0) ==> val (word_add
      conn (word s2n_connection__client_hello__extensions)) +
      s2n_parsed_extensions_list_size <= 2 EXP 64 /\ ALL (nonoverlapping
      ((word_add conn (word s2n_connection__client_hello__extensions)),

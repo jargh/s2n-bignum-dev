@@ -33,7 +33,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/common.ml";;
 (* Small lemmas about regions.                                               *)
 (* ------------------------------------------------------------------------- *)
 
-(* the bytes of a region inside a region on which the states agree *)
+(* the bytes of a region inside a region on which the states agree           *)
 
 let S2N_HCT_SUBREGION = prove
  (`!(r:int64#num) (X:int64#num) (s0:armstate) (s1:armstate).
@@ -1231,3 +1231,82 @@ let S2N_HCT_DCSLOTS = prove(S2N_HCT_DCSLOTS_STMT,
                         not(s2n_hct_has_const "MEM" t)) `t:num` THEN
   S2N_HCT_FR 64 `(read (memory :> bytes64 (word_add conn (word 8)))
                        (s0:armstate),552)`);;
+
+let S2N_HCT_CFG_OK_CLOSED = prove
+ (`!pc (conn:int64) (s:armstate).
+     s2n_cfg_ok pc conn s ==> s2n_pol_closed pc conn s`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_cfg_ok; LET_DEF; LET_END_DEF] THEN
+  S2N_HCT_CONJS_TAC THEN
+  FIRST_ASSUM(fun th ->
+    if concl th = `s2n_pol_closed pc (conn:int64) (s:armstate)`
+    then ACCEPT_TAC th else failwith "x"));;
+
+(* ------------------------------------------------------------------------- *)
+(* The blocks with the ghosts as functions of the state: the guarded facts   *)
+(* of the first form follow from the equations (\i. f i) = g by instance.    *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HCT_ETA_TAC : tactic =
+  fun (asl,w) ->
+    let (g,arg) = dest_comb (rhs w) in
+    let th = snd(find (fun (_,th) -> let c = concl th in
+                         is_eq c && is_abs(lhs c) && rhs c = g) asl) in
+    ACCEPT_TAC (BETA_RULE (AP_THM th arg)) (asl,w);;
+
+let S2N_HCT_SUITE_G = prove(S2N_HCT_SUITE_G_STMT,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPEC_ALL S2N_HCT_SUITE) THEN ANTS_TAC THENL
+   [REPEAT CONJ_TAC THEN
+    FIRST [FIRST_ASSUM ACCEPT_TAC;
+           X_GEN_TAC `i:num` THEN DISCH_TAC THEN CONJ_TAC THEN
+           S2N_HCT_ETA_TAC];
+    DISCH_THEN ACCEPT_TAC]);;
+
+let S2N_HCT_GROUP_G = prove(S2N_HCT_GROUP_G_STMT,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPEC_ALL S2N_HCT_GROUP) THEN ANTS_TAC THENL
+   [REPEAT CONJ_TAC THEN
+    FIRST [FIRST_ASSUM ACCEPT_TAC;
+           GEN_TAC THEN DISCH_TAC THEN REPEAT CONJ_TAC THEN
+           S2N_HCT_ETA_TAC];
+    DISCH_THEN ACCEPT_TAC]);;
+
+let S2N_HCT_CERT_G = prove(S2N_HCT_CERT_G_STMT,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN `a_count < 256` ASSUME_TAC THENL
+   [MP_TAC(ISPEC `read (memory :> bytes8 (a_prefs:int64)) (s0:armstate)`
+                 VAL_BOUND) THEN
+    REWRITE_TAC[DIMINDEX_8] THEN ASM_REWRITE_TAC[] THEN
+    CONV_TAC NUM_REDUCE_CONV;
+    ALL_TAC] THEN
+  SUBGOAL_THEN `read (memory :> bytes8 (a_prefs:int64)) (s0:armstate) =
+                word a_count` ASSUME_TAC THENL
+   [ACCEPT_TAC(SYM(REWRITE_RULE
+      [ASSUME `val(read (memory :> bytes8 (a_prefs:int64)) (s0:armstate)) =
+               a_count`]
+      (ISPEC `read (memory :> bytes8 (a_prefs:int64)) (s0:armstate)`
+             WORD_VAL)));
+    ALL_TAC] THEN
+  SUBGOAL_THEN `s2n_pol_closed pc (conn:int64) (s0:armstate)` ASSUME_TAC THENL
+   [MATCH_MP_TAC S2N_HCT_CFG_OK_CLOSED THEN FIRST_ASSUM ACCEPT_TAC;
+    ALL_TAC] THEN
+  CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  MP_TAC(SPEC_ALL S2N_HCT_CERT) THEN ANTS_TAC THENL
+   [REPEAT CONJ_TAC THEN
+    FIRST [FIRST_ASSUM ACCEPT_TAC;
+           GEN_TAC THEN DISCH_TAC THEN REPEAT CONJ_TAC THEN
+           S2N_HCT_ETA_TAC];
+    DISCH_THEN ACCEPT_TAC]);;
+
+let S2N_HCT_DCSLOTS_G = prove(S2N_HCT_DCSLOTS_G_STMT,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPEC_ALL S2N_HCT_DCSLOTS) THEN ANTS_TAC THENL
+   [REPEAT CONJ_TAC THEN
+    FIRST [FIRST_ASSUM ACCEPT_TAC;
+           GEN_TAC THEN DISCH_TAC THEN
+           FIRST_ASSUM(fun th -> if concl th =
+               `read (memory :> bytes64 (word_add conn (word 8)))
+                     (s0:armstate) = config`
+             then REWRITE_TAC[th] else failwith "x") THEN
+           S2N_HCT_ETA_TAC];
+    DISCH_THEN ACCEPT_TAC]);;

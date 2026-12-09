@@ -3429,9 +3429,22 @@ let S2N_CHRG_F35_TAC : tactic = fun (asl,w) ->
 
 (* the antecedent of the process at the call, complete (the wire conjunct *)
 (* by the lemma about the wire)                                          *)
+(* the conjunct about the entries of the parsed table has the guard      *)
+(* ~(p = word 0) behind the first one in the antecedent of the function: *)
+(* a ==> ~(p = word 0) ==> b gives a ==> b (p is allocated here)         *)
+let S2N_CHRG_GUARD_TAC : tactic = fun (asl,w) ->
+  let a,b = dest_imp w in
+  let g = `~(p:int64 = word 0)` in
+  let th = snd(find (fun (_,th) -> match concl th with
+      Comb(Comb(Const("==>",_),a'),Comb(Comb(Const("==>",_),g'),b')) ->
+        a' = a && b' = b && g' = g
+    | _ -> false) asl) in
+  let pz = snd(find (fun (_,th) -> concl th = g) asl) in
+  ACCEPT_TAC (DISCH a (MP (MP th (ASSUME a)) pz)) (asl,w);;
+
 let S2N_CHRG_PGANT_FIN2 =
   REPEAT CONJ_TAC THEN
-  FIRST [FIRST_ASSUM ACCEPT_TAC; S2N_CHRG_F35_TAC;
+  FIRST [FIRST_ASSUM ACCEPT_TAC; S2N_CHRG_GUARD_TAC; S2N_CHRG_F35_TAC;
          (ASM_REWRITE_TAC[] THEN NO_TAC)];;
 
 let S2N_CHRG_PGANT2 = prove(s2n_chrg_pgant_stmt,
@@ -4083,7 +4096,8 @@ let s2n_chrg_glue4 (ant_th:thm) (hyp_th:thm) : thm =
   let kimp = find (fun th -> let c = concl th in is_imp c &&
       aconv (lhand c) `~(word_add (conn:int64) (word 2808) = word 0)`) ants in
   s2n_chrg_tr "kimp";
-  let kk = CONJUNCTS (MP kimp nz_th) in
+  let pnz_th = ft `~(p:int64 = word 0)` in
+  let kk = CONJUNCTS (MP (MP kimp nz_th) pnz_th) in
   s2n_chrg_tr "kk";
   let kj_all = find (fun th -> match concl th with
       Comb(Const("!",_),Abs(v,b)) -> v = `j:num` && is_imp b &&
