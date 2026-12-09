@@ -35,28 +35,30 @@
 (* pieces takes the number of the post for it as a hypothesis. THE LEMMAS    *)
 (* (each derives, in the lemma, the hypotheses of the layer B lemma named    *)
 (* from the facts of the chain and applies it): MISC (S2N_HCP_INT_MISC: the  *)
-(* early data state 2); FIELDS_IN (S2N_HCP_FIELDS_IN: state machine,         *)
-(* handshake type of the table, version); CFG_OK_T (S2N_HCP_CFG_OK_T: bits   *)
-(* of the first word, flags, fragment code, NUL of the protocol, KEM slots); *)
-(* BUFS (S2N_HCP_INT_BUFS: the read cursor); SID (S2N_HCP_INT_SID: the       *)
-(* session id from the decode of the hello); OUT (S2N_HCP_INT_OUT: the       *)
-(* output buffer); HEAP (S2N_HCP_INT_HEAP: the new block is the raw message  *)
-(* of the parse); HASHES (S2N_HCP_INT_HASHES: the one-hot required hash      *)
-(* algorithms from the PRF of the suite); KEX (S2N_HCP_INT_KEX: client curve *)
-(* NULL if the key is NULL, hybrid slot NULL); FRESH (S2N_HCP_INT_FRESH:     *)
-(* flags byte, versions, server name, async state of early data), RAW, the   *)
-(* raw message of the stored hello at the exit, used by HEAP and CH; CH      *)
-(* (S2N_HCP_INT_CH: the stored hello at the exit, from the table of          *)
-(* extensions of the parse and the closure of the callbacks about the bitmap *)
-(* of the requests received); and SNI, the three facts about the server name *)
-(* that FRESH takes (the pointers of the matches of the name are NULL or     *)
-(* default certificates, the flags of the matches are 0 for an empty name, a *)
-(* name that is not empty is the first host name of the extension of the     *)
-(* hello), from the window that the lookup of the name leaves, the closure   *)
-(* facts of the callback of the extension and the entry invariant. The facts *)
-(* about the policy, the suite, the group and the scheme (S2N_HCP_INT_SUITE, *)
-(* S2N_HCP_INT_SCHEME and the curve slots of FRESH) come from the lemmas of  *)
-(* the choices, not from here.                                               *)
+(* early data state 2, and the protocol version not established before a     *)
+(* ServerHello); FIELDS_IN (S2N_HCP_FIELDS_IN: state machine, handshake type *)
+(* of the table, version); CFG_OK_T (S2N_HCP_CFG_OK_T: bits of the first     *)
+(* word, flags, fragment code, NUL of the protocol, KEM slots, the flags     *)
+(* that only a client or the early data set); BUFS (S2N_HCP_INT_BUFS: the    *)
+(* read cursor); SID (S2N_HCP_INT_SID: the session id from the decode of the *)
+(* hello); OUT (S2N_HCP_INT_OUT: the output buffer); HEAP (S2N_HCP_INT_HEAP: *)
+(* the new block is the raw message of the parse); HASHES                    *)
+(* (S2N_HCP_INT_HASHES: the one-hot required hash algorithms from the PRF of *)
+(* the suite, and the keyed HMAC of the initial parameters kept with their   *)
+(* block); KEX (S2N_HCP_INT_KEX: client curve NULL if the key is NULL,       *)
+(* hybrid slot NULL); FRESH (S2N_HCP_INT_FRESH: flags byte, versions, server *)
+(* name, async state of early data), RAW, the raw message of the stored      *)
+(* hello at the exit, used by HEAP and CH; CH (S2N_HCP_INT_CH: the stored    *)
+(* hello at the exit, from the table of extensions of the parse and the      *)
+(* closure of the callbacks about the bitmap of the requests received); and  *)
+(* SNI, the three facts about the server name that FRESH takes (the pointers *)
+(* of the matches of the name are NULL or default certificates, the flags of *)
+(* the matches are 0 for an empty name, a name that is not empty is the      *)
+(* first host name of the extension of the hello), from the window that the  *)
+(* lookup of the name leaves, the closure facts of the callback of the       *)
+(* extension and the entry invariant. The facts about the policy, the suite, *)
+(* the group and the scheme (S2N_HCP_INT_SUITE, S2N_HCP_INT_SCHEME and the   *)
+(* curve slots of FRESH) come from the lemmas of the choices, not from here. *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_parts_spec.ml";;
@@ -122,7 +124,8 @@ let S2N_HCPA_CHAIN = new_definition
 (* S2N_HCPA_MISC. The early data state is 2 (no early data extension in the  *)
 (* hello, closure of the callbacks, and the exit of                          *)
 (* s2n_early_data_accept_or_reject): the part s2n_int_misc with the hello in *)
-(* the trace.                                                                *)
+(* the trace (the byte of the protocol version established is the entry's,   *)
+(* and the entry has no ServerHello in the trace, so it is 0).               *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_HCPA_MISC_STMT =
@@ -135,6 +138,7 @@ let S2N_HCPA_MISC_STMT =
    (mode:int32) (fl:int32) (cfg:int64) (cb:int64) (e2:int32).
     s2n_int_misc conn (TlsGhost ss tr [] ri ro R rest S inp) s0 /\
     S2N_HCP_AGREE conn s0 s1 /\
+    ~tls_sent_sh (tls_ev_msgs tr) /\
     S2N_HCPA_CHAIN c0e c0 cci ccx ccp cn c1 c2 v u a1 b1 d1 e1 f1 g1 /\
     g1 = val (if ~(kd = 0 \/ kd = 1 \/ kd = 3)
               then (if eds2 = word 1 then word 4 else eds2) else eds2) /\
@@ -216,9 +220,10 @@ let S2N_HCPA_FIELDS_IN_STMT =
 (* invariant reads (the callbacks keep them, the matching of the server name *)
 (* and the final flags write the others), the flag byte of the handshake,    *)
 (* the code of the maximum fragment length, the NUL of the application       *)
-(* protocol and the slots of the KEM groups: the conjuncts S2N_HCP_CFG_T of  *)
-(* s2n_cfg_ok that read bytes that the chain writes. The slot at 760         *)
-(* (s2n_kem_srv_pkey) is the entry's (the callbacks keep it).                *)
+(* protocol, the slots of the KEM groups and the three flags that only a     *)
+(* client or the early data set: the conjuncts S2N_HCP_CFG_T of s2n_cfg_ok   *)
+(* that read bytes that the chain writes. The slot at 760 (s2n_kem_srv_pkey) *)
+(* is the entry's (the callbacks keep it).                                   *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_HCPA_CFG_OK_T_STMT =
@@ -438,19 +443,25 @@ let S2N_HCPA_HEAP_STMT =
 
 (* ------------------------------------------------------------------------- *)
 (* S2N_HCPA_HASHES. The required hash algorithms are those of the PRF of the *)
-(* suite stored: the part s2n_int_hashes.                                    *)
+(* suite stored: the part s2n_int_hashes (the block of the initial crypto    *)
+(* parameters, with the keyed HMAC of the record MAC, is kept).              *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_HCPA_HASHES_STMT =
  `!(pc:num) (mds:num->int64) (mdr:num->int64->num->byte list->bool)
    (ka:int64) (kl:num) (P:tls_prims) (conn:int64) (tr:tls_ev list)
-   (m:byte list) (hs:int64) (s0:armstate) (s1:armstate) (prf:int32).
+   (m:byte list) (hs:int64) (ini:int64) (s0:armstate) (s1:armstate)
+   (prf:int32).
     s2n_int_hashes pc mds mdr ka kl P conn (tls_ev_msgs tr) [] s0 /\
     S2N_HCP_AGREE conn s0 s1 /\
     hs = read (memory :> bytes64
           (word_add conn (word s2n_connection__handshake__hashes))) s0 /\
     read (memory :> bytes(hs,s2n_handshake_hashes_size)) s1 =
     read (memory :> bytes(hs,s2n_handshake_hashes_size)) s0 /\
+    ini = read (memory :> bytes64
+          (word_add conn (word s2n_connection__initial))) s0 /\
+    read (memory :> bytes(ini,s2n_crypto_parameters_size)) s1 =
+    read (memory :> bytes(ini,s2n_crypto_parameters_size)) s0 /\
     read (memory :> bytes(word(pc + data_s2n_evp_mds),72)) s1 =
     read (memory :> bytes(word(pc + data_s2n_evp_mds),72)) s0 /\
     (!q a bs. ~(q = word 0) /\

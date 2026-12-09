@@ -381,7 +381,12 @@ let S2N_HCP_INT_MISC = prove
               tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp; APPEND_NIL;
               S2N_HCP_EV_MSGS_APPEND; APPEND_EQ_NIL; NOT_CONS_NIL; LET_DEF;
               LET_END_DEF; COND_CLAUSES] THEN
-  STRIP_TAC THEN S2N_HCP_KEEP_TAC THEN
+  STRIP_TAC THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes8 (word_add conn
+      (word s2n_connection__actual_protocol_version_established))) s0 =
+    word 0` ASSUME_TAC THENL [ASM_MESON_TAC[]; ALL_TAC] THEN
+  S2N_HCP_KEEP_TAC THEN
   ASM_REWRITE_TAC[VAL_WORD; DIMINDEX_32] THEN
   CONV_TAC NUM_REDUCE_CONV);;
 
@@ -641,6 +646,9 @@ let S2N_HCP_FIELDS_IN = prove
     SUBGOAL_THEN `val (word 2:int32) = 2` ASSUME_TAC THENL
      [REWRITE_TAC[VAL_WORD; DIMINDEX_32] THEN CONV_TAC NUM_REDUCE_CONV;
       ALL_TAC] THEN
+    SUBGOAL_THEN `val (word 34:byte) = 34` ASSUME_TAC THENL
+     [REWRITE_TAC[VAL_WORD; DIMINDEX_8] THEN CONV_TAC NUM_REDUCE_CONV;
+      ALL_TAC] THEN
     ASM_REWRITE_TAC[]) THEN
   DISCH_THEN(LABEL_TAC "SHAPE") THEN DISCH_THEN(LABEL_TAC "U") THEN
   DISCH_THEN(fun th ->
@@ -650,7 +658,7 @@ let S2N_HCP_FIELDS_IN = prove
     let rest2 = CONJUNCT2 rest1 in
     let hA = CONJUNCT1 rest2 in
     let rest3 = CONJUNCT2 rest2 in
-    let hnc = CONJUNCT2 rest3 in
+    let hnc = CONJUNCT1 (CONJUNCT2 rest3) in
     let hB = CONJUNCT2 hA in
     let h2 = CONJUNCT1 hB in
     let hC = CONJUNCT2 hB in
@@ -711,9 +719,9 @@ let S2N_HCP_FIELDS_IN = prove
 
 let S2N_HCP_MASK_BIT = prove
  (`!(d0:num) (d1:num) (i:num).
-     i < 32 /\ bit i (word 3327365:int32) /\
-     word_and (word d1:int32) (word 3327365) =
-     word_and (word d0:int32) (word 3327365)
+     i < 32 /\ bit i (word 3590021:int32) /\
+     word_and (word d1:int32) (word 3590021) =
+     word_and (word d0:int32) (word 3590021)
      ==> (ODD(d1 DIV 2 EXP i) <=> ODD(d0 DIV 2 EXP i))`,
   REPEAT STRIP_TAC THEN
   FIRST_X_ASSUM(MP_TAC o AP_TERM `bit i:int32->bool`) THEN
@@ -723,9 +731,9 @@ let S2N_HCP_MASK_BIT = prove
 
 let S2N_HCP_FIRST_WORD_BIT = prove
  (`!(conn:int64) (s0:armstate) (s1:armstate) k j.
-     k < 4 /\ j < 8 /\ bit (8 * k + j) (word 3327365:int32) /\
-     word_and (read (memory :> bytes32 conn) s1) (word 3327365) =
-     word_and (read (memory :> bytes32 conn) s0) (word 3327365)
+     k < 4 /\ j < 8 /\ bit (8 * k + j) (word 3590021:int32) /\
+     word_and (read (memory :> bytes32 conn) s1) (word 3590021) =
+     word_and (read (memory :> bytes32 conn) s0) (word 3590021)
      ==> (bit j (read (memory :> bytes8 (word_add conn (word k))) s1) <=>
           bit j (read (memory :> bytes8 (word_add conn (word k))) s0))`,
   REPEAT STRIP_TAC THEN
@@ -744,8 +752,8 @@ let S2N_HCP_FIRST_WORD_BIT = prove
    [CONJ_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
     ASM_REWRITE_TAC[] THEN
     UNDISCH_TAC
-     `word_and (read (memory :> bytes32 conn) s1) (word 3327365) =
-      word_and (read (memory :> bytes32 conn) s0) (word 3327365)` THEN
+     `word_and (read (memory :> bytes32 conn) s1) (word 3590021) =
+      word_and (read (memory :> bytes32 conn) s0) (word 3590021)` THEN
     REWRITE_TAC[S2N_HCP_BYTES_AS_WORD];
     DISCH_THEN ACCEPT_TAC]);;
 
@@ -756,6 +764,9 @@ let S2N_HCP_FIRST_WORD_BIT = prove
 
 let S2N_HCP_BIT1_OR = WORD_BLAST
  `!x:byte. ~bit 1 x ==> ~bit 1 (word_or x (word 1))`;;
+
+let S2N_HCP_BIT3_OR = WORD_BLAST
+ `!x:byte. ~bit 3 x ==> ~bit 3 (word_or x (word 1))`;;
 
 let s2n_hcp_fw_inst k j =
   MP_TAC(SPECL [`conn:int64`; `s0:armstate`; `s1:armstate`;
@@ -780,8 +791,11 @@ let S2N_HCP_CFG_OK_T = prove
   s2n_hcp_fw_inst 2 5 THEN s2n_hcp_fw_inst 2 4 THEN
   s2n_hcp_fw_inst 1 6 THEN s2n_hcp_fw_inst 2 1 THEN
   s2n_hcp_fw_inst 0 0 THEN s2n_hcp_fw_inst 0 7 THEN s2n_hcp_fw_inst 1 0 THEN
+  s2n_hcp_fw_inst 2 2 THEN s2n_hcp_fw_inst 1 1 THEN
   ASM_REWRITE_TAC[] THEN
-  MATCH_MP_TAC S2N_HCP_BIT1_OR THEN FIRST_ASSUM ACCEPT_TAC);;
+  CONJ_TAC THENL
+   [MATCH_MP_TAC S2N_HCP_BIT1_OR THEN FIRST_ASSUM ACCEPT_TAC;
+    MATCH_MP_TAC S2N_HCP_BIT3_OR THEN FIRST_ASSUM ACCEPT_TAC]);;
 
 (* ------------------------------------------------------------------------- *)
 (* The buffers: a stuffer whose fields are kept (the read cursor of          *)
@@ -879,6 +893,23 @@ let S2N_HCP_INT_BUFS = prove
 
 let S2N_HCP_BIT0_WORD3 = WORD_BLAST `bit 0 (word 3:byte)`;;
 
+(* the block of the output buffer that the entry owns is live at the exit    *)
+(* when it is not the block of the hello (the abstract facts of the case).   *)
+let S2N_HCP_OUT_LIVE = prove
+ (`!(live:H->(int64#num)list) (h:H) (h1:H) (cdata:int64) (x:int64) (n:num)
+    (f:byte).
+    (!b. MEM b (live h) /\ ~(FST b = cdata) ==> MEM b (live h1)) /\
+    f = word 3 /\
+    (bit 0 f /\ ~(x = word 0) ==> ~(x = cdata)) /\
+    (~(x = word 0) ==> MEM (x,n) (live h))
+    ==> (~(x = word 0) ==> MEM (x,n) (live h1))`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN DISCH_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o SPEC `(x:int64,n:num)`) THEN
+  REWRITE_TAC[FST] THEN
+  SUBGOAL_THEN `bit 0 (f:byte)` ASSUME_TAC THENL
+   [ASM_REWRITE_TAC[S2N_HCP_BIT0_WORD3]; ALL_TAC] THEN
+  ASM_MESON_TAC[]);;
+
 let S2N_HCP_INT_OUT = prove
  (S2N_HCP_INT_OUT_STMT,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
@@ -893,8 +924,38 @@ let S2N_HCP_INT_OUT = prove
   REWRITE_TAC[s2n_int_out; LET_DEF; LET_END_DEF] THEN s2n_hcp_norm_tac THEN
   RULE_ASSUM_TAC(CONV_RULE s2n_hcp_norm_conv) THEN
   S2N_HCP_KEEP2_TAC THEN S2N_HCP_KEEP2_TAC THEN
-  ASM_REWRITE_TAC[] THEN
-  ASM_MESON_TAC[S2N_HCP_BIT0_WORD3; FST]);;
+  W(fun (asl,w) ->
+    let ths = map snd asl in
+    let mentions t th = can (find_term (fun u -> u = t)) (concl th) in
+    let big = find (fun th ->
+      is_conj(concl th) &&
+      (try rand(concl(hd(CONJUNCTS th))) = `word 3:byte`
+       with Failure _ -> false)) ths in
+    let asm0 = find (fun th -> is_eq(concl th) &&
+      mentions `s1:armstate` th && mentions `word 2064:int64` th) ths in
+    let asm4 = find (fun th -> is_eq(concl th) &&
+      mentions `g1:tls_ghost` th) ths in
+    let asm1 = find (fun th -> is_forall(concl th) &&
+      can (find_term (fun u -> u = `h1:H`)) (concl th)) ths in
+    let asm2 = find (fun th -> is_conj(concl th) &&
+      mentions `word 1788:int64` th && not (th = big)) ths in
+    let cs = CONJUNCTS big in
+    let imp2 = el 3 cs and ofl = el 0 cs in
+    let apart = find (fun th -> is_imp(concl th) &&
+      mentions `word 1752:int64` th && mentions `word 1788:int64` th)
+      (CONJUNCTS asm2) in
+    let x = `read (memory :> bytes64 (word_add conn (word 1752))) s0` in
+    let nz = mk_neg(mk_eq(x,`word 0:int64`)) in
+    let mem_imp = DISCH nz (CONJUNCT1(CONJUNCT2(MP imp2 (ASSUME nz)))) in
+    let cdata = rand(lhand(snd(dest_forall(concl asm1)))) in
+    ignore cdata;
+    let hm = MP (SPECL [`live:H->(int64#num)list`; `h:H`; `h1:H`;
+        `read (memory :> bytes64 (word_add conn (word 2752))) s0`; x;
+        `val (read (memory :> bytes32 (word_add conn (word 1764))) s0)`;
+        `read (memory :> bytes8 (word_add conn (word 1788))) s0`]
+        S2N_HCP_OUT_LIVE) (CONJ asm1 (CONJ ofl (CONJ apart mem_imp))) in
+    REWRITE_TAC[asm0; asm4] THEN MP_TAC big THEN MP_TAC hm THEN
+    CONV_TAC TAUT));;
 
 (* ------------------------------------------------------------------------- *)
 (* The key exchange.                                                         *)
@@ -1097,6 +1158,134 @@ let S2N_HCP_HASHES_BSS = prove
   SUBGOAL_THEN `u1:int16 = u0` SUBST_ALL_TAC THENL
    [ASM_MESON_TAC[]; REWRITE_TAC[S2N_ABSORBED_RECV; S2N_ABSORBED_NIL]]);;
 
+(* ------------------------------------------------------------------------- *)
+(* The keyed HMAC of the record MAC of the initial crypto parameters: the    *)
+(* block of the parameters is kept, and the contexts of AWS-LC (not NULL)    *)
+(* keep their relations.                                                     *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HCP_HASH_STATE_IN_BLOCK = prove
+ (`!pc mds (mdr:num->int64->num->byte list->bool) (m0:num) (m1:num)
+    (p:int64) k n ctx alg ready bs (s0:armstate) (s1:armstate).
+    s2n_hash_state_gcc13_O2 pc mds mdr m0 (word_add p (word k)) ctx alg
+      ready bs s0 /\
+    read (memory :> bytes(p,n)) s1 = read (memory :> bytes(p,n)) s0 /\
+    k + 40 <= n /\
+    (!q a bs. ~(q = word 0) /\ mdr m0 q a bs ==> mdr m1 q a bs)
+    ==> s2n_hash_state_gcc13_O2 pc mds mdr m1 (word_add p (word k)) ctx alg
+          ready bs s1`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MATCH_MP_TAC S2N_HCP_HASH_STATE_KEPT THEN EXISTS_TAC `m0:num` THEN
+  EXISTS_TAC `s0:armstate` THEN
+  REPEAT CONJ_TAC THENL
+   [FIRST_ASSUM ACCEPT_TAC;
+    MP_TAC(SPECL [`p:int64`; `n:num`; `k:num`; `s0:armstate`; `s1:armstate`]
+                 S2N_HCP_BLK_W64) THEN ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+    REWRITE_TAC[];
+    MP_TAC(SPECL [`p:int64`; `n:num`; `k + 8`; `s0:armstate`; `s1:armstate`]
+                 S2N_HCP_BLK_W32) THEN ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+    REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD];
+    MP_TAC(SPECL [`p:int64`; `n:num`; `k + 12`; `s0:armstate`; `s1:armstate`]
+                 S2N_HCP_BLK_W8) THEN ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+    REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD];
+    MP_TAC(SPECL [`p:int64`; `n:num`; `k + 16`; `s0:armstate`; `s1:armstate`]
+                 S2N_HCP_BLK_W64) THEN ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+    REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD];
+    MP_TAC(SPECL [`p:int64`; `n:num`; `k + 32`; `s0:armstate`; `s1:armstate`]
+                 S2N_HCP_BLK_W64) THEN ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+    REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD];
+    FIRST_ASSUM ACCEPT_TAC]);;
+
+let s2n_hcp_hs_tac : tactic =
+  W(fun (asl,w) ->
+    match strip_comb w with
+      (hd,[pc;mds;mdr;m;stk;ctx;alg;ready;bs;s])
+        when is_const hd && fst(dest_const hd) = "s2n_hash_state_gcc13_O2" ->
+        let k = rand(rand stk) in
+        MP_TAC(SPECL [pc;mds;mdr;`m0:num`;m;`st:int64`;k;`232`;ctx;alg;ready;
+                      bs;`s0:armstate`;s] S2N_HCP_HASH_STATE_IN_BLOCK) THEN
+        ANTS_TAC THENL
+         [ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV;
+          DISCH_THEN ACCEPT_TAC]
+    | _ -> failwith "no");;
+
+let S2N_HCP_HMAC_KEPT = prove
+ (`!pc mds (mdr:num->int64->num->byte list->bool) H (m0:num) (m1:num)
+    (st:int64) ictx ikctx octx okctx alg key (s0:armstate) (s1:armstate).
+    s2n_hmac_keyed_gcc13_O2 pc mds mdr H m0 st ictx ikctx octx okctx alg key
+      s0 /\
+    read (memory :> bytes(st,232)) s1 = read (memory :> bytes(st,232)) s0 /\
+    (!q a bs. ~(q = word 0) /\ mdr m0 q a bs ==> mdr m1 q a bs)
+    ==> s2n_hmac_keyed_gcc13_O2 pc mds mdr H m1 st ictx ikctx octx okctx alg
+          key s1`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  FIRST_X_ASSUM(fun th ->
+    if can (find_term (fun t -> is_const t &&
+          fst(dest_const t) = "s2n_hmac_keyed_gcc13_O2")) (concl th)
+    then MAP_EVERY ASSUME_TAC
+          (CONJUNCTS(REWRITE_RULE[s2n_hmac_keyed_gcc13_O2;
+                                  s2n_hmac_ctxs_gcc13_O2] th))
+    else failwith "no") THEN
+  FIRST_X_ASSUM(fun th ->
+    if is_exists(concl th) then X_CHOOSE_TAC `r:bool` th
+    else failwith "no") THEN
+  REWRITE_TAC[s2n_hmac_keyed_gcc13_O2; s2n_hmac_ctxs_gcc13_O2] THEN
+  REPEAT CONJ_TAC THENL
+   (map (fun _ ->
+      FIRST
+       [S2N_HCP_KEEP2_TAC THEN ASM_REWRITE_TAC[] THEN NO_TAC;
+        FIRST_ASSUM ACCEPT_TAC;
+        W(fun (asl,w) ->
+          match strip_comb w with
+            (hd,[m;x;a;bs])
+              when hd = `mdr:num->int64->num->byte list->bool` ->
+              let pers = snd(find (fun (_,th) ->
+                is_forall(concl th) &&
+                can (find_term (fun t -> t = `m1:num`)) (concl th)) asl) in
+              MP_TAC(SPECL [x;a;bs] pers) THEN ANTS_TAC THENL
+               [ASM_REWRITE_TAC[]; DISCH_THEN ACCEPT_TAC]
+          | _ -> failwith "no");
+        s2n_hcp_hs_tac;
+        W(fun (asl,w) ->
+          if is_exists w then EXISTS_TAC `r:bool` THEN s2n_hcp_hs_tac
+          else failwith "no");
+        MP_TAC(SPECL [`st:int64`; `232`; `0`; `s0:armstate`; `s1:armstate`]
+                 S2N_HCP_BLK_W32) THEN
+        ANTS_TAC THENL
+         [ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV; ALL_TAC] THEN
+        REWRITE_TAC[WORD_ADD_0] THEN ASM_REWRITE_TAC[]]) (1--31)));;
+
+let S2N_HCP_INI_HMAC_KEPT = prove
+ (`!pc mds (mdr:num->int64->num->byte list->bool)
+    (H:num->byte list->byte list) (m0:num) (m1:num) (ini:int64) ictx ikctx
+    octx okctx key (s0:armstate) (s1:armstate).
+    s2n_hmac_keyed_gcc13_O2 pc mds mdr H m0 (word_add ini (word 40)) ictx
+      ikctx octx okctx 0 key s0 /\
+    read (memory :> bytes(ini,s2n_crypto_parameters_size)) s1 =
+    read (memory :> bytes(ini,s2n_crypto_parameters_size)) s0 /\
+    (!q a bs. ~(q = word 0) /\ mdr m0 q a bs ==> mdr m1 q a bs)
+    ==> s2n_hmac_keyed_gcc13_O2 pc mds mdr H m1 (word_add ini (word 40)) ictx
+          ikctx octx okctx 0 key s1`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPECL [`pc:num`; `mds:num->int64`;
+                `mdr:num->int64->num->byte list->bool`;
+                `H:num->byte list->byte list`; `m0:num`; `m1:num`;
+                `word_add ini (word 40):int64`; `ictx:int64`; `ikctx:int64`;
+                `octx:int64`; `okctx:int64`; `0`; `key:byte list`;
+                `s0:armstate`; `s1:armstate`] S2N_HCP_HMAC_KEPT) THEN
+  ANTS_TAC THENL
+   [ASM_REWRITE_TAC[] THEN
+    MP_TAC(SPECL [`ini:int64`; `s2n_crypto_parameters_size:num`; `40`; `232`;
+                  `s0:armstate`; `s1:armstate`] S2N_HCP_BLK_BYTES) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV; DISCH_THEN ACCEPT_TAC];
+    DISCH_THEN ACCEPT_TAC]);;
+
 let S2N_HCP_INT_HASHES = prove
  (S2N_HCP_INT_HASHES_STMT,
   REPEAT GEN_TAC THEN
@@ -1109,8 +1298,12 @@ let S2N_HCP_INT_HASHES = prove
     let r3 = CONJUNCT2 r2 in
     let hblk = REWRITE_RULE[hhs] (CONJUNCT1 r3) in
     let r4 = CONJUNCT2 r3 in
-    let hevp = CONJUNCT1 r4 in
-    let r5 = CONJUNCT2 r4 in
+    let hini = CONJUNCT1 r4 in
+    let r4b = CONJUNCT2 r4 in
+    let hinik = REWRITE_RULE[hini] (CONJUNCT1 r4b) in
+    let r4c = CONJUNCT2 r4b in
+    let hevp = CONJUNCT1 r4c in
+    let r5 = CONJUNCT2 r4c in
     let hmdr = CONJUNCT1 r5 in
     let r6 = CONJUNCT2 r5 in
     let hsuite = CONJUNCT1 r6 in
@@ -1123,8 +1316,10 @@ let S2N_HCP_INT_HASHES = prove
     let q2 = CONJUNCT2 q1 in
     let e3 = CONJUNCT1 q2 in
     let q3 = CONJUNCT2 q2 in
+    let ehm = last (CONJUNCTS hent') in
     SUBST_ALL_TAC hhs THEN
-    ASSUME_TAC hag THEN ASSUME_TAC hblk THEN ASSUME_TAC hevp THEN
+    ASSUME_TAC hag THEN ASSUME_TAC hblk THEN ASSUME_TAC hinik THEN
+    ASSUME_TAC hevp THEN
     ASSUME_TAC hmdr THEN ASSUME_TAC hsuite THEN ASSUME_TAC honehot THEN
     REWRITE_TAC[s2n_int_hashes; LET_DEF; LET_END_DEF] THEN
     CONV_TAC(DEPTH_CONV NUM_ADD_CONV) THEN
@@ -1152,7 +1347,29 @@ let S2N_HCP_INT_HASHES = prove
             S2N_HCP_KEEP2_TAC THEN REFL_TAC];
           DISCH_THEN ACCEPT_TAC]);
       REWRITE_TAC[s2n_rel_hash_fl] THEN DISCH_TAC THEN ASM_REWRITE_TAC[];
-      ACCEPT_TAC honehot]));;
+      REWRITE_TAC[tls_ev_msgs; APPEND_EQ_NIL; NOT_CONS_NIL; NOT_CLAUSES;
+                  IMP_CLAUSES] THEN ACCEPT_TAC honehot;
+      MP_TAC ehm THEN
+      DISCH_THEN(X_CHOOSE_THEN `ictx:int64`
+        (X_CHOOSE_THEN `ikctx:int64`
+          (X_CHOOSE_THEN `octx:int64`
+            (X_CHOOSE_THEN `okctx:int64`
+              (X_CHOOSE_THEN `mkey:byte list` ASSUME_TAC))))) THEN
+      MAP_EVERY EXISTS_TAC [`ictx:int64`; `ikctx:int64`; `octx:int64`;
+                            `okctx:int64`; `mkey:byte list`] THEN
+      MP_TAC(SPECL [`pc:num`; `mds:num->int64`;
+                    `mdr:num->int64->num->byte list->bool`;
+                    `tls_p_H P:num->byte list->byte list`;
+                    `read (memory :> bytes(ka,kl)) s0`;
+                    `read (memory :> bytes(ka,kl)) s1`;
+                    `read (memory :> bytes64
+                       (word_add conn (word s2n_connection__initial))) s0`;
+                    `ictx:int64`; `ikctx:int64`; `octx:int64`;
+                    `okctx:int64`; `mkey:byte list`; `s0:armstate`;
+                    `s1:armstate`] S2N_HCP_INI_HMAC_KEPT) THEN
+      ANTS_TAC THENL
+       [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;
+        DISCH_THEN ACCEPT_TAC]]));;
 
 (* ------------------------------------------------------------------------- *)
 (* What a ClientHello handler finds in the connection, after the hello.      *)
@@ -1286,9 +1503,17 @@ let S2N_HCP_INT_CH = prove
  (S2N_HCP_INT_CH_STMT,
   REPEAT GEN_TAC THEN
   DISCH_THEN(fun th ->
-    MAP_EVERY ASSUME_TAC (CONJUNCTS th) THEN
+    let hs = CONJUNCTS th in
+    let a1 = find (fun h -> is_eq(concl h) &&
+                            rand(concl h) = `SOME (ch:tls_client_hello)`) hs in
+    let a2 = last (filter (fun h -> is_eq(concl h) &&
+         (try fst(dest_const(rator(lhs(concl h)))) = "tls_msg_ch"
+          with Failure _ -> false)) hs) in
+    let ch_eq = REWRITE_RULE[option_INJ] (TRANS (SYM a1) a2) in
+    MAP_EVERY ASSUME_TAC hs THEN
     ASSUME_TAC(MP (SPEC `body:byte list` S2N_HCP_HS_SUBLISTS)
-                  (CONJUNCT1 th))) THEN
+                  (CONJUNCT1 th)) THEN
+    SUBST_ALL_TAC ch_eq) THEN
   FIRST_X_ASSUM(fun th ->
     if is_conj(concl th) &&
        can (find_term (fun t -> try fst(dest_const t) = "SUB_LIST"
@@ -3082,7 +3307,7 @@ let S2N_HCP_SHAPE_FIELDS = prove
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   UNDISCH_TAC `s2n_srv_fields_in conn tr s0` THEN
   REWRITE_TAC[s2n_srv_fields_in; LET_DEF; LET_END_DEF] THEN
-  STRIP_TAC THEN
+  DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
   ASM_CASES_TAC
     `val (read (memory :> bytes32
         (word_add conn (word s2n_connection__handshake__state_machine))) s0) =
@@ -3242,15 +3467,27 @@ let S2N_HCP_INT_SUITE = prove
   DISCH_THEN(fun th ->
     let hent = CONJUNCT1 th in
     let r1 = CONJUNCT2 th in
-    let hcfg = CONJUNCT1 r1 in
-    let r2 = CONJUNCT2 r1 in
+    let hag = CONJUNCT1 r1 in
+    let r1b = CONJUNCT2 r1 in
+    let hini = CONJUNCT1 r1b in
+    let r1c = CONJUNCT2 r1b in
+    let hinik = REWRITE_RULE[hini] (CONJUNCT1 r1c) in
+    let r1d = CONJUNCT2 r1c in
+    let hcfg = CONJUNCT1 r1d in
+    let r2 = CONJUNCT2 r1d in
     let henv = CONJUNCT1 r2 in
     let r3 = CONJUNCT2 r2 in
     let hsu = REWRITE_RULE[LET_DEF; LET_END_DEF] (CONJUNCT1 r3) in
     let hcur = REWRITE_RULE[LET_DEF; LET_END_DEF] (CONJUNCT2 r3) in
     let hsu1 = CONJUNCT1 hsu and hrec = CONJUNCT2 hsu in
-    let hex0 = last (CONJUNCTS(REWRITE_RULE[s2n_int_suite; LET_DEF;
-                                            LET_END_DEF] hent)) in
+    let entc = CONJUNCTS(REWRITE_RULE[s2n_int_suite; LET_DEF;
+                                      LET_END_DEF] hent) in
+    let hex0 = el (length entc - 2) entc and hnull0 = last entc in
+    let ag168 = s2n_hcp_agree_eq hag
+      `read (memory :> bytes64 (word_add conn (word 168))) s1` in
+    let blkeq = s2n_hcp_blk_eq hinik
+      `read (memory :> bytes64 (word_add (read (memory :> bytes64
+          (word_add conn (word 168))) s0) (word 0))) s1` in
     let cfg = CONJUNCTS(REWRITE_RULE[s2n_cfg_ok; LET_DEF; LET_END_DEF]
                           hcfg) in
     let closed =
@@ -3269,6 +3506,6 @@ let S2N_HCP_INT_SUITE = prove
                (CONJ stab (CONJ linit (CONJ hex1 hrec))) in
     MAP_EVERY ASSUME_TAC
       [CONJUNCT1 c; CONJUNCT1(CONJUNCT2 c); CONJUNCT2(CONJUNCT2 c); hcur;
-       hex1]) THEN
+       hex1; ag168; blkeq; hnull0]) THEN
   REWRITE_TAC[s2n_int_suite; LET_DEF; LET_END_DEF] THEN
   ASM_REWRITE_TAC[]);;

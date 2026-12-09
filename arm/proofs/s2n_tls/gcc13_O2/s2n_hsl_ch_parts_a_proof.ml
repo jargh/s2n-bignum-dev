@@ -877,19 +877,19 @@ let S2N_HCPA_ELP_ZERO = prove
 let S2N_HCPA_MASKM = prove
  (`!(x:int32) (y:int32).
      word_and x (word 4294897639) = word_and y (word 4294897639)
-     ==> word_and x (word 3327365) = word_and y (word 3327365)`,
+     ==> word_and x (word 3590021) = word_and y (word 3590021)`,
   REPEAT STRIP_TAC THEN
   SUBGOAL_THEN
-   `!z:int32. word_and z (word 3327365) =
-              word_and (word_and z (word 4294897639)) (word 3327365)`
+   `!z:int32. word_and z (word 3590021) =
+              word_and (word_and z (word 4294897639)) (word 3590021)`
    (fun th -> ONCE_REWRITE_TAC[th] THEN ASM_REWRITE_TAC[]) THEN
   GEN_TAC THEN CONV_TAC WORD_BLAST);;
 
 let S2N_HCPA_ORM = prove
- (`(!w:int32. word_and (word_or w (word 32)) (word 3327365) = word_and w (word
-   3327365)) /\
-   (!w:int32. word_and (word_or w (word 8)) (word 3327365) = word_and w (word
-     3327365))`,
+ (`(!w:int32. word_and (word_or w (word 32)) (word 3590021) = word_and w (word
+   3590021)) /\
+   (!w:int32. word_and (word_or w (word 8)) (word 3590021) = word_and w (word
+     3590021))`,
   CONJ_TAC THEN GEN_TAC THEN CONV_TAC WORD_BLAST);;
 
 (* the flags written by the name matching and the key exchange selection    *)
@@ -899,10 +899,10 @@ let S2N_HCPA_FLG1_M = prove
  (`!(flg1:int32) (flg6:int32) (flg:int32) (lst:bool) sn mfound win0.
      flg6 = S2N_CHV2_FNMC_W0 sn mfound flg win0 /\
      flg1 = (if lst then word_or flg6 (word 8) else flg6)
-     ==> word_and flg1 (word 3327365) = word_and flg (word 3327365)`,
+     ==> word_and flg1 (word 3590021) = word_and flg (word 3590021)`,
   REPEAT GEN_TAC THEN DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC ASSUME_TAC) THEN
-  SUBGOAL_THEN `word_and (flg6:int32) (word 3327365) = word_and (flg:int32)
-    (word 3327365)`
+  SUBGOAL_THEN `word_and (flg6:int32) (word 3590021) = word_and (flg:int32)
+    (word 3590021)`
     ASSUME_TAC THENL
    [FIRST_X_ASSUM(SUBST_ALL_TAC o
       check (fun th -> try lhs(concl th) = `flg6:int32` with _ -> false)) THEN
@@ -1651,7 +1651,7 @@ let S2N_HCPA_PTRS = prove
 (* ------------------------------------------------------------------------- *)
 (* MISC *)
 let s2n_hcpa_misc_derive (hs:thm list) : thm =
-  let [mi;agr;chain;g1e;ed2a;ed2n;atom;es] = hs in
+  let [mi;agr;nsh;chain;g1e;ed2a;ed2n;atom;es] = hs in
   let (pk,cci,ccx,kps,c2eq,cn1,cn2) = s2n_hcpa_chain8 chain in
   let w2 = CONJUNCTS(MP (SPECL [`ccp:num`;`cn:num`;`e1:num`;`f1:num`;
                                 `g1:num`] S2N_HCPA_W2)
@@ -1670,7 +1670,7 @@ let s2n_hcpa_misc_derive (hs:thm list) : thm =
              `ro:tls_rec list`;`R:byte list`;`rest:byte list`;`S:byte list`;
              `inp:byte list`;`m:byte list`;`s0:armstate`;`s1:armstate`]
             S2N_HCP_INT_MISC)
-     (CONJ mi (CONJ agr es'));;
+     (CONJ mi (CONJ agr (CONJ nsh es')));;
 
 (* FIELDS_IN *)
 let s2n_hcpa_cfg_rd (cfb:thm) cfg w k =
@@ -1840,8 +1840,8 @@ let s2n_hcpa_cfgt_derive (hs:thm list) : thm =
   let m2 = MP (SPECL [`flg1:int32`;`flg6:int32`;`flg:int32`;`lst:bool`;
                       `sn:byte list`;`mfound:byte list->bool`;win0]
                  S2N_HCPA_FLG1_M) (CONJ fl6 fl1) in
-  let mask_t = `word_and (read (memory :> bytes32 conn) s1) (word 3327365) =
-                word_and (read (memory :> bytes32 conn) s0) (word 3327365)` in
+  let mask_t = `word_and (read (memory :> bytes32 conn) s1) (word 3590021) =
+                word_and (read (memory :> bytes32 conn) s0) (word 3590021)` in
   let mask_th = EQT_ELIM(REWRITE_CONV[s1w; s0w; m2; m1] mask_t) in
   (* the flags byte *)
   let c2056 = s2n_hcpa_cn2_ccp c2eq cn2 2056 1 in
@@ -2167,7 +2167,7 @@ let s2n_hcpa_heap_derive (hs:thm list) : thm =
 
 (* HASHES *)
 let s2n_hcpa_hashes_derive (hs:thm list) : thm =
-  let [ent;agr;hse;hsk;mdk;mdrf;suk;prfe;allb] = hs in
+  let [ent;agr;hse;hsk;ine;ink;mdk;mdrf;suk;prfe;allb] = hs in
   let f = `\a. read (memory :> bytes8 (word_add conn
               (word(s2n_connection__handshake__required_hash_algs + a)))) s1`
                 in
@@ -2175,12 +2175,13 @@ let s2n_hcpa_hashes_derive (hs:thm list) : thm =
                                 S2N_HCPA_ONEHOT))
               (CONJ prfe allb) in
   let oh' = oh in
-  let one = DISCH `~(tls_ev_msgs (tr:tls_ev list) = [])` oh' in
+  let one = oh' in
   let b = SPECL [`pc:num`;`mds:num->int64`;
                  `mdr:num->int64->num->byte list->bool`;`ka:int64`;`kl:num`;
                  `P:tls_prims`;`conn:int64`;`tr:tls_ev list`;`m:byte list`;
-                 `hs:int64`;`s0:armstate`;`s1:armstate`] S2N_HCP_INT_HASHES in
-  MP b (end_itlist CONJ [ent;agr;hse;hsk;mdk;mdrf;suk;one]);;
+                 `hs:int64`;`ini:int64`;`s0:armstate`;`s1:armstate`]
+                S2N_HCP_INT_HASHES in
+  MP b (end_itlist CONJ [ent;agr;hse;hsk;ine;ink;mdk;mdrf;suk;one]);;
 
 
 
@@ -3342,7 +3343,7 @@ let s2n_hcpa_ch_derive (hs:thm list) : thm =
   MP b (end_itlist CONJ
     [ge34; lt24; msgch; r_data; b4; b5; SPEC `LENGTH(body:byte list)` LE_REFL;
      b7; b7; r_bit; w1 w_ext; w1 w_cs; w1 w_sid; w1 w_cm; bytes14; b15;
-     w1 b16; b17; b18; b19; b20; dec'; b22]);;
+     w1 b16; b17; b18; b19; b20; dec'; b22; msgch]);;
 
 
 
