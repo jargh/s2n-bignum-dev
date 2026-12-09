@@ -55,19 +55,32 @@
 (* allocator model with the heap and the live blocks after the call, and bit *)
 (* 31 r or QKS s.                                                            *)
 (*                                                                           *)
-(* The proof has six parts, one for each conjunct of the conclusion. C1: the *)
-(* contract, from the theorem of the callee at the stack pointer csp - 96    *)
-(* (the frame is inside that of the contract, J is carried through the call, *)
-(* the postcondition gives Q). C2 and C3: P and Q r are kept by the changes  *)
-(* of s2n_establish_session around the call; the facts about the state s are *)
+(* A read outside the connection whose address is a field of the connection  *)
+(* (the algorithm field, at offset 20, of the signature scheme x that the    *)
+(* connection stores) is a variable alg, closed existentially in QS, QKS and *)
+(* QCS, with the tie  ?i. i < a_count /\ x = a_sch i /\ alg = a_alg i  (x is *)
+(* the field of the connection in QS and the field of cn in QCS; QKS drops   *)
+(* the tie): the scheme stored is one of the schemes of the preferences and  *)
+(* alg is the algorithm field of that scheme, so that the type of the        *)
+(* certificate chosen is that of the scheme.                                 *)
+(*                                                                           *)
+(* The proof has six parts, one for each conjunct of the conclusion. C1:     *)
+(* the contract, from the theorem of the callee at the stack pointer csp -   *)
+(* 96 (the frame is inside that of the contract, J and the algorithm         *)
+(* fields of the schemes of the preferences are carried through the call,    *)
+(* the postcondition gives Q; the tie of the algorithm field of the stored   *)
+(* scheme comes from the version 34 of the K/T block, the choice of the      *)
+(* scheme among those of the preferences, and the fields that the call       *)
+(* keeps). C2 and C3: P and Q r are kept by the changes of                   *)
+(* s2n_establish_session around the call; the facts about the state s are    *)
 (* transported to the state s' by the keep equations of the frame, and the   *)
 (* apartness of each region read from the 32 bytes of the frame comes from   *)
 (* the window of the function, the facts of the antecedent and the regions   *)
-(* of the allocator. C4: W holds at the stack pointer of the call (pieces of *)
-(* the window). C5: QK r is kept by the three calls after the call. C6: Q r  *)
-(* s and ~bit 31 r give QC, QK and the atoms (a tree prover on the unfolded  *)
-(* success formula, with the contents of the connection chained through the  *)
-(* pieces of the postcondition of the callee).                               *)
+(* of the allocator. C4: W holds at the stack pointer of the call (pieces    *)
+(* of the window). C5: QK r is kept by the three calls after the call. C6:   *)
+(* Q r s and ~bit 31 r give QC, QK and the atoms (a tree prover on the       *)
+(* unfolded success formula, with the contents of the connection chained     *)
+(* through the pieces of the postcondition of the callee).                   *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_establish_session_gen_spec.ml";;
@@ -260,7 +273,9 @@ let s2n_esgd_qs0 = s2n_esgd_prune s2n_esgd_ptm;;
 (* connection replaced by a field of the number cn (the contents of the      *)
 (* connection, s2n_elp_bytes). A read outside the connection whose address   *)
 (* is a field of the connection (the signature scheme that the connection    *)
-(* points to) is abstracted by a variable alg, closed existentially.         *)
+(* points to) is abstracted by a variable alg, closed existentially, with    *)
+(* the tie of alg to that scheme: the scheme is one of the schemes a_sch i   *)
+(* of the preferences (i < a_count) and alg is its algorithm field a_alg i.  *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_esgd_conn = `conn:int64`;;
@@ -326,6 +341,12 @@ let s2n_esgd_conj_list l =
   match filter (fun x -> x <> s2n_esgd_T) l with
     [] -> s2n_esgd_T | l' -> list_mk_conj l';;
 
+(* the ties of the abstractions of the reads (see below): a tie is a leaf of
+   the formulas, not a node to map *)
+let s2n_esgd_ties = ref ([]:term list);;
+
+let s2n_esgd_is_tie t = exists (aconv t) !s2n_esgd_ties;;
+
 (* generic map over the connectives of the success formula *)
 let rec s2n_esgd_map_gen leaf wrap t =
   if is_conj t then
@@ -339,7 +360,7 @@ let rec s2n_esgd_map_gen leaf wrap t =
        b in
      if a' = s2n_esgd_T && b' = s2n_esgd_T then s2n_esgd_T
      else wrap (mk_cond(c,a',b')))
-  else if is_exists t then
+  else if is_exists t && not(s2n_esgd_is_tie t) then
     (let (v,b) = dest_exists t in
      let b' = s2n_esgd_map_gen leaf wrap b in
      if b' = s2n_esgd_T then s2n_esgd_T else mk_exists(v,b'))
@@ -347,8 +368,16 @@ let rec s2n_esgd_map_gen leaf wrap t =
 
 (* a read outside the connection whose address mentions a read of the
    connection (the field of the signature scheme that the connection
-   points to) is abstracted by a variable alg, closed existentially *)
+   points to) is abstracted by a variable alg, closed existentially, with
+   a tie: the address x is one of the schemes of the preferences and the
+   variable is the algorithm field of that scheme,
+     ?i. i < a_count /\ x = a_sch i /\ alg = a_alg i.
+   The tie is a conjunct of the existential and a leaf of the formulas, as
+   the facts about the connection are (in QCS the address is a field of
+   cn, in QKS the tie is dropped: it reads the connection). *)
 let s2n_esgd_alg_vars = ref ([]:term list);;
+
+let s2n_esgd_alg_reads = ref ([]:(term * term) list);;
 
 let s2n_esgd_leaf_abs t =
   if not(free_in s2n_esgd_sv t) then t
@@ -359,14 +388,40 @@ let s2n_esgd_leaf_abs t =
      let vs = map (fun (u,i) ->
         mk_var("alg" ^ (if i = 0 then "" else string_of_int i), type_of u))
         (zip others (0 -- (length others - 1))) in
+     List.iter (fun (v,u) ->
+       if can (assoc v) !s2n_esgd_alg_reads &&
+          assoc v !s2n_esgd_alg_reads <> u
+       then failwith "s2n_esgd_leaf_abs: one variable for two reads"
+       else s2n_esgd_alg_reads := (v,u) :: !s2n_esgd_alg_reads)
+       (zip vs others);
      s2n_esgd_alg_vars := union vs !s2n_esgd_alg_vars;
      subst (zip vs others) t);;
+
+(* the tie of the variable v, which stands for the read u of the field at
+   offset 20 (the algorithm) of the structure at the address x, a read of
+   the connection *)
+let s2n_esgd_alg_tie v u =
+  List.iter (fun w -> if not(mem w s2n_esgd_vars)
+                      then failwith "s2n_esgd_alg_tie: variable")
+    [`a_count:num`; `a_sch:num->int64`; `a_alg:num->int32`];
+  match s2n_esgd_read_addr u with
+    (Comb(Comb(Const("word_add",_), x), Comb(Const("word",_), k)), None)
+      when k = `20` && s2n_esgd_has_conn_read x ->
+        let i = `i:num` in
+        let tie = mk_exists(i, list_mk_conj
+          [mk_binop `(<):num->num->bool` i `a_count:num`;
+           mk_eq(x, mk_comb(`a_sch:num->int64`, i));
+           mk_eq(v, mk_comb(`a_alg:num->int32`, i))]) in
+        s2n_esgd_ties := tie :: !s2n_esgd_ties; tie
+  | _ -> failwith "s2n_esgd_alg_tie: unexpected read";;
 
 let s2n_esgd_wrap_alg t =
   let vs = filter (fun v -> free_in v t) !s2n_esgd_alg_vars in
   if vs = [] then t
   else (s2n_esgd_alg_vars := subtract !s2n_esgd_alg_vars vs;
-        list_mk_exists(vs, t));;
+        let ties = map (fun v ->
+          s2n_esgd_alg_tie v (assoc v !s2n_esgd_alg_reads)) vs in
+        list_mk_exists(vs, list_mk_conj (conjuncts t @ ties)));;
 
 (* the success case on the state, with the abstraction *)
 let s2n_esgd_qs = s2n_esgd_map_gen s2n_esgd_leaf_abs s2n_esgd_wrap_alg
@@ -1033,8 +1088,15 @@ let s2n_esgd_pc_concl =
                 mk_comb(mk_comb(s2n_esgd_q_tm, `read W0 s:int32`),
                   s2n_esgd_sv)];;
 
+(* the fact of the precondition about the algorithm fields of the schemes of
+   the preferences, and the K/T block of the antecedent at csp - 96 (they
+   give the tie of the algorithm of the stored scheme) *)
+let s2n_esgd_f_leaf = find (free_in `a_alg:num->int32`) s2n_esgd_pre_mem;;
+
+let s2n_esgd_kt_c1 = vsubst [s2n_esgd_sp_chr, s2n_esgd_spv] s2n_esgd_kt_leaf;;
+
 let s2n_esgd_pc_hyp = list_mk_conj [s2n_esgd_ap_tm; s2n_esgd_j;
-  s2n_esgd_inst_post];;
+  s2n_esgd_f_leaf; s2n_esgd_kt_c1; s2n_esgd_inst_post];;
 
 let s2n_esgd_pc_vars =
   sort (fun a b -> fst(dest_var a) <= fst(dest_var b))
@@ -1051,6 +1113,190 @@ let S2N_ESGD_W0_NEG = prove
               READ_ZEROTOP_32] THEN
   DISCH_THEN SUBST1_TAC THEN CONV_TAC(DEPTH_CONV BIT_WORD_CONV) THEN
   REWRITE_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The scheme that the call stores: the tie of the abstraction.              *)
+(*                                                                           *)
+(* The success formula abstracts the read of the algorithm field of the      *)
+(* scheme stored in the connection by a variable alg and ties it to that     *)
+(* scheme (see the generation of QS): the scheme stored is one of the        *)
+(* schemes of the preferences, a_sch i with i < a_count, and alg is a_alg i. *)
+(* For a version above 32 the scheme stored is the first valid scheme that   *)
+(* the peer offers, or the fallback, which is NULL or one of the schemes;    *)
+(* it is not NULL in the success case. The field that the call leaves at     *)
+(* the scheme is a_alg i because the schemes of the preferences keep their   *)
+(* contents (S2N_ESGD_F_REL), and the actual version after the call is 34   *)
+(* (the K/T block of the antecedent).                                        *)
+(* ------------------------------------------------------------------------- *)
+
+(* helpers that find the assumptions of a goal (used by the K/T facts here   *)
+(* and by the facts of the part C6) *)
+let s2n_esgd_find_asm asl c = snd(find (fun (_,th) -> concl th = c) asl);;
+
+(* a conjunction of assumptions, with the structure of the term *)
+let rec s2n_esgd_conj_of asl t =
+  if is_conj t then
+    (let (l,r) = dest_conj t in
+     CONJ (s2n_esgd_conj_of asl l) (s2n_esgd_conj_of asl r))
+  else
+    (try s2n_esgd_find_asm asl t with Failure _ ->
+       (Printf.printf "NOT FOUND: %s\n%!" (s2n_esgd_short t 300); failwith
+         "conj_of"));;
+
+(* detach an implication whose antecedent is a conjunction of assumptions *)
+let s2n_esgd_detach asl th =
+  let (a,_) = dest_imp(concl th) in
+  MP th (s2n_esgd_conj_of asl a);;
+
+let S2N_ESGD_FALLBACK_MEM = prove
+ (`!ok sp sch (n:num).
+     s2n_sig_fallback_gcc13_O2 ok sp sch n = word 0 \/
+     ?i. i < n /\ s2n_sig_fallback_gcc13_O2 ok sp sch n = (sch:num->int64) i`,
+  GEN_TAC THEN GEN_TAC THEN GEN_TAC THEN INDUCT_TAC THENL
+   [REWRITE_TAC[s2n_sig_fallback_gcc13_O2];
+    REWRITE_TAC[s2n_sig_fallback_gcc13_O2] THEN
+    COND_CASES_TAC THENL
+     [DISJ2_TAC THEN EXISTS_TAC `n:num` THEN REWRITE_TAC[LT]; ALL_TAC] THEN
+    FIRST_X_ASSUM(DISJ_CASES_THEN2 (fun th -> DISJ1_TAC THEN ACCEPT_TAC th)
+     (X_CHOOSE_THEN `i:num` STRIP_ASSUME_TAC)) THEN
+    DISJ2_TAC THEN EXISTS_TAC `i:num` THEN ASM_REWRITE_TAC[LT] THEN
+    ASM_ARITH_TAC]);;
+
+(* the stored scheme (not NULL) of a version above 32 is one of the schemes *)
+let S2N_ESGD_STORED_SCHEME = prove
+ (`!pc (v:byte) (auth:int32) (mode:int32) (ptype:int32) count
+    (sch:num->int64) (iana:num->int16) (ok:num->bool) (ss:int16 list)
+    (x:int64).
+     32 < val v /\ ~(x = word 0) /\
+     s2n_prch_sa_stored_gcc13_O2 pc v auth mode ptype count sch iana ok ss x
+     ==> ?i. i < count /\ x = sch i`,
+  REPEAT STRIP_TAC THEN
+  UNDISCH_TAC `s2n_prch_sa_stored_gcc13_O2 pc v auth mode ptype count sch iana
+       ok ss x` THEN
+  REWRITE_TAC[s2n_prch_sa_stored_gcc13_O2] THEN
+  SUBGOAL_THEN `~(val(v:byte) <= 32)` (fun th -> REWRITE_TAC[th]) THENL
+   [ASM_ARITH_TAC; ALL_TAC] THEN
+  ASM_CASES_TAC `?i. i < count /\ ok i /\ MEM ((iana:num->int16) i) ss` THEN
+  ASM_REWRITE_TAC[] THENL
+   [DISCH_THEN(X_CHOOSE_THEN `i:num` STRIP_ASSUME_TAC) THEN
+    EXISTS_TAC `i:num` THEN ASM_REWRITE_TAC[];
+    DISCH_TAC THEN
+    MP_TAC(SPECL [`ok:num->bool`;
+      `\i. (sch:num->int64) i = word(pc + data_s2n_rsa_pkcs1_sha1) \/
+           sch i = word(pc + data_s2n_ecdsa_sha1)`;
+      `sch:num->int64`; `count:num`] S2N_ESGD_FALLBACK_MEM) THEN
+    ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(DISJ_CASES_THEN2 (fun th -> ASM_MESON_TAC[th])
+      (X_CHOOSE_THEN `i:num` STRIP_ASSUME_TAC)) THEN
+    EXISTS_TAC `i:num` THEN ASM_REWRITE_TAC[]]);;
+
+(* the tie: for the version 34, the stored scheme (not NULL) is a scheme of *)
+(* the preferences, and a function rd of the schemes that gives their       *)
+(* algorithm fields agrees with a_alg on the schemes (rd is the read of the *)
+(* field at the state after the call)                                       *)
+let S2N_ESGD_TIE = prove
+ (`!pc (v:byte) (auth:int32) (mode:int32) (ptype:int32) count
+    (sch:num->int64) (iana:num->int16) (ok:num->bool) (ss:int16 list)
+    (x:int64) (config:int64) (override:int64) (cpolicy:int64) (prefs:int64)
+    (rd:int64->int32) (alg:num->int32).
+     val v = 34 /\
+     s2n_prch_sa_err_gcc13_O2 pc v mode ptype config override cpolicy prefs
+       count iana ok ss = NONE /\
+     s2n_prch_sa_stored_gcc13_O2 pc v auth mode ptype count sch iana ok ss x /\
+     ~(x = word 0) /\
+     (~(override = word 0 /\ cpolicy = word 0)
+      ==> ~(prefs = word 0)
+          ==> !i. i < count ==> ~(sch i = word 0) ==> rd (sch i) = alg i)
+     ==> ?i. i < count /\ x = sch i /\ rd x = alg i`,
+  REPEAT STRIP_TAC THEN
+  SUBGOAL_THEN `~((override:int64) = word 0 /\ (cpolicy:int64) = word 0) /\
+                ~((prefs:int64) = word 0)`
+  STRIP_ASSUME_TAC THENL
+   [UNDISCH_TAC `s2n_prch_sa_err_gcc13_O2 pc v mode ptype config override
+       cpolicy prefs count iana ok ss = NONE` THEN
+    REWRITE_TAC[s2n_prch_sa_err_gcc13_O2] THEN
+    SUBGOAL_THEN `~(val(v:byte) <= 32)` (fun th -> REWRITE_TAC[th]) THENL
+     [ASM_ARITH_TAC; ALL_TAC] THEN
+    REPEAT COND_CASES_TAC THEN ASM_REWRITE_TAC[option_DISTINCT];
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(fun th ->
+    MP_TAC(MP (MP th (ASSUME `~((override:int64) = word 0 /\
+                                (cpolicy:int64) = word 0)`))
+              (ASSUME `~((prefs:int64) = word 0)`))) THEN
+  DISCH_TAC THEN
+  MP_TAC(SPECL [`pc:num`; `v:byte`; `auth:int32`; `mode:int32`; `ptype:int32`;
+    `count:num`; `sch:num->int64`; `iana:num->int16`; `ok:num->bool`;
+    `ss:int16 list`; `x:int64`] S2N_ESGD_STORED_SCHEME) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  DISCH_THEN(X_CHOOSE_THEN `i:num` STRIP_ASSUME_TAC) THEN
+  FIRST_X_ASSUM(SUBST_ALL_TAC) THEN
+  EXISTS_TAC `i:num` THEN ASM_REWRITE_TAC[] THEN
+  FIRST_X_ASSUM(MP_TAC o SPEC `i:num`) THEN
+  ASM_REWRITE_TAC[]);;
+
+(* The K/T block of the antecedent at the stack pointer csp - 96 gives the   *)
+(* actual version 34 after the call: its premises are the facts of the       *)
+(* success formula for the variables chosen by the postcondition. The        *)
+(* lemma has the same variables, in the order of the chain of the block,     *)
+(* with the premises as one conjunction.                                     *)
+let s2n_esgd_av34_data =
+  let spec_all th = let (vs,_) = strip_forall (concl th) in (vs, SPECL vs th)
+    in
+  let prem = ref [] and vars = ref [] in
+  let step th =
+    let (vs,th1) = spec_all th in
+    let (a,_) = dest_imp (concl th1) in
+    prem := !prem @ [a]; vars := !vars @ vs;
+    UNDISCH th1 in
+  let c1 = step (ASSUME s2n_esgd_kt_c1) in
+  let c2 = step (last (CONJUNCTS c1)) in
+  let c3 = step (last (CONJUNCTS c2)) in
+  let c4 = step (last (CONJUNCTS c3)) in
+  let c5 = step (last (CONJUNCTS c4)) in
+  let c6 = step (last (CONJUNCTS c5)) in
+  let av = find (fun th -> concl th = `val (av0:byte) = 34`) (CONJUNCTS c6) in
+  let pc = list_mk_conj !prem in
+  let rec extract n th =
+    if n = 1 then [th] else CONJUNCT1 th :: extract (n - 1) (CONJUNCT2 th) in
+  let ths = extract (length !prem) (ASSUME pc) in
+  let th = itlist2 (fun _ pth acc -> PROVE_HYP pth acc) !prem ths av in
+  (!vars, pc, GENL !vars (DISCH s2n_esgd_kt_c1 (DISCH pc th)));;
+
+let (s2n_esgd_av34_vars, s2n_esgd_av34_prem, S2N_ESGD_AV34) =
+  s2n_esgd_av34_data;;
+
+(* the facts of the postcondition give the version 34 *)
+let s2n_esgd_av34_fact asl =
+  let kt = s2n_esgd_find_asm asl s2n_esgd_kt_c1 in
+  s2n_esgd_detach asl (MP (SPECL s2n_esgd_av34_vars S2N_ESGD_AV34) kt);;
+
+(* the tie for the stored scheme, as an assumption: from the version 34,     *)
+(* the choice without error (sa_err = NONE), the stored scheme (sa_stored),  *)
+(* which is not NULL, and the fact about the algorithm fields of the schemes *)
+let s2n_esgd_tie_rd =
+  `\p:int64. read (memory :> bytes32 (word_add p (word 20))) (s:armstate)`;;
+
+let S2N_ESGD_TIE_TAC =
+  W(fun (asl,_) ->
+    let ths = map snd asl in
+    let av = s2n_esgd_av34_fact asl in
+    let err = find (fun th -> match concl th with
+        Comb(Comb(Const("=",_), l), Const("NONE",_)) ->
+          s2n_esgd_head_name l = "s2n_prch_sa_err_gcc13_O2"
+      | _ -> false) (map (PURE_REWRITE_RULE[NOT_CLAUSES]) ths) in
+    let stored = find (fun th ->
+      s2n_esgd_head_name (concl th) = "s2n_prch_sa_stored_gcc13_O2") ths in
+    let (_,eargs) = strip_comb (lhs (concl err)) in
+    let (_,sargs) = strip_comb (concl stored) in
+    let x = el 10 sargs in
+    let nz = find (fun th -> concl th = mk_neg(mk_eq(x,`word 0:int64`))) ths in
+    let f = find (fun th -> concl th = s2n_esgd_f_leaf) ths in
+    let inst = BETA_RULE(SPECL
+      [el 0 eargs; el 1 eargs; el 2 sargs; el 2 eargs; el 3 eargs; el 8 eargs;
+       el 6 sargs; el 9 eargs; el 10 eargs; el 11 eargs; x; el 4 eargs;
+       el 5 eargs; el 6 eargs; el 7 eargs; s2n_esgd_tie_rd;
+       `a_alg:num->int32`] S2N_ESGD_TIE) in
+    ASSUME_TAC(MP inst (CONJ av (CONJ err (CONJ stored (CONJ nz f))))));;
 
 (* ------------------------------------------------------------------------- *)
 (* Tactics for the case analysis of the postcondition.                       *)
@@ -1140,7 +1386,7 @@ let S2N_ESGD_LEAF =
     FIRST_ASSUM ACCEPT_TAC;
     (* a failure or the success *)
     DISJ1_TAC THEN MATCH_MP_TAC S2N_ESGD_W0_NEG THEN FIRST_ASSUM ACCEPT_TAC;
-    DISJ2_TAC THEN S2N_ESGD_QS_PROVE];;
+    DISJ2_TAC THEN TRY S2N_ESGD_TIE_TAC THEN S2N_ESGD_QS_PROVE];;
 
 let S2N_ESGD_POSTCONV_TAC =
   REPEAT GEN_TAC THEN REWRITE_TAC[S2N_ESGD_Q] THEN STRIP_TAC THEN
@@ -1460,6 +1706,368 @@ let S2N_ESGD_FRAME_IDEMPOT_RULE tm =
   alloc_frame_idempot_cache := (tm,th)::(!alloc_frame_idempot_cache); th;;
 
 (* ------------------------------------------------------------------------- *)
+(* Lemmas of the parts about reads: the bytes of a word of the connection,   *)
+(* lists of regions and the live blocks of the allocator.                    *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_ESGD_VAL_BYTES = prove
+ (`(!(a:int64) s. val(read (memory :> bytes8 a) s) =
+                  read (memory :> bytes(a,1)) s) /\
+   (!(a:int64) s. val(read (memory :> bytes16 a) s) =
+                  read (memory :> bytes(a,2)) s) /\
+   (!(a:int64) s. val(read (memory :> bytes32 a) s) =
+                  read (memory :> bytes(a,4)) s) /\
+   (!(a:int64) s. val(read (memory :> bytes64 a) s) =
+                  read (memory :> bytes(a,8)) s)`,
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; BYTES8_WBYTES; BYTES16_WBYTES;
+              BYTES32_WBYTES; BYTES64_WBYTES; VAL_READ_WBYTES; DIMINDEX_8;
+              DIMINDEX_16; DIMINDEX_32; DIMINDEX_64] THEN
+  CONV_TAC NUM_REDUCE_CONV);;
+
+let S2N_ESGD_ALL_LIST_OF_SEQ = prove
+ (`!(P:A->bool) f n. ALL P (list_of_seq f n) <=> (!i. i < n ==> P (f i))`,
+  GEN_TAC THEN GEN_TAC THEN INDUCT_TAC THEN
+  REWRITE_TAC[list_of_seq; ALL; ALL_APPEND; LT] THEN
+  ASM_REWRITE_TAC[] THEN
+  EQ_TAC THENL
+   [REPEAT STRIP_TAC THEN ASM_CASES_TAC `i:num = n` THEN ASM_REWRITE_TAC[] THEN
+    FIRST_X_ASSUM(MP_TAC o SPEC `i:num`) THEN ASM_REWRITE_TAC[] THEN
+    ANTS_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN ASM_REWRITE_TAC[];
+    REPEAT STRIP_TAC THENL
+     [FIRST_X_ASSUM MATCH_MP_TAC THEN ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC;
+      FIRST_X_ASSUM(MP_TAC o SPEC `n:num`) THEN ASM_REWRITE_TAC[]]]);;
+
+let S2N_ESGD_LIVE_REGIONS = prove
+ (`!regions align (heap_repr:H->armstate->bool) live alloc free h s b.
+     allocator_model regions align heap_repr live alloc free /\
+     heap_repr h s /\ MEM b (live h)
+     ==> EX (contained b) regions`,
+  REPEAT STRIP_TAC THEN
+  FIRST_X_ASSUM(fun am ->
+    if (match fst(strip_comb(concl am)) with Const("allocator_model",_) -> true
+      | _ -> false) then
+      MP_TAC(SPECL [`h:H`; `s:armstate`]
+                   (el 0 (CONJUNCTS(REWRITE_RULE[allocator_model] am))))
+    else NO_TAC) THEN
+  ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[GSYM ALL_MEM] THEN
+  DISCH_THEN(MP_TAC o CONJUNCT1) THEN
+  DISCH_THEN(MP_TAC o SPEC `b:int64#num`) THEN
+  ASM_REWRITE_TAC[] THEN
+  SPEC_TAC(`b:int64#num`,`b:int64#num`) THEN
+  REWRITE_TAC[FORALL_PAIR_THM] THEN SIMP_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The schemes of the preferences keep their contents through the call.      *)
+(*                                                                           *)
+(* The success formula ties the field at offset 20 of the stored scheme to   *)
+(* the field a_alg i that the precondition reads at the scheme a_sch i. The  *)
+(* call keeps the regions that it only reads through pointers (the regions   *)
+(* of S2N_CHV2_READSET, which S2N_CHV2_FOREIGN describes): a region of the   *)
+(* image or of the first page is apart from the frame of the call, and a     *)
+(* region in a live block of the application is kept by the postcondition    *)
+(* (S2N_CHV2_KEPT, but for the 8 bytes at sec, which the region avoids).     *)
+(* ------------------------------------------------------------------------- *)
+
+(* the contents of a region inside a kept region are kept *)
+let S2N_ESGD_SUB_KEEP = prove
+ (`!(a:int64) m (b:int64) n (s:armstate) (s':armstate).
+     n < 2 EXP 64 /\ contained (a,m) (b,n) /\
+     read (memory :> bytes(b,n)) s' = read (memory :> bytes(b,n)) s
+     ==> read (memory :> bytes(a,m)) s' = read (memory :> bytes(a,m)) s`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(ISPECL [`a:int64`; `b:int64`; `m:num`; `n:num`]
+    (INST_TYPE [`:64`,`:N`] CONTAINED_BYTES_AS_SUBCOMPONENT)) THEN
+  ASM_REWRITE_TAC[DIMINDEX_64] THEN
+  DISCH_THEN(X_CHOOSE_THEN `c:(num,num)component` ASSUME_TAC) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[READ_COMPONENT_COMPOSE]) THEN
+  ASM_REWRITE_TAC[READ_COMPONENT_COMPOSE]);;
+
+let S2N_ESGD_VAL_SUB8 = prove
+ (`!d:int64. 8 <= val d ==> val(word_sub d (word 8)) = val d - 8`,
+  GEN_TAC THEN DISCH_TAC THEN
+  REWRITE_TAC[VAL_WORD_SUB_CASES; DIMINDEX_64] THEN
+  SUBGOAL_THEN `val(word 8:int64) = 8` SUBST1_TAC THENL
+   [REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV;
+    ALL_TAC] THEN
+  ASM_REWRITE_TAC[]);;
+
+(* a region of the block (sec,k) that avoids its first 8 bytes is in the     *)
+(* rest of the block                                                         *)
+let S2N_ESGD_CONT_SEC8 = prove
+ (`!(a:int64) n (sec:int64) k.
+     contained (a,n) (sec,k) /\ nonoverlapping (a,n) (sec,8) /\
+     k < 2 EXP 64
+     ==> contained (a,n) (word_add sec (word 8),k - 8)`,
+  REPEAT GEN_TAC THEN ASM_CASES_TAC `n = 0` THENL
+   [ASM_REWRITE_TAC[CONTAINED_TRIVIAL]; ALL_TAC] THEN
+  REWRITE_TAC[CONTAINED_QFREE; NONOVERLAPPING_QFREE; DIMINDEX_64] THEN
+  SUBGOAL_THEN `0 < n` (fun th -> REWRITE_TAC[th]) THENL
+   [ASM_ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[ARITH_RULE `0 < 8`] THEN
+  STRIP_TAC THEN
+  SUBGOAL_THEN `word_sub (a:int64) (word_add sec (word 8)) =
+                word_sub (word_sub a sec) (word 8)` SUBST1_TAC THENL
+   [CONV_TAC WORD_RULE; ALL_TAC] THEN
+  MP_TAC(SPEC `word_sub (a:int64) sec` S2N_ESGD_VAL_SUB8) THEN
+  ANTS_TAC THENL [ASM_ARITH_TAC; DISCH_THEN SUBST1_TAC] THEN
+  ASM_ARITH_TAC);;
+
+(* the bytes of the block (sec,k) after its first 8: S2N_CHV2_KEPT at the    *)
+(* state s' and the contents cont of the block at the state s                *)
+let S2N_ESGD_SEC_KEEP = prove
+ (`!(sec:int64) k (cont:int64#num->num) (s:armstate) (s':armstate).
+     read (memory :> bytes(sec,k)) s = cont (sec,k) /\
+     read (memory :> bytes(word_add sec (word 8),k - 8)) s' =
+     cont (sec,k) DIV 2 EXP 64
+     ==> read (memory :> bytes(word_add sec (word 8),k - 8)) s' =
+         read (memory :> bytes(word_add sec (word 8),k - 8)) s`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(ISPECL [`sec:int64`; `k:num`; `8`; `read memory (s:armstate)`]
+    (INST_TYPE [`:64`,`:N`] READ_BYTES_DIV)) THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE] THEN
+  FIRST_X_ASSUM(MP_TAC o REWRITE_RULE[READ_COMPONENT_COMPOSE]) THEN
+  FIRST_X_ASSUM(MP_TAC o REWRITE_RULE[READ_COMPONENT_COMPOSE]) THEN
+  CONV_TAC NUM_REDUCE_CONV THEN
+  MESON_TAC[]);;
+
+(* a live block is not larger than the address space *)
+let S2N_ESGD_BLOCK_BOUND = prove
+ (`!(regions:(int64#num)list) (b:int64#num).
+     EX (contained b) regions /\ ALL (\(a,n). val a + n < 2 EXP 64) regions
+     ==> SND b < 2 EXP 64`,
+  GEN_TAC THEN REWRITE_TAC[FORALL_PAIR_THM] THEN
+  MAP_EVERY X_GEN_TAC [`p:int64`; `n:num`] THEN
+  SPEC_TAC(`regions:(int64#num)list`,`regions:(int64#num)list`) THEN
+  LIST_INDUCT_TAC THEN REWRITE_TAC[EX; ALL; SND] THEN
+  SPEC_TAC(`h:int64#num`,`h:int64#num`) THEN
+  REWRITE_TAC[FORALL_PAIR_THM] THEN
+  MAP_EVERY X_GEN_TAC [`a:int64`; `m:num`] THEN
+  REWRITE_TAC[] THEN STRIP_TAC THENL
+   [ASM_CASES_TAC `n = 0` THENL
+     [ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV; ALL_TAC] THEN
+    UNDISCH_TAC `contained (p:int64,n) (a:int64,m)` THEN
+    REWRITE_TAC[CONTAINED_QFREE; DIMINDEX_64] THEN
+    SUBGOAL_THEN `0 < n` (fun th -> REWRITE_TAC[th]) THENL
+     [ASM_ARITH_TAC; ALL_TAC] THEN
+    SUBGOAL_THEN `m < 2 EXP 64` (fun th -> REWRITE_TAC[th]) THENL
+     [ASM_ARITH_TAC; ALL_TAC] THEN
+    ASM_ARITH_TAC;
+    FIRST_X_ASSUM MATCH_MP_TAC THEN ASM_REWRITE_TAC[]]);;
+
+let s2n_esgd_head_is nm th =
+  match fst(strip_comb(concl th)) with Const(n,_) -> n = nm | _ -> false;;
+
+(* a region that the call only reads through pointers is read the same after *)
+(* the call: the image, the first page and the data segment are kept, and so *)
+(* are the live blocks of the application but for the 8 bytes at sec         *)
+let S2N_ESGD_FOREIGN_KEEP = prove
+ (`!pc (blocks:(int64#num)list) (sec:int64)
+    (cont:int64#num->num) (lh:(int64#num)list) (ra:int64) (rn:num)
+    (s:armstate) (s':armstate).
+     ALL (\blk. read (memory :> bytes blk) s = cont blk) lh /\
+     (!b. MEM b blocks ==> MEM b lh /\ SND b < 2 EXP 64) /\
+     S2N_CHV2_KEPT blocks cont sec s' /\
+     S2N_CHV2_FOREIGN pc blocks sec (ra,rn) /\
+     read (memory :> bytes(word 0,4096)) s' =
+     read (memory :> bytes(word 0,4096)) s /\
+     read (memory :> bytes(word pc,libs2n_size)) s' =
+     read (memory :> bytes(word pc,libs2n_size)) s /\
+     read (memory :> bytes(word(pc + libs2n_data),libs2n_data_size)) s' =
+     read (memory :> bytes(word(pc + libs2n_data),libs2n_data_size)) s
+     ==> read (memory :> bytes(ra,rn)) s' = read (memory :> bytes(ra,rn)) s`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  FIRST_X_ASSUM(fun th -> if s2n_esgd_head_is "S2N_CHV2_FOREIGN" th
+    then REPEAT_TCL STRIP_THM_THEN ASSUME_TAC
+           (REWRITE_RULE[S2N_CHV2_FOREIGN; EX] th) else NO_TAC) THENL
+   [MATCH_MP_TAC S2N_ESGD_SUB_KEEP THEN
+    EXISTS_TAC `word 0:int64` THEN EXISTS_TAC `4096` THEN
+    ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV;
+    MATCH_MP_TAC S2N_ESGD_SUB_KEEP THEN
+    EXISTS_TAC `word pc:int64` THEN EXISTS_TAC `libs2n_size:num` THEN
+    ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV;
+    MATCH_MP_TAC S2N_ESGD_SUB_KEEP THEN
+    EXISTS_TAC `word(pc + libs2n_data):int64` THEN
+    EXISTS_TAC `libs2n_data_size:num` THEN
+    ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV;
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(fun th -> if s2n_esgd_head_is "EX" th
+    then MP_TAC(REWRITE_RULE[GSYM EX_MEM; EXISTS_PAIR_THM] th)
+    else NO_TAC) THEN
+  DISCH_THEN(X_CHOOSE_THEN `bp:int64` (X_CHOOSE_THEN `bk:num`
+    STRIP_ASSUME_TAC)) THEN
+  SUBGOAL_THEN `MEM (bp:int64,bk:num) lh /\ bk < 2 EXP 64`
+  STRIP_ASSUME_TAC THENL
+   [FIRST_X_ASSUM(MP_TAC o SPEC `(bp:int64,bk:num)` o
+      check (fun th -> is_forall(concl th) &&
+         type_of(fst(dest_forall(concl th))) = `:int64#num`)) THEN
+    ASM_REWRITE_TAC[SND]; ALL_TAC] THEN
+  SUBGOAL_THEN `read (memory :> bytes(bp:int64,bk:num)) s = cont (bp,bk)`
+  ASSUME_TAC THENL
+   [FIRST_X_ASSUM(MP_TAC o REWRITE_RULE[GSYM ALL_MEM] o
+      check (fun th -> s2n_esgd_head_is "ALL" th)) THEN
+    DISCH_THEN(MP_TAC o SPEC `(bp:int64,bk:num)`) THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(MP_TAC o REWRITE_RULE[S2N_CHV2_KEPT] o
+    check (s2n_esgd_head_is "S2N_CHV2_KEPT")) THEN
+  STRIP_TAC THEN
+  ASM_CASES_TAC `bp:int64 = sec` THENL
+   [FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    FIRST_X_ASSUM(MP_TAC o SPEC `bk:num` o
+      check (fun th -> is_forall (concl th) &&
+        (let (v,_) = dest_forall (concl th) in type_of v = `:num`))) THEN
+    ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+    SUBGOAL_THEN `read (memory :> bytes(word_add sec (word 8),bk - 8))
+                    (s':armstate) =
+                  read (memory :> bytes(word_add sec (word 8),bk - 8))
+                    (s:armstate)` ASSUME_TAC THENL
+     [MATCH_MP_TAC(SPECL [`sec:int64`; `bk:num`; `cont:int64#num->num`;
+                    `s:armstate`; `s':armstate`] S2N_ESGD_SEC_KEEP) THEN
+      CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;
+      ALL_TAC] THEN
+    MATCH_MP_TAC S2N_ESGD_SUB_KEEP THEN
+    EXISTS_TAC `word_add (sec:int64) (word 8)` THEN
+    EXISTS_TAC `bk - 8` THEN
+    REPEAT CONJ_TAC THENL
+     [ASM_ARITH_TAC;
+      MATCH_MP_TAC S2N_ESGD_CONT_SEC8 THEN
+      REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;
+      FIRST_ASSUM ACCEPT_TAC];
+    FIRST_X_ASSUM(MP_TAC o REWRITE_RULE[GSYM ALL_MEM] o
+      check (fun th -> s2n_esgd_head_is "ALL" th &&
+        can (find_term (fun t -> t = `s':armstate`)) (concl th))) THEN
+    DISCH_THEN(MP_TAC o SPEC `(bp:int64,bk:num)`) THEN
+    ASM_REWRITE_TAC[FST] THEN DISCH_TAC THEN
+    MATCH_MP_TAC S2N_ESGD_SUB_KEEP THEN
+    EXISTS_TAC `bp:int64` THEN EXISTS_TAC `bk:num` THEN
+    ASM_REWRITE_TAC[]]);;
+
+(* the regions of the schemes of the preferences are foreign regions *)
+let S2N_ESGD_SCH_FOREIGN = prove
+ (`!pc (blocks:(int64#num)list) (sec:int64) (mp:(int64#num)list)
+    (pol:int64) (psk:int64) (ocs:int64) (gp:int64) (ids:int64) (cnt:byte)
+    (override:int64) (cpolicy:int64) (a_prefs:int64) (a_sarr:int64)
+    (a_sch:num->int64) (a_curve:num->int64) (a_count:num) (dc:num->int64)
+    (a_ch:num->int64) (a_hd:num->int64).
+     ALL (S2N_CHV2_FOREIGN pc blocks sec)
+       (S2N_CHV2_READSET override cpolicy pol a_prefs a_count a_sarr a_sch
+          a_curve dc a_ch a_hd psk ocs mp gp cnt ids) /\
+     ~(override = word 0 /\ cpolicy = word 0) /\ ~(a_prefs = word 0)
+     ==> !i. i < a_count ==> ~(a_sch i = word 0)
+             ==> S2N_CHV2_FOREIGN pc blocks sec (a_sch i,56)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN X_GEN_TAC `i:num` THEN DISCH_TAC THEN
+  DISCH_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o check (s2n_esgd_head_is "ALL")) THEN
+  ASM_REWRITE_TAC[S2N_CHV2_READSET; ALL_APPEND; ALL;
+                  S2N_ESGD_ALL_LIST_OF_SEQ] THEN
+  REPEAT STRIP_TAC THEN
+  FIRST_ASSUM(fun th ->
+    let th1 = MP (SPEC `i:num` th) (ASSUME `i < a_count`) in
+    ACCEPT_TAC (REWRITE_RULE[S2N_CHV2_BLK;
+                  ASSUME `~((a_sch:num->int64) i = word 0)`] th1)));;
+
+let S2N_ESGD_CONT20 = prove
+ (`!p:int64. contained (word_add p (word 20),4) (p,56)`,
+  GEN_TAC THEN REWRITE_TAC[CONTAINED_QFREE; DIMINDEX_64] THEN
+  REWRITE_TAC[WORD_RULE `word_sub (word_add (p:int64) (word 20)) p = word 20`;
+              VAL_WORD; DIMINDEX_64] THEN
+  CONV_TAC NUM_REDUCE_CONV);;
+
+let S2N_ESGD_B32_KEEP = prove
+ (`!(a:int64) (s:armstate) (s':armstate).
+     read (memory :> bytes(a,4)) s' = read (memory :> bytes(a,4)) s
+     ==> read (memory :> bytes32 a) s' = read (memory :> bytes32 a) s`,
+  REPEAT STRIP_TAC THEN
+  REWRITE_TAC[GSYM VAL_EQ; S2N_ESGD_VAL_BYTES] THEN ASM_REWRITE_TAC[]);;
+
+(* the algorithm fields of the schemes of the preferences, as the            *)
+(* precondition has them at the state s, are the same at the state s'        *)
+let S2N_ESGD_F_REL = prove
+ (`!pc (blocks:(int64#num)list) (sec:int64)
+    (cont:int64#num->num) (lh:(int64#num)list) (mp:(int64#num)list)
+    (pol:int64) (psk:int64) (ocs:int64) (gp:int64) (ids:int64) (cnt:byte)
+    (override:int64) (cpolicy:int64) (a_prefs:int64) (a_sarr:int64)
+    (a_sch:num->int64) (a_curve:num->int64) (a_count:num) (dc:num->int64)
+    (a_ch:num->int64) (a_hd:num->int64) (a_alg:num->int32)
+    (s:armstate) (s':armstate).
+     ALL (S2N_CHV2_FOREIGN pc blocks sec)
+       (S2N_CHV2_READSET override cpolicy pol a_prefs a_count a_sarr a_sch
+          a_curve dc a_ch a_hd psk ocs mp gp cnt ids) /\
+     ALL (\blk. read (memory :> bytes blk) s = cont blk) lh /\
+     (!b. MEM b blocks ==> MEM b lh /\ SND b < 2 EXP 64) /\
+     S2N_CHV2_KEPT blocks cont sec s' /\
+     read (memory :> bytes(word 0,4096)) s' =
+     read (memory :> bytes(word 0,4096)) s /\
+     read (memory :> bytes(word pc,libs2n_size)) s' =
+     read (memory :> bytes(word pc,libs2n_size)) s /\
+     read (memory :> bytes(word(pc + libs2n_data),libs2n_data_size)) s' =
+     read (memory :> bytes(word(pc + libs2n_data),libs2n_data_size)) s /\
+     (~(override = word 0 /\ cpolicy = word 0)
+      ==> ~(a_prefs = word 0)
+          ==> !i. i < a_count ==> ~(a_sch i = word 0)
+                  ==> read (memory :> bytes32 (word_add (a_sch i) (word 20)))
+                        s = a_alg i)
+     ==> (~(override = word 0 /\ cpolicy = word 0)
+          ==> ~(a_prefs = word 0)
+              ==> !i. i < a_count ==> ~(a_sch i = word 0)
+                      ==> read (memory :> bytes32 (word_add (a_sch i)
+                            (word 20))) s' = a_alg i)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN DISCH_TAC THEN DISCH_TAC THEN
+  X_GEN_TAC `i:num` THEN DISCH_TAC THEN DISCH_TAC THEN
+  SUBGOAL_THEN `read (memory :> bytes32 (word_add ((a_sch:num->int64) i)
+                  (word 20))) (s':armstate) =
+                read (memory :> bytes32 (word_add (a_sch i) (word 20)))
+                  (s:armstate)` SUBST1_TAC THENL
+   [MATCH_MP_TAC S2N_ESGD_B32_KEEP THEN
+    MATCH_MP_TAC S2N_ESGD_SUB_KEEP THEN
+    EXISTS_TAC `(a_sch:num->int64) i` THEN EXISTS_TAC `56` THEN
+    REWRITE_TAC[S2N_ESGD_CONT20] THEN CONJ_TAC THENL
+     [CONV_TAC NUM_REDUCE_CONV; ALL_TAC] THEN
+    MP_TAC(SPECL [`pc:num`; `blocks:(int64#num)list`; `sec:int64`;
+                  `cont:int64#num->num`; `lh:(int64#num)list`;
+                  `(a_sch:num->int64) i`; `56`; `s:armstate`; `s':armstate`]
+      S2N_ESGD_FOREIGN_KEEP) THEN
+    ANTS_TAC THENL
+     [REPEAT CONJ_TAC THEN TRY(FIRST_ASSUM ACCEPT_TAC) THEN
+      MP_TAC(SPECL [`pc:num`; `blocks:(int64#num)list`; `sec:int64`;
+        `mp:(int64#num)list`; `pol:int64`; `psk:int64`; `ocs:int64`;
+        `gp:int64`; `ids:int64`; `cnt:byte`; `override:int64`;
+        `cpolicy:int64`; `a_prefs:int64`; `a_sarr:int64`;
+        `a_sch:num->int64`; `a_curve:num->int64`; `a_count:num`;
+        `dc:num->int64`; `a_ch:num->int64`; `a_hd:num->int64`]
+        S2N_ESGD_SCH_FOREIGN) THEN
+      ASM_REWRITE_TAC[] THEN
+      DISCH_THEN(MP_TAC o SPEC `i:num`) THEN ASM_REWRITE_TAC[];
+      DISCH_THEN ACCEPT_TAC];
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th -> is_imp(concl th) &&
+      is_neg(fst(dest_imp(concl th))))) THEN
+  ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(MP_TAC o SPEC `i:num`) THEN ASM_REWRITE_TAC[]);;
+
+(* a theorem about a computation keeps a fact about the final state that     *)
+(* follows from the initial state, the final state of the postcondition and  *)
+(* the frame: the postcondition gets the fact as a conjunct                  *)
+let S2N_ESGD_ENSURES_POST_REL = prove
+ (`!(step:A->A->bool) (P:A->bool) (Q:A->bool) (G:A->bool) (C:A->A->bool).
+     (!s s'. P s /\ Q s' /\ C s s' ==> G s') /\ ensures step P Q C
+     ==> ensures step P (\s. Q s /\ G s) C`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[ensures] THEN STRIP_TAC THEN
+  X_GEN_TAC `s:A` THEN DISCH_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o SPEC `s:A`) THEN ASM_REWRITE_TAC[] THEN
+  MP_TAC(ISPECL [`step:A->A->bool`; `\s':A. Q s' /\ (C:A->A->bool) s s'`;
+                 `\s':A. (Q s' /\ G s') /\ (C:A->A->bool) s s'`]
+    EVENTUALLY_MONO) THEN
+  ANTS_TAC THENL
+   [X_GEN_TAC `s':A` THEN BETA_TAC THEN
+    DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC ASSUME_TAC) THEN
+    ASM_REWRITE_TAC[] THEN
+    FIRST_X_ASSUM(MP_TAC o SPECL [`s:A`; `s':A`]) THEN
+    ASM_REWRITE_TAC[];
+    DISCH_THEN(MP_TAC o SPEC `s:A`) THEN
+    MESON_TAC[]]);;
+
+(* ------------------------------------------------------------------------- *)
 (* C1: the steps.                                                            *)
 (*                                                                           *)
 (* J carried through the call, the precondition of the contract gives that   *)
@@ -1548,6 +2156,102 @@ let s2n_esgd_post_j = mk_abs(s2n_esgd_isv, mk_conj(s2n_esgd_ipost_b,
 
 let s2n_esgd_jabs = mk_abs(s2n_esgd_isv, s2n_esgd_j_s);;
 
+(* ------------------------------------------------------------------------- *)
+(* The algorithm fields of the schemes at the state after the call.          *)
+(*                                                                           *)
+(* The tie of the abstraction of the field of the stored scheme needs that   *)
+(* the schemes of the preferences keep their algorithm fields through the   *)
+(* call (a fact of the precondition at the entry state s, F). The relation   *)
+(* of the entry state s, the state s' after the call and the frame of the    *)
+(* theorem gives F at s' (S2N_ESGD_F_REL): the image, the first page and the *)
+(* data segment are kept by the frame (the three keep equations), and the    *)
+(* live blocks of the application by the postcondition (S2N_CHV2_KEPT).      *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_esgd_f_abs = mk_abs(s2n_esgd_isv, s2n_esgd_f_leaf);;
+
+let s2n_esgd_post_jf = mk_abs(s2n_esgd_isv,
+  mk_conj(mk_conj(s2n_esgd_ipost_b, s2n_esgd_j_s), s2n_esgd_f_leaf));;
+
+let s2n_esgd_post_rel =
+  BETA_RULE(ISPECL [`arm:armstate->armstate->bool`; s2n_esgd_pre_j;
+    s2n_esgd_post_j; s2n_esgd_f_abs; s2n_esgd_i_frame]
+    S2N_ESGD_ENSURES_POST_REL);;
+
+(* !s s'. (pre s /\ J s) /\ (post s' /\ J s') /\ frame s s' ==> F s' *)
+let s2n_esgd_frel_tm = lhand(lhand(concl s2n_esgd_post_rel));;
+
+(* the arguments of S2N_ESGD_F_REL, from the leaf of the antecedent with the *)
+(* foreign regions and the arguments of its read set, and from the leaf of   *)
+(* the precondition with the contents of the live blocks                     *)
+let s2n_esgd_var nm = find (fun v -> fst(dest_var v) = nm) s2n_esgd_vars;;
+
+let s2n_esgd_live_leaf =
+  find (fun c -> match strip_comb c with
+      (Const("ALL",_),[f;_]) ->
+        is_abs f && fst(dest_var(bndvar f)) = "blk"
+    | _ -> false) s2n_esgd_pre_mem;;
+
+let s2n_esgd_foreign_leaf =
+  find (fun c -> match strip_comb c with
+      (Const("ALL",_),[f;_]) -> s2n_esgd_head_name f = "S2N_CHV2_FOREIGN"
+    | _ -> false) s2n_esgd_ap_leaves;;
+
+let s2n_esgd_frel_args =
+  let args = snd(strip_comb s2n_esgd_foreign_leaf) in
+  let fa = snd(strip_comb(el 0 args)) and ra = snd(strip_comb(el 1 args)) in
+  let r k = el k ra in
+  [el 0 fa; el 1 fa; el 2 fa; s2n_esgd_var "cont"; rand s2n_esgd_live_leaf;
+   r 13; r 2; r 11; r 12; r 14; r 16; r 15; r 0; r 1; r 3; r 5; r 6; r 7;
+   r 4; r 8; r 9; r 10; s2n_esgd_var "a_alg"];;
+
+(* the live blocks of the application are live blocks, of a size below the  *)
+(* address space                                                             *)
+let S2N_ESGD_BLOCK_FACTS =
+  SUBGOAL_THEN `!b:int64#num. MEM b (blocks:(int64#num)list)
+                  ==> MEM b (live (h:H)) /\ SND b < 2 EXP 64` ASSUME_TAC THENL
+   [X_GEN_TAC `b:int64#num` THEN DISCH_TAC THEN
+    SUBGOAL_THEN `MEM (b:int64#num) (live (h:H))` ASSUME_TAC THENL
+     [FIRST_ASSUM(fun th ->
+        let th1 = MP (SPEC `b:int64#num` th)
+                     (ASSUME `MEM (b:int64#num) (blocks:(int64#num)list)`) in
+        ACCEPT_TAC(CONJUNCT1 th1));
+      ALL_TAC] THEN
+    CONJ_TAC THENL
+     [FIRST_ASSUM ACCEPT_TAC;
+      MATCH_MP_TAC S2N_ESGD_BLOCK_BOUND THEN
+      EXISTS_TAC `regions:(int64#num)list` THEN CONJ_TAC THENL
+       [MP_TAC(SPECL [`regions:(int64#num)list`; `align:num`;
+                      `heap_repr:H->armstate->bool`;
+                      `live:H->(int64#num)list`;
+                      `alloc:H->num->int64#H`; `free:H->int64->H`;
+                      `h:H`; `s:armstate`; `b:int64#num`]
+                     S2N_ESGD_LIVE_REGIONS) THEN
+        ANTS_TAC THENL [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC]
+          THEN DISCH_THEN ACCEPT_TAC;
+        FIRST_ASSUM ACCEPT_TAC]];
+    ALL_TAC];;
+
+(* the instance of S2N_ESGD_F_REL at the states s and s' *)
+let S2N_ESGD_F_REL_APPLY =
+  MP_TAC(SPECL (s2n_esgd_frel_args @ [`s:armstate`; `s':armstate`])
+               S2N_ESGD_F_REL) THEN
+  ANTS_TAC THENL [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISCH_THEN ACCEPT_TAC;;
+
+(* the relation: the facts of the states s and s' and of the frame give F at *)
+(* s' *)
+let S2N_ESGD_F_REL_TAC =
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(CONJUNCTS_THEN2
+    (fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th))
+    (CONJUNCTS_THEN2 STRIP_ASSUME_TAC ASSUME_TAC)) THEN
+  S2N_ESGD_KEEP_ONE `word 0:int64` `4096` THEN
+  S2N_ESGD_KEEP_ONE `word pc:int64` `libs2n_size:num` THEN
+  S2N_ESGD_KEEP_ONE `word(pc + libs2n_data):int64`
+    `libs2n_data_size:num` THEN
+  S2N_ESGD_BLOCK_FACTS THEN S2N_ESGD_F_REL_APPLY;;
+
 let S2N_ESGD_AP_TAC =
   REWRITE_TAC[S2N_ESGD_AP] THEN REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;;
 
@@ -1557,11 +2261,17 @@ let S2N_ESGD_PRE_IMP =
 
 let S2N_ESGD_POST_IMP =
   X_GEN_TAC `s:armstate` THEN BETA_TAC THEN
-  DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC ASSUME_TAC) THEN
+  DISCH_THEN(CONJUNCTS_THEN2 (CONJUNCTS_THEN2 ASSUME_TAC ASSUME_TAC)
+    ASSUME_TAC) THEN
   MP_TAC(SPECL s2n_esgd_pc_vars S2N_ESGD_POSTCONV) THEN
   ANTS_TAC THENL
-   [CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC ORELSE S2N_ESGD_AP_TAC;
-                    CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC];
+   [CONJ_TAC THENL
+     [FIRST_ASSUM ACCEPT_TAC ORELSE S2N_ESGD_AP_TAC;
+      CONJ_TAC THENL
+       [FIRST_ASSUM ACCEPT_TAC;
+        CONJ_TAC THENL
+         [FIRST_ASSUM ACCEPT_TAC;
+          CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC]]];
     ALL_TAC] THEN
   STRIP_TAC THEN REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;;
 
@@ -1570,18 +2280,21 @@ let S2N_ESGD_C1_FINISH =
     if concl kept_th <> s2n_esgd_keptj_tm then NO_TAC else
     FIRST_ASSUM(fun inst_th ->
       if concl inst_th <> s2n_esgd_i_ens then NO_TAC else
-      let lem = BETA_RULE(ISPECL [`arm:armstate->armstate->bool`;
-        s2n_esgd_i_pre; s2n_esgd_i_post; s2n_esgd_i_frame; s2n_esgd_jabs]
-        ENSURES_FRAME_INVARIANT) in
-      let thJ = MP lem (CONJ kept_th inst_th) in
-      ASSUME_TAC(REWRITE_RULE[s2n_esgd_ws1] thJ))) THEN
+      FIRST_ASSUM(fun rel_th ->
+        if concl rel_th <> s2n_esgd_frel_tm then NO_TAC else
+        let lem = BETA_RULE(ISPECL [`arm:armstate->armstate->bool`;
+          s2n_esgd_i_pre; s2n_esgd_i_post; s2n_esgd_i_frame; s2n_esgd_jabs]
+          ENSURES_FRAME_INVARIANT) in
+        let thJ = MP lem (CONJ kept_th inst_th) in
+        let thJF = MP s2n_esgd_post_rel (CONJ rel_th thJ) in
+        ASSUME_TAC(REWRITE_RULE[s2n_esgd_ws1] thJF)))) THEN
   MATCH_MP_TAC ENSURES_FRAME_SUBSUMED THEN EXISTS_TAC s2n_esgd_i_frame' THEN
   CONJ_TAC THENL
    [W(fun (asl,w) ->
       ALLOC_SUBSUMED_TAC (S2N_ESGD_FRAME_IDEMPOT_RULE (rand w)));
     ALL_TAC] THEN
   MATCH_MP_TAC ENSURES_PREPOSTCONDITION_THM THEN
-  EXISTS_TAC s2n_esgd_pre_j THEN EXISTS_TAC s2n_esgd_post_j THEN
+  EXISTS_TAC s2n_esgd_pre_j THEN EXISTS_TAC s2n_esgd_post_jf THEN
   CONJ_TAC THENL
    [S2N_ESGD_PRE_IMP;
     CONJ_TAC THENL [S2N_ESGD_POST_IMP; FIRST_ASSUM ACCEPT_TAC]];;
@@ -1601,7 +2314,10 @@ let S2N_ESGD_C1_FINISH =
 
 let s2n_esgd_nov = `nonoverlapping (sec:int64,8) (xa:int64,xl:num)`;;
 
-let s2n_esgd_pure = mk_conj(s2n_esgd_ap_tm, s2n_esgd_nov);;
+let s2n_esgd_nov_pg = `nonoverlapping (sec:int64,8) (word 0:int64,4096)`;;
+
+let s2n_esgd_pure = list_mk_conj [s2n_esgd_ap_tm; s2n_esgd_nov;
+  s2n_esgd_nov_pg];;
 
 let S2N_ESGD_UNFOLD_ASM c def =
   FIRST_ASSUM(fun th ->
@@ -1616,15 +2332,28 @@ let S2N_ESGD_C1_PURE_TAC =
     CONJ_TAC THENL
      [FIRST_ASSUM ACCEPT_TAC;
       S2N_ESGD_UNFOLD_ASM s2n_esgd_c_ap S2N_ESGD_AP THEN
-      MP_TAC(SPECL [`regions:(int64#num)list`; `align:num`;
-                    `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
-                    `alloc:H->num->int64#H`; `free:H->int64->H`;
-                    `h:H`; `s:armstate`; `sec:int64`; `xa:int64`; `xl:num`]
-                   S2N_ESGD_NOV_SEC_XA) THEN
-      ANTS_TAC THENL [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC]
-        THEN
-      DISCH_TAC THEN FIRST_ASSUM ACCEPT_TAC];
-    DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC ASSUME_TAC) THEN
+      CONJ_TAC THENL
+       [MP_TAC(SPECL [`regions:(int64#num)list`; `align:num`;
+                      `heap_repr:H->armstate->bool`;
+                      `live:H->(int64#num)list`;
+                      `alloc:H->num->int64#H`; `free:H->int64->H`;
+                      `h:H`; `s:armstate`; `sec:int64`; `xa:int64`;
+                      `xl:num`]
+                     S2N_ESGD_NOV_SEC_XA) THEN
+        ANTS_TAC THENL [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC]
+          THEN
+        DISCH_TAC THEN FIRST_ASSUM ACCEPT_TAC;
+        MP_TAC(SPECL [`regions:(int64#num)list`; `align:num`;
+                      `heap_repr:H->armstate->bool`;
+                      `live:H->(int64#num)list`;
+                      `alloc:H->num->int64#H`; `free:H->int64->H`;
+                      `h:H`; `s:armstate`; `sec:int64`; `word 0:int64`;
+                      `4096`]
+                     S2N_ESGD_NOV_SEC_XA) THEN
+        ANTS_TAC THENL [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC]
+          THEN
+        DISCH_TAC THEN FIRST_ASSUM ACCEPT_TAC]];
+    DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
     S2N_ESGD_UNFOLD_ASM s2n_esgd_c_ap S2N_ESGD_AP THEN
     S2N_ESGD_UNFOLD_ASM s2n_esgd_c_w S2N_ESGD_W];;
 
@@ -1653,6 +2382,8 @@ let S2N_ESGD_C1_TAC =
   S2N_ESGD_EXPAND_EXPLICIT THEN DISCH_TAC THEN
   SUBGOAL_THEN s2n_esgd_keptj_tm ASSUME_TAC THENL
    [S2N_ESGD_KEPT_J_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN s2n_esgd_frel_tm ASSUME_TAC THENL
+   [S2N_ESGD_F_REL_TAC; ALL_TAC] THEN
   S2N_ESGD_C1_FINISH;;
 
 let S2N_ESGD_C1 = prove(s2n_esgd_part_stmt (el 0 s2n_esgd_parts),
@@ -1698,29 +2429,12 @@ let S2N_ESGD_CHOOSE_ALL =
 (* 34, the NUL byte of the application protocol, the pointers) are detached. *)
 (* ------------------------------------------------------------------------- *)
 
-let s2n_esgd_find_asm asl c = snd(find (fun (_,th) -> concl th = c) asl);;
-
 let s2n_esgd_chosen v = mk_var(fst(dest_var v) ^ "0", type_of v);;
 
 (* instantiate a universal statement with the chosen variables *)
 let s2n_esgd_spec_chosen th =
   let vs = fst(strip_forall(concl th)) in
   SPECL (map s2n_esgd_chosen vs) th;;
-
-(* a conjunction of assumptions, with the structure of the term *)
-let rec s2n_esgd_conj_of asl t =
-  if is_conj t then
-    (let (l,r) = dest_conj t in
-     CONJ (s2n_esgd_conj_of asl l) (s2n_esgd_conj_of asl r))
-  else
-    (try s2n_esgd_find_asm asl t with Failure _ ->
-       (Printf.printf "NOT FOUND: %s\n%!" (s2n_esgd_short t 300); failwith
-         "conj_of"));;
-
-(* detach an implication whose antecedent is a conjunction of assumptions *)
-let s2n_esgd_detach asl th =
-  let (a,_) = dest_imp(concl th) in
-  MP th (s2n_esgd_conj_of asl a);;
 
 let s2n_esgd_kt_facts asl =
   let kt = s2n_esgd_find_asm asl s2n_esgd_kt_inst in
@@ -1761,20 +2475,6 @@ let S2N_ESGD_CC_PIECE = prove
 (* ------------------------------------------------------------------------- *)
 (* Reads of a word of the connection as fields of its contents (a number).   *)
 (* ------------------------------------------------------------------------- *)
-
-let S2N_ESGD_VAL_BYTES = prove
- (`(!(a:int64) s. val(read (memory :> bytes8 a) s) =
-                  read (memory :> bytes(a,1)) s) /\
-   (!(a:int64) s. val(read (memory :> bytes16 a) s) =
-                  read (memory :> bytes(a,2)) s) /\
-   (!(a:int64) s. val(read (memory :> bytes32 a) s) =
-                  read (memory :> bytes(a,4)) s) /\
-   (!(a:int64) s. val(read (memory :> bytes64 a) s) =
-                  read (memory :> bytes(a,8)) s)`,
-  REWRITE_TAC[READ_COMPONENT_COMPOSE; BYTES8_WBYTES; BYTES16_WBYTES;
-              BYTES32_WBYTES; BYTES64_WBYTES; VAL_READ_WBYTES; DIMINDEX_8;
-              DIMINDEX_16; DIMINDEX_32; DIMINDEX_64] THEN
-  CONV_TAC NUM_REDUCE_CONV);;
 
 let s2n_esgd_field_lemma ty nm m =
   prove(parse_term(Printf.sprintf
@@ -2361,8 +3061,8 @@ let S2N_ESGD_KK = s2n_esgd_mk_keep_lemmas s2n_esgd_fk;;
 (* The heap after the call.                                                  *)
 (*                                                                           *)
 (* The representation of the heap is kept when the bytes of the regions of   *)
-(* the allocator are kept (a clause of the allocator model), and a live      *)
-(* block lies in a region.                                                   *)
+(* the allocator are kept (a clause of the allocator model); a live block    *)
+(* lies in a region (S2N_ESGD_LIVE_REGIONS, above).                          *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_ESGD_HEAP_KEEP = prove
@@ -2384,26 +3084,6 @@ let S2N_ESGD_HEAP_KEEP = prove
     X_GEN_TAC `x:int64` THEN STRIP_TAC THEN
     FIRST_X_ASSUM(MP_TAC o SPEC `x:int64`) THEN ASM_REWRITE_TAC[];
     DISCH_THEN ACCEPT_TAC]);;
-
-let S2N_ESGD_LIVE_REGIONS = prove
- (`!regions align (heap_repr:H->armstate->bool) live alloc free h s b.
-     allocator_model regions align heap_repr live alloc free /\
-     heap_repr h s /\ MEM b (live h)
-     ==> EX (contained b) regions`,
-  REPEAT STRIP_TAC THEN
-  FIRST_X_ASSUM(fun am ->
-    if (match fst(strip_comb(concl am)) with Const("allocator_model",_) -> true
-      | _ -> false) then
-      MP_TAC(SPECL [`h:H`; `s:armstate`]
-                   (el 0 (CONJUNCTS(REWRITE_RULE[allocator_model] am))))
-    else NO_TAC) THEN
-  ASM_REWRITE_TAC[] THEN
-  REWRITE_TAC[GSYM ALL_MEM] THEN
-  DISCH_THEN(MP_TAC o CONJUNCT1) THEN
-  DISCH_THEN(MP_TAC o SPEC `b:int64#num`) THEN
-  ASM_REWRITE_TAC[] THEN
-  SPEC_TAC(`b:int64#num`,`b:int64#num`) THEN
-  REWRITE_TAC[FORALL_PAIR_THM] THEN SIMP_TAC[]);;
 
 let S2N_ESGD_NOV_SUB = prove
  (`!(e:int64) c NES x.
@@ -3232,19 +3912,6 @@ let S2N_ESGD_FOREIGN_NOV = prove
     REWRITE_TAC[GSYM ALL_MEM] THEN X_GEN_TAC `b:int64#num` THEN DISCH_TAC THEN
     ONCE_REWRITE_TAC[S2N_ESGD_NOV_SYM] THEN
     FIRST_X_ASSUM MATCH_MP_TAC THEN ASM_REWRITE_TAC[]]);;
-
-let S2N_ESGD_ALL_LIST_OF_SEQ = prove
- (`!(P:A->bool) f n. ALL P (list_of_seq f n) <=> (!i. i < n ==> P (f i))`,
-  GEN_TAC THEN GEN_TAC THEN INDUCT_TAC THEN
-  REWRITE_TAC[list_of_seq; ALL; ALL_APPEND; LT] THEN
-  ASM_REWRITE_TAC[] THEN
-  EQ_TAC THENL
-   [REPEAT STRIP_TAC THEN ASM_CASES_TAC `i:num = n` THEN ASM_REWRITE_TAC[] THEN
-    FIRST_X_ASSUM(MP_TAC o SPEC `i:num`) THEN ASM_REWRITE_TAC[] THEN
-    ANTS_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN ASM_REWRITE_TAC[];
-    REPEAT STRIP_TAC THENL
-     [FIRST_X_ASSUM MATCH_MP_TAC THEN ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC;
-      FIRST_X_ASSUM(MP_TAC o SPEC `n:num`) THEN ASM_REWRITE_TAC[]]]);;
 
 (* the evidence: facts about regions apart from the window                  *)
 let s2n_esgd_win_tm = `(word_sub (esp:int64) (word NES),NES)`;;
