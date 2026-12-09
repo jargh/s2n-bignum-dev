@@ -544,6 +544,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_server_finished_send_ws_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_client_finished_recv_ws_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_hello_request_validate_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_finish_read_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_finish_read_glue_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_validate_ek_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_add_overflow_ek_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_reserve_space_ek_proof.ml";;
