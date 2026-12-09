@@ -716,15 +716,14 @@ let S2N_HCC_SPLICE_OUT = prove
 
 (* the fields of the first piece of the connection after PG *)
 let S2N_HCC_PIECE_FIELD = prove
- (`!(conn:int64) c1 v1 v2 v3 c2 (s:armstate) ccp k.
-     S2N_CHV2_PIECES conn
-       (s2n_prch_splice_gcc13_O2 c1 0 900 [596,8,v1; 660,16,v2; 748,8,v3])
-       c2 s /\
+ (`!(conn:int64) c1 v1 v2 v3 (s:armstate) ccp k.
+     read (memory :> bytes(word_add conn (word 4),900)) s =
+       s2n_prch_splice_gcc13_O2 c1 0 900 [596,8,v1; 660,16,v2; 748,8,v3] /\
      s2n_elp_bytes_gcc13_O2 ccp 4 900 = c1 /\
      604 <= k /\ k + 8 <= 660
      ==> read (memory :> bytes64 (word_add conn (word (4 + k)))) s =
          word (s2n_elp_bytes_gcc13_O2 ccp (4 + k) 8)`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[S2N_CHV2_PIECES] THEN STRIP_TAC THEN
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
   MP_TAC(SPECL [`word_add conn (word 4):int64`; `900`;
      `s2n_prch_splice_gcc13_O2 c1 0 900 [596,8,v1; 660,16,v2; 748,8,v3]`;
      `k:num`; `s:armstate`] S2N_CHB_READ_BYTES64) THEN
@@ -763,13 +762,11 @@ let S2N_HCC_PIECE_FIELD = prove
   ASM_REWRITE_TAC[MOD_MOD_REFL]);;
 
 let S2N_HCC_CURVE_STORED = prove
- (`!(conn:int64) c1 c2 v1 v2 v3 (s:armstate).
-     S2N_CHV2_PIECES conn
-       (s2n_prch_splice_gcc13_O2 c1 0 900 [596,8,v1; 660,16,v2; 748,8,v3])
-       c2 s
+ (`!(conn:int64) c1 v1 v2 v3 (s:armstate).
+     read (memory :> bytes(word_add conn (word 4),900)) s =
+       s2n_prch_splice_gcc13_O2 c1 0 900 [596,8,v1; 660,16,v2; 748,8,v3]
      ==> read (memory :> bytes64(word_add conn (word 600))) s = word v1`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[S2N_CHV2_PIECES] THEN
-  DISCH_THEN(MP_TAC o CONJUNCT1) THEN
+  REPEAT GEN_TAC THEN
   DISCH_THEN(fun th -> MP_TAC(MATCH_MP (SPECL
     [`word_add conn (word 4):int64`; `900`;
      `s2n_prch_splice_gcc13_O2 c1 0 900 [596,8,v1; 660,16,v2; 748,8,v3]`;
@@ -1381,7 +1378,7 @@ let S2N_HCC_GROUP_AUX_STMT =
    (ecnt:byte) (ecv:num->int64) (eids:num->int16) (oldc:num->int64)
    (csz:num->byte) (zs:(int16#byte list#bool)list) (cc:int64) (chosen:int64)
    (conn:int64) (config:int64) (override:int64) (cpolicy:int64) (pol:int64)
-   (eccp:int64) (ecurves:int64) (ccp:num) (c1:num) (c2:num) (v2:num)
+   (eccp:int64) (ecurves:int64) (ccp:num) (c1:num) (v2:num)
    (v3:num) (s:armstate).
     tls_msg_ch (tls_handshake (word 1:byte,body)) = SOME ch /\
     tls_ch_groups ch = SOME gs /\
@@ -1411,9 +1408,9 @@ let S2N_HCC_GROUP_AUX_STMT =
           (word 0) zs /\
     ~(chosen = word 0) /\
     s2n_chb_good_curve cfg ch (val ecnt) ecv eids chosen /\
-    S2N_CHV2_PIECES conn
-     (s2n_prch_splice_gcc13_O2 c1 0 900
-       [596,8,val chosen; 660,16,v2; 748,8,v3]) c2 s
+    read (memory :> bytes(word_add conn (word 4),900)) s =
+    s2n_prch_splice_gcc13_O2 c1 0 900
+      [596,8,val chosen; 660,16,v2; 748,8,v3]
     ==> tls_group_legal cfg ch
           (read (memory :> bytes16
             (read (memory :> bytes64 (word_add conn (word 600))) s)) s) /\
@@ -1472,7 +1469,7 @@ let S2N_HCC_GROUP_AUX = prove
   (* the pointer and its code *)
   SUBGOAL_THEN `read (memory :> bytes64 (word_add conn (word 600))) s = chosen`
     (LABEL_TAC "C600") THENL
-   [MP_TAC(SPECL [`conn:int64`; `c1:num`; `c2:num`; `val (chosen:int64)`;
+   [MP_TAC(SPECL [`conn:int64`; `c1:num`; `val (chosen:int64)`;
       `v2:num`; `v3:num`; `s:armstate`] S2N_HCC_CURVE_STORED) THEN
     ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
     REWRITE_TAC[WORD_VAL] THEN DISCH_THEN ACCEPT_TAC; ALL_TAC] THEN
@@ -1504,7 +1501,7 @@ let S2N_HCC_GROUP_AUX = prove
   SUBGOAL_THEN `read (memory :> bytes64 (word_add conn (word 648))) s = cc`
     (LABEL_TAC "C648") THENL
    [MP_TAC(SPECL [`conn:int64`; `c1:num`; `val (chosen:int64)`; `v2:num`;
-      `v3:num`; `c2:num`; `s:armstate`; `ccp:num`; `644`] S2N_HCC_PIECE_FIELD)
+      `v3:num`; `s:armstate`; `ccp:num`; `644`] S2N_HCC_PIECE_FIELD)
         THEN
     ANTS_TAC THENL
      [REPEAT CONJ_TAC THENL
@@ -1564,7 +1561,7 @@ let S2N_HCC_GROUP_AUX = prove
                   s2n_sg_curve_slot_gcc13_O2 (val (ecnt:byte)) ecv eids gs
                     oldc j` (LABEL_TAC "RS") THENL
      [MP_TAC(SPECL [`conn:int64`; `c1:num`; `val (chosen:int64)`; `v2:num`;
-        `v3:num`; `c2:num`; `s:armstate`; `ccp:num`; `612 + 8 * j`]
+        `v3:num`; `s:armstate`; `ccp:num`; `612 + 8 * j`]
         S2N_HCC_PIECE_FIELD) THEN
       ANTS_TAC THENL
        [REPEAT CONJ_TAC THENL
@@ -1743,7 +1740,7 @@ let S2N_HCC_GROUP_ALL_STMT =
    (d0:int16) (d1:int16) (d2:int16) (d3:int16) (idv:num) (cnt:byte)
    (gp:int64) (cid:int16) (config:int64) (override:int64) (cpolicy:int64)
    (pol:int64) (eccp:int64) (ecurves:int64) (sm:int32) (conn:int64)
-   (c1:num) (c2:num) (v2:num) (v3:num) (ccp:num) (s:armstate).
+   (c1:num) (v2:num) (v3:num) (ccp:num) (s:armstate).
     tls_msg_ch (tls_handshake (word 1:byte,body)) = SOME ch /\
     tls_ch_groups ch = SOME gs /\
     s2n_cfg_rel pkv ka kl conn cfg s /\
@@ -1792,11 +1789,11 @@ let S2N_HCC_GROUP_ALL_STMT =
                      (val cnt)) /\
     s2n_prch_sel_ok_gcc13_O2 sc skg kd sm /\
     ~(config = word 0) /\ ~(override = word 0 /\ cpolicy = word 0) /\
-    S2N_CHV2_PIECES conn
-     (s2n_prch_splice_gcc13_O2 c1 0 900
-       [596,8,val(if kd = 1 \/ kd = 2 then word 0
-                  else if kd = 3 then cc else if kd = 4 then x2 else sc);
-        660,16,v2; 748,8,v3]) c2 s
+    read (memory :> bytes(word_add conn (word 4),900)) s =
+    s2n_prch_splice_gcc13_O2 c1 0 900
+      [596,8,val(if kd = 1 \/ kd = 2 then word 0
+                 else if kd = 3 then cc else if kd = 4 then x2 else sc);
+       660,16,v2; 748,8,v3]
     ==> tls_group_legal cfg ch
           (read (memory :> bytes16
             (read (memory :> bytes64 (word_add conn (word 600))) s)) s) /\
@@ -1966,7 +1963,7 @@ let S2N_HCC_GROUP_ALL = prove
       else if kd = 4 then x2 else sc):int64`;
     `conn:int64`; `config:int64`; `override:int64`; `cpolicy:int64`;
     `pol:int64`; `eccp:int64`; `ecurves:int64`; `ccp:num`; `c1:num`;
-    `c2:num`; `v2:num`; `v3:num`; `s:armstate`] S2N_HCC_GROUP_AUX) THEN
+    `v2:num`; `v3:num`; `s:armstate`] S2N_HCC_GROUP_AUX) THEN
   ANTS_TAC THENL
    [REPEAT CONJ_TAC THEN
     TRY(FIRST_ASSUM ACCEPT_TAC) THEN TRY(USE_THEN "ECURVES" ACCEPT_TAC) THEN

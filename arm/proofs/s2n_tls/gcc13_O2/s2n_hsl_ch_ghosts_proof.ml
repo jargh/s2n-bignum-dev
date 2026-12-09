@@ -10,13 +10,14 @@
 (* handler of the ClientHello, from the invariant, and the lemmas assembled  *)
 (* from them (S2N_HSL_CH_CHR_ANTPRE, S2N_HSL_CH_ES_ANTPRE, S2N_HSL_CH_ESD).  *)
 (* The group B79P is proved in s2n_hsl_ch_b79p_proof.ml (needed above); the  *)
-(* group B79 and the callbacks CB stay assumed in the spec file.             *)
+(* callbacks CB stay assumed in the spec file.                               *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_ghosts_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_trace.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_decode.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_skmono_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_skmono2_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_fcm_regs_kv.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_choices_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_b79p_proof.ml";;
@@ -790,7 +791,9 @@ let S2N_HSL_CH_B04_TAC =
   MP_TAC S2N_HSL_CH_CARVE_INST THEN
   ANTS_TAC THENL [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
   STRIP_TAC THEN
-  CONJ_TAC THENL [UNDISCH_TAC `sk <= 2000` THEN ARITH_TAC; ALL_TAC] THEN
+  CONJ_TAC THENL
+   [UNDISCH_TAC(subst [mk_small_numeral s2n_skmax,`skmax:num`]
+                      `sk <= skmax`) THEN ARITH_TAC; ALL_TAC] THEN
   REPEAT CONJ_TAC THEN
   FIRST [FIRST_ASSUM ACCEPT_TAC; REFL_TAC;
          REWRITE_TAC[PAIR] THEN NO_TAC];;
@@ -1367,7 +1370,8 @@ let S2N_HSL_CH_DHX_TBL k : tactic =
   CONV_TAC(DEPTH_CONV NUM_SUB_CONV) THEN ASM_REWRITE_TAC[];;
 let S2N_HSL_CH_DHX_FIN : tactic =
   FIRST
-   [UNDISCH_TAC `sk <= 2000` THEN ARITH_TAC;
+   [UNDISCH_TAC(subst [mk_small_numeral s2n_skmax,`skmax:num`]
+                      `sk <= skmax`) THEN ARITH_TAC;
     ASM_REWRITE_TAC[] THEN NO_TAC;
     S2N_HSL_CH_DHX_TBL 1074704 THEN NO_TAC;
     S2N_HSL_CH_DHX_TBL 1107472 THEN NO_TAC;
@@ -2558,28 +2562,15 @@ let S2N_HSL_CH_B11_TAC =
 (* B09: the domain-name map of the configuration and the lookup of a name.   *)
 (* The conjuncts: the contract of the lookup (the map is a hash table that   *)
 (* the lookup of the image is stated for, with its pieces in blocks of the   *)
-(* allocator: C1 at the window 4096 from the contracts of AWS-LC at the      *)
-(* window sk of the environment, by the monotonicity in the window and the   *)
-(* proved contract of the lookup), the representation (C2, C5: the           *)
+(* allocator: C1 at the window 4096 from the digest contracts of the small   *)
+(* class of the environment (the window 3072), by the monotonicity in the    *)
+(* window (S2N_SKM2_*, to 4096 - 352) and the proved contract of the lookup),*)
+(* the representation (C2, C5: the                                           *)
 (* hypothesis MAPG), the values of the entries (C3: 32 bytes apart from the *)
 (* connection, from the foreign footprint of s2n_int_heap; C4: the four     *)
 (* pointers of a value are NULL or the default certificates, from the map    *)
 (* part of s2n_cfg_ok).                                                      *)
 (* ------------------------------------------------------------------------- *)
-
-let S2N_HSL_CH_FCM_MONO_STMT =
- `!(pc:num) (sk:num) (w:num) (tga:int64) (mcf:int64) (nwf:int64) (dif:int64)
-    (mdf:int64) (duf:int64) (szf:int64) (fnf:int64) (xff:int64) (fcf:int64)
-    (mds:num->int64) (H:num->byte list->byte list) (ka:int64) (kl:num)
-    (mdr:num->int64->num->byte list->bool) (ko:num->K) (tlsb:int64)
-    (ea:int64) (el:num) (ev:num).
-     sk <= w /\
-     s2n_fcm_lookup_regs_contract_gcc13_O2 pc sk tga mcf nwf dif mdf duf szf
-       fnf xff fcf mds H ka kl mdr ko tlsb ea el ev
-     ==> s2n_fcm_lookup_regs_contract_gcc13_O2 pc w tga mcf nwf dif mdf duf
-          szf fnf xff fcf mds H ka kl mdr ko tlsb ea el ev`;;
-let S2N_HSL_CH_FCM_MONO = prove(S2N_HSL_CH_FCM_MONO_STMT,
-  S2N_SKM_CONTRACT_TAC s2n_fcm_lookup_regs_contract_gcc13_O2);;
 
 (* EXISTS_TAC with the variable of the goal of that name (the type of a     *)
 (* quotation would be a fresh variable)                                      *)
@@ -3217,18 +3208,29 @@ let s2n_hsl_ch_heap_ms (asl:(string*thm) list) : term =
       Const("s2n_int_heap",_),_ -> true | _ -> false) asl in
   el 5 (snd(strip_comb(concl th)));;
 
+(* the digest contracts at the window 4096 - 352 from those of the small    *)
+(* class at s2n_skw                                                          *)
+let S2N_HSL_CH_SKM2_STEP : tactic =
+  FIRST (map (fun lem ->
+    MATCH_MP_TAC lem THEN EXISTS_TAC (mk_small_numeral s2n_skw) THEN
+    CONJ_TAC THENL [ARITH_TAC; FIRST_ASSUM ACCEPT_TAC] THEN NO_TAC)
+   [S2N_SKM2_EVP_MD_CTX_NEW; S2N_SKM2_EVP_DIGESTINIT_EX;
+    S2N_SKM2_EVP_MD_CTX_MD; S2N_SKM2_EVP_DIGESTUPDATE;
+    S2N_SKM2_EVP_MD_CTX_SIZE; S2N_SKM2_EVP_DIGESTFINAL_EX;
+    S2N_SKM2_EVP_DIGESTFINALXOF; S2N_SKM2_EVP_MD_CTX_FREE]);;
+
 let S2N_HSL_CH_B09_C1_TAC =
-  S2N_HSL_CH_START [s2n_lib_prims; s2n_lib_digest; s2n_lib_libc;
-                    s2n_hash_sizes_law] THEN
-  MATCH_MP_TAC S2N_HSL_CH_FCM_MONO THEN
-  EXISTS_TAC `sk + 352` THEN CONJ_TAC THENL
-   [UNDISCH_TAC `sk <= 2000` THEN ARITH_TAC; ALL_TAC] THEN
-  MATCH_MP_TAC S2N_FCM_LOOKUP_REGS_PAIR_CONTRACT THEN
-  EXISTS_TAC `HL:num->num` THEN S2N_HSL_CH_EXISTS_VAR "mo" THEN
+  S2N_HSL_CH_START [s2n_lib_prims; s2n_lib_small; s2n_lib_digest;
+                    s2n_lib_libc; s2n_hash_sizes_law] THEN
+  MATCH_MP_TAC(GEN_ALL(CONV_RULE(DEPTH_CONV NUM_ADD_CONV)
+    (INST [`3744`,`sk:num`]
+          (SPEC_ALL S2N_FCM_LOOKUP_REGS_PAIR_CONTRACT)))) THEN
+  REPEAT(FIRST [S2N_HSL_CH_EXISTS_VAR "HL"; S2N_HSL_CH_EXISTS_VAR "mo"]) THEN
   REPEAT CONJ_TAC THEN
   FIRST [FIRST_ASSUM ACCEPT_TAC;
          FIRST_ASSUM(MP_TAC o CONJUNCT1 o MATCH_MP S2N_HSL_CH_KO_TIES) THEN
-         DISCH_THEN ACCEPT_TAC];;
+         DISCH_THEN ACCEPT_TAC;
+         S2N_HSL_CH_SKM2_STEP];;
 
 let S2N_HSL_CH_B09_C2_TAC =
   S2N_HSL_CH_INTRO_NG [] THEN FIRST_ASSUM ACCEPT_TAC;;
@@ -4816,6 +4818,598 @@ let S2N_HSL_CH_B08_TAC =
   s2n_hsl_ch_parts_tac [S2N_HSL_CH_B08_C1; S2N_HSL_CH_B08_C2];;
 
 (* ------------------------------------------------------------------------- *)
+(* B79: the leaves of the antecedent of s2n_client_hello_recv about the      *)
+(* hello that the library decodes from the message and about the connection *)
+(* after the parse (S2N_CHV2_PARSED). C1 to C4: the shape of the decoded     *)
+(* hello (it has an extensions block, by the scope of the abstract machine:  *)
+(* the exit classes of the message are excluded, and the other fields are    *)
+(* those of the decode); C5 to C8: the table of the extension types of the   *)
+(* library (the types, their receive functions and the functions for a       *)
+(* missing extension are objects of the image, relocated pointers of the     *)
+(* loader, and the IANA values are in the list of the supported extensions); *)
+(* C9 to C12, C16 to C21: the bytes of the connection that the parse keeps   *)
+(* (each lies in a kept range of S2N_CHV2_PARSE_KEEP and is a ghost of the   *)
+(* entry state); C13 to C15: the flags byte and the blob of the cipher       *)
+(* suites of the parsed hello (clauses of S2N_CHV2_PARSED and of its fields).*)
+(* ------------------------------------------------------------------------- *)
+
+
+let S2N_HSL_CH_ELP_MOD_DIV = prove
+ (`!x a b n. b + n <= a
+     ==> ((x MOD 2 EXP a) DIV 2 EXP b) MOD 2 EXP n =
+         (x DIV 2 EXP b) MOD 2 EXP n`,
+  REPEAT STRIP_TAC THEN
+  SUBGOAL_THEN `2 EXP a = 2 EXP b * 2 EXP (a - b)` SUBST1_TAC THENL
+   [REWRITE_TAC[GSYM EXP_ADD] THEN AP_TERM_TAC THEN ASM_ARITH_TAC;
+    ALL_TAC] THEN
+  REWRITE_TAC[GSYM DIV_MOD; MOD_MOD_EXP_MIN] THEN
+  SUBGOAL_THEN `MIN (a - b) n = n` SUBST1_TAC THENL
+   [ASM_ARITH_TAC; REFL_TAC]);;
+
+let S2N_HSL_CH_ELP_SUB = prove
+ (`!c c' p l k n.
+     s2n_elp_bytes_gcc13_O2 c p l = s2n_elp_bytes_gcc13_O2 c' p l /\
+     p <= k /\ k + n <= p + l
+     ==> s2n_elp_bytes_gcc13_O2 c k n = s2n_elp_bytes_gcc13_O2 c' k n`,
+  REPEAT STRIP_TAC THEN
+  SUBGOAL_THEN `!d. s2n_elp_bytes_gcc13_O2 d k n =
+      ((s2n_elp_bytes_gcc13_O2 d p l) DIV 2 EXP (8 * (k - p))) MOD
+      2 EXP (8 * n)` ASSUME_TAC THENL
+   [GEN_TAC THEN REWRITE_TAC[s2n_elp_bytes_gcc13_O2] THEN
+    MP_TAC(SPECL [`(d DIV 2 EXP (8 * p))`; `8 * l`; `8 * (k - p)`; `8 * n`]
+      S2N_HSL_CH_ELP_MOD_DIV) THEN
+    ANTS_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+    DISCH_THEN SUBST1_TAC THEN
+    REWRITE_TAC[DIV_DIV; GSYM EXP_ADD] THEN
+    SUBGOAL_THEN `8 * p + 8 * (k - p) = 8 * k` SUBST1_TAC THENL
+     [ASM_ARITH_TAC; REFL_TAC];
+    ALL_TAC] THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_HSL_CH_READ32 = prove
+ (`!(a:int64) n d k s.
+     read (memory :> bytes(a,n)) s = d /\ k + 4 <= n
+     ==> read (memory :> bytes32(word_add a (word k))) s =
+         word(d DIV 2 EXP (8 * k))`,
+  REPEAT STRIP_TAC THEN FIRST_X_ASSUM(SUBST1_TAC o SYM) THEN
+  GEN_REWRITE_TAC LAND_CONV [GSYM WORD_VAL] THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; BYTES32_WBYTES; VAL_READ_WBYTES;
+              DIMINDEX_32; READ_BYTES_DIV] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NUM_DIV_CONV) THEN
+  ONCE_REWRITE_TAC[GSYM WORD_MOD_SIZE] THEN
+  REWRITE_TAC[DIMINDEX_32; ARITH_RULE `32 = 8 * 4`; READ_BYTES_MOD] THEN
+  SUBGOAL_THEN `MIN (n - k) 4 = MIN 4 4` (fun th -> REWRITE_TAC[th]) THEN
+  ASM_ARITH_TAC);;
+
+let S2N_HSL_CH_READ8 = prove
+ (`!(a:int64) n d k s.
+     read (memory :> bytes(a,n)) s = d /\ k + 1 <= n
+     ==> read (memory :> bytes8(word_add a (word k))) s =
+         word(d DIV 2 EXP (8 * k))`,
+  REPEAT STRIP_TAC THEN FIRST_X_ASSUM(SUBST1_TAC o SYM) THEN
+  GEN_REWRITE_TAC LAND_CONV [GSYM WORD_VAL] THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; BYTES8_WBYTES; VAL_READ_WBYTES;
+              DIMINDEX_8; READ_BYTES_DIV] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NUM_DIV_CONV) THEN
+  ONCE_REWRITE_TAC[GSYM WORD_MOD_SIZE] THEN
+  PURE_REWRITE_TAC[DIMINDEX_8; ARITH_RULE `2 EXP 8 = 2 EXP (8 * 1)`;
+                   READ_BYTES_MOD] THEN
+  SUBGOAL_THEN `MIN (n - k) 1 = MIN 1 1` (fun th -> REWRITE_TAC[th]) THEN
+  ASM_ARITH_TAC);;
+
+let S2N_HSL_CH_KEPT64 = prove
+ (`!(conn:int64) (c0:num) (c0e:num) (s:armstate) (k:num) (g:int64) (p:num)
+    (l:num).
+     read (memory :> bytes(conn,4280)) s = c0e /\
+     read (memory :> bytes64(word_add conn (word k))) s = g /\
+     s2n_elp_bytes_gcc13_O2 c0 p l = s2n_elp_bytes_gcc13_O2 c0e p l /\
+     p <= k /\ k + 8 <= p + l /\ k + 8 <= 4280
+     ==> word(s2n_elp_bytes_gcc13_O2 c0 k 8) = g`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`c0:num`; `c0e:num`; `p:num`; `l:num`; `k:num`; `8`]
+    S2N_HSL_CH_ELP_SUB) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  DISCH_THEN SUBST1_TAC THEN
+  MP_TAC(SPECL [`conn:int64`; `4280`; `c0e:num`; `k:num`; `s:armstate`]
+    S2N_HSL_CH_READ64) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  FIRST_X_ASSUM(fun th ->
+    if rand(concl th) = `g:int64` then
+      DISCH_THEN(fun r -> SUBST1_TAC(TRANS (SYM th) r))
+    else NO_TAC) THEN
+  GEN_REWRITE_TAC (RAND_CONV) [GSYM WORD_MOD_SIZE] THEN
+  REWRITE_TAC[DIMINDEX_64; s2n_elp_bytes_gcc13_O2] THEN
+  CONV_TAC NUM_REDUCE_CONV);;
+
+let S2N_HSL_CH_KEPT32 = prove
+ (`!(conn:int64) (c0:num) (c0e:num) (s:armstate) (k:num) (g:int32) (p:num)
+    (l:num).
+     read (memory :> bytes(conn,4280)) s = c0e /\
+     read (memory :> bytes32(word_add conn (word k))) s = g /\
+     s2n_elp_bytes_gcc13_O2 c0 p l = s2n_elp_bytes_gcc13_O2 c0e p l /\
+     p <= k /\ k + 4 <= p + l /\ k + 4 <= 4280
+     ==> word(s2n_elp_bytes_gcc13_O2 c0 k 4) = g`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`c0:num`; `c0e:num`; `p:num`; `l:num`; `k:num`; `4`]
+    S2N_HSL_CH_ELP_SUB) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  DISCH_THEN SUBST1_TAC THEN
+  MP_TAC(SPECL [`conn:int64`; `4280`; `c0e:num`; `k:num`; `s:armstate`]
+    S2N_HSL_CH_READ32) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  FIRST_X_ASSUM(fun th ->
+    if rand(concl th) = `g:int32` then
+      DISCH_THEN(fun r -> SUBST1_TAC(TRANS (SYM th) r))
+    else NO_TAC) THEN
+  GEN_REWRITE_TAC (RAND_CONV) [GSYM WORD_MOD_SIZE] THEN
+  REWRITE_TAC[DIMINDEX_32; s2n_elp_bytes_gcc13_O2] THEN
+  CONV_TAC NUM_REDUCE_CONV);;
+
+let S2N_HSL_CH_KEPT8 = prove
+ (`!(conn:int64) (c0:num) (c0e:num) (s:armstate) (k:num) (g:byte) (p:num)
+    (l:num).
+     read (memory :> bytes(conn,4280)) s = c0e /\
+     read (memory :> bytes8(word_add conn (word k))) s = g /\
+     s2n_elp_bytes_gcc13_O2 c0 p l = s2n_elp_bytes_gcc13_O2 c0e p l /\
+     p <= k /\ k + 1 <= p + l /\ k + 1 <= 4280
+     ==> word(s2n_elp_bytes_gcc13_O2 c0 k 1) = g`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`c0:num`; `c0e:num`; `p:num`; `l:num`; `k:num`; `1`]
+    S2N_HSL_CH_ELP_SUB) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  DISCH_THEN SUBST1_TAC THEN
+  MP_TAC(SPECL [`conn:int64`; `4280`; `c0e:num`; `k:num`; `s:armstate`]
+    S2N_HSL_CH_READ8) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  FIRST_X_ASSUM(fun th ->
+    if rand(concl th) = `g:byte` then
+      DISCH_THEN(fun r -> SUBST1_TAC(TRANS (SYM th) r))
+    else NO_TAC) THEN
+  GEN_REWRITE_TAC (RAND_CONV) [GSYM WORD_MOD_SIZE] THEN
+  REWRITE_TAC[DIMINDEX_8; s2n_elp_bytes_gcc13_O2] THEN
+  CONV_TAC NUM_REDUCE_CONV);;
+
+let S2N_HSL_CH_B79_PARSED_TAC : tactic =
+  REPEAT GEN_TAC THEN DISCH_TAC THEN GEN_TAC THEN DISCH_TAC THEN
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  FIRST_ASSUM(MP_TAC o check (s2n_hsl_ch_is_head "S2N_CHV2_PARSED")) THEN
+  REWRITE_TAC[S2N_CHV2_PARSED; S2N_CHV2_PARSE_KEEP; ALL] THEN
+  CONV_TAC(DEPTH_CONV GEN_BETA_CONV) THEN
+  DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS);;
+
+let s2n_hsl_ch_kept_tac (kept:thm) (k:term) (g:term) : tactic =
+  FIRST (map (fun (p,l) ->
+    MP_TAC(SPECL [`conn:int64`; `c0:num`; `c0e:num`; `s:armstate`; k; g;
+                  mk_small_numeral p; mk_small_numeral l] kept) THEN
+    ANTS_TAC THENL
+     [REPEAT CONJ_TAC THEN
+      FIRST [FIRST_ASSUM ACCEPT_TAC; ARITH_TAC;
+             (FIRST_ASSUM(fun th -> if concl th = `t < 4` then
+                MP_TAC th else NO_TAC) THEN ARITH_TAC)] THEN NO_TAC;
+      DISCH_THEN ACCEPT_TAC])
+    [(0,128); (162,1734); (1900,852); (3592,688)]);;
+
+let s2n_hsl_ch_b79_kept_leaf kept k g : tactic =
+  S2N_HSL_CH_START [] THEN S2N_HSL_CH_B79_PARSED_TAC THEN
+  s2n_hsl_ch_kept_tac kept k g;;
+
+let S2N_HSL_CH_B79_C10_TAC =
+  s2n_hsl_ch_b79_kept_leaf S2N_HSL_CH_KEPT8 `1505` `fwc:byte`;;
+
+let S2N_HSL_CH_B79_C11_TAC =
+  s2n_hsl_ch_b79_kept_leaf S2N_HSL_CH_KEPT64 `8` `config:int64`;;
+
+let S2N_HSL_CH_B79_C12_TAC =
+  s2n_hsl_ch_b79_kept_leaf S2N_HSL_CH_KEPT64 `176` `sec:int64`;;
+
+let S2N_HSL_CH_B79_C16_TAC =
+  s2n_hsl_ch_b79_kept_leaf S2N_HSL_CH_KEPT64 `16` `override:int64`;;
+
+let S2N_HSL_CH_B79_C17_TAC =
+  s2n_hsl_ch_b79_kept_leaf S2N_HSL_CH_KEPT64 `1592` `psk:int64`;;
+
+let S2N_HSL_CH_B79_C18_TAC =
+  s2n_hsl_ch_b79_kept_leaf S2N_HSL_CH_KEPT32 `92` `mode:int32`;;
+
+let S2N_HSL_CH_B79_C19_TAC =
+  s2n_hsl_ch_b79_kept_leaf S2N_HSL_CH_KEPT32 `2032` `mn:int32`;;
+
+let S2N_HSL_CH_B79_C13_TAC =
+  S2N_HSL_CH_START [] THEN S2N_HSL_CH_B79_PARSED_TAC THEN
+  FIRST_ASSUM ACCEPT_TAC;;
+
+let S2N_HSL_CH_B79_BLOB_TAC : tactic =
+  S2N_HSL_CH_START [] THEN S2N_HSL_CH_B79_PARSED_TAC THEN
+  FIRST_ASSUM(MP_TAC o check (s2n_hsl_ch_is_head "S2N_CHV2_FIELDS")) THEN
+  REWRITE_TAC[S2N_CHV2_FIELDS; S2N_CHV2_BLOB] THEN
+  CONV_TAC(DEPTH_CONV NUM_ADD_CONV) THEN
+  DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+  FIRST_ASSUM(fun th ->
+    if is_eq(concl th) && is_comb(lhand(concl th)) &&
+       (match concl th with
+          Comb(Comb(Const("=",_),Comb(Const("s2n_get_client_hello_gcc13_O2",_),
+              _)),_) -> true
+        | _ -> false)
+    then ASSUME_TAC(MATCH_MP S2N_HSL_CH_HELLO_SOME th) else NO_TAC) THEN
+  ASM_REWRITE_TAC[tls_ch_sid; tls_ch_suites; option_DISTINCT];;
+
+let S2N_HSL_CH_B79_C14_TAC = S2N_HSL_CH_B79_BLOB_TAC;;
+
+let S2N_HSL_CH_B79_C15_TAC = S2N_HSL_CH_B79_BLOB_TAC;;
+
+let S2N_HSL_CH_B79_C20_TAC =
+  S2N_HSL_CH_START [] THEN S2N_HSL_CH_B79_PARSED_TAC THEN
+  X_GEN_TAC `t:num` THEN DISCH_TAC THEN
+  SUBGOAL_THEN `read (memory :> bytes64 (word_add (conn:int64)
+      (word(1440 + 8 * t)))) (s:armstate) = (fem:num->int64) t`
+  ASSUME_TAC THENL
+   [FIRST_ASSUM(MP_TAC o SPEC `t:num` o check (fun th ->
+      is_forall(concl th) && free_in `fem:num->int64` (concl th) &&
+      free_in `conn:int64` (concl th))) THEN
+    DISCH_THEN(fun th -> ACCEPT_TAC(MP th (ASSUME `t < 4`))); ALL_TAC] THEN
+  s2n_hsl_ch_kept_tac S2N_HSL_CH_KEPT64 `1440 + 8 * t`
+                      `(fem:num->int64) t`;;
+
+let S2N_HSL_CH_B79_C21_TAC =
+  S2N_HSL_CH_START [] THEN S2N_HSL_CH_B79_PARSED_TAC THEN
+  X_GEN_TAC `t:num` THEN DISCH_TAC THEN
+  SUBGOAL_THEN `read (memory :> bytes64 (word_add (conn:int64)
+      (word(1472 + 8 * t)))) (s:armstate) = (fwm:num->int64) t`
+  ASSUME_TAC THENL
+   [FIRST_ASSUM(MP_TAC o SPEC `t:num` o check (fun th ->
+      is_forall(concl th) && free_in `fwm:num->int64` (concl th) &&
+      free_in `conn:int64` (concl th))) THEN
+    DISCH_THEN(fun th -> ACCEPT_TAC(MP th (ASSUME `t < 4`))); ALL_TAC] THEN
+  s2n_hsl_ch_kept_tac S2N_HSL_CH_KEPT64 `1472 + 8 * t`
+                      `(fwm:num->int64) t`;;
+
+let S2N_HSL_CH_BODY_EQ = prove
+ (`!(bdata:int64) (rc:int32) (wc:int32) (bsize:int32) (body:byte list)
+    (l:byte list) (s:armstate).
+     read (memory :> bytelist(word_add bdata (word(val rc)),LENGTH body)) s =
+     body /\
+     wc = word(val rc + LENGTH body) /\
+     val rc + LENGTH body <= val bsize /\
+     LENGTH body < 2 EXP 24 /\
+     read (memory :> bytelist(word_add bdata (word(val rc)),
+                              val(word_sub wc rc))) s = l
+     ==> l = body /\ LENGTH l = val(word_sub wc rc)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN `val(word_sub wc rc:int32) = LENGTH(body:byte list)`
+  ASSUME_TAC THENL
+   [SUBGOAL_THEN `word_sub wc rc:int32 = word(LENGTH(body:byte list))`
+    SUBST1_TAC THENL
+     [FIRST_X_ASSUM(fun th -> if is_eq(concl th) && lhs(concl th) = `wc:int32`
+                    then SUBST1_TAC th else NO_TAC) THEN
+      GEN_REWRITE_TAC (LAND_CONV o RAND_CONV) [GSYM WORD_VAL] THEN
+      CONV_TAC WORD_RULE;
+      ALL_TAC] THEN
+    REWRITE_TAC[VAL_WORD; DIMINDEX_32] THEN MATCH_MP_TAC MOD_LT THEN
+    MP_TAC(ISPEC `bsize:int32` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_32] THEN
+    ASM_ARITH_TAC;
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th -> is_eq(concl th) &&
+                                          rand(concl th) = `l:byte list`)) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_THEN(SUBST1_TAC o SYM) THEN
+  ASM_REWRITE_TAC[] THEN
+  ASM_MESON_TAC[]);;
+
+let S2N_HSL_CH_SCOPE2 = prove
+ (`!P cfg ms (body:byte list) hv hr hsid hcs hcm hes hrest.
+     s2n_get_client_hello_gcc13_O2 body =
+       SOME(ClientHello hv hr hsid hcs hcm hes,hrest) /\
+     LENGTH body < 2 EXP 24 /\
+     ~tls_exit_msg P cfg ms (tls_handshake (word 1:byte,body))
+     ==> ?es. hes = SOME es /\ ~(tls_find_ext (word 43) es = NONE) /\
+              tls_find_ext (word 42) es = NONE`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN
+   `tls_ch_in_scope (ClientHello hv hr hsid hcs [word 0] hes)`
+  ASSUME_TAC THENL
+   [MP_TAC(SPECL [`body:byte list`;
+                  `ClientHello hv hr hsid hcs hcm hes`;
+                  `hrest:byte list`] S2N_CHB_MSG_CH_HS) THEN
+    ANTS_TAC THENL
+     [CONJ_TAC THENL
+       [REWRITE_TAC[tls_handshake_wf; tls_bounded] THEN
+        ASM_ARITH_TAC;
+        ASM_REWRITE_TAC[]];
+      ALL_TAC] THEN
+    REWRITE_TAC[tls_ch_repair] THEN DISCH_TAC THEN
+    UNDISCH_TAC `~tls_exit_msg P cfg ms (tls_handshake (word 1:byte,body))`
+      THEN
+    REWRITE_TAC[tls_exit_msg; NOT_EXISTS_THM] THEN
+    DISCH_THEN(MP_TAC o SPEC
+      `ClientHello hv hr hsid hcs [word 0] hes`) THEN
+    ASM_REWRITE_TAC[] THEN REWRITE_TAC[tls_exit_ch; DE_MORGAN_THM] THEN
+    STRIP_TAC THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  MP_TAC(ISPEC `hes:tls_exts option` (cases "option")) THEN
+  DISCH_THEN(DISJ_CASES_THEN2 SUBST_ALL_TAC
+    (X_CHOOSE_THEN `es:tls_exts` SUBST_ALL_TAC)) THENL
+   [UNDISCH_TAC `tls_ch_in_scope (ClientHello hv hr hsid hcs [word 0] NONE)`
+    THEN REWRITE_TAC[tls_ch_in_scope; tls_ch_ext; tls_ch_versions;
+                     tls_ext_supported_versions; tls_opt_decode; tls_opt_mem];
+    EXISTS_TAC `es:tls_exts` THEN REWRITE_TAC[] THEN
+    UNDISCH_TAC
+      `tls_ch_in_scope (ClientHello hv hr hsid hcs [word 0] (SOME es))` THEN
+    REWRITE_TAC[tls_ch_in_scope; tls_ch_ext; tls_ch_versions;
+                tls_ext_early_data; tls_ext_supported_versions] THEN
+    STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
+    DISCH_TAC THEN
+    UNDISCH_TAC `tls_opt_mem (word 0x0304:int16)
+       (tls_opt_decode tls_get_supported_versions_client
+          (tls_find_ext (word 43) es))` THEN
+    ASM_REWRITE_TAC[tls_opt_decode; tls_opt_mem]]);;
+
+(* word(pc + a) is not 0 when 0 < a and pc + a < 2 EXP 64 *)
+let S2N_HSL_CH_WORD_NZ = prove
+ (`!pc a. 0 < a /\ pc + a < 2 EXP 64 ==> ~(word(pc + a):int64 = word 0)`,
+  REPEAT STRIP_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o AP_TERM `val:int64->num`) THEN
+  REWRITE_TAC[VAL_WORD; VAL_WORD_0; DIMINDEX_64] THEN
+  SUBGOAL_THEN `(pc + a) MOD 2 EXP 64 = pc + a` SUBST1_TAC THENL
+   [MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  ASM_ARITH_TAC);;
+
+(* the addresses of the 20 types of the extensions of the ClientHello (list  *)
+(* 0 of the library), in the order of the list                               *)
+let s2n_hsl_ch_ext_addrs =
+  [1028024; 1027984; 1027704; 1027944; 1027864; 1027544; 1028616; 1027584;
+   1027824; 1027744; 1027904; 1028104; 1027784; 1018480; 1027624; 1018560;
+   1028656; 1018400; 1027664; 1018440];;
+
+(* the slots of the table: the array of list 0, its slots, the fields recv  *)
+(* and if_missing of each type                                               *)
+let s2n_hsl_ch_tab_slots =
+  1048888 :: map (fun j -> 1028416 + 8 * j) (0--19) @
+  flat(map (fun a -> [a + 16; a + 32]) s2n_hsl_ch_ext_addrs);;
+
+(* the equations tys k = word(pc + a), iana k = word i, recvx k = word(pc + *)
+(* r), mfn k = word(pc + m) from the table fact (with n = 20 and the array   *)
+(* arr = word(pc + 1028416) substituted) and the slot facts                  *)
+let s2n_hsl_ch_tab_eqs (k:int) (asl:(string*thm)list) : thm list =
+  let kk = mk_small_numeral k in
+  let f1 = snd(find (fun (_,th) ->
+      let c = concl th in
+      is_forall c && fst(dest_forall c) = `j:num` &&
+      free_in `tys:num->int64` c && free_in `recvx:num->int64` c) asl) in
+  let inst = MP (SPEC kk f1) (EQT_ELIM(NUM_REDUCE_CONV(mk_binop
+    `(<):num->num->bool` kk `20`))) in
+  let cs = CONJUNCTS inst in
+  let find_fact l =
+    snd(find (fun (_,th) -> is_eq(concl th) && lhs(concl th) = l &&
+      is_comb(rhs(concl th)) &&
+      (try let r = rator(rhs(concl th)) in is_const r &&
+         fst(dest_const r) = "word" with _ -> false)) asl) in
+  let c_tys = s2n_hsl_ch_numnorm (el 0 cs) in
+  let e_tys = TRANS (SYM c_tys) (find_fact (lhs(concl c_tys))) in
+  let on_c i = REWRITE_RULE[e_tys] (el i cs) in
+  let c_iana = s2n_hsl_ch_numnorm (on_c 1) in
+  let c_recv = s2n_hsl_ch_numnorm (on_c 4) in
+  let c_mfn = s2n_hsl_ch_numnorm (on_c 5) in
+  [e_tys;
+   TRANS (SYM c_iana) (find_fact (lhs(concl c_iana)));
+   TRANS (SYM c_recv) (find_fact (lhs(concl c_recv)));
+   TRANS (SYM c_mfn) (find_fact (lhs(concl c_mfn)))];;
+
+let S2N_HSL_CH_B79_TAB_CONCL =
+ `n = 20 /\ (!j. j < n ==> ~((tys:num->int64) j = word 0) /\
+     ~((recvx:num->int64) j = word 0) /\ ~((mfn:num->int64) j = word 0) /\
+     MEM ((iana:num->int16) j) s2n_supported_extensions_gcc13_O2)`;;
+
+let S2N_HSL_CH_B79_TAB_STMT =
+  s2n_hsl_ch_mk_lemma [] [S2N_HSL_CH_B79_TAB_CONCL];;
+
+(* the goals of the table lemma, one for each type and field *)
+let S2N_HSL_CH_TAB_GOAL : tactic = fun (asl,w) ->
+  let k_of t = Num.int_of_num(dest_numeral t) in
+  if is_neg w then
+    let fk = lhand(rand w) in
+    let f,kk = dest_comb fk in
+    let eqs = s2n_hsl_ch_tab_eqs (k_of kk) asl in
+    let e = (match fst(dest_var f) with
+               "tys" -> el 0 eqs | "recvx" -> el 2 eqs | "mfn" -> el 3 eqs
+             | _ -> failwith "S2N_HSL_CH_TAB_GOAL") in
+    (SUBST1_TAC e THEN MATCH_MP_TAC S2N_HSL_CH_WORD_NZ THEN CONJ_TAC THENL
+      [ARITH_TAC;
+       FIRST [UNDISCH_TAC `pc + 1221912 <= 2 EXP 64`;
+              UNDISCH_TAC `pc + 1016080 + 205832 <= 2 EXP 64`] THEN
+       ARITH_TAC])
+    (asl,w)
+  else
+    let x = rand(rator w) in
+    let f,kk = dest_comb x in
+    let eqs = s2n_hsl_ch_tab_eqs (k_of kk) asl in
+    (SUBST1_TAC (el 1 eqs) THEN
+     REWRITE_TAC[s2n_supported_extensions_gcc13_O2; MEM] THEN
+     CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN REWRITE_TAC[])
+    (asl,w);;
+
+let S2N_HSL_CH_B79_TAB_TAC =
+  S2N_HSL_CH_START [s2n_srv_inv_pend_in; s2n_srv_mem_in; s2n_srv_env;
+                    s2n_lib_static; s2n_lib_static_ch; LET_DEF; LET_END_DEF]
+    THEN
+  ELF_RELOCATED_TAC ~defs:[s2n_srv_env_relocated]
+    ~select:(elf_slots_at s2n_hsl_ch_tab_slots) THEN
+  RULE_ASSUM_TAC s2n_hsl_ch_slot_norm THEN
+  RULE_ASSUM_TAC(CONV_RULE(DEPTH_CONV(NUM_ADD_CONV ORELSEC NUM_MULT_CONV)))
+    THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[ADD_0]) THEN
+  SUBGOAL_THEN `n = 20` ASSUME_TAC THENL
+   [FIRST_ASSUM(fun a74 ->
+      if concl a74 = `val (read (memory :> bytes8 (word (pc + 1048896)))
+                           (s:armstate)) = n`
+      then FIRST_ASSUM(fun a186 ->
+        if concl a186 = `read (memory :> bytes8 (word (pc + 1048896)))
+                          (s:armstate) = word 20`
+        then MP_TAC a74 THEN REWRITE_TAC[a186; VAL_WORD; DIMINDEX_8] THEN
+             CONV_TAC NUM_REDUCE_CONV THEN DISCH_THEN(ACCEPT_TAC o SYM)
+        else NO_TAC)
+      else NO_TAC);
+    ALL_TAC] THEN
+  SUBGOAL_THEN `(arr:int64) = word (pc + 1028416)` ASSUME_TAC THENL
+   [FIRST_ASSUM(fun a65 ->
+      if concl a65 = `read (memory :> bytes64 (word (pc + 1048888)))
+                       (s:armstate) = (arr:int64)`
+      then FIRST_ASSUM(fun a0 ->
+        if concl a0 = `read (memory :> bytes64 (word (pc + 1048888)))
+                        (s:armstate) = word (pc + 1028416)`
+        then ACCEPT_TAC(TRANS (SYM a65) a0) else NO_TAC)
+      else NO_TAC);
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(SUBST_ALL_TAC o check (fun th -> concl th = `n = 20`)) THEN
+  FIRST_X_ASSUM(SUBST_ALL_TAC o check (fun th ->
+    concl th = `(arr:int64) = word (pc + 1028416)`)) THEN
+  CONJ_TAC THENL [REFL_TAC; ALL_TAC] THEN
+  CONV_TAC EXPAND_CASES_CONV THEN REPEAT CONJ_TAC THEN
+  S2N_HSL_CH_TAB_GOAL;;
+
+let S2N_HSL_CH_B79_TAB =
+  prove(S2N_HSL_CH_B79_TAB_STMT, S2N_HSL_CH_B79_TAB_TAC);;
+
+let S2N_HSL_CH_B79_SHAPE_TAC : tactic =
+  REPEAT GEN_TAC THEN DISCH_TAC THEN REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> ASSUME_TAC th THEN
+    ASSUME_TAC(MATCH_MP S2N_HSL_CH_HELLO_SOME th)) THEN
+  ASM_REWRITE_TAC[tls_ch_suites; S2N_HSL_CH_EXTS];;
+
+let S2N_HSL_CH_B79_C2_TAC = S2N_HSL_CH_B79_SHAPE_TAC;;
+
+let S2N_HSL_CH_B79_C3_TAC = S2N_HSL_CH_B79_SHAPE_TAC;;
+
+let S2N_HSL_CH_B79_C4_TAC = S2N_HSL_CH_B79_SHAPE_TAC;;
+
+let S2N_HSL_CH_B79_TABLEAF_TAC : tactic =
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun ante ->
+    let tab = MATCH_MP (SPEC_ALL S2N_HSL_CH_B79_TAB) ante in
+    REPEAT GEN_TAC THEN DISCH_TAC THEN GEN_TAC THEN DISCH_TAC THEN
+    REPEAT GEN_TAC THEN DISCH_TAC THEN DISCH_TAC THEN DISCH_TAC THEN
+    X_GEN_TAC `j:num` THEN DISCH_TAC THEN
+    (fun g ->
+       let inst = MP (SPEC `j:num` (CONJUNCT2 tab))
+                     (ASSUME `j < n`) in
+       STRIP_ASSUME_TAC (REWRITE_RULE[CONJUNCT1 tab] inst) g) THEN
+    FIRST_ASSUM ACCEPT_TAC);;
+
+let S2N_HSL_CH_B79_C5_TAC = S2N_HSL_CH_B79_TABLEAF_TAC;;
+
+let S2N_HSL_CH_B79_C6_TAC = S2N_HSL_CH_B79_TABLEAF_TAC;;
+
+let S2N_HSL_CH_B79_C7_TAC = S2N_HSL_CH_B79_TABLEAF_TAC;;
+
+let S2N_HSL_CH_B79_C8_TAC = S2N_HSL_CH_B79_TABLEAF_TAC;;
+
+let S2N_HSL_CH_B79_C1_TAC =
+  S2N_HSL_CH_START [s2n_srv_inv_pend_in; s2n_srv_mem_in; s2n_srv_int_core;
+                    s2n_int_fresh; s2n_int_misc; s2n_cfg_ok;
+                    s2n_srv_io_body; LET_DEF; LET_END_DEF] THEN
+  RULE_ASSUM_TAC(CONV_RULE(DEPTH_CONV NUM_ADD_CONV)) THEN
+  S2N_HSL_CH_GHNORM_TAC THEN
+  MP_TAC(SPECL [`bdata:int64`; `rc:int32`; `wc:int32`; `bsize:int32`;
+                `body:byte list`; `l:byte list`; `s:armstate`]
+               S2N_HSL_CH_BODY_EQ) THEN
+  ANTS_TAC THENL [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  STRIP_TAC THEN
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`P:tls_prims`; `cfgr:tls_cfg`;
+                `tls_ev_msgs (tls_g_tr g)`; `body:byte list`;
+                `hv:int16`; `hr:byte list`; `hsid:byte list`;
+                `hcs:int16 list`; `hcm:byte list`;
+                `hes:tls_exts option`; `hrest:byte list`]
+               S2N_HSL_CH_SCOPE2) THEN
+  ANTS_TAC THENL
+   [REPEAT CONJ_TAC THENL
+     [FIRST_ASSUM(fun lb -> if concl lb = `(l:byte list) = body` then
+        FIRST_ASSUM(fun dec ->
+          if concl dec = `s2n_get_client_hello_gcc13_O2 (l:byte list) =
+            SOME(ClientHello hv hr hsid hcs hcm hes,hrest)`
+          then ACCEPT_TAC(REWRITE_RULE[lb] dec) else NO_TAC)
+      else NO_TAC);
+      FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC];
+    ALL_TAC] THEN
+  DISCH_THEN(X_CHOOSE_THEN `es:tls_exts` STRIP_ASSUME_TAC) THEN
+  ASM_REWRITE_TAC[distinctness "option"];;
+
+let S2N_HSL_CH_B79_C9_TAC =
+  s2n_hsl_ch_b79_kept_leaf S2N_HSL_CH_KEPT8 `1504` `fex:byte`;;
+
+let S2N_HSL_CH_B79_C1 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 1, S2N_HSL_CH_B79_C1_TAC);;
+
+let S2N_HSL_CH_B79_C2 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 2, S2N_HSL_CH_B79_C2_TAC);;
+
+let S2N_HSL_CH_B79_C3 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 3, S2N_HSL_CH_B79_C3_TAC);;
+
+let S2N_HSL_CH_B79_C4 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 4, S2N_HSL_CH_B79_C4_TAC);;
+
+let S2N_HSL_CH_B79_C5 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 5, S2N_HSL_CH_B79_C5_TAC);;
+
+let S2N_HSL_CH_B79_C6 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 6, S2N_HSL_CH_B79_C6_TAC);;
+
+let S2N_HSL_CH_B79_C7 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 7, S2N_HSL_CH_B79_C7_TAC);;
+
+let S2N_HSL_CH_B79_C8 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 8, S2N_HSL_CH_B79_C8_TAC);;
+
+let S2N_HSL_CH_B79_C9 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 9, S2N_HSL_CH_B79_C9_TAC);;
+
+let S2N_HSL_CH_B79_C10 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 10, S2N_HSL_CH_B79_C10_TAC);;
+
+let S2N_HSL_CH_B79_C11 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 11, S2N_HSL_CH_B79_C11_TAC);;
+
+let S2N_HSL_CH_B79_C12 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 12, S2N_HSL_CH_B79_C12_TAC);;
+
+let S2N_HSL_CH_B79_C13 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 13, S2N_HSL_CH_B79_C13_TAC);;
+
+let S2N_HSL_CH_B79_C14 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 14, S2N_HSL_CH_B79_C14_TAC);;
+
+let S2N_HSL_CH_B79_C15 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 15, S2N_HSL_CH_B79_C15_TAC);;
+
+let S2N_HSL_CH_B79_C16 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 16, S2N_HSL_CH_B79_C16_TAC);;
+
+let S2N_HSL_CH_B79_C17 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 17, S2N_HSL_CH_B79_C17_TAC);;
+
+let S2N_HSL_CH_B79_C18 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 18, S2N_HSL_CH_B79_C18_TAC);;
+
+let S2N_HSL_CH_B79_C19 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 19, S2N_HSL_CH_B79_C19_TAC);;
+
+let S2N_HSL_CH_B79_C20 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 20, S2N_HSL_CH_B79_C20_TAC);;
+
+let S2N_HSL_CH_B79_C21 =
+  prove(s2n_hsl_ch_conj_stmt "B79" 21, S2N_HSL_CH_B79_C21_TAC);;
+
+
+let S2N_HSL_CH_B79_TAC =
+  s2n_hsl_ch_parts_tac
+   [S2N_HSL_CH_B79_C1; S2N_HSL_CH_B79_C2; S2N_HSL_CH_B79_C3;
+    S2N_HSL_CH_B79_C4; S2N_HSL_CH_B79_C5; S2N_HSL_CH_B79_C6;
+    S2N_HSL_CH_B79_C7; S2N_HSL_CH_B79_C8; S2N_HSL_CH_B79_C9;
+    S2N_HSL_CH_B79_C10; S2N_HSL_CH_B79_C11; S2N_HSL_CH_B79_C12;
+    S2N_HSL_CH_B79_C13; S2N_HSL_CH_B79_C14; S2N_HSL_CH_B79_C15;
+    S2N_HSL_CH_B79_C16; S2N_HSL_CH_B79_C17; S2N_HSL_CH_B79_C18;
+    S2N_HSL_CH_B79_C19; S2N_HSL_CH_B79_C20; S2N_HSL_CH_B79_C21];;
+
+(* ------------------------------------------------------------------------- *)
 (* B19: the stored first hello (raw message block, hello struct, handshake   *)
 (* flags of the retry). C1: no stored message means no block and no size;    *)
 (* C2: a stored message exists only after a HelloRetryRequest, in a growable *)
@@ -5174,8 +5768,8 @@ let S2N_HSL_CH_B19_TAC =
                         S2N_HSL_CH_B19_C3];;
 
 (* ------------------------------------------------------------------------- *)
-(* The group lemmas that are proved here (the others stay assumed in the     *)
-(* spec file: B79 and the callbacks CB; B79P is bound by its own file).      *)
+(* The group lemmas that are proved here (the callbacks CB stay assumed in   *)
+(* the spec file; B79P is bound by its own file).                            *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_hsl_ch_prove_group name tac =
@@ -5203,6 +5797,7 @@ let S2N_HSL_CH_B22 = s2n_hsl_ch_prove_group "B22" S2N_HSL_CH_B22_TAC;;
 let S2N_HSL_CH_B24 = s2n_hsl_ch_prove_group "B24" S2N_HSL_CH_B24_TAC;;
 let S2N_HSL_CH_B25 = s2n_hsl_ch_prove_group "B25" S2N_HSL_CH_B25_TAC;;
 let S2N_HSL_CH_B26 = s2n_hsl_ch_prove_group "B26" S2N_HSL_CH_B26_TAC;;
+let S2N_HSL_CH_B79 = s2n_hsl_ch_prove_group "B79" S2N_HSL_CH_B79_TAC;;
 
 let S2N_HSL_CH_EA01 = s2n_hsl_ch_prove_group "EA01" S2N_HSL_CH_EA01_TAC;;
 let S2N_HSL_CH_EA02 = s2n_hsl_ch_prove_group "EA02" S2N_HSL_CH_EA02_TAC;;

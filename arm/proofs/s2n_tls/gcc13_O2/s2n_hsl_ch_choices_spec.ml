@@ -14,7 +14,7 @@
 (* values that the post of s2n_process_client_hello                          *)
 (* (s2n_process_client_hello_gen_spec.ml) gives through its ghosts: the      *)
 (* selection of the suite (s2n_prch_res), the key share selection (kd), the  *)
-(* schemes (sa_err, sa_stored, sc_post) and the pieces of the connection     *)
+(* schemes (sa_err, sa_stored, sc_post) and the bytes of the connection      *)
 (* (S2N_CHV2_PIECES). The lemmas state the legality that the machine needs   *)
 (* (tls_suite_legal, tls_group_legal, tls_cert_legal of                      *)
 (* common/tls13_server_policy.ml) with the bridge lemmas of                  *)
@@ -205,12 +205,14 @@ let S2N_HCC_CHOSEN = assume_spec S2N_HCC_CHOSEN_STMT;;
 (* key share selection (kd: the curve cc of the key share of the client for  *)
 (* the kind 3, the preferred curve x2 for the kind 4 and the curve sc chosen *)
 (* from the groups of the client otherwise), from the slots p0 to p3 that    *)
-(* the supported_groups callback recorded (S2N_CHV2_PIECES with the splices  *)
-(* of the post, and the closure facts of the callbacks as hypotheses: slots, *)
-(* sc, cc as functions of the groups gs and shares zs of the hello). The     *)
-(* slots of the entry, oldc j for j < 4, are NULL for a first hello, and the *)
-(* curves of the first hello after a HelloRetryRequest; oldc is not given    *)
-(* above 4 (the positions after the slots are other fields of the            *)
+(* the supported_groups callback recorded (the bytes 4 to 903 of the         *)
+(* connection, the first piece of S2N_CHV2_PIECES, with the splices of the   *)
+(* post: only that piece, as the exit state of the handler writes inside the *)
+(* other pieces) and the closure facts of the callbacks as hypotheses:       *)
+(* slots, sc, cc as functions of the groups gs and shares zs of the hello.   *)
+(* The slots of the entry, oldc j for j < 4, are NULL for a first hello,     *)
+(* and the curves of the first hello after a HelloRetryRequest; oldc is not  *)
+(* given above 4 (the positions after the slots are other fields of the      *)
 (* connection), and the list of the curves of the policy has at most four    *)
 (* entries (the last hypothesis, val ecnt <= 4, of s2n_pol_ecc_le4).         *)
 (* ========================================================================= *)
@@ -226,7 +228,7 @@ let S2N_HCC_GROUP_STMT =
    (d0:int16) (d1:int16) (d2:int16) (d3:int16) (idv:num) (cnt:byte)
    (gp:int64) (cid:int16) (config:int64) (override:int64) (cpolicy:int64)
    (pol:int64) (eccp:int64) (ecurves:int64) (sm:int32) (conn:int64)
-   (c1:num) (c2:num) (v2:num) (v3:num) (ccp:num) (s:armstate).
+   (c1:num) (v2:num) (v3:num) (ccp:num) (s:armstate).
     tls_msg_ch (tls_handshake (word 1:byte,body)) = SOME ch /\
     tls_ch_groups ch = SOME gs /\
     s2n_cfg_rel pkv ka kl conn cfg s /\
@@ -276,11 +278,11 @@ let S2N_HCC_GROUP_STMT =
                      (val cnt)) /\
     s2n_prch_sel_ok_gcc13_O2 sc skg kd sm /\
     ~(config = word 0) /\ ~(override = word 0 /\ cpolicy = word 0) /\
-    S2N_CHV2_PIECES conn
-     (s2n_prch_splice_gcc13_O2 c1 0 900
-       [596,8,val(if kd = 1 \/ kd = 2 then word 0
-                  else if kd = 3 then cc else if kd = 4 then x2 else sc);
-        660,16,v2; 748,8,v3]) c2 s /\
+    read (memory :> bytes(word_add conn (word 4),900)) s =
+    s2n_prch_splice_gcc13_O2 c1 0 900
+      [596,8,val(if kd = 1 \/ kd = 2 then word 0
+                 else if kd = 3 then cc else if kd = 4 then x2 else sc);
+       660,16,v2; 748,8,v3] /\
     val ecnt <= 4
     ==> tls_group_legal cfg ch
           (read (memory :> bytes16
