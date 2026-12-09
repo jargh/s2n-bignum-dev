@@ -2002,13 +2002,13 @@ let s2n_hcpa_sid_derive (hs:thm list) : thm =
   MP b (CONJ msgch (CONJ val160 bytes_th));;
 
 let s2n_hcpa_out_derive (hs:thm list) : thm =
-  let [outp;agr;cd;ini_eq;ba;a1;blk;memini;nic;nis;p102;kept;c0e;chain;
-       mfl;pcs] = hs in
+  let [outp;agr;cd;ini_eq;cfg_eq;ba;a1;blk;memini;nic;nic2;nic3;nis;p102;
+       kept;c0e;chain;mfl;pcs] = hs in
   let (pk,cci,ccx,kps,c2eq,cn1,cn2) = s2n_hcpa_chain8 chain in
-  let kept' = REWRITE_RULE[blk; S2N_CHV2_KEPT] kept in
-  let memb = EQT_ELIM(REWRITE_CONV[blk; MEM_FILTER; memini; nic; FST]
-    `MEM (ini:int64,s2n_crypto_parameters_size)
-         (FILTER (\b. ~(FST b = cdata)) (live (h:H)))`) in
+  let kept' = REWRITE_RULE[S2N_CHV2_KEPT] kept in
+  let memb = EQT_ELIM(REWRITE_CONV[blk; MEM_FILTER; memini; nic; nic2; nic3;
+                                   FST]
+    `MEM (ini:int64,s2n_crypto_parameters_size) (blocks:(int64#num)list)`) in
   let kall = CONJUNCT1 kept' in
   let k1 = REWRITE_RULE[nis; FST]
     (BETA_RULE(SPEC `ini:int64,s2n_crypto_parameters_size`
@@ -2016,7 +2016,7 @@ let s2n_hcpa_out_derive (hs:thm list) : thm =
   let k2 = MP k1 memb in
   let p1 = BETA_RULE(SPEC `ini:int64,s2n_crypto_parameters_size`
     (REWRITE_RULE[GSYM ALL_MEM] p102)) in
-  let p2 = MP p1 memini in
+  let p2 = MP p1 memb in
   let bytes_ini = TRANS k2 (SYM p2) in
   (* the maximum fragment length *)
   let r = s2n_hcpa_pc_rd pcs 2 2064 in
@@ -2287,11 +2287,20 @@ let S2N_HCPA_NAME_MEM = prove
   REWRITE_TAC[MEM_EXISTS_EL] THEN
   EXISTS_TAC `i:num` THEN ASM_REWRITE_TAC[]);;
 
+(* the count of the signature schemes stays at most 128 as a byte *)
+
+let S2N_HCPA_VAL_BYTE_LE = prove
+ (`!n. n <= 128 ==> val(word n:byte) <= 128`,
+  GEN_TAC THEN DISCH_TAC THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_8] THEN
+  SUBGOAL_THEN `n MOD 2 EXP 8 = n` (fun th -> ASM_REWRITE_TAC[th]) THEN
+  MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC);;
+
 (* FRESH *)
 let s2n_hcpa_fresh_derive (hs:thm list) : thm =
   let [ent;agr;shp;c0e;parsed;chain;pcs;fl8d;nb2;nb5;ccic;a163;av34;snl1;snl2;
        sni;g1e;ed2a;ed2n;atm_eds;atm_async;async_th;curv;sniptr;sniz;snii;
-       msgch] = hs in
+       msgch;pc912;assle;ass1412;last2383] = hs in
   let (pk,cci,ccx,kps,c2eq,cn1,cn2) = s2n_hcpa_chain8 chain in
   let pcs_ = s2n_hcpa_parsed_cs parsed in
   let ent_c = CONJUNCTS(REWRITE_RULE[s2n_int_fresh; LET_DEF; LET_END_DEF] ent)
@@ -2363,11 +2372,29 @@ let s2n_hcpa_fresh_derive (hs:thm list) : thm =
   let async0 = REWRITE_RULE[c2048; k2048; x_c0e 2048 8; SYM n2048; e2048]
                  atm_async in
   let b9 = REWRITE_RULE[SYM async0] as1 in
+  (* the count of the signature schemes and the last byte of the name *)
+  let piece912 k l =
+    let ar = s2n_hcpa_arith (Printf.sprintf
+      "912 + 0 = 912 /\\ 0 + 504 <= 3368 /\\ 912 <= %d /\\ %d + %d <= 912 + \
+        504 /\\ (%d + %d <= 2028 \\/ 2032 <= %d) /\\ (%d + %d <= 2060 \\/ \
+        2064 <= %d) /\\ (%d + %d <= 4120 \\/ 4124 <= %d)"
+      k k l k l k k l k k l k) in
+    MP (SPECL [`ccp:num`;`cn:num`;`c2:num`;`e1:num`;`f1:num`;`g1:num`;
+               `912`;`0`;`504`;mk_small_numeral k;mk_small_numeral l]
+         S2N_HCPA_CN2)
+       (CONJ c2eq (CONJ pc912 ar)) in
+  let r1412 = REWRITE_RULE[piece912 1412 1; ass1412]
+                (s2n_hcpa_pc_rd pcs 1 1412) in
+  let b11 = REWRITE_RULE[SYM r1412]
+    (MP (SPEC `LENGTH (ass:int16 list)` S2N_HCPA_VAL_BYTE_LE) assle) in
+  let r2383 = REWRITE_RULE[s2n_hcpa_cn2_ccp c2eq cn2 2383 1; last2383]
+                (s2n_hcpa_pc_rd pcs 1 2383) in
+  let b12 = REWRITE_RULE[SYM(NUM_ADD_CONV `2128 + 255`)] r2383 in
   let b = SPECL [`conn:int64`;`tr:tls_ev list`;`body:byte list`;
                  `ch:tls_client_hello`;`s0:armstate`;`s1:armstate`]
                 S2N_HCP_INT_FRESH in
   MP b (end_itlist CONJ [ent;agr;shp;b3;b4;curv;b6;b7;b8;b9;sniptr;sniz;snii;
-                         msgch]);;
+                         msgch;b11;b12]);;
 
 
 

@@ -330,7 +330,8 @@ let S2N_HCPA_OUT_STMT =
    (inp:byte list) (cdata:int64) (ini:int64) (s0:armstate) (s1:armstate)
    (c0e:num) (c0:num) (cci:num) (ccx:num) (ccp:num) (cn:num) (c1:num)
    (c2:num) (v:num) (u:num) (a1:num) (b1:num) (d1:num) (e1:num) (f1:num)
-   (g1:num) (blocks:(int64#num)list) (cont:int64#num->num) (sec:int64).
+   (g1:num) (blocks:(int64#num)list) (cont:int64#num->num) (sec:int64)
+   (config:int64).
     s2n_int_out pc conn live h (TlsGhost ss tr [] ri ro R rest S inp) s0 /\
     S2N_HCP_AGREE conn s0 s1 /\
     cdata = read (memory :> bytes64
@@ -338,12 +339,15 @@ let S2N_HCPA_OUT_STMT =
         (word s2n_connection__client_hello__raw_message__data))) s0 /\
     ini = read (memory :> bytes64
       (word_add conn (word s2n_connection__initial))) s0 /\
+    config = read (memory :> bytes64
+      (word_add conn (word s2n_connection__config))) s0 /\
     S2N_HCP_BLOBS_APART conn cdata s0 /\
     (!b. MEM b (live h) /\ ~(FST b = cdata) ==> MEM b (live h1)) /\
-    blocks = FILTER (\b. ~(FST b = cdata)) (live h) /\
+    blocks = FILTER (\b. ~(FST b = cdata) /\ ~(FST b = conn) /\
+                         ~(FST b = config)) (live h) /\
     MEM (ini,s2n_crypto_parameters_size) (live h) /\
-    ~(ini = cdata) /\ ~(ini = sec) /\
-    ALL (\blk. read (memory :> bytes blk) s0 = cont blk) (live h) /\
+    ~(ini = cdata) /\ ~(ini = conn) /\ ~(ini = config) /\ ~(ini = sec) /\
+    ALL (\blk. read (memory :> bytes blk) s0 = cont blk) blocks /\
     S2N_CHV2_KEPT blocks cont sec s1 /\
     read (memory :> bytes(conn,s2n_connection_size)) s0 = c0e /\
     S2N_HCPA_CHAIN c0e c0 cci ccx ccp cn c1 c2 v u a1 b1 d1 e1 f1 g1 /\
@@ -542,7 +546,7 @@ let S2N_HCPA_FRESH_STMT =
    (fl8:byte) (hv:int16) (hr:byte list) (hsid:byte list) (hcs:int16 list)
    (hcm:byte list) (hes:tls_exts option) (actual0:byte) (mode:int32)
    (cv0:byte) (sv0:byte) (htype0:int32) (fle:byte) (av0:byte) (sn:byte list)
-   (eds:int32) (eds2:int32) (async:int64) (kd:num).
+   (eds:int32) (eds2:int32) (async:int64) (kd:num) (ass:int16 list).
     s2n_int_fresh conn (tls_ev_msgs tr) s0 /\
     S2N_HCP_AGREE conn s0 s1 /\
     S2N_HCP_MS_SHAPE (tls_ev_msgs tr) /\
@@ -612,7 +616,14 @@ let S2N_HCPA_FRESH_STMT =
                   read (memory :> bytes8
                     (word_add conn (word s2n_connection__server_name))) s1 =
                   HD h) /\
-    tls_msg_ch (tls_handshake (word 1:byte,body)) = SOME ch
+    tls_msg_ch (tls_handshake (word 1:byte,body)) = SOME ch /\
+    s2n_elp_bytes_gcc13_O2 cn 912 504 =
+    s2n_elp_bytes_gcc13_O2
+      (s2n_prch_splice_gcc13_O2 c2 0 3368
+        [1116,4,e1; 1148,4,f1; 3208,4,g1]) 0 504 /\
+    LENGTH ass <= 128 /\
+    s2n_elp_bytes_gcc13_O2 ccp 1412 1 = LENGTH ass /\
+    s2n_elp_bytes_gcc13_O2 ccp 2383 1 = 0
     ==> s2n_int_fresh conn
           (tls_ev_msgs
             (APPEND tr [EvMsg T (tls_handshake (word 1:byte,body))]))

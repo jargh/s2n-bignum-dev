@@ -1273,7 +1273,7 @@ let S2N_HCP_INT_FRESH = prove
     let hent' = REWRITE_RULE[s2n_int_fresh; LET_DEF; LET_END_DEF] hent in
     MAP_EVERY ASSUME_TAC
       [hag; el 3 hs; el 4 hs; hcur; el 6 hs; el 7 hs; el 8 hs; el 9 hs;
-       hsni; hent'; el 11 hs; el 12 hs; hch] THEN
+       hsni; hent'; el 11 hs; el 12 hs; hch; el 14 hs; el 15 hs] THEN
     ASSUME_TAC(EQF_INTRO(MP (SPECL [`tls_ev_msgs tr`; `body:byte list`]
                                S2N_HCP_NO_HRR_FIRST) hshape))) THEN
   REWRITE_TAC[s2n_int_fresh; LET_DEF; LET_END_DEF; S2N_HCP_EV_MSGS_APPEND;

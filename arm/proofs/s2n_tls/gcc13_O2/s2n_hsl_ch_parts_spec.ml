@@ -27,7 +27,9 @@
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_handlers.ml";;
 
-let () = ignore(layout "s2n_kem_srv_pkey");;
+let () = List.iter (fun n -> ignore(layout n))
+  ["s2n_kem_srv_pkey";
+   "s2n_connection__handshake_params__peer_sig_scheme_list__len"];;
 
 (* ------------------------------------------------------------------------- *)
 (* The bytes of the connection that the chain leaves as they were (the       *)
@@ -634,7 +636,13 @@ let S2N_HCP_INT_FRESH_STMT =
                   read (memory :> bytes8
                     (word_add conn (word s2n_connection__server_name))) s1 =
                   HD h) /\
-    tls_msg_ch (tls_handshake (word 1:byte,body)) = SOME ch
+    tls_msg_ch (tls_handshake (word 1:byte,body)) = SOME ch /\
+    val(read (memory :> bytes8
+      (word_add conn
+        (word s2n_connection__handshake_params__peer_sig_scheme_list__len)))
+      s1) <= 128 /\
+    read (memory :> bytes8
+      (word_add conn (word(s2n_connection__server_name + 255)))) s1 = word 0
     ==> s2n_int_fresh conn
           (tls_ev_msgs
             (APPEND tr [EvMsg T (tls_handshake (word 1:byte,body))]))
