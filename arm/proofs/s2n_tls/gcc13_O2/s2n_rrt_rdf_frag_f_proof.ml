@@ -29,138 +29,15 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_fail_common.ml";;
 
 let rrt_ff_heap (bz:bool) (hp:term) : thm =
   let n x = rrt_rf_gets x in
-  let eqv x = rrt_rf_eqv x in
   let kept14 = rrt_rf_th "kept" in
   rrt_rf_put "kept"
     (rrt_pq_prove [("k",kept14)] (rrt_bn_kept_tm rrs_conn_pieces)
        (UNDISCH_TAC (concl kept14) THEN REWRITE_TAC[ALL] THEN
         CONV_TAC(DEPTH_CONV BETA_CONV) THEN STRIP_TAC THEN
         ASM_REWRITE_TAC[]));
-  rrt_ok_stage_c ();
-  let g1 = `s2n_rio_gf (g:tls_ghost) m` in
-  let prem = rrt_ok_premise_th () in
-  (* the facts F1 to F3 of the antecedent of the lemma Kx (they also give   *)
-  (* the facts of the new block, when the callee allocated one)             *)
-  rrt_ok_hs_in ();
-  let a4 = n "read (memory :> bytes8 (word_add conn (word 1748))) s' = \
-              word 0" in
-  let js = rrt_ok_kx_facts_g bz a4 S2N_RRT_NBIT0_0 in
-  let case = n (if bz then "bdata = word 0" else "~(bdata = word 0)") in
-  let sc = if bz then EQT_INTRO case else EQF_INTRO case in
-  let ph0 = rrt_pq_flatc (REWRITE_RULE [sc] (rrt_rf_get rrt_ph0)) in
-  let (fits,bnd,nz) = rrt_fc_room bz in
-  let hyps = rrt_pq_flatc
-    (if bz then
-       MP (n "bdata = word 0 ==> bsize = word 0 /\\ ball = word 0 /\\ \
-              ~bit 2 bfl /\\ bit 1 bfl /\\ val hwc < 5 /\\ \
-              val len <= 16384") case
-     else
-       MP (n "~(bdata = word 0) ==> \
-              MEM (bdata,val ball) (live2 h) /\\ val bsize <= val ball /\\ \
-              val bdata + val bsize < 2 EXP 64 /\\ 5 <= val bsize /\\ \
-              val len <= val bsize") case) in
-  (* the values of the blob of buffer_in *)
-  let (bdv,bsv,bav,bgv) =
-    if bz then (`pb:int64`,`word 16384:int32`,`word 16384:int32`,
-                rrt_fc_rd 8 1688 "s'")
-    else (`bdata:int64`,`bsize:int32`,`ball:int32`,`bg:byte`) in
-  let ph = if bz then (fun i -> el (i+1) ph0) else (fun i -> el i ph0) in
-  let b1672 = ph 1 and b1680 = ph 2 and b1684 = ph 3 in
-  let b1688 = if bz then REFL bgv else ph 4 in
-  let a6 = n "read (memory :> bytes8 (word_add conn (word 1708))) s' = \
-              word_or bfl (word 4)" in
-  let bflv = `word_or bfl (word 4):byte` in
-  let bit k = rrt_pq_prove [("a",eqv "bfl")]
-    (rrt_parse (Printf.sprintf
-       "bit %d (word_or bfl (word 4)) <=> bit %d (read (memory :> bytes8 \
-          (word_add conn (word 1708))) s)" k k))
-    (REWRITE_TAC[S2N_RRT_BIT0_OR4; S2N_RRT_BIT1_OR4] THEN ASM_REWRITE_TAC[]) in
-  let a37 = n "read (memory :> bytes64 (word_add conn (word 1712))) s' = \
-               word_add bd (word off)"
-  and a36 = n "read (memory :> bytes32 (word_add conn (word 1720))) s' = \
-               word_zx len"
-  and a5 = n "read (memory :> bytes32 (word_add conn (word 1724))) s' = \
-              word 0" in
-  let idv = `word_add (bd:int64) (word (off:num)):int64`
-  and isv = `word_zx (len:int16):int32`
-  and iav = `word 0:int32` and iflv = `word 0:byte` in
-  (* the parts at the state before *)
-  let shape_s = n "s2n_int_shape conn s" in
-  let blobs_s0 = n "s2n_int_blobs conn live h s" in
-  let blobs_s =
-    if bz then MP (SPECL [`conn:int64`; `live:H->(int64#num)list`; `h:H`;
-                          `h1:H`; `s:armstate`] S2N_RRT_BLOBS_MONO)
-                  (CONJ (rrt_rf_th "live_mono") blobs_s0)
-    else blobs_s0 in
-  let bl_fs = rrt_fc_flat s2n_int_blobs blobs_s0 in
-  (* the conditions *)
-  let bd_nz0 =
-    if bz then rrt_rf_th "c5"
-    else case in
-  let bs_c = rrt_pq_prove [("c",bd_nz0)]
-    (if bz then `(pb:int64) = word 0 ==> (word 16384:int32) = word 0`
-     else `(bdata:int64) = word 0 ==> (bsize:int32) = word 0`)
-    (ASM_REWRITE_TAC[]) in
-  let is_c = rrt_pq_prove [("nz",nz)]
-    `(word_add (bd:int64) (word (off:num)):int64) = word 0 ==>
-     (word_zx (len:int16):int32) = word 0`
-    (ASM_REWRITE_TAC[]) in
-  (* the conditions on the blob of buffer_in (BI) and of in (IN) *)
-  let bdef = rrt_rf_def "bdata" in
-  let bi =
-    if bz then
-      rrt_pq_prove
-        [("c5",rrt_rf_th "c5"); ("mem",rrt_rf_th "mem_pb");
-         ("nb",CONJUNCT1 (rrt_rf_th "nb")); ("g",el 5 ph0)]
-        (vsubst [bdv,`bd:int64`; bsv,`bs:int32`; bav,`ba:int32`;
-                 bgv,`bg:byte`; bflv,`bfl':byte`; hp,`h':H`] rrt_fl_bi)
-        (REWRITE_TAC[rrs_val16384; LE_REFL] THEN ASM_REWRITE_TAC[] THEN
-         CONV_TAC NUM_REDUCE_CONV THEN ASM_REWRITE_TAC[])
-    else begin
-      let case' = REWRITE_RULE [bdef] case in
-      let blf = rrt_fc_flat s2n_int_blobs blobs_s0 in
-      let mem_h = CONJUNCT1 (REWRITE_RULE [eqv "live2"; S2N_HSEE_CARVES_LIVE]
-                               (el 0 hyps)) in
-      let imp_with k = find (fun th -> is_imp(concl th) &&
-        aconv (lhand(concl th)) (concl case') &&
-        can (find_term (fun u -> u = k)) (concl th)) blf in
-      let bg_bit = REWRITE_RULE [SYM (rrt_rf_def "bg")]
-                     (MP (imp_with `1688`) case') in
-      let big = REWRITE_RULE [SYM (rrt_rf_def "bsize")]
-                  (MP (imp_with `16384`) case') in
-      rrt_pq_prove
-        [("c",case); ("mem",mem_h); ("a",el 1 hyps); ("b",el 2 hyps);
-         ("g",bg_bit); ("big",big)]
-        (vsubst [bdv,`bd:int64`; bsv,`bs:int32`; bav,`ba:int32`;
-                 bgv,`bg:byte`; bflv,`bfl':byte`; hp,`h':H`] rrt_fl_bi)
-        (ASM_REWRITE_TAC[])
-    end in
-  let vadd = MP (SPECL [`bd:int64`; `off:num`] S2N_RRT_VAL_ADD)
-    (rrt_pq_prove [("b",bnd); ("f",fits)] (rrt_parse "val bd + off < 2 EXP 64")
-       ASM_ARITH_TAC) in
-  let in_c = rrt_pq_prove
-    [("v",vadd); ("z",SPEC `len:int16` S2N_RRT_VAL_ZX16); ("b",bnd);
-     ("f",fits); ("n",S2N_RRT_NBIT0_0)]
-    (vsubst [idv,`id:int64`; isv,`is:int32`; iav,`ia:int32`;
-             iflv,`ifl:byte`; hp,`h':H`] rrt_fl_in)
-    (ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC) in
-  let vals_b = [b1672; b1680; b1684; b1688; a6; bit 0; bit 1] in
-  let vals_i = [a37; a36; a5; a4] in
-  let (shape',blobs') =
-    rrt_fc_parts hp rrt_ok_flags prem bdv bsv bav bgv bflv idv isv iav iflv
-      vals_b vals_i [bs_c; is_c] bi in_c shape_s blobs_s in
-  (* the owned blocks: the blindness lemma Kx *)
-  let kx = rrt_ok_kapply S2N_RRT_KX20 g1 hp
-             (fun p -> find (fun th -> aconv (concl th) p) js) in
-  let kxf = rrt_pq_flatc kx in
-  let ms = mk_comb(`tls_ev_msgs`,
-             mk_comb(mk_comb(`APPEND:tls_ev list->tls_ev list->tls_ev list`,
-                             mk_comb(`tls_g_tr`,g1)),
-                     mk_comb(`tls_g_fl`,g1))) in
-  EQ_MP (SYM (SPECL [`pc:num`; `cfg:tls_cfg`; `conn:int64`;
-      `live:H->(int64#num)list`; hp; ms; `s':armstate`]
-      S2N_MP_INT_HEAP_SPLIT))
-    (end_itlist CONJ [shape'; blobs'; el 1 kxf]);;
+  rrt_fc_heap_view bz hp
+    (n "read (memory :> bytes8 (word_add conn (word 1748))) s' = word 0")
+    `word 0:byte` S2N_RRT_NBIT0_0 S2N_RRT_KX20 (rrt_fc_feq_prem ());;
 
 (* the failed outcome *)
 

@@ -68,25 +68,19 @@ let rrt_ok_k_entry () : thm list =
   rrt_pq_flatc (REWRITE_RULE [S2N_RIO_K_SPLIT; s2n_rio_Kn; s2n_rio_Ka;
                               s2n_rio_Kr; s2n_rio_Kx] k);;
 
-let rrt_ok_stage_m2 () : unit =
+(* the pending bytes are not yet a record (from the abstract invariant) *)
+
+let rrt_ok_incomplete () : thm =
   let n x = rrt_rf_gets x in
-  let eqv x = rrt_rf_eqv x in
-  let len_val = rrt_rf_th "len_val" in
-  (* the pending bytes are not yet a record *)
-  let incompl = rrt_pq_prove [("a",n "tls_inv_abs P cfg g")]
+  rrt_pq_prove [("a",n "tls_inv_abs P cfg g")]
     (rrt_parse "tls_rec_incomplete (tls_g_rest g)")
     (FIRST_X_ASSUM(X_CHOOSE_THEN `st:tls_server_state` STRIP_ASSUME_TAC o
-       REWRITE_RULE[tls_inv_abs; tls_inv_st]) THEN ASM_REWRITE_TAC[]) in
-  let rest_lt = MP (SPECL [`tls_g_rest g`; `tls_g_inp g`; `val (len:int16)`]
-                       S2N_RRT_REST_LT)
-    (CONJ incompl len_val) in
-  rrt_rf_put "rest_lt" rest_lt;
-  let m_pos = rrt_pq_prove
-    [("a",rest_lt); ("b",n "LENGTH (tls_g_rest g) = val hwc + ucnt");
-     ("c",n "~(val hwc + ucnt + m < 5 + val len)")]
-    (rrt_parse "~(m = 0)") ASM_ARITH_TAC in
-  rrt_rf_put "m_pos" m_pos;
-  (* the receive is not buffered: the byte recv_buffering of cfg_ok *)
+       REWRITE_RULE[tls_inv_abs; tls_inv_st]) THEN ASM_REWRITE_TAC[]);;
+
+(* the receive is not buffered: the byte recv_buffering of cfg_ok *)
+
+let rrt_ok_nbit21 () : thm =
+  let eqv x = rrt_rf_eqv x in
   let ks = rrt_ok_k_entry () in
   let cfgok = rrt_rf_pick "s2n_cfg_ok" ks in
   let cos = rrt_pq_flatc (REWRITE_RULE [s2n_cfg_ok; LET_DEF; LET_END_DEF]
@@ -100,10 +94,25 @@ let rrt_ok_stage_m2 () : unit =
   rrt_rf_put "nb5" nb5;
   let cfl_inst = REWRITE_RULE [ARITH_RULE `5 < 8`; ARITH_RULE `16 + 5 = 21`]
     (SPECL [`conn:int64`; `s:armstate`; `5`] S2N_RRT_CFL_BIT) in
-  let nbit21 = rrt_pq_prove
+  rrt_pq_prove
     [("a",nb5); ("b",eqv "cfl")]
     (rrt_parse "~bit 21 cfl")
-    (REWRITE_TAC[eqv "cfl"; cfl_inst] THEN ASM_REWRITE_TAC[]) in
+    (REWRITE_TAC[eqv "cfl"; cfl_inst] THEN ASM_REWRITE_TAC[]);;
+
+let rrt_ok_stage_m2 () : unit =
+  let n x = rrt_rf_gets x in
+  let len_val = rrt_rf_th "len_val" in
+  let incompl = rrt_ok_incomplete () in
+  let rest_lt = MP (SPECL [`tls_g_rest g`; `tls_g_inp g`; `val (len:int16)`]
+                       S2N_RRT_REST_LT)
+    (CONJ incompl len_val) in
+  rrt_rf_put "rest_lt" rest_lt;
+  let m_pos = rrt_pq_prove
+    [("a",rest_lt); ("b",n "LENGTH (tls_g_rest g) = val hwc + ucnt");
+     ("c",n "~(val hwc + ucnt + m < 5 + val len)")]
+    (rrt_parse "~(m = 0)") ASM_ARITH_TAC in
+  rrt_rf_put "m_pos" m_pos;
+  let nbit21 = rrt_ok_nbit21 () in
   rrt_rf_put "nbit21" nbit21;
   let tot5 = rrt_pq_prove
     [("a",n "~bit 21 cfl /\\ ~(m = 0) ==> val hwc + ucnt + m = 5 + val len");
@@ -721,25 +730,34 @@ let rrt_ok_stage_c () : unit =
 (* the facts about the owned blocks of buffer_in and in at the state after *)
 (* the call (the antecedent of S2N_RIO_KBLIND_X)                          *)
 
-let rrt_ok_kx_facts_g (bz:bool) (a12:thm) (nbit:thm) : thm list =
+(* F1: the alloced bit of buffer_in is that of before (the callee sets the   *)
+(* bit 2 of the flags byte)                                                  *)
+
+let rrt_ok_kx_f1 () : thm =
   let n x = rrt_rf_gets x in
   let eqv x = rrt_rf_eqv x in
-  let case = n (if bz then "bdata = word 0" else "~(bdata = word 0)") in
-  let ph0' = rrt_pq_flatc
-    (REWRITE_RULE [if bz then EQT_INTRO case else EQF_INTRO case]
-                  (rrt_rf_get rrt_ph0)) in
-  (* the stuffer buffer_in: the alloced bit is that of before *)
-  let f1 = rrt_pq_prove
+  rrt_pq_prove
     [("a",n "read (memory :> bytes8 (word_add conn (word 1708))) s' = \
              word_or bfl (word 4)"); ("b",eqv "bfl")]
     (rrt_parse "(bit 0 (read (memory :> bytes8 (word_add conn (word 1708))) \
                   s') <=> \
                  bit 0 (read (memory :> bytes8 (word_add conn (word 1708))) \
                   s))")
-    (ASM_REWRITE_TAC[S2N_RRT_BIT0_OR4]) in
+    (ASM_REWRITE_TAC[S2N_RRT_BIT0_OR4]);;
+
+(* F2: the block of buffer_in is unchanged, or the callee allocated it (it  *)
+(* has the block of 16384 bytes, live in the new heap and apart from the    *)
+(* live blocks of the old one)                                              *)
+
+let rrt_ok_kx_f2 (bz:bool) : thm =
+  let n x = rrt_rf_gets x in
+  let case = n (if bz then "bdata = word 0" else "~(bdata = word 0)") in
+  let ph0' = rrt_pq_flatc
+    (REWRITE_RULE [if bz then EQT_INTRO case else EQF_INTRO case]
+                  (rrt_rf_get rrt_ph0)) in
   (* the block of buffer_in *)
   let bdef = rrt_rf_def "bdata" in
-  let f2 =
+  (
     if bz then begin
       let c5 = rrt_pq_prove [("a",n "~(bdata = word 0 /\\ pb = word 0)");
                              ("b",case)] `~(pb:int64 = word 0)`
@@ -828,9 +846,12 @@ let rrt_ok_kx_facts_g (bz:bool) (a12:thm) (nbit:thm) : thm list =
                            (word_add conn (word 1680))) s')) q) (live h)))")
         (DISJ1_TAC THEN ASM_REWRITE_TAC[]) in
       d1
-    end in
-  (* the stuffer in is a view *)
-  let f3 = rrt_pq_prove [("a",a12); ("b",nbit)]
+    end);;
+
+(* F3: the stuffer in is a view (its flags byte has no bit 0) or is kept    *)
+
+let rrt_ok_kx_f3 (a12:thm) (nbit:thm) : thm =
+  rrt_pq_prove [("a",a12); ("b",nbit)]
     (rrt_parse "(~bit 0 (read (memory :> bytes8 (word_add conn (word 1748))) \
                   s') \\/ \
                  (bit 0 (read (memory :> bytes8 (word_add conn (word 1748))) \
@@ -839,8 +860,10 @@ let rrt_ok_kx_facts_g (bz:bool) (a12:thm) (nbit:thm) : thm list =
                   read (memory :> bytes64 (word_add conn (word 1712))) s /\\ \
                   read (memory :> bytes32 (word_add conn (word 1720))) s' = \
                   read (memory :> bytes32 (word_add conn (word 1720))) s))")
-    (DISJ1_TAC THEN ASM_REWRITE_TAC[]) in
-  [f1; f2; f3];;
+    (DISJ1_TAC THEN ASM_REWRITE_TAC[]);;
+
+let rrt_ok_kx_facts_g (bz:bool) (a12:thm) (nbit:thm) : thm list =
+  [rrt_ok_kx_f1 (); rrt_ok_kx_f2 bz; rrt_ok_kx_f3 a12 nbit];;
 
 let rrt_ok_kx_facts (bz:bool) : thm list =
   rrt_ok_kx_facts_g bz
