@@ -26,6 +26,13 @@
 (*  - the antecedent has the high water mark of out at most its size as the  *)
 (*     invariant of a stuffer says;                                          *)
 (*                                                                           *)
+(*  - the callback window n is at least 48 bytes (the send chain below the   *)
+(*     flush needs it, as the environment gives: 48 <= n);                   *)
+(*                                                                           *)
+(*  - on success the AEAD state of the context actx is as before (aeadv m'   *)
+(*     actx = aeadv mst actx, for the null cipher: no AEAD operation is      *)
+(*     done), besides the aead_frame of the AWS-LC region;                   *)
+(*                                                                           *)
 (*  - on success the flags byte of the stuffer handshake.io (the bits        *)
 (*     alloced, growable and tainted) is the old one with the bit tainted    *)
 (*     set when the records are written, since s2n_stuffer_raw_read, which   *)
@@ -98,6 +105,7 @@ let S2N_HANDSHAKE_MESSAGE_SEND_CCS_HWM_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    msf slf tlsb ea el ev (inp:num->byte list) (fair:bool) n.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\ (sk + n) + 4368 <= val stackpointer /\
+     48 <= n /\
      allocator_model regions align heap_repr live alloc free /\
      malloc_contract fm ea el ev sk regions heap_repr live alloc /\
      free_contract ff ea el ev sk regions heap_repr live free /\
@@ -397,7 +405,8 @@ let S2N_HANDSHAKE_MESSAGE_SEND_CCS_HWM_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                    read (memory :> bytes(word_add conn (word 4),1748)) s =
                    cv1 /\
                    (?m'. read (memory :> bytes(ka,kl)) s = m' /\
-                         aead_frame aeadv blkv cipv ko mst {actx} {} {} m') \/
+                         aead_frame aeadv blkv cipv ko mst {actx} {} {} m' /\
+                         aeadv m' actx = aeadv mst actx) \/
                    read X0 s = word 0xffffffff /\
                    ?m. outp(read (memory :> bytes(io,iol)) s) =
                        APPEND (outp st)
