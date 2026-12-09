@@ -27,7 +27,8 @@
 (* the Finished of the client) and the kept values of out, which are         *)
 (* predicates of the state: they are carried over the checkpoint by the      *)
 (* blindness lemmas to the stack window of the pass (S2N_IMW_ENV_BLIND_SINV  *)
-(* and the assumed S2N_IMX_ENV_BLIND_AUX of s2n_imx_ck.ml). After the lift   *)
+(* and the assumed S2N_IMX_ENV_BLIND_AUX of s2n_imx_ck.ml, with the bound of *)
+(* the length of the body from S2N_IMX_FLIGHT_LEN). After the lift           *)
 (* the invariant between calls that it gives is carried over the test of the *)
 (* result by S2N_IMW_ENV_BLIND_INV.                                          *)
 (* ========================================================================= *)
@@ -35,8 +36,12 @@
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imx_ck.ml";;
 
 (* the blindness at the entry: the invariant inside the call, and the extra *)
-(* conjunct, the message in handshake.io and the kept values of out         *)
+(* conjunct, the message in handshake.io and the kept values of out (with   *)
+(* the bound of the length of the body, from the legality of the flight)    *)
 let S2N_IMX_BLIND_SA_TAC =
+  MP_TAC(SPECL [imwP; `cfg:tls_cfg`; `g1:tls_ghost`; `mt:byte`;
+                `body:byte list`] S2N_IMX_FLIGHT_LEN) THEN
+  ANTS_TAC THENL [CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; DISCH_TAC] THEN
   MP_TAC(s2n_imw_spec S2N_IMW_ENV_BLIND_SINV
           ["n",`130960`; "P",imwP; "s",`s0:armstate`; "g",`g1:tls_ghost`;
            "h",`h1:H`]) THEN
@@ -52,7 +57,7 @@ let S2N_IMX_BLIND_SA_TAC =
    [REPEAT CONJ_TAC THENL
      [FIRST_ASSUM ACCEPT_TAC; REFL_TAC; FIRST_ASSUM ACCEPT_TAC;
       FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
-      FIRST_ASSUM ACCEPT_TAC];
+      FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC];
     DISCH_THEN(LABEL_TAC "blind_aux")];;
 
 (* handshake.io has the room that the lift asks for: from the invariant     *)

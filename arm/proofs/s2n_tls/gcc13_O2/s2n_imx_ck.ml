@@ -41,7 +41,9 @@
 (* window of the pass, the TLS block, *blocked and errno (the statement of   *)
 (* S2N_IMW_ENV_BLIND_SINV for those three predicates): the call of the       *)
 (* checkpoint sits between the entry of a label lemma and the call of the    *)
-(* lift, whose precondition needs them at the call state.                    *)
+(* lift, whose precondition needs them at the call state; and             *)
+(* S2N_IMX_FLIGHT_LEN, the legality of the message in flight (its body fits  *)
+(* the 24-bit length field), a premise of the first.                         *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_write_spec.ml";;
@@ -439,10 +441,25 @@ let S2N_IMX_LOCAL_REGIONS_TAC =
       FIRST_ASSUM ACCEPT_TAC];
     ALL_TAC];;
 
+(* ASSUMED: the message in flight is a legal message of the server, so that *)
+(* its body fits the 24-bit length field of the header (a pure fact of the   *)
+(* abstract machine, of the kind of S2N_IMW_FLIGHT_NONNIL)                   *)
+let S2N_IMX_FLIGHT_LEN_STMT =
+ `!P cfg (g:tls_ghost) (mt:byte) (body:byte list).
+    tls_inv_abs P cfg g /\ tls_g_fl g = [EvMsg F (tls_handshake (mt,body))]
+    ==> LENGTH body < 2 EXP 24`;;
+
+let () = if frees S2N_IMX_FLIGHT_LEN_STMT <> []
+         then failwith "S2N_IMX_FLIGHT_LEN_STMT: free variables";;
+
+let S2N_IMX_FLIGHT_LEN = assume_spec S2N_IMX_FLIGHT_LEN_STMT;;
+
 (* ASSUMED: the blindness of the extra conjunct, the message in handshake.io *)
 (* and the kept values of out to the stack window of the pass, the TLS       *)
 (* block, *blocked and errno: the statement of S2N_IMW_ENV_BLIND_SINV with   *)
-(* the three predicates added to the hypotheses and made the blind predicate *)
+(* the three predicates added to the hypotheses and made the blind           *)
+(* predicate, and the length of the body (the write cursor of handshake.io   *)
+(* is the 32-bit word of the length of the message) bounded                  *)
 let S2N_IMX_ENV_BLIND_AUX_STMT =
   let vs,body = strip_forall S2N_IMW_ENV_BLIND_SINV_STMT in
   let ant,conc = dest_imp body in
@@ -455,7 +472,8 @@ let S2N_IMX_ENV_BLIND_AUX_STMT =
                 [v "P"; v "cfg"; v "conn"; v "g"; t]) in
   let hm t = list_mk_comb(`s2n_srv_io_hmsg`,[v "conn"; mt; bd; t]) in
   let ko t = mk_eq(list_mk_comb(`s2n_hsl_keepo`,[v "conn"; t]),kp) in
-  let ant' = list_mk_conj (conjuncts ant @ [drv s; hm s; ko s]) in
+  let ln = `LENGTH(body:byte list) < 2 EXP 24` in
+  let ant' = list_mk_conj (conjuncts ant @ [ln; drv s; hm s; ko s]) in
   let conc' = list_mk_comb(bl,
     [mk_abs(sp,list_mk_conj [drv sp; hm sp; ko sp]); w; s]) in
   let vs' = butlast vs @ [mt; bd; kp; last vs] in
