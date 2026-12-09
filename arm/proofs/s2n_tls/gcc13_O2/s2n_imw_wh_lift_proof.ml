@@ -29,12 +29,14 @@
 (*    s2n_imw_wh_lift_spec.ml: it is the lemma KBLIND_CCS of the spec with   *)
 (*    the footprint of the four bytes), the allocator by its frame property, *)
 (*    the invariant of the stuffer is recomputed, and the fields that the    *)
-(*    contract of a send handler keeps (the sixteen words of s2n_hsl_keepo,  *)
+(*    contract of a send handler keeps (the nineteen words of s2n_hsl_keepo, *)
 (*    the position, the input side) are those of the entry;                  *)
 (*                                                                           *)
 (*  - the parts of the invariant of the drivers that the invariant inside a  *)
 (*    call does not have (s2n_imw_drvonly) follow from the entry and the     *)
-(*    equality of the keepo lists (the lemmas S2N_HSL_KEEPO_...);            *)
+(*    equality of the keepo lists (the lemmas S2N_HSL_KEEPO_...); the        *)
+(*    records written against the read cursor of handshake.io                *)
+(*    (s2n_srv_io_ro) say nothing with nothing in flight;                    *)
 (*                                                                           *)
 (*  - the frame is the stack window of the callee inside the window of the   *)
 (*    statement, the four bytes of the blob, the cursors and the thread-     *)
@@ -511,7 +513,11 @@ let S2N_IWH_DRVONLY_POST_TAC =
     ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
     DISCH_THEN(fun th -> REWRITE_TAC[CONJUNCT2 th]) THEN
     FIRST_ASSUM ACCEPT_TAC;
-    FIRST_ASSUM ACCEPT_TAC];;
+    FIRST_ASSUM ACCEPT_TAC;
+    (* nothing is in flight (the ghost has fl = []): both implications of
+       s2n_srv_io_ro have a false antecedent *)
+    REWRITE_TAC[s2n_srv_io_ro; LET_DEF; LET_END_DEF] THEN
+    ASM_REWRITE_TAC[NOT_CONS_NIL; EQ_SYM_EQ]];;
 
 
 let S2N_IWH_IOMSG_TAC =

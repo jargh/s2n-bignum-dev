@@ -19,11 +19,12 @@
 (* What the statements of the callee and of the invariant do not give is the *)
 (* content of this file:                                                     *)
 (*                                                                           *)
-(*  - S2N_IWF_FLUSH_FAIR_WB (assumed): the fair statement with one more      *)
-(*    conjunct in its failed outcome, wire_bytes_out is the old counter plus *)
-(*    the m bytes sent (the committed statements say nothing of the counter  *)
-(*    after a failure; s2n_int_misc, a part of the invariant, ties it to the *)
-(*    bytes sent);                                                           *)
+(*  - S2N_IWF_FLUSH_FAIR_WB (a hypothesis of the lift; the statement of      *)
+(*    s2n_iow_flush_fair_wb_spec.ml, proved in s2n_iow_flush_fair_proof.ml): *)
+(*    the fair statement with one more conjunct in its failed outcome,       *)
+(*    wire_bytes_out is the old counter plus the m bytes sent (the fair      *)
+(*    statement says nothing of the counter after a failure; s2n_int_misc,   *)
+(*    a part of the invariant, ties it to the bytes sent);                   *)
 (*                                                                           *)
 (*  - the parts of s2n_drv_inv that read what the flush writes (the region   *)
 (*    of the callbacks with its two decoders, the stuffer out with the bytes *)
@@ -34,13 +35,14 @@
 (*    nothing is in flight), make the rest of the invariant                  *)
 (*    (S2N_IWF_INV_SPLIT);                                                   *)
 (*                                                                           *)
-(*  - S2N_IWF_BLIND (assumed, for the owner of the invariant): s2n_iwf_rest  *)
-(*    holds at every state whose memory agrees with that of the entry        *)
-(*    outside the stack window of the call, the thread-local block, the      *)
-(*    status blocked, errno, the region of the callbacks, the flags word of  *)
-(*    the connection and the 8 bytes of the cursors of out and the 8 bytes   *)
-(*    of the counter wire_bytes_out, if the flags word has the value of the  *)
-(*    entry (a failed send may set a flag of it);                            *)
+(*  - S2N_IWF_BLIND (a hypothesis of the lift; proved in                     *)
+(*    s2n_imw_flush_blind_proof.ml by the owner of the invariant):           *)
+(*    s2n_iwf_rest holds at every state whose memory agrees with that of     *)
+(*    the entry outside the stack window of the call, the thread-local       *)
+(*    block, the status blocked, errno, the region of the callbacks, the     *)
+(*    flags word of the connection and the 8 bytes of the cursors of out     *)
+(*    and the 8 bytes of the counter wire_bytes_out, if the flags word has   *)
+(*    the value of the entry (a failed send may set a flag of it);           *)
 (*                                                                           *)
 (* The statement of the lift has the hypothesis that the handshake is not    *)
 (* complete (as WRITE_HEADER has): with both Finished messages in the trace  *)
@@ -51,6 +53,7 @@
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_write_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_flush_fair_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_flush_fair_wb_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_connection__out"; "s2n_connection__out__read_cursor";
@@ -65,24 +68,15 @@ let () = List.iter (fun n -> ignore(layout n))
 
 (* the callee: the fair statement of the flush with one more conjunct in    *)
 (* its failed outcome, the counter wire_bytes_out is the old value plus the  *)
-(* m bytes sent (the committed statements do not give it)                    *)
+(* m bytes sent (the committed statements do not give it); the statement     *)
+(* and its proof are those of s2n_iow_flush_fair_wb_spec.ml and              *)
+(* s2n_iow_flush_fair_proof.ml                                               *)
 
 let S2N_IWF_FLUSH_FAIR_WB_STMT =
-  s2n_sfv_rep
-   [`m < LENGTH (p:byte list)`,
-    `m < LENGTH (p:byte list) /\
-     read (memory :> bytes64
-            (word_add conn (word s2n_connection__wire_bytes_out))) s =
-     word_add wbo (word m)`]
-   S2N_IOW_FLUSH_FAIR_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
+  S2N_IOW_FLUSH_FAIR_WB_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
 
-let () =
-  if frees S2N_IWF_FLUSH_FAIR_WB_STMT <> [] ||
-     S2N_IWF_FLUSH_FAIR_WB_STMT =
-     S2N_IOW_FLUSH_FAIR_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
-  then failwith "S2N_IWF_FLUSH_FAIR_WB_STMT";;
-
-let S2N_IWF_FLUSH_FAIR_WB = assume_spec S2N_IWF_FLUSH_FAIR_WB_STMT;;
+let S2N_IWF_FLUSH_FAIR_WB =
+  S2N_IOW_FLUSH_FAIR_WB_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 
 (* ---- the invariant of the drivers in two parts -------------------------- *)
 
@@ -191,7 +185,10 @@ let s2n_iwf_outi = new_definition
          read (memory :> bytes64
            (word_add ini
              (word s2n_crypto_parameters__server_sequence_number))) s =
-         word 0)`;;
+         word 0) /\
+    read (memory :> bytes64
+      (word_add ini (word s2n_crypto_parameters__cipher_suite))) s =
+    word(pc + data_s2n_null_cipher_suite)`;;
 
 let S2N_IWF_OUT_SPLIT = prove
  (`!pc conn (live:H->(int64#num)list) (h:H) g s.
@@ -250,7 +247,8 @@ let s2n_iwf_rest = new_definition
     s2n_srv_heap conn live h s /\
     s2n_srv_io_state conn (tls_g_fl g) (tls_g_hb g) s /\
     (tls_g_fl g = [EvCcs F] ==> s2n_srv_io_ccs conn s) /\
-    s2n_srv_fl_pos conn (tls_g_tr g) (tls_g_fl g) s`;;
+    s2n_srv_fl_pos conn (tls_g_tr g) (tls_g_fl g) s /\
+    s2n_srv_io_ro conn g s`;;
 
 let S2N_IWF_INV_SPLIT = prove
  (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)

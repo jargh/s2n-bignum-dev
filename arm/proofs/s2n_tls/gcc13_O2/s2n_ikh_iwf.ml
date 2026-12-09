@@ -18,10 +18,11 @@
 (* have (s2n_iwf_bufs: the stuffers without out but with handshake.io;       *)
 (* s2n_iwf_misc: the miscellaneous fields without wire_bytes_out;            *)
 (* s2n_iwf_outi: the part of s2n_int_out that does not read the cursors;     *)
-(* s2n_srv_hs_in and s2n_srv_io_sending, the state of handshake.io, and the  *)
-(* equation of the pending input) get read sets, agreement lemmas and        *)
-(* classification templates, and ikh_build_table_x builds the transfer       *)
-(* lemmas with them (and with the parts of s2n_ikh_gen.ml) for a zone.       *)
+(* s2n_srv_hs_in and s2n_srv_io_sending, the state of handshake.io,          *)
+(* s2n_srv_io_ro, and the equation of the pending input) get read sets,      *)
+(* agreement lemmas and classification templates, and ikh_build_table_x      *)
+(* builds the transfer lemmas with them (and with the parts of               *)
+(* s2n_ikh_gen.ml) for a zone.                                               *)
 (*                                                                           *)
 (* The flags word is not a hole of the zone: a part reads it (s2n_cfg_ok),   *)
 (* and the statement has the premise that its contents are those of the      *)
@@ -68,7 +69,9 @@ let s2n_ikh_fpl_iwf_misc = new_definition
      word_add conn (word s2n_connection__early_data_state),4;
      word_add conn (word s2n_connection__wire_bytes_in),8;
      word_add conn (word s2n_connection__server),8;
-     word_add conn (word s2n_connection__client),8]`;;
+     word_add conn (word s2n_connection__client),8;
+     word_add conn
+       (word s2n_connection__actual_protocol_version_established),1]`;;
 
 let S2N_AGREE_IWF_MISC = prove
  (`!(conn:int64) g (s:armstate) (s':armstate).
@@ -224,6 +227,11 @@ let ikh_templates_iwf : (string * term * tactic) list = [
      (L:(int64#num)list) (s2n_ikh_fpl_iwf_misc conn)`,
   S2N_IKH_FIELDS_TAC [s2n_ikh_fpl_iwf_misc];
 
+ "IO_RO",
+  `s2n_ikh_zc (conn:int64) (CP:(num#num)list) (K:(int64#num)list)
+     (L:(int64#num)list) (s2n_fpl_io_ro conn)`,
+  S2N_IKH_FIELDS_TAC [s2n_fpl_io_ro];
+
  "IWF_OUTI",
   `s2n_ikh_pkg (conn:int64) (CP:(num#num)list) (K:(int64#num)list)
      (L:(int64#num)list) (SEL:num list) (pc:num) (ka:int64) (kl:num)
@@ -296,6 +304,7 @@ let ikh_parts_iwf : (string * thm * string) list = [
   "s2n_iwf_bufs", S2N_AGREE_IWF_BUFS, "IWF_BUFS";
   "s2n_iwf_misc", S2N_AGREE_IWF_MISC, "IWF_MISC";
   "s2n_iwf_outi", S2N_AGREE_IWF_OUTI, "IWF_OUTI";
+  "s2n_srv_io_ro", S2N_AGREE_IO_RO, "IO_RO";
   "s2n_srv_in_rel", S2N_AGREE_IN_REL, "PENDING_IN";
   "s2n_srv_hs_in", S2N_AGREE_HS_IN, "HS_IN";
   "s2n_srv_io_sending", S2N_AGREE_IO_SENDING, "IO_SENDING"];;
