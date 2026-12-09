@@ -122,6 +122,36 @@ let s2n_rio_tie = new_definition
 (* The invariant inside the call after a record has been read into `in`.    *)
 (* ------------------------------------------------------------------------- *)
 
+(* The facts of the shape of the connection that the tails of the read     *)
+(* driver need for every record (the invariant has them in s2n_int_shape,   *)
+(* s2n_int_blobs and s2n_int_misc, which are inside recc and so only for    *)
+(* the records that the wire accepts): the stuffer alert_in is a view of the *)
+(* 2 bytes of the connection and is not growable (the call of the alert     *)
+(* fragment), header_in is a view of its 5 bytes (the wipe of the record),  *)
+(* and a protocol version established means that the ServerHello is in the  *)
+(* trace (whether an ignored alert is user_canceled after the ServerHello). *)
+(* None depends on the records read, and the read writes none of them.      *)
+
+let s2n_rio_recx = new_definition
+ `s2n_rio_recx (conn:int64) (tr:tls_ev list) (s:armstate) <=>
+    read (memory :> bytes64
+      (word_add conn (word s2n_connection__alert_in))) s =
+    word_add conn (word s2n_connection__alert_in_data) /\
+    read (memory :> bytes32
+      (word_add conn (word (s2n_connection__alert_in + 8)))) s = word 2 /\
+    ~bit 1 (read (memory :> bytes8
+              (word_add conn (word (s2n_connection__alert_in + 36)))) s) /\
+    read (memory :> bytes64
+      (word_add conn (word s2n_connection__header_in))) s =
+    word_add conn (word s2n_connection__header_in_data) /\
+    read (memory :> bytes32
+      (word_add conn (word (s2n_connection__header_in + 8)))) s = word 5 /\
+    (~(read (memory :> bytes8
+          (word_add conn
+            (word s2n_connection__actual_protocol_version_established))) s =
+       word 0)
+     ==> tls_sent_sh (tls_ev_msgs tr))`;;
+
 let s2n_rio_recm = new_definition
  `s2n_rio_recm (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
     (pkv:num->int64->num option) (ka:int64) (kl:num)
@@ -140,7 +170,8 @@ let s2n_rio_recm = new_definition
     s2n_int_heap pc cfg conn live h
       (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
     s2n_int_bufs conn live h s /\
-    s2n_int_hio conn live h (tls_ev_msgs (tls_g_tr g)) s`;;
+    s2n_int_hio conn live h (tls_ev_msgs (tls_g_tr g)) s /\
+    s2n_rio_recx conn (tls_g_tr g) s`;;
 
 let s2n_rio_recc = new_definition
  `s2n_rio_recc (pc:num) (ka:int64) (kl:num) (mds:num->int64)
@@ -155,6 +186,20 @@ let s2n_rio_recc = new_definition
 (* The facts of the heap and the buffers that the internal part of the      *)
 (* invariant inside the call has and the memory part has for every record.   *)
 
+(* the facts of recx from the parts of the invariant that have them, the     *)
+(* flight being empty (the established byte: s2n_int_misc)                   *)
+
+let S2N_RIO_RECX_OF_PARTS = prove
+ (`!conn live (h:H) (g:tls_ghost) s.
+     s2n_int_shape conn s /\ s2n_int_blobs conn live h s /\
+     s2n_int_misc conn g s /\ tls_g_fl g = []
+     ==> s2n_rio_recx conn (tls_g_tr g) s`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_rio_recx; s2n_int_shape; s2n_int_blobs; s2n_int_misc;
+              LET_DEF; LET_END_DEF; ALL] THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[APPEND_NIL] THEN
+  ASM_MESON_TAC[APPEND_NIL]);;
+
 let S2N_RIO_INT_CORE_PARTS = prove
  (`!pc ka kl mds mdr blkv aeadv (cipv:num->int64->C option) kv P cfg conn
     (live:H->(int64#num)list) (h:H) g s.
@@ -166,6 +211,22 @@ let S2N_RIO_INT_CORE_PARTS = prove
          s2n_int_hio conn live h (tls_ev_msgs (tls_g_tr g)) s`,
   REPEAT GEN_TAC THEN REWRITE_TAC[s2n_drv_int_core] THEN
   STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+
+let S2N_RIO_INT_CORE_RECX = prove
+ (`!pc ka kl mds mdr blkv aeadv (cipv:num->int64->C option) kv P cfg conn
+    (live:H->(int64#num)list) (h:H) g s.
+     s2n_drv_int_core pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g
+       s /\ tls_g_fl g = []
+     ==> s2n_rio_recx conn (tls_g_tr g) s`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MATCH_MP_TAC S2N_RIO_RECX_OF_PARTS THEN
+  EXISTS_TAC `live:H->(int64#num)list` THEN
+  EXISTS_TAC `h:H` THEN ASM_REWRITE_TAC[] THEN
+  UNDISCH_TAC `s2n_drv_int_core pc ka kl mds mdr blkv aeadv
+                (cipv:num->int64->C option) kv P cfg conn
+                (live:H->(int64#num)list) (h:H) g s` THEN
+  REWRITE_TAC[s2n_drv_int_core; s2n_int_heap] THEN STRIP_TAC THEN
+  ASM_REWRITE_TAC[]);;
 
 let S2N_RIO_RECM_PARTS = prove
  (`!pc imp hs12 sm12 pkv ka kl cfg conn recvf sendf rctx sctx io iol inpf
@@ -196,6 +257,14 @@ let S2N_RIO_INV_MID_REC = prove
   REWRITE_TAC[s2n_drv_inv_mid; s2n_rio_recm; s2n_rio_recc] THEN
   EQ_TAC THENL
    [STRIP_TAC THEN
+    FIRST_ASSUM(fun th ->
+      if has_const_named "s2n_drv_int_core" (concl th) &&
+         not(is_conj (concl th))
+      then FIRST_ASSUM(fun fl ->
+             if concl fl = `tls_g_fl g = ([]:tls_ev list)`
+             then ASSUME_TAC(MATCH_MP S2N_RIO_INT_CORE_RECX (CONJ th fl))
+             else NO_TAC)
+      else NO_TAC) THEN
     FIRST_ASSUM(fun th ->
       if has_const_named "s2n_drv_int_core" (concl th) &&
          not(is_conj (concl th))

@@ -624,6 +624,14 @@ let s2n_rt21_calert sv sv' =
 
 (* an error exit after the call of s2n_process_alert_fragment: the result is *)
 (* -1 and the error is not of the type blocked                               *)
+(* the lemma th instantiated with the variables of the proof by name and   *)
+(* type, the states s and s' by the given terms                              *)
+let s2n_rt21_inst th overrides =
+  let (vs,_) = strip_forall (concl th) in
+  SPECL (map (fun v ->
+    try assoc v overrides with Failure _ ->
+    find (fun w -> w = v) (s2n_rt21_vars @ [`s':armstate`])) vs) th;;
+
 (* the failed step of the facts of rdok, with P replaced as in the goal *)
 let S2N_RT21_STEP_TAC =
   W(fun (asl,w) ->
@@ -644,6 +652,12 @@ let S2N_RT21_FAIL_FIN_TAC =
       SUBGOAL_THEN (vsubst [sf,`s:armstate`]
                      `(heap_repr:H->armstate->bool) (h':H) s`) ASSUME_TAC THENL
        [S2N_RT21_HEAP_TAC s2n_rt21_walert s0 sf; ALL_TAC] THEN
+      MP_TAC(s2n_rt21_inst S2N_RT21_CFGOK [`s:armstate`,s0; `s':armstate`,sf])
+      THEN ANTS_TAC THENL
+       [REPEAT CONJ_TAC THEN
+        FIRST [FIRST_ASSUM ACCEPT_TAC;
+               FIRST_ASSUM(fun th -> MAP_FIRST ACCEPT_TAC (CONJUNCTS th))];
+        DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS)] THEN
       DISJ1_TAC THEN CONJ_TAC THENL
        [CONV_TAC WORD_RULE;
         EXISTS_TAC `s2n_rio_gf g k` THEN
@@ -652,14 +666,6 @@ let S2N_RT21_FAIL_FIN_TAC =
         ASM_REWRITE_TAC[s2n_drv_blocked_type; VAL_WORD; DIMINDEX_32] THEN
         CONV_TAC NUM_REDUCE_CONV THEN S2N_RT21_STEP_TAC];
       S2N_RT21_FRAME_TAC]);;
-
-(* the lemma th instantiated with the variables of the proof by name and   *)
-(* type, the states s and s' by the given terms                              *)
-let s2n_rt21_inst th overrides =
-  let (vs,_) = strip_forall (concl th) in
-  SPECL (map (fun v ->
-    try assoc v overrides with Failure _ ->
-    find (fun w -> w = v) (s2n_rt21_vars @ [`s':armstate`])) vs) th;;
 
 (* the record is an alert with the description 0 (close_notify): the bytes   *)
 (* are in an exit class of the abstract machine, the claim ends there        *)

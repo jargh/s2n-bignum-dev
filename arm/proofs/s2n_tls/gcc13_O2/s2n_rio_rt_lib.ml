@@ -23,6 +23,11 @@
 (*    about the state at the return and the failed outcome.                  *)
 (*  - S2N_RT_J_FRAME: the heap and the ties survive a frame with a window   *)
 (*    of the stack and the thread-local block.                               *)
+(*  - S2N_RT_CFGOK_KEEP (assumed): the same frame keeps s2n_cfg_ok and the   *)
+(*    block of the configuration, which the failed outcome of the read       *)
+(*    (s2n_drv_rd_post, D3 of D1b-xii) has; S2N_RT_ENSURES_POST_FRAME lets   *)
+(*    a postcondition use the precondition and the frame, which the          *)
+(*    wrapper uses for it.                                                   *)
 (*  - S2N_RT_FAIL_TAC: the proof of a piece for the frame of the stack      *)
 (*    window and the thread-local block: the facts of the heap and of the    *)
 (*    ties are carried by their invariance, the pure facts of rdok are a     *)
@@ -115,7 +120,11 @@ let S2N_RT_FAIL_POST_STMT =
     read X0 s = word 0xffffffff /\\
     ~s2n_drv_blocked_type
       (read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s) /\\
-    tls_step P cfg fair_r fair_w g (s2n_rio_gf g k) OcFailed" in
+    tls_step P cfg fair_r fair_w g (s2n_rio_gf g k) OcFailed /\\
+    s2n_cfg_ok pc conn s /\\
+    MEM (read (memory :> bytes64
+          (word_add conn (word s2n_connection__config))) s,
+        s2n_config_size) ((live:H->(int64#num)list) h')" in
   list_mk_forall(s2n_rio_vars @ [`k:num`; `h':H`; sv],
     mk_imp(facts,s2n_rt_post_body));;
 
@@ -415,6 +424,37 @@ let s2n_rt_win =
   let (_,l) = dest_comb (el 3 (s2n_rt_seq_elems s2n_rt_c0)) in
   dest_pair(rand(rand(el 0 (dest_list l))));;
 
+(* ------------------------------------------------------------------------- *)
+(* The configuration of the connection survives the writes of the pieces     *)
+(* that end in an error report: the stack window and the thread-local        *)
+(* block. The failed outcome of the read has s2n_cfg_ok and the block of    *)
+(* the configuration (the part that the failed read keeps, D3 of D1b-xii);   *)
+(* neither region is read by s2n_cfg_ok or lies in the blocks that it reads  *)
+(* (assumed: a lemma of the agreement of the invariant with the states that  *)
+(* agree outside a frame, like the blindness lemmas of the read driver).     *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_rt_vars = s2n_rio_vars @ s2n_rio_tail_extras @ [`s:armstate`];;
+
+let s2n_rt_rdok =
+  let pre = s2n_rio_tail_pre 488 "ty = word 21" in
+  let r = el 24 (conjuncts pre) in
+  if has_const_named "s2n_rio_rdok" r then r
+  else failwith "s2n_rt_rdok";;
+
+let S2N_RT_CFGOK_KEEP_STMT =
+  list_mk_forall(s2n_rt_vars @ [`s':armstate`],
+    mk_imp(list_mk_conj
+             [s2n_rio_hyps; s2n_rt_rdok;
+              mk_comb(mk_comb(s2n_rt_c0,`s:armstate`),`s':armstate`)],
+      parse_term
+       "s2n_cfg_ok pc conn (s':armstate) /\\
+        MEM (read (memory :> bytes64
+              (word_add conn (word s2n_connection__config))) s',
+             s2n_config_size) ((live:H->(int64#num)list) (h':H))"));;
+
+let S2N_RT_CFGOK_KEEP = assume_spec S2N_RT_CFGOK_KEEP_STMT;;
+
 let s2n_rt_got_t =
  `read (memory :> bytes64(word(pc + got_tls_get_addr))) s =
   imp "__tls_get_addr"`;;
@@ -463,6 +503,45 @@ let S2N_RT_RDOK_ASM_TAC th_lemma =
 (* simulation, from the state s0.                                            *)
 (* ------------------------------------------------------------------------- *)
 
+(* a postcondition may use the precondition and the frame between the states *)
+let S2N_RT_ENSURES_POST_FRAME = prove
+ (`!(step:A->A->bool) (P:A->bool) (Q:A->bool) (R:A->bool) (C:A->A->bool).
+     ensures step P Q C /\ (!s s'. P s /\ Q s' /\ C s s' ==> R s')
+     ==> ensures step P R C`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[ensures] THEN STRIP_TAC THEN
+  X_GEN_TAC `s:A` THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`step:A->A->bool`;
+                `\s':A. (Q:A->bool) s' /\ (C:A->A->bool) s s'`;
+                `\s':A. (R:A->bool) s' /\ (C:A->A->bool) s s'`]
+               EVENTUALLY_MONO) THEN
+  ANTS_TAC THENL
+   [X_GEN_TAC `s':A` THEN BETA_TAC THEN STRIP_TAC THEN ASM_MESON_TAC[];
+    DISCH_THEN(MP_TAC o SPEC `s:A`) THEN ASM_MESON_TAC[]]);;
+
+(* the facts that the old postcondition had: the final state, the heap, the  *)
+(* ties, the result, the error and the failed step                           *)
+let s2n_rt_qold = parse_term
+ "read PC s = returnaddress /\\ read SP s = stackpointer /\\
+  read X29 s = x29_0 /\\ read X30 s = returnaddress /\\
+  read X19 s = x19_0 /\\ read X20 s = x20_0 /\\ read X21 s = x21_0 /\\
+  read X22 s = x22_0 /\\ read X23 s = x23_0 /\\ read X24 s = x24_0 /\\
+  read X25 s = x25_0 /\\ read X26 s = x26_0 /\\ read X27 s = x27_0 /\\
+  read X28 s = x28_0 /\\
+  (heap_repr:H->armstate->bool) (h':H) s /\\
+  MEM (conn,s2n_connection_size) ((live:H->(int64#num)list) h') /\\
+  inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp (s2n_rio_gf g k) /\\
+  outpf (read (memory :> bytes(io,iol)) s) = tls_g_S (s2n_rio_gf g k) /\\
+  read X0 s = word 0xffffffff /\\
+  ~s2n_drv_blocked_type
+    (read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s) /\\
+  tls_step P cfg fair_r fair_w g (s2n_rio_gf g k) OcFailed";;
+
+(* the lemma th instantiated with the variables of the statement, the states *)
+(* s and s' by the given terms                                               *)
+let s2n_rt_spec th overrides =
+  let (vs,_) = strip_forall (concl th) in
+  SPECL (map (fun v -> try assoc v overrides with Failure _ -> v) vs) th;;
+
 let S2N_RT_FAIL_TAC (xs:term list) (th_lemma:thm) (core:tactic) : tactic =
   REPEAT GEN_TAC THEN
   DISCH_THEN(fun th ->
@@ -473,56 +552,75 @@ let S2N_RT_FAIL_TAC (xs:term list) (th_lemma:thm) (core:tactic) : tactic =
     then S2N_TLS_CONTRACTS_TAC th else NO_TAC) THEN
   MATCH_MP_TAC ENSURES_FRAME_SUBSUMED THEN EXISTS_TAC s2n_rt_c0 THEN
   CONJ_TAC THENL [S2N_RT_SUBSUMED_TAC; ALL_TAC] THEN
-  ASM_CASES_TAC s2n_rt_phi THENL
-   [ALL_TAC;
-    MATCH_MP_TAC ENSURES_PRECONDITION_THM THEN
-    EXISTS_TAC `\s:armstate. F` THEN CONJ_TAC THENL
-     [X_GEN_TAC `s:armstate` THEN BETA_TAC THEN
+  MATCH_MP_TAC S2N_RT_ENSURES_POST_FRAME THEN
+  EXISTS_TAC (mk_abs(`s:armstate`,s2n_rt_qold)) THEN
+  CONJ_TAC THENL
+   [ASM_CASES_TAC s2n_rt_phi THENL
+     [ALL_TAC;
+      MATCH_MP_TAC ENSURES_PRECONDITION_THM THEN
+      EXISTS_TAC `\s:armstate. F` THEN CONJ_TAC THENL
+       [X_GEN_TAC `s:armstate` THEN BETA_TAC THEN
+        DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+        S2N_RT_RDOK_ASM_TAC th_lemma THEN
+        W(fun (asl,w) ->
+          let fc c = snd(find (fun (_,th) -> concl th = c) asl) in
+          ACCEPT_TAC (MP (NOT_ELIM (fc (mk_neg s2n_rt_phi)))
+                         (CONJ (fc s2n_rt_mem_t) (fc s2n_rt_step_t))));
+        MATCH_ACCEPT_TAC S2N_RT_ENSURES_FALSE_PRE]] THEN
+    W(fun (asl,w) ->
+      let (_,args) = strip_comb w in
+      let (sv,prebody) = dest_abs (el 1 args) in
+      let prec = conjuncts prebody in
+      let pre_rest = list_mk_conj (map (fun i -> el i prec) (0 -- 19)) in
+      let p1 = mk_abs(sv,mk_conj(list_mk_conj
+                 ([pre_rest; s2n_rt_got_t; s2n_rt_flag_t] @ xs),s2n_rt_j_t))
+      and q1 = mk_abs(sv,mk_conj(s2n_rt_q_t,s2n_rt_j_t)) in
+      MATCH_MP_TAC ENSURES_PREPOSTCONDITION_THM THEN
+      EXISTS_TAC p1 THEN EXISTS_TAC q1 THEN REPEAT CONJ_TAC THENL
+       [X_GEN_TAC `s:armstate` THEN BETA_TAC THEN
+        DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+        S2N_RT_RDOK_ASM_TAC th_lemma THEN
+        REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;
+        X_GEN_TAC `s:armstate` THEN BETA_TAC THEN
+        DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+        FIRST_ASSUM(fun th ->
+          if concl th = s2n_rt_phi then MAP_EVERY ASSUME_TAC (CONJUNCTS th)
+          else NO_TAC) THEN
+        REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;
+        MATCH_MP_TAC ENSURES_FRAME_INVARIANT THEN CONJ_TAC THENL
+         [MAP_EVERY X_GEN_TAC [`s:armstate`; `s':armstate`] THEN BETA_TAC THEN
+          STRIP_TAC THEN
+          MP_TAC(SPECL [`regions:(int64#num)list`; `align:num`;
+            `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
+            `alloc:H->num->int64#H`; `free:H->int64->H`; `h':H`; `io:int64`;
+            `iol:num`; fst s2n_rt_win; snd s2n_rt_win; `tlsb:int64`;
+            `inpf:num->byte list`; `outpf:num->byte list`;
+            `tls_g_inp (s2n_rio_gf g k)`; `tls_g_S (s2n_rio_gf g k)`;
+            `s:armstate`; `s':armstate`] S2N_RT_J_FRAME) THEN
+          ANTS_TAC THENL
+           [REPEAT CONJ_TAC THEN
+            FIRST [FIRST_ASSUM ACCEPT_TAC;
+                   ONCE_REWRITE_TAC[S2N_HSL_NONOV_SYM] THEN
+                   FIRST_ASSUM ACCEPT_TAC];
+            DISCH_THEN ACCEPT_TAC];
+          core]]);
+    (* the postcondition of the statement: the configuration is kept by the  *)
+    (* frame (S2N_RT_CFGOK_KEEP), the rest is that of the facts              *)
+    MAP_EVERY X_GEN_TAC [`s:armstate`; `s':armstate`] THEN BETA_TAC THEN
+    DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+    MP_TAC(s2n_rt_spec S2N_RT_CFGOK_KEEP []) THEN
+    ANTS_TAC THENL
+     [CONJ_TAC THENL
+       [FIRST_ASSUM(fun th ->
+          if concl th = s2n_rio_hyps then ACCEPT_TAC th else NO_TAC);
+        CONJ_TAC THENL
+         [FIRST_ASSUM(fun th ->
+            if has_const_named "s2n_rio_rdok" (concl th) &&
+               not(is_conj (concl th)) then ACCEPT_TAC th else NO_TAC);
+          FIRST_ASSUM ACCEPT_TAC]];
       DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
-      S2N_RT_RDOK_ASM_TAC th_lemma THEN
-      W(fun (asl,w) ->
-        let fc c = snd(find (fun (_,th) -> concl th = c) asl) in
-        ACCEPT_TAC (MP (NOT_ELIM (fc (mk_neg s2n_rt_phi)))
-                       (CONJ (fc s2n_rt_mem_t) (fc s2n_rt_step_t))));
-      MATCH_ACCEPT_TAC S2N_RT_ENSURES_FALSE_PRE]] THEN
-  W(fun (asl,w) ->
-    let (_,args) = strip_comb w in
-    let (sv,prebody) = dest_abs (el 1 args) in
-    let prec = conjuncts prebody in
-    let pre_rest = list_mk_conj (map (fun i -> el i prec) (0 -- 19)) in
-    let p1 = mk_abs(sv,mk_conj(list_mk_conj
-               ([pre_rest; s2n_rt_got_t; s2n_rt_flag_t] @ xs),s2n_rt_j_t))
-    and q1 = mk_abs(sv,mk_conj(s2n_rt_q_t,s2n_rt_j_t)) in
-    MATCH_MP_TAC ENSURES_PREPOSTCONDITION_THM THEN
-    EXISTS_TAC p1 THEN EXISTS_TAC q1 THEN REPEAT CONJ_TAC THENL
-     [X_GEN_TAC `s:armstate` THEN BETA_TAC THEN
-      DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
-      S2N_RT_RDOK_ASM_TAC th_lemma THEN
-      REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;
-      X_GEN_TAC `s:armstate` THEN BETA_TAC THEN
-      DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
-      FIRST_ASSUM(fun th ->
-        if concl th = s2n_rt_phi then MAP_EVERY ASSUME_TAC (CONJUNCTS th)
-        else NO_TAC) THEN
-      MP_TAC(SPECL (s2n_rio_vars @ [`k:num`; `h':H`; `s:armstate`])
+      MP_TAC(SPECL (s2n_rio_vars @ [`k:num`; `h':H`; `s':armstate`])
                    S2N_RT_FAIL_POST) THEN
       ANTS_TAC THENL
        [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;
-        DISCH_THEN ACCEPT_TAC];
-      MATCH_MP_TAC ENSURES_FRAME_INVARIANT THEN CONJ_TAC THENL
-       [MAP_EVERY X_GEN_TAC [`s:armstate`; `s':armstate`] THEN BETA_TAC THEN
-        STRIP_TAC THEN
-        MP_TAC(SPECL [`regions:(int64#num)list`; `align:num`;
-          `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
-          `alloc:H->num->int64#H`; `free:H->int64->H`; `h':H`; `io:int64`;
-          `iol:num`; fst s2n_rt_win; snd s2n_rt_win; `tlsb:int64`;
-          `inpf:num->byte list`; `outpf:num->byte list`;
-          `tls_g_inp (s2n_rio_gf g k)`; `tls_g_S (s2n_rio_gf g k)`;
-          `s:armstate`; `s':armstate`] S2N_RT_J_FRAME) THEN
-        ANTS_TAC THENL
-         [REPEAT CONJ_TAC THEN
-          FIRST [FIRST_ASSUM ACCEPT_TAC;
-                 ONCE_REWRITE_TAC[S2N_HSL_NONOV_SYM] THEN
-                 FIRST_ASSUM ACCEPT_TAC];
-          DISCH_THEN ACCEPT_TAC];
-        core]]);;
+        DISCH_THEN ACCEPT_TAC]]];;

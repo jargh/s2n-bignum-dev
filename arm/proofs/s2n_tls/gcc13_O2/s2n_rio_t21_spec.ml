@@ -19,6 +19,11 @@
 (*    configuration (s2n_cfg_ok), and that an established protocol version   *)
 (*    means that the real ServerHello is in the trace (reported).            *)
 (*  - S2N_RT21_PRE_WIPE: the same for s2n_record_wipe.                       *)
+(*  - S2N_RT21_CFGOK: the failed outcomes of the call (the four errors and   *)
+(*    the fatal alert) end as the failed outcome of the read, which keeps    *)
+(*    s2n_cfg_ok and the block of the configuration (D3 of D1b-xii): the     *)
+(*    call writes five regions of the connection, the stack window and the   *)
+(*    thread-local block, and none of them is read by s2n_cfg_ok.            *)
 (*  - S2N_RT21_CLOSE: an alert record with the description 0 (close_notify)  *)
 (*    is an exit class of the bytes read (the class X13 of the abstract      *)
 (*    machine, which the owner of the exit classes defines): the callee      *)
@@ -396,6 +401,40 @@ let S2N_RT21_CLOSE_STMT =
            tls_g_S (s2n_rio_g1 g (ty:byte) (d:byte list) (p:bool) (k:num))"],
       `s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s'`));;
 
+(* ------------------------------------------------------------------------- *)
+(* The failed outcomes of the call of the alert fragment have the failed     *)
+(* outcome of the read, which keeps the configuration (s2n_cfg_ok and the    *)
+(* block of the configuration, D3 of D1b-xii): the regions that the call     *)
+(* writes (the stack window, the thread-local block and the five regions of  *)
+(* the connection) are not read by s2n_cfg_ok and are apart from the blocks  *)
+(* that it reads (assumed, a lemma of the agreement of the invariant).       *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_rt21_alert_regions =
+ `[word_sub (stackpointer:int64) (word (sk + 130832)),sk + 130832;
+   (tlsb:int64),36; word_add (conn:int64) (word 1736),4;
+   word_add conn (word 1808),2; word_add conn (word 1840),13;
+   word_add conn (word 1860),8; word_add conn (word 2120),8]`;;
+
+let s2n_rt21_alert_frame =
+ `(MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
+   MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28; X29; X30;
+              SP] ,,
+   MAYCHANGE (MAP (\r. memory :> bytes r)
+     ([]:(int64#num)list))) (s:armstate) (s':armstate)`;;
+
+let S2N_RT21_CFGOK_STMT =
+  list_mk_forall(s2n_rt21_vars @ [`s':armstate`],
+    mk_imp(list_mk_conj
+      [s2n_rio_hyps; s2n_rt21_rdok;
+       subst [s2n_rt21_alert_regions,`([]:(int64#num)list)`]
+             s2n_rt21_alert_frame],
+      parse_term
+       "s2n_cfg_ok pc conn (s':armstate) /\\
+        MEM (read (memory :> bytes64
+              (word_add conn (word s2n_connection__config))) s',
+             s2n_config_size) ((live:H->(int64#num)list) (h':H))"));;
+
 let () = List.iter (fun (n,t) ->
   if frees t <> [] then
     failwith (n ^ " has frees: " ^
@@ -404,9 +443,11 @@ let () = List.iter (fun (n,t) ->
   if subtract tvs ["K"; "L"; "M"; "N"; "C"; "H"; "X"; "D"; "R"; "Q"] <> []
   then failwith (n ^ " has invented type variables"))
  ["PRE",S2N_RT21_PRE_STMT; "PRE_WIPE",S2N_RT21_PRE_WIPE_STMT;
-  "ALERT_HEAD",S2N_RIO_ALERT_HEAD_STMT; "CLOSE",S2N_RT21_CLOSE_STMT];;
+  "ALERT_HEAD",S2N_RIO_ALERT_HEAD_STMT; "CLOSE",S2N_RT21_CLOSE_STMT;
+  "CFGOK",S2N_RT21_CFGOK_STMT];;
 
 let S2N_RT21_PRE = assume_spec S2N_RT21_PRE_STMT;;
 let S2N_RT21_PRE_WIPE = assume_spec S2N_RT21_PRE_WIPE_STMT;;
 let S2N_RIO_ALERT_HEAD = assume_spec S2N_RIO_ALERT_HEAD_STMT;;
 let S2N_RT21_CLOSE = assume_spec S2N_RT21_CLOSE_STMT;;
+let S2N_RT21_CFGOK = assume_spec S2N_RT21_CFGOK_STMT;;
