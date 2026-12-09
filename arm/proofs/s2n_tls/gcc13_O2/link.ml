@@ -640,6 +640,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_l848c_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_l848_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_l1320_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_wh_lift_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_fh_lift_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_entry_flight_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_entry_nfin_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_entry_recv_proof.ml";;
