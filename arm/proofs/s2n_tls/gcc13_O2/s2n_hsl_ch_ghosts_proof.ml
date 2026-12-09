@@ -764,9 +764,13 @@ let S2N_HSL_CH_EA06_TAC =
   DISCH_TAC THEN
   FIRST_X_ASSUM(fun th ->
     match concl th with
-      Comb(Comb(Const("==>",_),a),
-           Comb(Const("~",_),Comb(Comb(Const("bit",_),_),f)))
-        when f = `fl56:byte` -> MP_TAC(MP th (ASSUME a))
+      Comb(Comb(Const("==>",_),a),c)
+        when exists (fun x ->
+               match x with
+                 Comb(Const("~",_),Comb(Comb(Const("bit",_),_),f)) ->
+                   f = `fl56:byte`
+               | _ -> false) (conjuncts c)
+        -> MP_TAC(MP th (ASSUME a))
     | _ -> NO_TAC) THEN
   ASM_REWRITE_TAC[];;
 
@@ -5727,7 +5731,8 @@ let S2N_HSL_CH_FRESH_ZERO = prove
       p = `FILTER (\m. ~(m = []) /\ HD m = tls_msg_client_hello) ms = []`
   | _ -> false)) THEN
   ASM_REWRITE_TAC[] THEN
-  DISCH_THEN(fun th -> ACCEPT_TAC(last(CONJUNCTS th))));;
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  FIRST_ASSUM ACCEPT_TAC);;
 
 let S2N_HSL_CH_VIEW_TAC : tactic = fun (asl,w) ->
   let vars = map (fun n -> find (fun v -> fst(dest_var v) = n) (frees w))
