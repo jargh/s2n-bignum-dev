@@ -711,9 +711,9 @@ let S2N_HCP_FIELDS_IN = prove
 
 let S2N_HCP_MASK_BIT = prove
  (`!(d0:num) (d1:num) (i:num).
-     i < 32 /\ bit i (word 4294897639:int32) /\
-     word_and (word d1:int32) (word 4294897639) =
-     word_and (word d0:int32) (word 4294897639)
+     i < 32 /\ bit i (word 3327365:int32) /\
+     word_and (word d1:int32) (word 3327365) =
+     word_and (word d0:int32) (word 3327365)
      ==> (ODD(d1 DIV 2 EXP i) <=> ODD(d0 DIV 2 EXP i))`,
   REPEAT STRIP_TAC THEN
   FIRST_X_ASSUM(MP_TAC o AP_TERM `bit i:int32->bool`) THEN
@@ -723,9 +723,9 @@ let S2N_HCP_MASK_BIT = prove
 
 let S2N_HCP_FIRST_WORD_BIT = prove
  (`!(conn:int64) (s0:armstate) (s1:armstate) k j.
-     k < 4 /\ j < 8 /\ bit (8 * k + j) (word 4294897639:int32) /\
-     word_and (read (memory :> bytes32 conn) s1) (word 4294897639) =
-     word_and (read (memory :> bytes32 conn) s0) (word 4294897639)
+     k < 4 /\ j < 8 /\ bit (8 * k + j) (word 3327365:int32) /\
+     word_and (read (memory :> bytes32 conn) s1) (word 3327365) =
+     word_and (read (memory :> bytes32 conn) s0) (word 3327365)
      ==> (bit j (read (memory :> bytes8 (word_add conn (word k))) s1) <=>
           bit j (read (memory :> bytes8 (word_add conn (word k))) s0))`,
   REPEAT STRIP_TAC THEN
@@ -744,8 +744,8 @@ let S2N_HCP_FIRST_WORD_BIT = prove
    [CONJ_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
     ASM_REWRITE_TAC[] THEN
     UNDISCH_TAC
-     `word_and (read (memory :> bytes32 conn) s1) (word 4294897639) =
-      word_and (read (memory :> bytes32 conn) s0) (word 4294897639)` THEN
+     `word_and (read (memory :> bytes32 conn) s1) (word 3327365) =
+      word_and (read (memory :> bytes32 conn) s0) (word 3327365)` THEN
     REWRITE_TAC[S2N_HCP_BYTES_AS_WORD];
     DISCH_THEN ACCEPT_TAC]);;
 
@@ -1221,7 +1221,9 @@ let S2N_HCP_HS_SUBLISTS = prove
          SUB_LIST(2,32) body /\
          SUB_LIST(38,LENGTH (tls_handshake (word 1:byte,body)) - 38)
                   (tls_handshake (word 1:byte,body)) =
-         SUB_LIST(34,LENGTH body - 34) body`,
+         SUB_LIST(34,LENGTH body - 34) body /\
+         SUB_LIST(4,LENGTH (tls_handshake (word 1:byte,body)) - 4)
+                  (tls_handshake (word 1:byte,body)) = body`,
   GEN_TAC THEN DISCH_TAC THEN
   X_CHOOSE_THEN `h4:byte list` STRIP_ASSUME_TAC
     (SPECL [`word 1:byte`; `body:byte list`] S2N_HCP_HS_HEADER) THEN
@@ -1241,7 +1243,12 @@ let S2N_HCP_HS_SUBLISTS = prove
     SUBGOAL_THEN `(4 + LENGTH(body:byte list)) - 38 = LENGTH body - 34`
       (fun th -> REWRITE_TAC[th]) THENL
      [UNDISCH_TAC `34 <= LENGTH(body:byte list)` THEN ARITH_TAC; ALL_TAC] THEN
-    CONV_TAC NUM_REDUCE_CONV THEN DISCH_THEN ACCEPT_TAC]);;
+    CONV_TAC NUM_REDUCE_CONV THEN DISCH_THEN ACCEPT_TAC;
+    REWRITE_TAC[ADD_SUB2] THEN
+    MP_TAC(ISPECL [`h4:byte list`; `body:byte list`; `0`;
+                   `LENGTH(body:byte list)`]
+             S2N_HCP_SUB_LIST_APPEND_RIGHT) THEN
+    ASM_REWRITE_TAC[ADD_0; SUB_LIST_LENGTH]]);;
 
 let S2N_HCP_LAST_FILTER_CH = prove
  (`!ms body.
@@ -1258,19 +1265,22 @@ let S2N_HCP_INT_FRESH = prove
   DISCH_THEN(fun th ->
     let hs = CONJUNCTS th in
     let hent = el 0 hs and hag = el 1 hs and hshape = el 2 hs in
-    let hcur = REWRITE_RULE[LET_DEF; LET_END_DEF] (el 5 hs) in
+    let hch = el 13 hs in
+    let hcur = REWRITE_RULE[LET_DEF; LET_END_DEF; hch; tls_opt_all]
+                 (el 5 hs) in
     let hsni = REWRITE_RULE[s2n_hcp_agree_eq hag
       `read (memory :> bytes64 (word_add conn (word 8))) s1`] (el 10 hs) in
     let hent' = REWRITE_RULE[s2n_int_fresh; LET_DEF; LET_END_DEF] hent in
     MAP_EVERY ASSUME_TAC
       [hag; el 3 hs; el 4 hs; hcur; el 6 hs; el 7 hs; el 8 hs; el 9 hs;
-       hsni; hent'] THEN
+       hsni; hent'; el 11 hs; el 12 hs; hch] THEN
     ASSUME_TAC(EQF_INTRO(MP (SPECL [`tls_ev_msgs tr`; `body:byte list`]
                                S2N_HCP_NO_HRR_FIRST) hshape))) THEN
   REWRITE_TAC[s2n_int_fresh; LET_DEF; LET_END_DEF; S2N_HCP_EV_MSGS_APPEND;
-              S2N_HCP_FILTER_CH_APPEND; S2N_HCP_LAST_FILTER_CH] THEN
+              S2N_HCP_FILTER_CH_APPEND; S2N_HCP_LAST_FILTER_CH;
+              S2N_HCP_MS_CH_APPEND] THEN
   S2N_HCP_KEEP_TAC THEN
-  ASM_REWRITE_TAC[]);;
+  ASM_REWRITE_TAC[tls_orelse; tls_opt_all]);;
 
 let S2N_HCP_INT_CH = prove
  (S2N_HCP_INT_CH_STMT,
@@ -1286,7 +1296,9 @@ let S2N_HCP_INT_CH = prove
     then MAP_EVERY ASSUME_TAC (CONJUNCTS th) else failwith "no") THEN
   REWRITE_TAC[s2n_int_ch; LET_DEF; LET_END_DEF; S2N_HCP_EV_MSGS_APPEND;
               S2N_HCP_FILTER_CH_APPEND; S2N_HCP_LAST_FILTER_CH] THEN
-  ASM_REWRITE_TAC[S2N_HCP_MS_CH_APPEND; tls_orelse; tls_opt_all]);;
+  ASM_REWRITE_TAC[S2N_HCP_MS_CH_APPEND; tls_orelse; tls_opt_all] THEN
+  MAP_EVERY EXISTS_TAC [`hello:tls_client_hello`; `hrest:byte list`] THEN
+  ASM_REWRITE_TAC[]);;
 
 (* ------------------------------------------------------------------------- *)
 (* What the entry invariant says of the stored hello and of the blobs of the *)

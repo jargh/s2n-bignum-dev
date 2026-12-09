@@ -27,6 +27,9 @@
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_handlers.ml";;
 
+let () = List.iter (fun n -> ignore(layout n))
+  ["s2n_kem_srv_pkey"; "s2n_kem_cli_pkey"];;
+
 (* ------------------------------------------------------------------------- *)
 (* The bytes of the connection that the chain leaves as they were (the       *)
 (* complement in the connection of S2N_CHV2_TOUCHED_LIST of                  *)
@@ -235,12 +238,16 @@ let S2N_HCP_INT_SID_STMT =
 (* in the bitmap (the server name and ALPN: CL-BM of the closure facts) and  *)
 (* the bits 43 and 51 of supported_versions and key_share, which every hello *)
 (* in scope has (D1b-iii: the clause is for every hello but the first one    *)
-(* of a HelloRetryRequest, which the shape of the trace excludes here).      *)
+(* of a HelloRetryRequest, which the shape of the trace excludes here). The  *)
+(* view of the stored struct (the version, the random, the blobs and the     *)
+(* table of the 21 entries, s2n_pch_view) is that of the decoded hello       *)
+(* (D1b-v: s2n_pch_hview hello, hello from s2n_get_client_hello body).       *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_HCP_INT_CH_STMT =
  `!(conn:int64) (live:H->(int64#num)list) (h1:H) (tr:tls_ev list)
-   (body:byte list) (ch:tls_client_hello) (p:int64) (alc:num) (s1:armstate).
+   (body:byte list) (ch:tls_client_hello) (p:int64) (alc:num)
+   (hello:tls_client_hello) (hrest:byte list) (s1:armstate).
     34 <= LENGTH body /\ LENGTH body < 2 EXP 24 /\
     tls_msg_ch (tls_handshake (word 1:byte,body)) = SOME ch /\
     read (memory :> bytes64
@@ -293,7 +300,11 @@ let S2N_HCP_INT_CH_STMT =
            (word_add conn (word s2n_connection__extension_requests_received),
             3)) s1 DIV
          2 EXP s2n_extension_id_gcc13_O2 (word 16))
-     ==> ~(tls_ch_ext ch (word 16) = NONE))
+     ==> ~(tls_ch_ext ch (word 16) = NONE)) /\
+    s2n_get_client_hello_gcc13_O2 body = SOME(hello,hrest) /\
+    s2n_pch_view_gcc13_O2
+      (word_add conn (word s2n_connection__client_hello)) (read memory s1) =
+    s2n_pch_hview hello
     ==> s2n_int_ch conn live h1
           (tls_ev_msgs
             (APPEND tr [EvMsg T (tls_handshake (word 1:byte,body))]))
@@ -554,12 +565,15 @@ let S2N_HCP_INT_HEAP_STMT =
 (* connection, after the hello: the facts of the chain about the curves, the *)
 (* protocol version, the server name, the matches of the server name and the *)
 (* async state of early data; a trace of the shape of S2N_HCP_MS_SHAPE has   *)
-(* at most the first hello and the HelloRetryRequest before this hello.      *)
+(* at most the first hello and the HelloRetryRequest before this hello. The  *)
+(* SNI state (D1b-v): the flags of a match are clear when the server name is *)
+(* empty, and a name that is not empty comes from a server_name extension    *)
+(* with data in the hello.                                                   *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_HCP_INT_FRESH_STMT =
- `!(conn:int64) (tr:tls_ev list) (body:byte list) (s0:armstate)
-   (s1:armstate).
+ `!(conn:int64) (tr:tls_ev list) (body:byte list) (ch:tls_client_hello)
+   (s0:armstate) (s1:armstate).
     s2n_int_fresh conn (tls_ev_msgs tr) s0 /\
     S2N_HCP_AGREE conn s0 s1 /\
     S2N_HCP_MS_SHAPE (tls_ev_msgs tr) /\
@@ -602,7 +616,26 @@ let S2N_HCP_INT_FRESH_STMT =
                            (word_add conn (word s2n_connection__config))) s1)
                  (word(s2n_config__default_certs_by_type + 8 * (k MOD 4)))))
                s1)
-        [0;1;2;3;4;5;6;7]
+        [0;1;2;3;4;5;6;7] /\
+    (read (memory :> bytes8
+       (word_add conn (word s2n_connection__server_name))) s1 = word 0
+     ==> read (memory :> bytes8
+           (word_add conn
+             (word s2n_connection__handshake_params__exact_sni_match_exists)))
+           s1 = word 0 /\
+         read (memory :> bytes8
+           (word_add conn
+             (word s2n_connection__handshake_params__wc_sni_match_exists)))
+           s1 = word 0) /\
+    (~(read (memory :> bytes8
+         (word_add conn (word s2n_connection__server_name))) s1 = word 0)
+     ==> ?dx h r. tls_ch_ext ch (word 0) = SOME dx /\
+                  s2n_get_server_name_gcc13_O2 dx = SOME(h,r) /\
+                  ~(h = []) /\ LENGTH h < 256 /\
+                  read (memory :> bytes8
+                    (word_add conn (word s2n_connection__server_name))) s1 =
+                  HD h) /\
+    tls_msg_ch (tls_handshake (word 1:byte,body)) = SOME ch
     ==> s2n_int_fresh conn
           (tls_ev_msgs
             (APPEND tr [EvMsg T (tls_handshake (word 1:byte,body))]))
@@ -615,14 +648,17 @@ let S2N_HCP_INT_FRESH_STMT =
 (* of the server and of the client are NULL or curves of the policy. The     *)
 (* record algorithm, the limit and the extent come from the tables of the    *)
 (* library state at the end (s2n_srv_env), for a static suite (the policy is *)
-(* closed: s2n_cfg_ok), and the stored suite is static (the new conjunct).   *)
+(* closed: s2n_cfg_ok at the end), and the stored suite is static (the new   *)
+(* conjunct). The record algorithm is not NULL (a fact of the choice of the  *)
+(* suite: it is available, and a suite that is available has a record        *)
+(* algorithm, the last conjunct of s2n_lib_init).                            *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_HCP_INT_SUITE_STMT =
  `!(pc:num) (imp:string->int64) (hs12:num) (sm12:num) (conn:int64)
    (s0:armstate) (s1:armstate).
     s2n_int_suite pc conn s0 /\
-    s2n_cfg_ok pc conn s0 /\
+    s2n_cfg_ok pc conn s1 /\
     s2n_srv_env pc imp hs12 sm12 s1 /\
     (let su1 = read (memory :> bytes64
                 (word_add (read (memory :> bytes64
@@ -632,7 +668,7 @@ let S2N_HCP_INT_SUITE_STMT =
                 (word_add (read (memory :> bytes64
                             (word_add conn (word s2n_connection__secure))) s0)
                           (word s2n_crypto_parameters__cipher_suite))) s0 in
-     (su1 = su0 \/ MEM su1 (s2n_pol_suite_list conn s0)) /\
+     (su1 = su0 \/ MEM su1 (s2n_pol_suite_list conn s1)) /\
      ~(read (memory :> bytes64
           (word_add su1 (word s2n_cipher_suite__record_alg))) s1 = word 0)) /\
     ALL (\off. let p = read (memory :> bytes64
@@ -698,7 +734,14 @@ let S2N_HCP_INT_OUT_STMT =
 (* word that the callbacks keep, the flags byte of the handshake, the        *)
 (* fragment code, the NUL of the application protocol, the KEM slots), and   *)
 (* the one of s2n_int_bufs that reads the read cursor of handshake.io (the   *)
-(* parse of the hello moves it): the rest of both parts is D4's.             *)
+(* parse of the hello moves it): the rest of both parts is D4's. The first  *)
+(* word of the connection holds bits that the chain writes (the name used,   *)
+(* bit 5, set by the match of the server name, and the bits 3, 4, 12 and 16  *)
+(* that the callbacks write) and the bits that the invariant reads: the      *)
+(* mask 3327365 has the bits 0 (corked_io), 2 (quic_enabled), 7 and 8 (the   *)
+(* managed io), 10 (the early data size overridden), 14 (multirecord_send),  *)
+(* 15 (dynamic_buffers), 17 (ktls_send_enabled), 20 (deserialized_conn) and  *)
+(* 21 (recv_buffering).                                                      *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_HCP_CFG_T = new_definition
@@ -745,14 +788,15 @@ let S2N_HCP_CFG_T = new_definition
          s2n_connection__kex_params__server_kem_group_params__ecc_params;
          s2n_connection__kex_params__client_kem_group_params;
          s2n_connection__kex_params__client_kem_group_params__kem_params;
-         s2n_connection__kex_params__client_kem_group_params__ecc_params]`;;
+         s2n_connection__kex_params__client_kem_group_params__ecc_params;
+         s2n_kem_srv_pkey; s2n_kem_cli_pkey]`;;
 
 let S2N_HCP_CFG_OK_T_STMT =
  `!(pc:num) (conn:int64) (s0:armstate) (s1:armstate).
     s2n_cfg_ok pc conn s0 /\
     S2N_HCP_AGREE conn s0 s1 /\
-    word_and (read (memory :> bytes32 conn) s1) (word 4294897639) =
-    word_and (read (memory :> bytes32 conn) s0) (word 4294897639) /\
+    word_and (read (memory :> bytes32 conn) s1) (word 3327365) =
+    word_and (read (memory :> bytes32 conn) s0) (word 3327365) /\
     read (memory :> bytes8
       (word_add conn (word s2n_connection__handshake__client_hello_received)))
       s1 =
@@ -773,7 +817,8 @@ let S2N_HCP_CFG_OK_T_STMT =
          s2n_connection__kex_params__server_kem_group_params__ecc_params;
          s2n_connection__kex_params__client_kem_group_params;
          s2n_connection__kex_params__client_kem_group_params__kem_params;
-         s2n_connection__kex_params__client_kem_group_params__ecc_params]
+         s2n_connection__kex_params__client_kem_group_params__ecc_params;
+         s2n_kem_srv_pkey; s2n_kem_cli_pkey]
     ==> S2N_HCP_CFG_T conn s1`;;
 
 let S2N_HCP_INT_BUFS_STMT =
