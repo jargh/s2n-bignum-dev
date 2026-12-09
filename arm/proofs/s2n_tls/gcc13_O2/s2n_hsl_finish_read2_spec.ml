@@ -11,7 +11,7 @@
 (* the contract of s2n_hsl_finish_read_spec.ml (the call that                *)
 (* s2n_handshake_message_process makes at offset 676 after a receive handler *)
 (* has returned: the same environment, the same post, the same frame, the    *)
-(* same numeric antecedent 2080 <= n) with three changes to its              *)
+(* same numeric antecedent 2080 <= n) with four changes to its               *)
 (* precondition, found when the proof was planned against the invariant:     *)
 (*                                                                           *)
 (*  (a) the fact that the handshake bytes of the records read hold nothing   *)
@@ -41,6 +41,18 @@
 (*      the bytes of the transcript. The chain of the handler of the hello   *)
 (*      establishes the bytes; the post of the contract of the handler       *)
 (*      (s2n_srv_inv_send_in) forgets them.                                  *)
+(*                                                                           *)
+(*  (d) the entry of the tables at the position of the connection is one     *)
+(*      that the client writes in a handshake record (the writer is 'C' =    *)
+(*      67 and the record type is TLS_HANDSHAKE) and has the type of the     *)
+(*      message m (the first byte of m is the message type of the entry),    *)
+(*      as the code of s2n_handshake_message_process has found when it       *)
+(*      calls the handler through the entry (S2N_MP_ENTRY_EVENT of           *)
+(*      s2n_mp_entry_spec.ml has the first two as premises). With the rows   *)
+(*      of the types 35 and 51 the entry is then the ClientHello or the      *)
+(*      client's Finished: that is the kind of the message (the secrets and  *)
+(*      the keys that the function makes available differ) and the place of  *)
+(*      the entry in its row (the message number advances by one);           *)
 (*                                                                           *)
 (* The other conjuncts of the precondition are those of the first version:   *)
 (*  - the message m is in handshake.io (s2n_srv_io_sending), the record is   *)
@@ -83,7 +95,9 @@ needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_drivers.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_finish_read"; "s2n_connection_size"; "libs2n_tls_size";
-   "s2n_connection__handshake__required_hash_algs"];;
+   "s2n_connection__handshake__required_hash_algs";
+   "s2n_connection__handshake__handshake_type";
+   "s2n_connection__handshake__message_number"; "TLS_HANDSHAKE"];;
 
 let s2n_hs_finish_read_contract2 = new_definition
  `s2n_hs_finish_read_contract2 (n:num) (cbw:num)
@@ -140,6 +154,19 @@ let s2n_hs_finish_read_contract2 = new_definition
                                + a)))) s = word 0) <=>
                         a = tls_suite_prf (s2n_conn_suite conn s))
                    [1; 2; 3; 4; 5; 6; 7] /\
+               (let t = val(read (memory :> bytes32 (word_add conn
+                              (word s2n_connection__handshake__handshake_type)
+                              )) s)
+                and mn = val(read (memory :> bytes32 (word_add conn
+                              (word s2n_connection__handshake__message_number)
+                              )) s) in
+                ~(m = []) /\
+                tls13_sm_writer_gcc13_O2
+                  (EL mn (tls13_handshake_row_gcc13_O2 t)) = 67 /\
+                tls13_sm_record_type_gcc13_O2
+                  (EL mn (tls13_handshake_row_gcc13_O2 t)) = TLS_HANDSHAKE /\
+                HD m = word(tls13_sm_message_type_gcc13_O2
+                  (EL mn (tls13_handshake_row_gcc13_O2 t)))) /\
                ~bit 8 (read (memory :> bytes32 conn) s))
           (\s. read PC s = returnaddress /\
                ?h'. heap_repr h' s /\
