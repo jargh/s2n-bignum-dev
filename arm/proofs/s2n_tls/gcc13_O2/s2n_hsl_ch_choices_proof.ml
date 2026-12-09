@@ -2658,6 +2658,273 @@ let S2N_HCC_CERT = prove
     USE_THEN "EX0" ACCEPT_TAC]);;
 
 (* ------------------------------------------------------------------------- *)
+(* The suite chosen, for the scheme and the certificate (S2N_HCC_CHOSEN).    *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HCC_FIELD_BYTES64 = prove
+ (`!(a:int64) d k (s:armstate).
+     read (memory :> bytes(a,104)) s = d /\ k + 8 <= 104
+     ==> read (memory :> bytes64 (word_add a (word k))) s =
+         word (s2n_sca_field_gcc13_O2 d k 8)`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`a:int64`; `104`; `d:num`; `k:num`; `s:armstate`]
+    S2N_CHB_READ_BYTES64) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST1_TAC THEN
+  REWRITE_TAC[s2n_sca_field_gcc13_O2] THEN
+  ONCE_REWRITE_TAC[GSYM WORD_MOD_SIZE] THEN
+  REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  REWRITE_TAC[MOD_MOD_REFL]);;
+
+let S2N_HCC_TAB_TLS13 = prove
+ (`ALL (\(a,iana,auth,prf,minv).
+          33 < minv
+          ==> a = data_s2n_tls13_aes_128_gcm_sha256 \/
+              a = data_s2n_tls13_aes_256_gcm_sha384 \/
+              a = data_s2n_tls13_chacha20_poly1305_sha256)
+       s2n_static_suites_gcc13_O2`,
+  REWRITE_TAC[s2n_static_suites_gcc13_O2; ALL] THEN
+  CONV_TAC NUM_REDUCE_CONV);;
+
+let S2N_HCC_SUITE_KEX = prove
+ (`!pc imp hs12 sm12 (conn:int64) (s:armstate) (q:int64) csv.
+     s2n_pol_closed pc conn s /\ s2n_srv_env pc imp hs12 sm12 s /\
+     MEM q (s2n_pol_suite_list conn s) /\
+     read (memory :> bytes(q,104)) s = csv /\
+     33 < s2n_sca_field_gcc13_O2 csv 100 1
+     ==> s2n_sca_kex_gcc13_O2 csv = word(pc + data_s2n_tls13_kex) /\
+         read (memory :> bytes8 (word(pc + data_s2n_tls13_kex))) s = word 1`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPECL [`pc:num`; `imp:string->int64`; `hs12:num`; `sm12:num`;
+                `conn:int64`; `s:armstate`; `q:int64`] S2N_HCC_SUITE_STATIC)
+    THEN
+  ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(X_CHOOSE_THEN `a:num` (X_CHOOSE_THEN `iana:num`
+    (X_CHOOSE_THEN `auth:num` (X_CHOOSE_THEN `prf:num`
+      (X_CHOOSE_THEN `minv:num` STRIP_ASSUME_TAC))))) THEN
+  FIRST_X_ASSUM(LABEL_TAC "QA" o check (fun th ->
+    try lhs(concl th) = `q:int64` with _ -> false)) THEN
+  (* the bounds of the row *)
+  MP_TAC S2N_HCC_TAB_BOUNDS THEN REWRITE_TAC[GSYM ALL_MEM] THEN
+  DISCH_THEN(MP_TAC o SPEC `(a:num,iana:num,auth:num,prf:num,minv:num)`) THEN
+  ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  CONV_TAC(DEPTH_CONV GEN_BETA_CONV) THEN STRIP_TAC THEN
+  (* the minimum version of the row *)
+  MP_TAC(SPECL [`q:int64`; `csv:num`; `100`; `s:armstate`]
+    S2N_HCC_FIELD_BYTES8) THEN
+  ANTS_TAC THENL
+   [CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ARITH_TAC]; ALL_TAC] THEN
+  DISCH_THEN(LABEL_TAC "F100") THEN
+  SUBGOAL_THEN `s2n_sca_field_gcc13_O2 csv 100 1 = minv` (LABEL_TAC "E100")
+  THENL
+   [MATCH_MP_TAC S2N_HCC_WORD_INJ8 THEN REPEAT CONJ_TAC THENL
+     [MP_TAC(SPECL [`csv:num`; `100`; `1`] S2N_HCC_FIELD_LT) THEN
+      CONV_TAC NUM_REDUCE_CONV THEN DISCH_THEN ACCEPT_TAC;
+      CONV_TAC NUM_REDUCE_CONV THEN ASM_ARITH_TAC;
+      ASM_MESON_TAC[]];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `33 < minv` (LABEL_TAC "M33") THENL
+   [USE_THEN "E100" (fun e ->
+      UNDISCH_TAC `33 < s2n_sca_field_gcc13_O2 csv 100 1` THEN
+      REWRITE_TAC[e]);
+    ALL_TAC] THEN
+  (* the row is one of the three TLS 1.3 suites *)
+  MP_TAC S2N_HCC_TAB_TLS13 THEN REWRITE_TAC[GSYM ALL_MEM] THEN
+  DISCH_THEN(MP_TAC o SPEC `(a:num,iana:num,auth:num,prf:num,minv:num)`) THEN
+  ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  CONV_TAC(DEPTH_CONV GEN_BETA_CONV) THEN
+  USE_THEN "M33" (fun m -> DISCH_THEN(fun th -> MP_TAC(MP th m))) THEN
+  DISCH_THEN(LABEL_TAC "ROW") THEN
+  (* the relocated slots of the key exchange *)
+  MP_TAC(SPECL [`pc:num`; `imp:string->int64`; `hs12:num`; `sm12:num`;
+                `s:armstate`] S2N_HCC_RELOCS) THEN
+  ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISCH_THEN(fun th -> MAP_EVERY (fun (n,x) -> LABEL_TAC n x)
+    (zip ["R1";"R2";"R3";"C1";"C2";"C3"] (CONJUNCTS th))) THEN
+  MP_TAC(SPECL [`q:int64`; `csv:num`; `32`; `s:armstate`]
+    S2N_HCC_FIELD_BYTES64) THEN
+  ANTS_TAC THENL
+   [CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ARITH_TAC]; ALL_TAC] THEN
+  DISCH_THEN(LABEL_TAC "F32") THEN
+  SUBGOAL_THEN `read (memory :> bytes64 (word (pc + a + 32))) s =
+                word (pc + data_s2n_tls13_kex)` (LABEL_TAC "RA") THENL
+   [USE_THEN "ROW" (REPEAT_TCL DISJ_CASES_THEN SUBST1_TAC) THEN
+    FIRST [USE_THEN "R1" ACCEPT_TAC; USE_THEN "R2" ACCEPT_TAC;
+           USE_THEN "R3" ACCEPT_TAC];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `s2n_sca_kex_gcc13_O2 csv = word(pc + data_s2n_tls13_kex)`
+    (LABEL_TAC "KEX") THENL
+   [REWRITE_TAC[s2n_sca_kex_gcc13_O2] THEN
+    SUBGOAL_THEN `word_add q (word 32):int64 = word (pc + a + 32)`
+      (LABEL_TAC "QW") THENL
+     [USE_THEN "QA" (fun qa -> REWRITE_TAC[qa]) THEN CONV_TAC WORD_RULE;
+      ALL_TAC] THEN
+    USE_THEN "F32" (fun f -> USE_THEN "RA" (fun ra -> USE_THEN "QW" (fun qw ->
+      ACCEPT_TAC(TRANS (SYM(REWRITE_RULE[qw] f)) ra))));
+    ALL_TAC] THEN
+  (* the ephemeral flag of the key exchange *)
+  USE_THEN "KEX" (fun k -> REWRITE_TAC[k]) THEN
+  UNDISCH_TAC `s2n_srv_env pc imp hs12 sm12 s` THEN
+  REWRITE_TAC[s2n_srv_env] THEN
+  DISCH_THEN(fun th -> MAP_EVERY (fun (n,x) -> LABEL_TAC n x)
+    (zip ["R0"; "H1"; "H2"; "H3"; "H4"; "H5"; "ST"; "CH"; "TABI"; "INIT"]
+         (CONJUNCTS th))) THEN
+  USE_THEN "TABI" (MP_TAC o CONJUNCT1 o CONJUNCT2 o
+    REWRITE_RULE[s2n_lib_static_tab]) THEN
+  REWRITE_TAC[GSYM ALL_MEM] THEN
+  DISCH_THEN(MP_TAC o SPEC `(data_s2n_tls13_kex,1)`) THEN
+  REWRITE_TAC[s2n_static_kexs_gcc13_O2; MEM; PAIR_EQ] THEN
+  CONV_TAC(DEPTH_CONV GEN_BETA_CONV) THEN
+  CONV_TAC NUM_REDUCE_CONV);;
+
+let S2N_HCC_CHOSEN = prove
+ (S2N_HCC_CHOSEN_STMT,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  FIRST_X_ASSUM(LABEL_TAC "SUITES" o check (fun th ->
+    is_forall(concl th) &&
+    (try is_imp(snd(dest_forall(concl th))) with _ -> false) &&
+    free_in `cs:num->int64` (concl th) && free_in `csv:num->num` (concl th) &&
+    free_in `suites:int64` (concl th))) THEN
+  FIRST_X_ASSUM(LABEL_TAC "EPH" o check (fun th ->
+    is_forall(concl th) && free_in `eph:num->byte` (concl th))) THEN
+  (* the list of the policy *)
+  MP_TAC(SPECL [`conn:int64`; `s:armstate`; `config:int64`; `override:int64`;
+    `cpolicy:int64`; `pol:int64`; `cp:int64`; `ncs:int16`; `suites:int64`]
+    S2N_HCC_POL_SUITE_LIST) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  DISCH_THEN(LABEL_TAC "LIST") THEN
+  SUBGOAL_THEN `!i. i < val (ncs:int16)
+                    ==> MEM ((cs:num->int64) i) (s2n_pol_suite_list conn s)`
+    (LABEL_TAC "MEMS") THENL
+   [X_GEN_TAC `i:num` THEN DISCH_TAC THEN
+    USE_THEN "LIST" (fun th -> REWRITE_TAC[th]) THEN
+    MP_TAC(SPECL [`val (ncs:int16)`; `suites:int64`; `s:armstate`; `i:num`]
+      S2N_HCC_POL_ARR_MEM) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    USE_THEN "SUITES" (fun th ->
+      REWRITE_TAC[CONJUNCT1(MP (SPEC `i:num` th) (ASSUME `i < val
+        (ncs:int16)`))]);
+    ALL_TAC] THEN
+  (* the suite chosen by the loop *)
+  MP_TAC(SPECL [`pc:num`; `wire:int64`; `ccnt:int16`; `ncs:int16`; `av:byte`;
+    `psk:int64`; `hm:int32`; `ex:byte`; `wcf:byte`; `em:num->int64`;
+    `wm:num->int64`; `dc:num->int64`; `cs:num->int64`; `csv:num->num`;
+    `svv:num->num`; `r:num->int32`; `b:num->byte`; `cr:num->int32`;
+    `fs:num->int64`; `fc:num->int64`; `ciph:num->int64`; `boost:byte`;
+    `v:int16`; `rafn:num->int64`; `cifn:num->int64`; `e:num->int16`;
+    `p:int64`] S2N_HCC_PRCH_RES) THEN
+  ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISCH_THEN(X_CHOOSE_THEN `k:num` STRIP_ASSUME_TAC) THEN
+  SUBGOAL_THEN `~(av:byte = word 30)` (LABEL_TAC "AV30") THENL
+   [DISCH_TAC THEN FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      try rhs(concl th) = `34` with _ -> false)) THEN
+    ASM_REWRITE_TAC[VAL_WORD; DIMINDEX_8] THEN CONV_TAC NUM_REDUCE_CONV;
+    ALL_TAC] THEN
+  SUBGOAL_THEN `!i. s2n_sca_eff_gcc13_O2 av cs csv i = (cs:num->int64) i`
+    (LABEL_TAC "EFF") THENL
+   [GEN_TAC THEN USE_THEN "AV30" (fun a ->
+      REWRITE_TAC[s2n_sca_eff_gcc13_O2; a]);
+    ALL_TAC] THEN
+  SUBGOAL_THEN `!i. s2n_sca_effv_gcc13_O2 av csv svv i = (csv:num->num) i`
+    (LABEL_TAC "EFFV") THENL
+   [GEN_TAC THEN USE_THEN "AV30" (fun a ->
+      REWRITE_TAC[s2n_sca_effv_gcc13_O2; a]);
+    ALL_TAC] THEN
+  SUBGOAL_THEN `!i. s2n_sca_effv_gcc13_O2 (word 0:byte) csv svv i =
+                    (csv:num->num) i`
+    (LABEL_TAC "EFFV0") THENL
+   [GEN_TAC THEN REWRITE_TAC[s2n_sca_effv_gcc13_O2] THEN
+    CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN REWRITE_TAC[];
+    ALL_TAC] THEN
+  (* the indices j and k denote the same suite *)
+  SUBGOAL_THEN `(p:int64) = (cs:num->int64) j` (LABEL_TAC "PJ") THENL
+   [USE_THEN "EFF" (fun eff -> FIRST_ASSUM(fun th ->
+      if (try lhs(concl th) = `p:int64` && rand(rand(concl th)) = `j:num`
+          with _ -> false)
+      then ACCEPT_TAC(REWRITE_RULE[eff] th) else failwith "no"));
+    ALL_TAC] THEN
+  SUBGOAL_THEN `(p:int64) = (cs:num->int64) k` (LABEL_TAC "PK") THENL
+   [USE_THEN "EFF" (fun eff -> FIRST_ASSUM(fun th ->
+      if (try lhs(concl th) = `p:int64` && rand(rand(concl th)) = `k:num`
+          with _ -> false)
+      then ACCEPT_TAC(REWRITE_RULE[eff] th) else failwith "no"));
+    ALL_TAC] THEN
+  SUBGOAL_THEN `(csv:num->num) k = csv j` (LABEL_TAC "CSVK") THENL
+   [USE_THEN "SUITES" (fun su ->
+      USE_THEN "PJ" (fun pj -> USE_THEN "PK" (fun pk ->
+      MP_TAC(CONJUNCT2(MP (SPEC `k:num` su) (ASSUME `k < val (ncs:int16)`)))
+      THEN
+      MP_TAC(CONJUNCT2(MP (SPEC `j:num` su) (ASSUME `j < val (ncs:int16)`)))
+      THEN
+      REWRITE_TAC[GSYM pj; GSYM pk] THEN
+      DISCH_THEN(fun a -> DISCH_THEN(fun b ->
+        ACCEPT_TAC(TRANS (SYM b) a)))))); ALL_TAC] THEN
+  (* the suite is a TLS 1.3 suite *)
+  SUBGOAL_THEN `33 < s2n_sca_field_gcc13_O2 ((csv:num->num) j) 100 1`
+    (LABEL_TAC "V33") THENL
+   [MP_TAC(ASSUME `(33 < val (av:byte) <=>
+                    33 < s2n_sca_field_gcc13_O2 ((csv:num->num) k) 100
+                      1)`) THEN
+    USE_THEN "CSVK" (fun c -> REWRITE_TAC[c]) THEN
+    FIRST_X_ASSUM(fun th -> if (try rhs(concl th) = `34` with _ -> false)
+      then REWRITE_TAC[th] else failwith "no") THEN
+    CONV_TAC NUM_REDUCE_CONV;
+    ALL_TAC] THEN
+  (* the fields of the suite in the static table *)
+  MP_TAC(SPECL [`pc:num`; `imp:string->int64`; `hs12:num`; `sm12:num`;
+      `conn:int64`; `s:armstate`; `(cs:num->int64) j`; `(csv:num->num) j`]
+      S2N_HCC_SUITE_ROW) THEN
+  ANTS_TAC THENL
+   [REPEAT CONJ_TAC THENL
+     [FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
+      USE_THEN "MEMS" (fun th ->
+        ACCEPT_TAC(MP (SPEC `j:num` th) (ASSUME `j < val (ncs:int16)`)));
+      USE_THEN "SUITES" (fun th ->
+        ACCEPT_TAC(CONJUNCT2(MP (SPEC `j:num` th)
+          (ASSUME `j < val (ncs:int16)`))))];
+    ALL_TAC] THEN
+  DISCH_THEN(MP_TAC o CONJUNCT1) THEN
+  USE_THEN "V33" (fun v33 -> DISCH_THEN(fun th -> MP_TAC(MP th v33))) THEN
+  DISCH_THEN(LABEL_TAC "ROW") THEN
+  MP_TAC(SPECL [`pc:num`; `imp:string->int64`; `hs12:num`; `sm12:num`;
+      `conn:int64`; `s:armstate`; `(cs:num->int64) j`; `(csv:num->num) j`]
+      S2N_HCC_SUITE_KEX) THEN
+  ANTS_TAC THENL
+   [REPEAT CONJ_TAC THENL
+     [FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
+      USE_THEN "MEMS" (fun th ->
+        ACCEPT_TAC(MP (SPEC `j:num` th) (ASSUME `j < val (ncs:int16)`)));
+      USE_THEN "SUITES" (fun th ->
+        ACCEPT_TAC(CONJUNCT2(MP (SPEC `j:num` th)
+          (ASSUME `j < val (ncs:int16)`))));
+      USE_THEN "V33" ACCEPT_TAC];
+    ALL_TAC] THEN
+  DISCH_THEN(fun th -> MAP_EVERY (fun (n,x) -> LABEL_TAC n x)
+    (zip ["KX1"; "KX2"] (CONJUNCTS th))) THEN
+  SUBGOAL_THEN `~(word (pc + data_s2n_tls13_kex):int64 = word 0)`
+    (LABEL_TAC "NZ") THENL
+   [DISCH_THEN(MP_TAC o AP_TERM `val:int64->num`) THEN
+    REWRITE_TAC[VAL_WORD; DIMINDEX_64; VAL_WORD_0] THEN
+    SUBGOAL_THEN `(pc + data_s2n_tls13_kex) MOD 2 EXP 64 =
+                  pc + data_s2n_tls13_kex` (fun th -> REWRITE_TAC[th]) THENL
+     [MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC; ALL_TAC] THEN
+    ARITH_TAC;
+    ALL_TAC] THEN
+  (* the conclusion *)
+  REWRITE_TAC[] THEN
+  USE_THEN "EFFV" (fun e -> REWRITE_TAC[e]) THEN
+  REPEAT CONJ_TAC THENL
+   [USE_THEN "ROW" (fun th -> ACCEPT_TAC(CONJUNCT2(CONJUNCT2 th)));
+    USE_THEN "KX1" (fun th -> REWRITE_TAC[th]) THEN
+    USE_THEN "NZ" ACCEPT_TAC;
+    USE_THEN "EPH" (fun eph -> USE_THEN "KX1" (fun kx1 -> USE_THEN "KX2" (fun
+      kx2 -> USE_THEN "NZ" (fun nz -> USE_THEN "EFFV0" (fun e0 ->
+      MP_TAC(SPEC `j:num` eph) THEN
+      REWRITE_TAC[e0; kx1; kx2; nz] THEN
+      ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+      DISCH_THEN(fun th -> REWRITE_TAC[GSYM th]) THEN
+      CONV_TAC WORD_BLAST)))))]);;
+
+(* ------------------------------------------------------------------------- *)
 (* The static regions of the choice (S2N_HCC_STATIC).                        *)
 (* ------------------------------------------------------------------------- *)
 

@@ -28,6 +28,12 @@
 (*   the list of the suites of the policy, has the PRF algorithm of its      *)
 (*   code, and has a record algorithm that is not NULL.                      *)
 (*                                                                           *)
+(* - S2N_HCC_CHOSEN: for the actual version TLS 1.3 the suite j that the     *)
+(*   loop chose (the j of the post) is a TLS 1.3 suite of the tables of      *)
+(*   the image: its authentication method is the sentinel (2), its key       *)
+(*   exchange is not NULL and its first byte has bit 0 (the ephemeral        *)
+(*   flag): the facts that S2N_HCC_CERT has as hypotheses.                   *)
+(*                                                                           *)
 (* - S2N_HCC_GROUP: the group at the pointer of the server curve is legal    *)
 (*   and the pointer is not NULL; the curves of the server and the client    *)
 (*   are NULL or in the list of the curves of the policy; and the four       *)
@@ -132,6 +138,63 @@ let S2N_HCC_SUITE_STMT =
         ~(read (memory :> bytes64 (word_add p (word 48))) s = word 0)`;;
 
 let S2N_HCC_SUITE = assume_spec S2N_HCC_SUITE_STMT;;
+
+(* ========================================================================= *)
+(* The suite j that the loop chose (the post of the call gives j < val ncs   *)
+(* and SND res_a = s2n_sca_eff av cs csv j) when the actual version av is    *)
+(* TLS 1.3 (34): the loop only chooses a suite whose minimum version is      *)
+(* above 33 just if av is, so the suite is one of the three TLS 1.3 suites   *)
+(* of the table of the image (the policy is closed), whose authentication    *)
+(* method is the sentinel 2 and whose key exchange is s2n_tls13_kex (a       *)
+(* relocated slot): not NULL, with the ephemeral flag (the first byte of     *)
+(* the struct, the ghost eph j that the precondition of the call reads at    *)
+(* the entry of the call: the policy and the tables are not written, so      *)
+(* the facts are about the same state s). The bound pc + libs2n_data +       *)
+(* libs2n_data_size <= 2 EXP 64 shows that the pointer is not NULL.          *)
+(* ========================================================================= *)
+
+let S2N_HCC_CHOSEN_STMT =
+ `!(pc:num) (imp:string->int64) (hs12:num) (sm12:num) (wire:int64)
+   (ccnt:int16) (ncs:int16) (av:byte) (psk:int64) (hm:int32) (ex:byte)
+   (wcf:byte) (em:num->int64) (wm:num->int64) (dc:num->int64)
+   (cs:num->int64) (csv:num->num) (svv:num->num) (r:num->int32)
+   (b:num->byte) (cr:num->int32) (fs:num->int64) (fc:num->int64)
+   (ciph:num->int64) (boost:byte) (v:int16) (rafn:num->int64)
+   (cifn:num->int64) (e:num->int16) (eph:num->byte) (suites:int64)
+   (s:armstate) (conn:int64) (p:int64) (config:int64) (override:int64)
+   (cpolicy:int64) (pol:int64) (cp:int64) (j:num).
+    s2n_prch_res_gcc13_O2 pc wire ccnt ncs av psk hm ex wcf em wm dc cs csv
+      svv r b cr fs fc ciph boost v rafn cifn e = (0,p) /\
+    val av = 34 /\
+    j < val ncs /\ p = s2n_sca_eff_gcc13_O2 av cs csv j /\
+    pc + libs2n_data + libs2n_data_size <= 2 EXP 64 /\
+    s2n_pol_closed pc conn s /\
+    s2n_srv_env pc imp hs12 sm12 s /\
+    read (memory :> bytes64 (word_add conn (word 8))) s = config /\
+    read (memory :> bytes64 (word_add conn (word 16))) s = override /\
+    read (memory :> bytes64 (word_add config (word 96))) s = cpolicy /\
+    pol = (if override = word 0 then cpolicy else override) /\
+    read (memory :> bytes64 (word_add pol (word 8))) s = cp /\
+    read (memory :> bytes16 cp) s = ncs /\
+    read (memory :> bytes64 (word_add cp (word 8))) s = suites /\
+    (!i. i < val ncs
+         ==> read (memory :> bytes64 (word_add suites (word (8 * i)))) s =
+             cs i /\
+             read (memory :> bytes (cs i,104)) s = csv i) /\
+    (!i. i < val ncs /\
+         ~(s2n_sca_kex_gcc13_O2
+             (s2n_sca_effv_gcc13_O2 (word 0:byte) csv svv i) = word 0)
+         ==> read (memory :> bytes8
+               (s2n_sca_kex_gcc13_O2
+                 (s2n_sca_effv_gcc13_O2 (word 0:byte) csv svv i))) s =
+             eph i)
+    ==> s2n_sca_field_gcc13_O2 (s2n_sca_effv_gcc13_O2 av csv svv j) 40 4 =
+        2 /\
+        ~(s2n_sca_kex_gcc13_O2 (s2n_sca_effv_gcc13_O2 av csv svv j) =
+          word 0) /\
+        bit 0 (eph j)`;;
+
+let S2N_HCC_CHOSEN = assume_spec S2N_HCC_CHOSEN_STMT;;
 
 (* ------------------------------------------------------------------------- *)
 (* The group.                                                                *)
