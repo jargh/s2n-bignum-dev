@@ -30,13 +30,18 @@
 (*    the ghost with the hello in flight (TLS_VIEW_RECV_FLIGHT and           *)
 (*    TLS_INV_ABS_RECV_FLIGHT for a hello).                                  *)
 (*  - S2N_HCA_INT_HASHES_RECV: s2n_int_hashes with the hello in flight is    *)
-(*    that without it (a received message is not absorbed yet).              *)
+(*    that without it (a received message is not absorbed yet), and for the  *)
+(*    first hello also the narrowing of the required hash algorithms to the  *)
+(*    one of the suite, which the invariant has once a message is in flight  *)
+(*    (D1b-xii).                                                             *)
 (*  - S2N_HCA_REST_RECV_HELLO: the rest of the invariant at the ghost with   *)
 (*    the hello in flight, in its parts (S2N_HSL_REST_RECV for a hello).     *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_recv.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_parts_spec.ml";;
+
+let () = ignore(layout "s2n_connection__handshake__required_hash_algs");;
 
 (* ------------------------------------------------------------------------- *)
 (* The messages with a hello appended.                                       *)
@@ -164,11 +169,15 @@ let S2N_HCA_INV_ABS_RECV_HELLO =
 (* ------------------------------------------------------------------------- *)
 (* The internal part with the hello in flight: the hashes absorb a received  *)
 (* message only when the next message comes (s2n_fl_msg of a received event  *)
-(* is empty), and the rest of the invariant in its parts. In the parts the   *)
-(* ghost has no hello in flight but for the six that read it (the messages   *)
-(* with the hello: sid, ch, choice, kex, heap, fresh, scheme; the flight:    *)
-(* misc, hashes, kex, out): the bytes of the records written do not change   *)
-(* (S2N_HCA_SRV_WIRE; the records are plain).                                *)
+(* is empty), and the required hash algorithms are narrowed to that of the   *)
+(* suite once a message is in the trace or in flight (the conjunct of        *)
+(* s2n_int_hashes about required_hash_algs), so for the first hello (no      *)
+(* message in the trace) the form with the hello in flight has that          *)
+(* narrowing as an extra conjunct. The rest of the invariant in its parts:   *)
+(* in the parts the ghost has no hello in flight but for the six that read   *)
+(* it (the messages with the hello: sid, ch, choice, kex, heap, fresh,       *)
+(* scheme; the flight: misc, hashes, kex, out): the bytes of the records     *)
+(* written do not change (S2N_HCA_SRV_WIRE; the records are plain).          *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_HCA_INT_HASHES_RECV_STMT =
@@ -176,7 +185,14 @@ let S2N_HCA_INT_HASHES_RECV_STMT =
    (ka:int64) (kl:num) (P:tls_prims) (conn:int64) (ms:(byte list)list)
    (m:byte list) (s:armstate).
     s2n_int_hashes pc mds mdr ka kl P conn ms [EvMsg T m] s <=>
-    s2n_int_hashes pc mds mdr ka kl P conn ms [] s`;;
+    s2n_int_hashes pc mds mdr ka kl P conn ms [] s /\
+    (ms = []
+     ==> ALL (\a. ~(read (memory :> bytes8
+                    (word_add conn
+                      (word (s2n_connection__handshake__required_hash_algs +
+                             a)))) s = word 0) <=>
+                  a = tls_suite_prf (s2n_conn_suite conn s))
+             [1; 2; 3; 4; 5; 6; 7])`;;
 
 let S2N_HCA_INT_HASHES_RECV = assume_spec S2N_HCA_INT_HASHES_RECV_STMT;;
 

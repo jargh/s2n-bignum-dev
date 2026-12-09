@@ -945,6 +945,14 @@ let S2N_HCC_FIELD_LT = prove
 (* The suite (S2N_HCC_SUITE).                                                *)
 (* ------------------------------------------------------------------------- *)
 
+(* the conjunct of s2n_lib_init that says that an available suite has a      *)
+(* record algorithm: the ALL over a lambda whose body is an implication      *)
+let s2n_hcc_all_imp c =
+  try (let (f,_) = dest_comb c in
+       let (a,lam) = dest_comb f in
+       fst(dest_const a) = "ALL" && is_imp(snd(dest_abs lam)))
+  with _ -> false;;
+
 let S2N_HCC_SUITE_STATIC = prove
  (`!pc imp hs12 sm12 (conn:int64) (s:armstate) (q:int64).
      s2n_pol_closed pc conn s /\ s2n_srv_env pc imp hs12 sm12 s /\
@@ -980,7 +988,8 @@ let S2N_HCC_SUITE_STATIC = prove
   USE_THEN "TABI" (MP_TAC o CONJUNCT1 o REWRITE_RULE[s2n_lib_static_tab]) THEN
   REWRITE_TAC[GSYM ALL_MEM] THEN
   DISCH_THEN(MP_TAC o SPEC `(a:num,b:num,c:num,d:num,e:num)`) THEN
-  USE_THEN "INIT" (MP_TAC o last o CONJUNCTS o REWRITE_RULE[s2n_lib_init]) THEN
+  USE_THEN "INIT" (MP_TAC o find (fun th -> s2n_hcc_all_imp (concl th)) o
+    CONJUNCTS o REWRITE_RULE[s2n_lib_init]) THEN
   REWRITE_TAC[GSYM ALL_MEM] THEN
   DISCH_THEN(MP_TAC o SPEC `(a:num,b:num,c:num,d:num,e:num)`) THEN
   CONV_TAC(DEPTH_CONV GEN_BETA_CONV) THEN
@@ -3113,9 +3122,14 @@ let S2N_HCC_RETRY = prove
     (word s2n_connection__handshake__message_number))) s0` THEN
   ABBREV_TAC `smw = read (memory :> bytes32 (word_add conn
     (word s2n_connection__handshake__state_machine))) s0` THEN
-  DISCH_THEN(fun th -> MAP_EVERY (fun (n,x) -> LABEL_TAC n x)
-    (zip ["MODE";"NEG";"T256";"MN30";"PROG";"ROW2";"ROW0";"SENT";"NOCK";
-          "SHAPE";"MSNE"] (CONJUNCTS th))) THEN
+  DISCH_THEN(fun th ->
+    let cs = CONJUNCTS th in
+    let rec take k l = if k = 0 then [] else
+      match l with [] -> [] | h::t -> h :: take (k - 1) t in
+    MAP_EVERY (fun (n,x) -> LABEL_TAC n x)
+      (zip ["MODE";"NEG";"T256";"MN30";"PROG";"ROW2";"ROW0";"SENT";"NOCK"]
+           (take 9 cs) @
+       zip ["SHAPE";"MSNE"] (rev(take 2 (rev cs))))) THEN
   SUBGOAL_THEN `val (smw:int32) = 2` (LABEL_TAC "SM2") THENL
    [ASM_CASES_TAC `val (smw:int32) = 2` THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
     USE_THEN "PROG" MP_TAC THEN REWRITE_TAC[s2n_rel_progress] THEN
