@@ -1824,7 +1824,7 @@ let s2n_hcpa_cfgt_derive (hs:thm list) : thm =
   let [cok;agr;c0e;chain;b1e;d1e;
        e_skg;e_skm;e_scv;e_ckg;e_ckm;e_ckc;
        z_skg;z_skm;z_scv;z_ckg;z_ckm;z_ckc;
-       mfl;fla;flb;fl6;fl1;wk;pcs;es2056;apeq;nul;h864] = hs in
+       mfl;fla;flb;fl6;fl1;wk;pcs;es2056;apeq;nul] = hs in
   let (pk,cci,ccx,kps,c2eq,cn1,cn2) = s2n_hcpa_chain8 chain in
   let rd s k w = parse_term(Printf.sprintf
     "read (memory :> bytes%d (word_add conn (word %d))) %s" w k s) in
@@ -1898,9 +1898,9 @@ let s2n_hcpa_cfgt_derive (hs:thm list) : thm =
                           s2n_hcpa_ccx_c0e pk cci ccx 760 8; SYM n760; z760]
                r760 in
   let all_t = `ALL (\off. read (memory :> bytes64 (word_add conn (word off)))
-    s1 = word 0) [664; 672; 752; 768; 776; 856; 760; 864]` in
+    s1 = word 0) [664; 672; 752; 768; 776; 856; 760]` in
   let all_th = EQT_ELIM((REWRITE_CONV[ALL] THENC DEPTH_CONV BETA_CONV THENC
-     REWRITE_CONV[t664;t672;t752;t768;t776;t856;t760;h864]) all_t) in
+     REWRITE_CONV[t664;t672;t752;t768;t776;t856;t760]) all_t) in
   MP (SPECL [`pc:num`;`conn:int64`;`s0:armstate`;`s1:armstate`]
     S2N_HCP_CFG_OK_T)
      (CONJ cok (CONJ agr (CONJ mask_th (CONJ b2056 (CONJ b2088

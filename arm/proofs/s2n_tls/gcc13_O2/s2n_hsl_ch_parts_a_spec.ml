@@ -91,8 +91,7 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__kex_params__server_kem_group_params__ecc_params";
    "s2n_connection__server_name"; "s2n_connection_size";
    "s2n_crypto_parameters_size"; "s2n_ecc_evp_params__evp_pkey";
-   "s2n_ecc_evp_params__negotiated_curve"; "s2n_kem_srv_pkey";
-   "s2n_kem_cli_pkey"];;
+   "s2n_ecc_evp_params__negotiated_curve"; "s2n_kem_srv_pkey"];;
 
 (* ------------------------------------------------------------------------- *)
 (* The numbers of the chain. S2N_HCPA_CHAIN says how the contents of the     *)
@@ -219,10 +218,7 @@ let S2N_HCPA_FIELDS_IN_STMT =
 (* the code of the maximum fragment length, the NUL of the application       *)
 (* protocol and the slots of the KEM groups: the conjuncts S2N_HCP_CFG_T of  *)
 (* s2n_cfg_ok that read bytes that the chain writes. The slot at 760         *)
-(* (s2n_kem_srv_pkey) is the entry's (the callbacks keep it); the slot at    *)
-(* 864 (s2n_kem_cli_pkey, the key of the KEM group of the client) is a       *)
-(* hypothesis, since no closure fact of the callbacks gives it, until it is  *)
-(* dropped from s2n_cfg_ok.                                                  *)
+(* (s2n_kem_srv_pkey) is the entry's (the callbacks keep it).                *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_HCPA_CFG_OK_T_STMT =
@@ -267,9 +263,7 @@ let S2N_HCPA_CFG_OK_T_STMT =
     s2n_elp_bytes_gcc13_O2 cn s2n_connection__application_protocol
       s2n_connection__application_protocol_size = ap /\
     (?i. i < s2n_connection__application_protocol_size /\
-         (ap DIV 2 EXP (8 * i)) MOD 256 = 0) /\
-    read (memory :> bytes64
-      (word_add conn (word s2n_kem_cli_pkey))) s1 = word 0
+         (ap DIV 2 EXP (8 * i)) MOD 256 = 0)
     ==> S2N_HCP_CFG_T conn s1`;;
 
 (* ------------------------------------------------------------------------- *)

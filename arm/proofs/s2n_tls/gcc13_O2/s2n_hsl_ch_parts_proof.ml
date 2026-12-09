@@ -2121,7 +2121,7 @@ let S2N_HCP_HEAP_PREFIX =
   FIRST_X_ASSUM(fun th ->
     if s2n_hcp_hd th = "s2n_int_heap" then
       MAP_EVERY (fun (i,c) -> LABEL_TAC ("h" ^ string_of_int i) c)
-        (zip (0--7)
+        (zip (0--8)
              (CONJUNCTS(REWRITE_RULE[s2n_int_heap; LET_DEF; LET_END_DEF] th)))
     else failwith "no");;
 
@@ -2311,13 +2311,85 @@ let S2N_HCP_HEAP_C7 =
       ACCEPT_TAC(kept (el 2 ps)); ACCEPT_TAC(kept (el 3 ps));
       stat_tac (el 0 qs); stat_tac (el 1 qs); stat_tac (el 2 qs)])))))))));;
 
+(* ------------------------------------------------------------------------- *)
+(* The last conjunct of s2n_int_heap: the owned blocks are apart from the    *)
+(* configuration block. The block of the stored hello is the new one; the    *)
+(* configuration block is a live block that is not the old hello (the old    *)
+(* hello is apart from it).                                                  *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HCP_CFG_NE_CDATA = prove
+ (`!(live:H->(int64#num)list) (h:H) (config:int64) (cdata:int64) (n0:num).
+     MEM (config,552) (live h) /\ S2N_HCP_OLD_ONLY live h cdata n0 /\
+     (SND (s2n_fp_blk cdata n0) = 0 \/
+      nonoverlapping (s2n_fp_blk cdata n0) (config,552))
+     ==> ~(config = cdata)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[S2N_HCP_OLD_ONLY] THEN
+  DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+  DISCH_TAC THEN
+  FIRST_X_ASSUM(fun th ->
+    if is_forall(concl th)
+    then MP_TAC(REWRITE_RULE[FST] (SPEC `(config:int64,552)` th))
+    else failwith "no") THEN
+  ASM_REWRITE_TAC[PAIR_EQ] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC (ASSUME_TAC o SYM)) THEN
+  FIRST_X_ASSUM(fun th ->
+    if is_disj(concl th) then MP_TAC th else failwith "no") THEN
+  ASM_REWRITE_TAC[s2n_fp_blk; SND] THEN
+  DISCH_THEN(DISJ_CASES_THEN2 MP_TAC
+    (MP_TAC o MATCH_MP S2N_HCP_NOV_SAME)) THEN ARITH_TAC);;
+
+let S2N_HCP_NOV_SYM_PAIR = prove
+ (`!(x:int64#num) (y:int64#num). nonoverlapping x y <=> nonoverlapping y x`,
+  REWRITE_TAC[FORALL_PAIR_THM] THEN MESON_TAC[NONOVERLAPPING_SYM]);;
+
+let S2N_HCP_BLK_CFG_APART = prove
+ (`!(live:H->(int64#num)list) (h:H) (config:int64) (cdata:int64)
+    (cdata1:int64) (n0:num) (m1:num).
+     MEM (config,552) (live h) /\ S2N_HCP_OLD_ONLY live h cdata n0 /\
+     (SND (s2n_fp_blk cdata n0) = 0 \/
+      nonoverlapping (s2n_fp_blk cdata n0) (config,552)) /\
+     (!b. MEM b (live h) /\ ~(FST b = cdata) ==> nonoverlapping b (cdata1,m1))
+     ==> SND (s2n_fp_blk cdata1 m1) = 0 \/
+         nonoverlapping (s2n_fp_blk cdata1 m1) (config,552)`,
+  REPEAT GEN_TAC THEN DISCH_THEN(fun th ->
+    let [hmem; hoo; hent; hfresh] = CONJUNCTS th in
+    let ne = MP (SPECL [`live:H->(int64#num)list`; `h:H`; `config:int64`;
+                        `cdata:int64`; `n0:num`] S2N_HCP_CFG_NE_CDATA)
+                (CONJ hmem (CONJ hoo hent)) in
+    let fr = MATCH_MP S2N_HCP_FRESH_BLK hfresh in
+    let nov = MP (REWRITE_RULE[FST] (SPEC `(config:int64,552)` fr))
+                 (CONJ hmem ne) in
+    ASM_CASES_TAC `cdata1:int64 = word 0` THENL
+     [DISJ1_TAC THEN ASM_REWRITE_TAC[s2n_fp_blk; SND];
+      DISJ2_TAC THEN ACCEPT_TAC(PURE_ONCE_REWRITE_RULE[S2N_HCP_NOV_SYM_PAIR]
+                                  nov)]));;
+
+let S2N_HCP_HEAP_C8 =
+  USE_THEN "ag" (fun ag ->
+    REWRITE_TAC[s2n_hcp_agree_eq ag
+      `read (memory :> bytes64 (word_add conn (word 8))) s1`]) THEN
+  USE_THEN "split1" (fun split1 -> REWRITE_TAC[split1]) THEN
+  USE_THEN "split0" (fun split0 -> USE_THEN "h8" (fun h8 ->
+  USE_THEN "h4" (fun h4 -> USE_THEN "oo" (fun oo ->
+  USE_THEN "fresh" (fun fresh ->
+    let [hf0; hl0] = CONJUNCTS (REWRITE_RULE[split0; ALL_APPEND; ALL] h8) in
+    let inst = SPECL [`live:H->(int64#num)list`; `h:H`;
+        `read (memory :> bytes64 (word_add conn (word 8))) s0`; s2n_hcp_cd0;
+        `read (memory :> bytes64 (word_add conn (word 2752))) s1`; s2n_hcp_n0;
+        `LENGTH (body:byte list)`] S2N_HCP_BLK_CFG_APART in
+    let apart = MP inst (end_itlist CONJ [h4; oo; hl0; fresh]) in
+    REWRITE_TAC[ALL_APPEND; ALL] THEN
+    CONJ_TAC THENL [ACCEPT_TAC hf0; ACCEPT_TAC apart])))));;
+
 let S2N_HCP_INT_HEAP = prove
  (S2N_HCP_INT_HEAP_STMT,
   REPEAT GEN_TAC THEN STRIP_TAC THEN S2N_HCP_HEAP_PREFIX THEN
   S2N_HCP_HEAP_DERIVE THEN
   REWRITE_TAC[s2n_int_heap; LET_DEF; LET_END_DEF] THEN REPEAT CONJ_TAC THENL
    [S2N_HCP_HEAP_C0; S2N_HCP_HEAP_C1; S2N_HCP_HEAP_C2; S2N_HCP_HEAP_C3;
-    S2N_HCP_HEAP_C4; S2N_HCP_HEAP_C5; S2N_HCP_HEAP_C6; S2N_HCP_HEAP_C7]);;
+    S2N_HCP_HEAP_C4; S2N_HCP_HEAP_C5; S2N_HCP_HEAP_C6; S2N_HCP_HEAP_C7;
+    S2N_HCP_HEAP_C8]);;
 
 (* ------------------------------------------------------------------------- *)
 (* PART 0. S2N_HCP_SHAPE, abstract (no state of the machine code): the       *)

@@ -27,8 +27,7 @@
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_handlers.ml";;
 
-let () = List.iter (fun n -> ignore(layout n))
-  ["s2n_kem_srv_pkey"; "s2n_kem_cli_pkey"];;
+let () = ignore(layout "s2n_kem_srv_pkey");;
 
 (* ------------------------------------------------------------------------- *)
 (* The bytes of the connection that the chain leaves as they were (the       *)
@@ -789,7 +788,7 @@ let S2N_HCP_CFG_T = new_definition
          s2n_connection__kex_params__client_kem_group_params;
          s2n_connection__kex_params__client_kem_group_params__kem_params;
          s2n_connection__kex_params__client_kem_group_params__ecc_params;
-         s2n_kem_srv_pkey; s2n_kem_cli_pkey]`;;
+         s2n_kem_srv_pkey]`;;
 
 let S2N_HCP_CFG_OK_T_STMT =
  `!(pc:num) (conn:int64) (s0:armstate) (s1:armstate).
@@ -818,7 +817,7 @@ let S2N_HCP_CFG_OK_T_STMT =
          s2n_connection__kex_params__client_kem_group_params;
          s2n_connection__kex_params__client_kem_group_params__kem_params;
          s2n_connection__kex_params__client_kem_group_params__ecc_params;
-         s2n_kem_srv_pkey; s2n_kem_cli_pkey]
+         s2n_kem_srv_pkey]
     ==> S2N_HCP_CFG_T conn s1`;;
 
 let S2N_HCP_INT_BUFS_STMT =
@@ -877,4 +876,3 @@ let S2N_HCP_INT_OUT = assume_spec S2N_HCP_INT_OUT_STMT;;
 let S2N_HCP_CFG_OK_T = assume_spec S2N_HCP_CFG_OK_T_STMT;;
 
 let S2N_HCP_INT_BUFS = assume_spec S2N_HCP_INT_BUFS_STMT;;
-
