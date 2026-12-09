@@ -190,7 +190,8 @@ let S2N_RIO_K_SPLIT = prove
 (* buffer_in (s2n_rio_wrd), and in the crypto parameters when a record is    *)
 (* opened (s2n_rio_wcp: the MAC state and the sequence number of the client  *)
 (* in the initial and in the secure block: a server reads the client's       *)
-(* records), as at the state s.                                              *)
+(* records; a block that is NULL has regions of size 0, s2n_fp_blko), as at *)
+(* the state s.                                                              *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_rio_wrd = new_definition
@@ -214,20 +215,20 @@ let s2n_rio_wrd = new_definition
 
 let s2n_rio_wcp = new_definition
  `s2n_rio_wcp (conn:int64) (s:armstate) : (int64#num)list =
-    [word_add (read (memory :> bytes64
+    [s2n_fp_blko (read (memory :> bytes64
        (word_add conn (word s2n_connection__initial))) s)
-       (word s2n_crypto_parameters__client_record_mac),
+       s2n_crypto_parameters__client_record_mac
        s2n_crypto_parameters__client_record_mac_size;
-     word_add (read (memory :> bytes64
+     s2n_fp_blko (read (memory :> bytes64
        (word_add conn (word s2n_connection__initial))) s)
-       (word s2n_crypto_parameters__client_sequence_number),8;
-     word_add (read (memory :> bytes64
+       s2n_crypto_parameters__client_sequence_number 8;
+     s2n_fp_blko (read (memory :> bytes64
        (word_add conn (word s2n_connection__secure))) s)
-       (word s2n_crypto_parameters__client_record_mac),
+       s2n_crypto_parameters__client_record_mac
        s2n_crypto_parameters__client_record_mac_size;
-     word_add (read (memory :> bytes64
+     s2n_fp_blko (read (memory :> bytes64
        (word_add conn (word s2n_connection__secure))) s)
-       (word s2n_crypto_parameters__client_sequence_number),8]`;;
+       s2n_crypto_parameters__client_sequence_number 8]`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The bits that the read keeps of the byte after the first byte of the      *)
