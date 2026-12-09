@@ -253,7 +253,8 @@ let S2N_HCK_CFG_REST = new_definition
                 (word_add pkey (word s2n_pkey__sign))) s =
               word(pc + s2n_pkey_evp_sign)))
         (s2n_default_certs config s) /\
-    s2n_pol_ecdhe_only pc conn s /\ s2n_pol_tls13 pc conn s`;;
+    s2n_pol_ecdhe_only pc conn s /\ s2n_pol_tls13 pc conn s /\
+    s2n_pol_ecc_le4 conn s`;;
 
 (* s2n_cfg_ok is S2N_HCP_CFG_T and the rest *)
 
