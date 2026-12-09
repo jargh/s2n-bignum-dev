@@ -616,6 +616,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_entry_flight_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_entry_recv_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ccs_pre_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_kt_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_kt_inst_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_hsee.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsee_ee_flags_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsee_ee_callbacks_proof.ml";;
