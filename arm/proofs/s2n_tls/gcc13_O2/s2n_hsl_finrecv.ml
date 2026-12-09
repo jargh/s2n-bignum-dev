@@ -32,10 +32,85 @@
 (* writes the read cursor and the flags of handshake.io): HSL_FINR_KEEPV_TAC *)
 (* shows each as the same read and the bytes by the frame lemma              *)
 (* (S2N_HSL_LIFT_KEEPV gives the equality of the lists).                     *)
+(*                                                                           *)
+(* The last conjunct of the success part is the position of the message in   *)
+(* flight in the tables (s2n_srv_fl_pos: the relation of the trace and the   *)
+(* event to the row of the handshake type at the number plus 1). It holds    *)
+(* under the premise of the contract that the entry of the tables at the     *)
+(* handshake type and the message number is a Finished message of the        *)
+(* client in a handshake record (the dispatch of the driver has found it):   *)
+(* the invariant alone does not say it, as the trace and the entries at the  *)
+(* number of the change_cipher_spec entry and of the Finished entry of the   *)
+(* row are related alike (the records of the client are not compared). The   *)
+(* three words of the position are outside the footprint of the theorem      *)
+(* (HSL_FINR_POSKEEP_TAC) and the relation advances by the event of the      *)
+(* message (S2N_HSL_FINR_PROGRESS, S2N_HSL_FINR_POS, HSL_FINR_POS_TAC).      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_recv.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_entry_event_lib.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_client_finished_recv_ws_spec.ml";;
+
+(* the relation of the trace to the row advances by the Finished of the      *)
+(* client at the entry that has it (the two rows of the scope: the           *)
+(* handshake types 35 and 51)                                                *)
+
+let S2N_HSL_FINR_PROGRESS = prove
+ (`!(t:num) (mn:num) (tr:tls_ev list) (e:tls_ev).
+    (t = 35 \/ t = 51) /\
+    mn < LENGTH(tls13_handshake_gcc13_O2 t) /\
+    s2n_rel_progress 2 t mn tr /\
+    tls13_sm_writer_gcc13_O2 (EL mn (tls13_handshake_row_gcc13_O2 t)) = 67 /\
+    tls13_sm_record_type_gcc13_O2
+      (EL mn (tls13_handshake_row_gcc13_O2 t)) = TLS_HANDSHAKE /\
+    (word 20:byte) = word(tls13_sm_message_type_gcc13_O2
+      (EL mn (tls13_handshake_row_gcc13_O2 t))) /\
+    tls_ev_event e = SOME (HandshakeEvent RecvFinished)
+    ==> s2n_rel_progress 2 t (mn + 1) (APPEND tr [e])`,
+  S2N_ENT_TYPES_TAC
+   (fun t mn ->
+     CONV_TAC S2N_ENT_CONV THEN
+     REWRITE_TAC[s2n_ent_rel_th t mn; s2n_ent_rel_th t (mn + 1)] THEN
+     CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN
+     REWRITE_TAC[] THEN
+     TRY(STRIP_TAC THEN
+         ASM_REWRITE_TAC[MAP_APPEND; MAP; S2N_ENT_NO_RCCS_APPEND;
+                         S2N_ENT_NO_RCCS_SING;
+                         TLS_SERVER_RECORD_EVENT_DISTINCT; COND_CLAUSES;
+                         APPEND; CONS_11])));;
+
+(* the same from the fields of the connection (the invariant s2n_srv_fields *)
+(* and the premise of the contract): the state machine is that of TLS 1.3   *)
+(* because the trace is not empty                                            *)
+
+let S2N_HSL_FINR_POS = prove
+ (`!(sm:num) (t:num) (mn:num) (tr:tls_ev list) (body:byte list).
+     ~(tr = []) /\ s2n_rel_progress sm t mn tr /\
+     (sm = 2 ==> (t = 35 \/ t = 51) /\ ~(tls13_handshake_gcc13_O2 t = []) /\
+                 ODD(t DIV FULL_HANDSHAKE) /\ ODD(t DIV MIDDLEBOX_COMPAT) /\
+                 mn < LENGTH(tls13_handshake_gcc13_O2 t)) /\
+     tls13_sm_writer_gcc13_O2 (EL mn (tls13_handshake_row_gcc13_O2 t)) = 67 /\
+     tls13_sm_record_type_gcc13_O2
+       (EL mn (tls13_handshake_row_gcc13_O2 t)) = TLS_HANDSHAKE /\
+     (word 20:byte) = word(tls13_sm_message_type_gcc13_O2
+       (EL mn (tls13_handshake_row_gcc13_O2 t))) /\
+     LENGTH body < 2 EXP 24
+     ==> s2n_rel_progress sm t (mn + 1)
+           (APPEND tr [EvMsg T (tls_handshake (word 20,body))])`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  ASM_CASES_TAC `sm = 2` THENL
+   [FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    RULE_ASSUM_TAC(REWRITE_RULE[]) THEN
+    MP_TAC(SPECL [`t:num`; `mn:num`; `tr:tls_ev list`;
+                  `EvMsg T (tls_handshake (word 20:byte,body))`]
+                 S2N_HSL_FINR_PROGRESS) THEN
+    ANTS_TAC THENL
+     [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC ORELSE
+      (MP_TAC(SPEC `body:byte list` TLS_EV_EVENT_CFINISHED) THEN
+       ASM_REWRITE_TAC[tls_msg_finished]);
+      DISCH_THEN ACCEPT_TAC];
+    UNDISCH_TAC `s2n_rel_progress sm t mn tr` THEN
+    ASM_REWRITE_TAC[s2n_rel_progress] THEN ASM_MESON_TAC[]]);;
 
 (* the theorem of the handler, for the contract's variables *)
 
@@ -799,10 +874,63 @@ let HSL_FINR_ABS_TAC =
          ACCEPT_TAC(REWRITE_RULE[cse] hl);
          ACCEPT_TAC vd])];;
 
+(* the state machine, the handshake type and the message number are the     *)
+(* same reads at s' as at s (outside the footprint of the theorem)           *)
+
+let HSL_FINR_POSKEEP_TAC =
+  SUBGOAL_THEN
+   `read (memory :> bytes32 (word_add (conn:int64) (word 2028))) s' =
+    read (memory :> bytes32 (word_add conn (word 2028))) s` ASSUME_TAC THENL
+   [HSL_FINR_KEEP_PROOF hsl_k32 `word_add (conn:int64) (word 2028)`;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes32 (word_add (conn:int64) (word 2032))) s' =
+    read (memory :> bytes32 (word_add conn (word 2032))) s` ASSUME_TAC THENL
+   [HSL_FINR_KEEP_PROOF hsl_k32 `word_add (conn:int64) (word 2032)`;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes32 (word_add (conn:int64) (word 2060))) s' =
+    read (memory :> bytes32 (word_add conn (word 2060))) s` ASSUME_TAC THENL
+   [HSL_FINR_KEEP_PROOF hsl_k32 `word_add (conn:int64) (word 2060)`;
+    ALL_TAC];;
+
+(* the conjunct s2n_srv_fl_pos of the postcondition: the position at s' is   *)
+(* that at s, where the fields of the invariant (s2n_srv_fields_in) and the  *)
+(* premise of the contract on the entry of the tables give the relation      *)
+
+let HSL_FINR_POS_TAC =
+  REWRITE_TAC[s2n_srv_fl_pos; LET_DEF; LET_END_DEF; NOT_CONS_NIL] THEN
+  hsl_with_asms
+   [`read (memory :> bytes32 (word_add (conn:int64) (word 2028))) s' =
+     read (memory :> bytes32 (word_add conn (word 2028))) s`;
+    `read (memory :> bytes32 (word_add (conn:int64) (word 2032))) s' =
+     read (memory :> bytes32 (word_add conn (word 2032))) s`;
+    `read (memory :> bytes32 (word_add (conn:int64) (word 2060))) s' =
+     read (memory :> bytes32 (word_add conn (word 2060))) s`;
+    `~(tr:tls_ev list = [])`;
+    `LENGTH(body:byte list) < 2 EXP 24`]
+   (fun [k28; k32; k60; ntr; lenb] ->
+    REWRITE_TAC[k28; k32; k60] THEN
+    hsl_with_asm (hsl_is_app "s2n_srv_fields_in") (fun fi ->
+    hsl_with_asm (fun th -> has_const_named "LET" (concl th) &&
+        has_const_named "tls13_sm_writer_gcc13_O2" (concl th)) (fun pr ->
+      let fis = CONJUNCTS(REWRITE_RULE[s2n_srv_fields_in; LET_DEF;
+                  LET_END_DEF; tls_g_tr] fi) in
+      let prs = CONJUNCTS(REWRITE_RULE[LET_DEF; LET_END_DEF] pr) in
+      let prog = find (fun th -> has_const_named "s2n_rel_progress"
+                         (concl th) && not(is_imp(concl th))) fis in
+      let smimp = find (fun th -> is_imp(concl th) &&
+                          has_const_named "LENGTH" (concl th)) fis in
+      let [sm; t; mn; _] = snd(strip_comb(concl prog)) in
+      let [wr; rt; mtt] = prs in
+      ACCEPT_TAC(MP (ISPECL [sm; t; mn; `tr:tls_ev list`;
+                             `body:byte list`] S2N_HSL_FINR_POS)
+        (end_itlist CONJ [ntr; prog; smimp; wr; rt; mtt; lenb])))));;
+
 let HSL_FINR_SUCC_TAC =
   HSL_FIN_KEEP_TAC hsl_wlistRB THEN HSL_FIN_HEAP_TAC THEN
   HSL_FINR_LEN_TAC THEN HSL_FINR_SUCC1_TAC THEN HSL_FINR_KEEPS_TAC THEN
-  HSL_FINR_KEEPV_TAC THEN HSL_FINR_CFIN_TAC THEN
+  HSL_FINR_KEEPV_TAC THEN HSL_FINR_CFIN_TAC THEN HSL_FINR_POSKEEP_TAC THEN
   CONJ_TAC THENL
    [CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
     EXISTS_TAC `h:H` THEN
@@ -811,12 +939,14 @@ let HSL_FINR_SUCC_TAC =
     DISJ2_TAC THEN
     CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
     CONJ_TAC THENL [HSL_KEEPV_CLOSE_TAC; ALL_TAC] THEN
-    REWRITE_TAC[S2N_HSL_INV_SPLIT] THEN
     CONJ_TAC THENL
-     [HSL_FINR_ABS_TAC;
+     [REWRITE_TAC[S2N_HSL_INV_SPLIT] THEN
       CONJ_TAC THENL
-       [HSL_FINR_REST_TAC;
-        CONJ_TAC THENL [HSL_FINR_STUFFER_TAC; HSL_HIO_KEEP_TAC]]];
+       [HSL_FINR_ABS_TAC;
+        CONJ_TAC THENL
+         [HSL_FINR_REST_TAC;
+          CONJ_TAC THENL [HSL_FINR_STUFFER_TAC; HSL_HIO_KEEP_TAC]]];
+      HSL_FINR_POS_TAC];
     HSL_FIN_FRAME_K_TAC 1280];;
 
 let HSL_FINR_AFTER_TAC =
