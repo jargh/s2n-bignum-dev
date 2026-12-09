@@ -765,7 +765,7 @@ let S2N_INT_MISC_MSG = prove
   REWRITE_TAC[s2n_int_misc; tls_g_tr; tls_g_fl; tls_g_ss; tls_g_ri;
               tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp; APPEND_NIL;
               TLS_EV_MSGS_APPEND_MSG; LET_DEF; LET_END_DEF] THEN
-  ASM_REWRITE_TAC[APPEND_EQ_NIL; NOT_CONS_NIL]);;
+  ASM_SIMP_TAC[APPEND_EQ_NIL; NOT_CONS_NIL; TLS_SENT_SH_APPEND]);;
 
 let S2N_INT_HASHES_MSG = prove
  (`!pc mds mdr ka kl P conn ms m s.

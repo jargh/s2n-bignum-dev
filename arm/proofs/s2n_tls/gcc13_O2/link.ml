@@ -614,6 +614,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_inv_xfer.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negw_cfgsep_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negw_obligations_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_env_blind_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imx_env_blind_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ikc_zone.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_kblind_ccs_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_wh_blind_proof.ml";;

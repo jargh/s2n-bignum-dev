@@ -124,6 +124,20 @@ install_layout
   "s2n_handshake_hashes_size",496];;
 
 let () = List.iter (fun n -> ignore(layout n))
+  ["data_s2n_null_cipher"; "data_s2n_tls13_aes128_gcm";
+   "data_s2n_tls13_aes256_gcm"; "data_s2n_chacha20_poly1305";
+   "data_s2n_tls13_record_alg_aes128_gcm";
+   "data_s2n_tls13_record_alg_aes256_gcm";
+   "data_s2n_tls13_record_alg_chacha20_poly1305";
+   "data_s2n_unknown_protocol_version";
+   "s2n_connection__ktls_recv_enabled";
+   "s2n_connection__ktls_recv_enabled_bit";
+   "s2n_connection__early_data_expected";
+   "s2n_connection__early_data_expected_bit";
+   "s2n_connection__handshake__renegotiation";
+   "s2n_connection__handshake__renegotiation_bit"];;
+
+let () = List.iter (fun n -> ignore(layout n))
   ["s2n_connection__config"; "s2n_connection__security_policy_override";
    "s2n_config__security_policy"; "s2n_config__default_certs_by_type";
    "s2n_security_policy__cipher_preferences";
@@ -849,6 +863,11 @@ let s2n_pol_ecc_le4 = new_definition
 (* configuration and of the connection are empty (the sizes of the blobs are *)
 (* 0: the callbacks of the extension read them).                             *)
 
+(* D1b-xii (a228, a231): the last three conjuncts are three flags of the     *)
+(* connection that only the code of a client or of the early data sets: the  *)
+(* receive flag of the kernel TLS (the byte at conn + 2, the same byte as    *)
+(* the send flag), the early data expected flag and the renegotiation flag.  *)
+
 let s2n_cfg_ok = new_definition
  `s2n_cfg_ok (pc:num) (conn:int64) (s:armstate) <=>
     let config = read (memory :> bytes64
@@ -1026,7 +1045,16 @@ let s2n_cfg_ok = new_definition
               word(pc + s2n_pkey_evp_sign)))
         (s2n_default_certs config s) /\
     s2n_pol_ecdhe_only pc conn s /\ s2n_pol_tls13 pc conn s /\
-    s2n_pol_ecc_le4 conn s`;;
+    s2n_pol_ecc_le4 conn s /\
+    ~bit s2n_connection__ktls_recv_enabled_bit
+       (read (memory :> bytes8
+         (word_add conn (word s2n_connection__ktls_recv_enabled))) s) /\
+    ~bit s2n_connection__early_data_expected_bit
+       (read (memory :> bytes8
+         (word_add conn (word s2n_connection__early_data_expected))) s) /\
+    ~bit s2n_connection__handshake__renegotiation_bit
+       (read (memory :> bytes8
+         (word_add conn (word s2n_connection__handshake__renegotiation))) s)`;;
 
 (* The position of the handshake in the tables (state machine sm, handshake  *)
 (* type t, message number mn) and the events done: before the ClientHello is *)
@@ -1107,6 +1135,11 @@ let tls_hrr_nocookie = new_definition
           (tls_dec_typed tls_msg_server_hello tls_get_server_hello
                          (EL 1 ms))`;;
 
+(* D1b-xii (a228): the last conjunct of s2n_srv_fields and of                *)
+(* s2n_srv_fields_in: the protocol version of the connection is 0 (no hello  *)
+(* yet), 33 (TLS 1.2: only an exit class) or 34 (TLS 1.3), never SSLv3: the  *)
+(* record reader tests it.                                                   *)
+
 let s2n_srv_fields = new_definition
  `s2n_srv_fields (conn:int64) (tr:tls_ev list) (s:armstate) <=>
     read (memory :> bytes32 (word_add conn (word s2n_connection__mode))) s =
@@ -1133,7 +1166,11 @@ let s2n_srv_fields = new_definition
                 (word_add conn
                   (word s2n_connection__actual_protocol_version))) s =
          word 34) /\
-    tls_hrr_nocookie (tls_ev_msgs tr)`;;
+    tls_hrr_nocookie (tls_ev_msgs tr) /\
+    (let apv = val(read (memory :> bytes8
+                 (word_add conn
+                   (word s2n_connection__actual_protocol_version))) s) in
+     apv = 0 \/ apv = 33 \/ apv = 34)`;;
 
 (* THE POSITION AT A HEAD STATE.  Once the TLS 1.3 state machine is selected *)
 (* (sm = 2: the handler of the ClientHello selects it) the message number is *)
@@ -1248,6 +1285,11 @@ let s2n_srv_pending_in = new_definition
 (* kept by the record reader, which moves the cursors of buffer_in and of    *)
 (* `in` together and wipes them together at the end of a record.             *)
 
+(* D1b-xii (a228): the last conjunct: a complete header means that buffer_in *)
+(* has a block and that nothing is unread in it beyond the bytes of the      *)
+(* record (its write cursor is its read cursor): the reader of a record does *)
+(* not buffer more than the record.                                          *)
+
 let s2n_srv_in_rel = new_definition
  `s2n_srv_in_rel (conn:int64) (s:armstate) <=>
     let hwc = val(read (memory :> bytes32
@@ -1262,9 +1304,16 @@ let s2n_srv_in_rel = new_definition
                     (word s2n_connection__in__write_cursor))) s)
     and brc = val(read (memory :> bytes32
                   (word_add conn
-                    (word s2n_connection__buffer_in__read_cursor))) s) in
+                    (word s2n_connection__buffer_in__read_cursor))) s)
+    and bwc = val(read (memory :> bytes32
+                  (word_add conn
+                    (word s2n_connection__buffer_in__write_cursor))) s)
+    and bbd = read (memory :> bytes64
+                  (word_add conn
+                    (word s2n_connection__buffer_in__blob__data))) s in
     (~(ind = word 0) /\ hwc = 5 ==> brc = 5 + iwc) /\
-    (hwc < 5 ==> irc = iwc)`;;
+    (hwc < 5 ==> irc = iwc) /\
+    (hwc = 5 ==> ~(bbd = word 0) /\ bwc = brc)`;;
 
 let s2n_srv_hs_in = new_definition
  `s2n_srv_hs_in (conn:int64) (hb:byte list) (s:armstate) <=>
@@ -1480,11 +1529,27 @@ let s2n_rel_rec = new_definition
 (*  record algorithms of the tables (s2n_static_ras_gcc13_O2) or 0 for a     *)
 (*  suite whose cipher is not available: it sets the bit available of the    *)
 (*  suite and the record algorithm together, so a suite that is available    *)
-(*  has a record algorithm that is not 0 (the last conjunct).                *)
+(*  has a record algorithm that is not 0; and (D16, a207) the three suites   *)
+(*  of TLS 1.3 have the record algorithm of their cipher (the last three     *)
+(*  conjuncts, as the null suite has its own).                               *)
 (*                                                                           *)
 (*  s2n_lib_static_tab pc s (STATIC): the static tables of the image         *)
 (*  (s2n_static_tables.ml), defined below the types of the extensions.       *)
 (* ------------------------------------------------------------------------- *)
+
+(* D1b-xii (a228): the last nineteen conjuncts of s2n_lib_static are the     *)
+(* static objects of the record layer that the proof of the read of a record *)
+(* needs: the null cipher has the type 0, the three AEAD ciphers of TLS 1.3  *)
+(* (AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305) have the type 2, the IV     *)
+(* size 12, the byte 0 at the offset 9 and the tag size 16, and the three    *)
+(* record algorithms of TLS 1.3 have the flag bit 2 and not the flag bit 0.  *)
+(* The bytes are in the data of the library (the pointers between the        *)
+(* objects are relocations).                                                 *)
+(* D16 (a207): after them, seven more last conjuncts: the byte of            *)
+(* s2n_unknown_protocol_version is 0, and the three record algorithms of     *)
+(* TLS 1.3 have the HMAC algorithm 0 (none) and the flags word exactly 4     *)
+(* (the two bits above are consequences). The suite structs of TLS 1.3 have  *)
+(* the matching record algorithm after s2n_init (s2n_lib_init, below).       *)
 
 let s2n_lib_static = new_definition
  `s2n_lib_static (pc:num) (s:armstate) <=>
@@ -1631,7 +1696,66 @@ let s2n_lib_static = new_definition
     read (memory :> bytes32(word(pc + data_s2n_record_alg_null +
           s2n_record_algorithm__hmac_alg))) s = word 0 /\
     read (memory :> bytes32(word(pc + data_s2n_record_alg_null +
-          s2n_record_algorithm__flags))) s = word 0`;;
+          s2n_record_algorithm__flags))) s = word 0 /\
+    read (memory :> bytes32(word(pc + data_s2n_null_cipher))) s = word 0 /\
+    read (memory :> bytes32(word(pc + data_s2n_tls13_aes128_gcm))) s =
+    word 2 /\
+    read (memory :> bytes8(word(pc + data_s2n_tls13_aes128_gcm + 8))) s =
+    word 12 /\
+    read (memory :> bytes8(word(pc + data_s2n_tls13_aes128_gcm + 9))) s =
+    word 0 /\
+    read (memory :> bytes8(word(pc + data_s2n_tls13_aes128_gcm + 10))) s =
+    word 16 /\
+    read (memory :> bytes32(word(pc + data_s2n_tls13_aes256_gcm))) s =
+    word 2 /\
+    read (memory :> bytes8(word(pc + data_s2n_tls13_aes256_gcm + 8))) s =
+    word 12 /\
+    read (memory :> bytes8(word(pc + data_s2n_tls13_aes256_gcm + 9))) s =
+    word 0 /\
+    read (memory :> bytes8(word(pc + data_s2n_tls13_aes256_gcm + 10))) s =
+    word 16 /\
+    read (memory :> bytes32(word(pc + data_s2n_chacha20_poly1305))) s =
+    word 2 /\
+    read (memory :> bytes8(word(pc + data_s2n_chacha20_poly1305 + 8))) s =
+    word 12 /\
+    read (memory :> bytes8(word(pc + data_s2n_chacha20_poly1305 + 9))) s =
+    word 0 /\
+    read (memory :> bytes8(word(pc + data_s2n_chacha20_poly1305 + 10))) s =
+    word 16 /\
+    bit 2 (read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_aes128_gcm +
+          s2n_record_algorithm__flags))) s) /\
+    ~bit 0 (read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_aes128_gcm +
+          s2n_record_algorithm__flags))) s) /\
+    bit 2 (read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_aes256_gcm +
+          s2n_record_algorithm__flags))) s) /\
+    ~bit 0 (read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_aes256_gcm +
+          s2n_record_algorithm__flags))) s) /\
+    bit 2 (read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_chacha20_poly1305 +
+          s2n_record_algorithm__flags))) s) /\
+    ~bit 0 (read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_chacha20_poly1305 +
+          s2n_record_algorithm__flags))) s) /\
+    read (memory :> bytes8(word(pc + data_s2n_unknown_protocol_version))) s =
+    word 0 /\
+    read (memory :> bytes32(word(pc + data_s2n_tls13_record_alg_aes128_gcm +
+          s2n_record_algorithm__hmac_alg))) s = word 0 /\
+    read (memory :> bytes32(word(pc + data_s2n_tls13_record_alg_aes128_gcm +
+          s2n_record_algorithm__flags))) s = word 4 /\
+    read (memory :> bytes32(word(pc + data_s2n_tls13_record_alg_aes256_gcm +
+          s2n_record_algorithm__hmac_alg))) s = word 0 /\
+    read (memory :> bytes32(word(pc + data_s2n_tls13_record_alg_aes256_gcm +
+          s2n_record_algorithm__flags))) s = word 4 /\
+    read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_chacha20_poly1305 +
+          s2n_record_algorithm__hmac_alg))) s = word 0 /\
+    read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_chacha20_poly1305 +
+          s2n_record_algorithm__flags))) s = word 4`;;
 
 let s2n_lib_init = new_definition
  `s2n_lib_init (pc:num) (s:armstate) <=>
@@ -1659,7 +1783,16 @@ let s2n_lib_init = new_definition
                  s2n_cipher_suite__available))) s)
              ==> ~(read (memory :> bytes64(word(pc + FST t +
                           s2n_cipher_suite__record_alg))) s = word 0))
-        s2n_static_suites_gcc13_O2`;;
+        s2n_static_suites_gcc13_O2 /\
+    read (memory :> bytes64(word(pc + data_s2n_tls13_aes_128_gcm_sha256 +
+          s2n_cipher_suite__record_alg))) s =
+    word(pc + data_s2n_tls13_record_alg_aes128_gcm) /\
+    read (memory :> bytes64(word(pc + data_s2n_tls13_aes_256_gcm_sha384 +
+          s2n_cipher_suite__record_alg))) s =
+    word(pc + data_s2n_tls13_record_alg_aes256_gcm) /\
+    read (memory :> bytes64(word(pc + data_s2n_tls13_chacha20_poly1305_sha256 +
+          s2n_cipher_suite__record_alg))) s =
+    word(pc + data_s2n_tls13_record_alg_chacha20_poly1305)`;;
 
 (* The types of the extensions of the ClientHello (list 0 of the extension   *)
 (* lists, 20 types, in the data of the image): the IANA value, whether the   *)

@@ -101,7 +101,12 @@ let s2n_rio_misc_rest = new_definition
     (if tls_sent_sh ms then sec else ini) /\
     read (memory :> bytes64
       (word_add conn (word s2n_connection__client))) s =
-    (if 1 <= tls_nfin ms then sec else ini)`;;
+    (if 1 <= tls_nfin ms then sec else ini) /\
+    (~(read (memory :> bytes8
+          (word_add conn
+            (word s2n_connection__actual_protocol_version_established))) s =
+       word 0)
+     ==> tls_sent_sh mp)`;;
 
 let S2N_RIO_MISC_SPLIT = prove
  (`!conn g s.
@@ -191,7 +196,9 @@ let S2N_RIO_K_SPLIT = prove
 (* opened (s2n_rio_wcp: the MAC state and the sequence number of the client  *)
 (* in the initial and in the secure block: a server reads the client's       *)
 (* records; a block that is NULL has regions of size 0, s2n_fp_blko), as at *)
-(* the state s.                                                              *)
+(* the state s. The last three regions are written by the blinding outcomes  *)
+(* of the read (the write timer, the delay and write_closed): they were not  *)
+(* in the first list of nine fields and the block of buffer_in.              *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_rio_wrd = new_definition
@@ -211,7 +218,10 @@ let s2n_rio_wrd = new_definition
        (word_add conn (word s2n_connection__buffer_in__blob__data))) s,
        val(read (memory :> bytes32
          (word_add conn
-           (word s2n_connection__buffer_in__blob__allocated))) s)]`;;
+           (word s2n_connection__buffer_in__blob__allocated))) s);
+     word_add conn (word s2n_connection__write_timer),8;
+     word_add conn (word s2n_connection__delay),8;
+     word_add conn (word s2n_connection__write_closed),4]`;;
 
 let s2n_rio_wcp = new_definition
  `s2n_rio_wcp (conn:int64) (s:armstate) : (int64#num)list =

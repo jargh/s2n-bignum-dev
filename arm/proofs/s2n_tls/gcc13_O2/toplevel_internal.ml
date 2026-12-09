@@ -125,6 +125,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_foot.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hash_alg_to_evp_md_spec.ml";;
 needs "common/tls13_server_absorbed.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_hashes_new_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hmac_new_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_update_handshake_hashes_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_secrets_get_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_schedule_spec.ml";;
@@ -374,6 +375,11 @@ let s2n_pch_hview = define
      (\k. if k < 21 then s2n_pch_hext e k
           else (((word 0:int32),([]:byte list)),(word 0:int16))))`;;
 
+(* D1b-xii (a198): the last conjunct of the existential: the message m of    *)
+(* the trace decodes to the repair of the stored hello (tls_msg_ch): the     *)
+(* trace alone does not say it, because the decoders accept every message    *)
+(* that they cannot frame.                                                   *)
+
 let s2n_int_ch = new_definition
  `s2n_int_ch (conn:int64) (live:H->(int64#num)list) (h:H)
              (ms:(byte list)list) (s:armstate) <=>
@@ -458,7 +464,8 @@ let s2n_int_ch = new_definition
             SOME(hello,hrest) /\
             s2n_pch_view_gcc13_O2
               (word_add conn (word s2n_connection__client_hello))
-              (read memory s) = s2n_pch_hview hello)))`;;
+              (read memory s) = s2n_pch_hview hello /\
+            tls_msg_ch m = SOME (tls_ch_repair hello))))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The handshake hashes. The table of the digest algorithms of AWS-LC in     *)
@@ -471,6 +478,12 @@ let s2n_int_ch = new_definition
 (* are not required from the processing of the ClientHello on, and the       *)
 (* transcript digest leaves the workspace consistent with no bytes).         *)
 (* ------------------------------------------------------------------------- *)
+
+(* D1b-xii (a228): the last conjunct: the record MAC of the initial crypto   *)
+(* parameters (432 bytes at the offset 40) is a keyed HMAC of the algorithm  *)
+(* NONE, whose four digest contexts are objects of AWS-LC                    *)
+(* (s2n_hmac_keyed_gcc13_O2): the record reader of the plaintext records     *)
+(* keeps it.                                                                 *)
 
 let s2n_int_hashes = new_definition
  `s2n_int_hashes (pc:num) (mds:num->int64)
@@ -499,7 +512,14 @@ let s2n_int_hashes = new_definition
          word 0)) s /\
     s2n_rel_hash_fl P (s2n_conn_suite conn s) ms fl bss /\
     (~(ms = [])
-     ==> ALL (\a. ~(rq a = word 0) <=> a = prf) [1; 2; 3; 4; 5; 6; 7])`;;
+     ==> ALL (\a. ~(rq a = word 0) <=> a = prf) [1; 2; 3; 4; 5; 6; 7]) /\
+    (let ini = read (memory :> bytes64
+                (word_add conn (word s2n_connection__initial))) s in
+     ?ictx ikctx octx okctx mkey.
+       s2n_hmac_keyed_gcc13_O2 pc mds mdr (tls_p_H P)
+         (read (memory :> bytes(ka,kl)) s)
+         (word_add ini (word s2n_crypto_parameters__client_record_mac))
+         ictx ikctx octx okctx 0 mkey s)`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The secrets at their slots (48 bytes each in the connection; the secret   *)
@@ -677,6 +697,11 @@ let s2n_int_aead = new_definition
 (* Finished (the client's), then the secure ones.                            *)
 (* ------------------------------------------------------------------------- *)
 
+(* D1b-xii (a231): the last conjunct: the protocol version is established    *)
+(* (the byte actual_protocol_version_established is not 0) only once a       *)
+(* ServerHello is in the trace or in flight, as the handler of the           *)
+(* ServerHello send sets it.                                                 *)
+
 let s2n_int_misc = new_definition
  `s2n_int_misc (conn:int64) (g:tls_ghost) (s:armstate) <=>
     let ms = tls_ev_msgs (tls_g_tr g)
@@ -699,7 +724,12 @@ let s2n_int_misc = new_definition
     (if tls_sent_sh ms then sec else ini) /\
     read (memory :> bytes64
       (word_add conn (word s2n_connection__client))) s =
-    (if 1 <= tls_nfin ms then sec else ini)`;;
+    (if 1 <= tls_nfin ms then sec else ini) /\
+    (~(read (memory :> bytes8
+          (word_add conn
+            (word s2n_connection__actual_protocol_version_established))) s =
+       word 0)
+     ==> tls_sent_sh mp)`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The key objects of the ephemeral key exchange: the private key of a key   *)
@@ -1014,6 +1044,12 @@ let s2n_int_fresh = new_definition
 (* by the handlers, which do not write out.                                  *)
 (* ------------------------------------------------------------------------- *)
 
+(* D15 (a207): the last conjunct: the initial parameters have the null      *)
+(* suite whatever the buffer out holds (the change_cipher_spec record and    *)
+(* the plain ServerHello after a HelloRetryRequest are written with data of  *)
+(* out that is not NULL: the implication above, for the empty out, is not    *)
+(* enough). It is also the last conjunct of s2n_int_suite (D1b-xii).         *)
+
 let s2n_int_out = new_definition
  `s2n_int_out (pc:num) (conn:int64) (live:H->(int64#num)list) (h:H)
               (g:tls_ghost) (s:armstate) <=>
@@ -1049,7 +1085,10 @@ let s2n_int_out = new_definition
     (~(odata = word 0)
      ==> oalc = osize /\ MEM (odata,oalc) (live h) /\
          bit 0 (read (memory :> bytes8 (word_add out (word 16))) s) /\
-         MIN mfl 16384 + 22 <= osize)`;;
+         MIN mfl 16384 + 22 <= osize) /\
+    read (memory :> bytes64
+      (word_add ini (word s2n_crypto_parameters__cipher_suite))) s =
+    word(pc + data_s2n_null_cipher_suite)`;;
 
 (* The suite stored in the secure parameters and its record algorithm are    *)
 (* static objects of the data of the image (the null suite of a new          *)
@@ -1061,6 +1100,9 @@ let s2n_int_out = new_definition
 (* suite of the policy): what the events of a completed handshake read       *)
 (* through it (its key exchange struct) is then in the tables of the image   *)
 (* (the last conjunct).                                                      *)
+
+(* D1b-xii (a228): the last conjunct: the initial crypto parameters (the     *)
+(* pointer conn->initial) have the null suite of the image.                  *)
 
 let s2n_int_suite = new_definition
  `s2n_int_suite (pc:num) (conn:int64) (s:armstate) <=>
@@ -1082,7 +1124,12 @@ let s2n_int_suite = new_definition
                 p = word 0 \/ MEM p (s2n_pol_curve_list conn s))
         [s2n_connection__kex_params__server_ecc_evp_params;
          s2n_connection__kex_params__client_ecc_evp_params] /\
-    EX (\t. su = word(pc + FST t)) s2n_static_suites_gcc13_O2`;;
+    EX (\t. su = word(pc + FST t)) s2n_static_suites_gcc13_O2 /\
+    read (memory :> bytes64
+      (word_add (read (memory :> bytes64
+                  (word_add conn (word s2n_connection__initial))) s)
+                (word s2n_crypto_parameters__cipher_suite))) s =
+    word(pc + data_s2n_null_cipher_suite)`;;
 
 (* The signature scheme stored for the certificate (conn + 1416): the null  *)
 (* scheme of a new connection until a ClientHello is processed, and then one *)

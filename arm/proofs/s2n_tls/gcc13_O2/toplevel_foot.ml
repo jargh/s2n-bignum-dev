@@ -95,6 +95,7 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__client_hello__raw_message__data";
    "s2n_connection__client_hello__raw_message__size";
    "s2n_connection__header_in_data"; "s2n_config_size";
+   "s2n_connection__alert_in_data";
    "s2n_connection_size"; "s2n_prf_working_space_size";
    "s2n_handshake_hashes_size"; "s2n_crypto_parameters_size";
    "libs2n_size"; "libs2n_data"; "libs2n_data_size";
@@ -461,6 +462,12 @@ let s2n_owned = new_definition
 (* blobs that it owns.                                                       *)
 (* ------------------------------------------------------------------------- *)
 
+(* D1b-xii (a231): the last two conjuncts: the stuffer alert_in is a view of *)
+(* the 2 bytes that the connection has for it (the inline buffer of the      *)
+(* alert: the data pointer is the address of that buffer inside the          *)
+(* connection and the size is 2), as header_in is a view of the 5 bytes of   *)
+(* the record header.                                                        *)
+
 let s2n_int_shape = new_definition
  `s2n_int_shape (conn:int64) (s:armstate) <=>
     read (memory :> bytes64
@@ -477,7 +484,12 @@ let s2n_int_shape = new_definition
                      (word_add conn (word (off + 8)))) s = word 0)
         [s2n_connection__header_in; s2n_connection__buffer_in;
          s2n_connection__in; s2n_connection__out; s2n_connection__alert_in;
-         s2n_connection__handshake__io]`;;
+         s2n_connection__handshake__io] /\
+    read (memory :> bytes64
+      (word_add conn (word s2n_connection__alert_in))) s =
+    word_add conn (word s2n_connection__alert_in_data) /\
+    read (memory :> bytes32
+      (word_add conn (word (s2n_connection__alert_in + 8)))) s = word 2`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The blobs of the five stuffers other than handshake.io (the data and      *)
@@ -499,6 +511,9 @@ let s2n_int_shape = new_definition
 (* (out), which allocate exactly the size asked for; kept by the handlers    *)
 (* of the handshake, which only move the cursors.                            *)
 (* ------------------------------------------------------------------------- *)
+
+(* D1b-xii (a231): the last conjunct: the stuffer alert_in is not growable   *)
+(* (bit 1 of its flags byte is clear: it neither owns nor resizes its view). *)
 
 let s2n_int_blobs = new_definition
  `s2n_int_blobs (conn:int64) (live:H->(int64#num)list) (h:H)
@@ -536,7 +551,9 @@ let s2n_int_blobs = new_definition
          read (memory :> bytes32 (word_add st (word 12))) s = word 0) /\
     (let st = word_add conn (word s2n_connection__buffer_in) in
      ~(read (memory :> bytes64 st) s = word 0)
-     ==> 16384 <= val(read (memory :> bytes32 (word_add st (word 8))) s))`;;
+     ==> 16384 <= val(read (memory :> bytes32 (word_add st (word 8))) s)) /\
+    ~bit 1 (read (memory :> bytes8
+              (word_add conn (word (s2n_connection__alert_in + 36)))) s)`;;
 
 (* ------------------------------------------------------------------------- *)
 (* THE HEAP CONJUNCT of the internal part (a conjunct of s2n_srv_int_core    *)

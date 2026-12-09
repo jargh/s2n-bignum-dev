@@ -768,8 +768,9 @@ t159_check "3.13"
      not(has_sub (def_rhs s2n_drv_mem_mid)
            `s2n_srv_in_rel (conn:int64) (s:armstate)`) &&
      has_sub (def_rhs s2n_srv_in_rel)
-       `(~((ind:int64) = word 0) /\ (hwc:num) = 5 ==> (brc:num) = 5 + iwc) /\
-        (hwc < 5 ==> (irc:num) = iwc)` &&
+       `~((ind:int64) = word 0) /\ (hwc:num) = 5 ==> (brc:num) = 5 + iwc` &&
+     has_sub (def_rhs s2n_srv_in_rel)
+       `(hwc:num) < 5 ==> (irc:num) = iwc` &&
      hyp s2n_srv_in_rel = [] && frees(concl s2n_srv_in_rel) = []))
   "true";;
 
@@ -1170,14 +1171,16 @@ t159_check "3.33"
   "true";;
 
 t159_check "3.34"
-  "the list s2n_hsl_keepo has seventeen elements: the eight fields of out \
+  "the list s2n_hsl_keepo has nineteen elements: the eight fields of out \
    (the read and write cursors stay the elements 4 and 5), the three words \
    of the handshake state at conn + 2028, 2032 and 2060 (the handshake \
    type, the message number and the state machine: D9), then the five words \
    that s2n_srv_in_rel reads (the write cursor of header_in at conn + 1660, \
    the data pointer of the stuffer in at 1712, its read and write cursors \
    at 1736 and 1740, the read cursor of buffer_in at 1696: D10), then the \
-   status of the record at conn + 1792 (in_status: D6 of D1b-xi); both \
+   status of the record at conn + 1792 (in_status: D6 of D1b-xi), then the \
+   data pointer and the write cursor of buffer_in at conn + 1672 and 1700 \
+   (D1b-xii); both \
    send contracts have the equation with the ghost kepto twice \
    (precondition and success part), the receive contracts do not mention \
    the list"
@@ -1187,7 +1190,7 @@ t159_check "3.34"
        can (find_term (fun t -> is_const t &&
                                 fst(dest_const t) = "s2n_hsl_keepo")) tm in
      let eqn = `s2n_hsl_keepo (conn:int64) (s:armstate) = (kepto:num list)` in
-     length l = 17 &&
+     length l = 19 &&
      aconv (el 4 l)
        `val(read (memory :> bytes32 (word_add (conn:int64)
           (word s2n_connection__out__read_cursor))) (s:armstate))` &&
@@ -1221,6 +1224,12 @@ t159_check "3.34"
      aconv (el 16 l)
        `val(read (memory :> bytes32 (word_add (conn:int64)
           (word s2n_connection__in_status))) (s:armstate))` &&
+     aconv (el 17 l)
+       `val(read (memory :> bytes64 (word_add (conn:int64)
+          (word s2n_connection__buffer_in__blob__data))) (s:armstate))` &&
+     aconv (el 18 l)
+       `val(read (memory :> bytes32 (word_add (conn:int64)
+          (word s2n_connection__buffer_in__write_cursor))) (s:armstate))` &&
      t159_count eqn (def_rhs s2n_hs_send_contract_rep) = 2 &&
      t159_count eqn (def_rhs s2n_hs_ccs_send_contract_rep) = 2 &&
      not(uses_keepo(def_rhs s2n_hs_recv_contract_rep)) &&
@@ -1228,25 +1237,31 @@ t159_check "3.34"
      hyp s2n_hsl_keepo = [] && frees(concl s2n_hsl_keepo) = [] &&
      forall (fun th -> hyp th = [] && frees(concl th) = [])
        [S2N_HSL_KEEPO_WORDS; S2N_HSL_KEEPO_INPUT; S2N_HSL_KEEPO_IN_REL;
-        S2N_HSL_KEEPO_POS_OK; S2N_HSL_KEEPO_IN_STATUS;
+        S2N_HSL_KEEPO_POS_OK; S2N_HSL_KEEPO_IN_STATUS; S2N_HSL_KEEPO_BUFIN;
         S2N_HSL_PENDING_IN_LENGTH; S2N_HSL_KEEPO_PENDING_IN]))
   "true";;
 
 (* the body of a definition under its lets *)
 let rec t159_let_body tm =
-  match tm with
-    Comb(Comb(Const("LET",_),l),_) when is_abs l ->
-      t159_let_body (snd(dest_abs l))
-  | Comb(Const("LET_END",_),b) -> t159_let_body b
+  let rec spine t =
+    match t with
+      Comb(f,x) -> let (h,args) = spine f in (h, args @ [x])
+    | _ -> (t,[]) in
+  match spine tm with
+    (Const("LET",_), l :: _ :: _) ->
+      let rec strip x = if is_abs x then strip (snd(dest_abs x)) else x in
+      t159_let_body (strip l)
+  | (Const("LET_END",_), [b]) -> t159_let_body b
   | _ -> tm;;
 
 t159_check "3.35"
   "the list of the elliptic curves of the policy has at most four entries \
    (the pointer to the list is NULL or its count byte is at most 4): \
-   s2n_pol_ecc_le4 is the last conjunct of s2n_cfg_ok"
+   s2n_pol_ecc_le4 is the conjunct of s2n_cfg_ok before the last three"
   (string_of_bool(
-     aconv (last(conjuncts(t159_let_body(def_rhs s2n_cfg_ok))))
-       `s2n_pol_ecc_le4 (conn:int64) (s:armstate)` &&
+     (let l = conjuncts(t159_let_body(def_rhs s2n_cfg_ok)) in
+      aconv (el (length l - 4) l)
+        `s2n_pol_ecc_le4 (conn:int64) (s:armstate)`) &&
      aconv (def_rhs s2n_pol_ecc_le4)
        `s2n_pol_ep (conn:int64) (s:armstate) = word 0 \/
         val(read (memory :> bytes8 (s2n_pol_ep conn s)) s) <= 4` &&
@@ -1334,6 +1349,219 @@ t159_check "3.40"
      has_sub (def_rhs s2n_drv_post)
        `tls_head_ok P cfg g' /\
         (tls_g_fl g' = [] ==> tls_g_S g' = tls_g_wire P g')`))
+  "true";;
+
+t159_check "3.41"
+  "the static objects of the record layer (D1b-xii, a228): the null cipher \
+   has the type 0, the three AEAD ciphers of TLS 1.3 have the type 2, the \
+   IV size 12, the byte 0 at 9 and the tag size 16, and the three record \
+   algorithms of TLS 1.3 have the flag bit 2 and not the flag bit 0: the \
+   last conjuncts of s2n_lib_static"
+  (string_of_bool(
+     let l = conjuncts(def_rhs s2n_lib_static) in
+     let n = length l in
+     n >= 26 &&
+     aconv (el (n - 26) l)
+       `read (memory :> bytes32(word(pc + data_s2n_null_cipher))) (s:armstate)
+        = word 0` &&
+     aconv (el (n - 25) l)
+       `read (memory :> bytes32(word(pc + data_s2n_tls13_aes128_gcm)))
+          (s:armstate) = word 2` &&
+     aconv (el (n - 24) l)
+       `read (memory :> bytes8(word(pc + data_s2n_tls13_aes128_gcm + 8)))
+          (s:armstate) = word 12` &&
+     aconv (el (n - 8) l)
+       `~bit 0 (read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_chacha20_poly1305 +
+          s2n_record_algorithm__flags))) (s:armstate))` &&
+     aconv (el (n - 9) l)
+       `bit 2 (read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_chacha20_poly1305 +
+          s2n_record_algorithm__flags))) (s:armstate))` &&
+     hyp s2n_lib_static = [] && frees(concl s2n_lib_static) = []))
+  "true";;
+
+t159_check "3.42"
+  "a complete header of the record in header_in means that buffer_in has a \
+   block and nothing unread beyond the record (D1b-xii, a228): the last \
+   conjunct of s2n_srv_in_rel"
+  (string_of_bool(
+     aconv (last(conjuncts(t159_let_body(def_rhs s2n_srv_in_rel))))
+       `(hwc:num) = 5 ==> ~((bbd:int64) = word 0) /\ (bwc:num) = brc` &&
+     hyp s2n_srv_in_rel = [] && frees(concl s2n_srv_in_rel) = []))
+  "true";;
+
+t159_check "3.43"
+  "s2n_cfg_ok has the three flags that only the code of a client or of the \
+   early data sets clear (D1b-xii, a228 and a231): the receive flag of the \
+   kernel TLS, the early data expected flag and the renegotiation flag, its \
+   last three conjuncts"
+  (string_of_bool(
+     let l = conjuncts(t159_let_body(def_rhs s2n_cfg_ok)) in
+     let n = length l in
+     aconv (el (n - 3) l)
+       `~bit s2n_connection__ktls_recv_enabled_bit
+          (read (memory :> bytes8
+            (word_add (conn:int64) (word s2n_connection__ktls_recv_enabled)))
+            (s:armstate))` &&
+     aconv (el (n - 2) l)
+       `~bit s2n_connection__early_data_expected_bit
+          (read (memory :> bytes8
+            (word_add (conn:int64) (word s2n_connection__early_data_expected)))
+            (s:armstate))` &&
+     aconv (el (n - 1) l)
+       `~bit s2n_connection__handshake__renegotiation_bit
+          (read (memory :> bytes8
+            (word_add (conn:int64)
+              (word s2n_connection__handshake__renegotiation)))
+            (s:armstate))` &&
+     hyp s2n_cfg_ok = [] && frees(concl s2n_cfg_ok) = []))
+  "true";;
+
+t159_check "3.44"
+  "the protocol version of the connection is 0, 33 or 34 (never SSLv3: \
+   D1b-xii, a228): the last conjunct of s2n_srv_fields and of \
+   s2n_srv_fields_in"
+  (string_of_bool(
+     let c = `(let apv = val(read (memory :> bytes8
+                 (word_add (conn:int64)
+                   (word s2n_connection__actual_protocol_version)))
+                 (s:armstate)) in
+               apv = 0 \/ apv = 33 \/ apv = 34)` in
+     aconv (last(conjuncts(def_rhs s2n_srv_fields))) c &&
+     aconv (last(conjuncts(def_rhs s2n_srv_fields_in))) c))
+  "true";;
+
+t159_check "3.45"
+  "the protocol version is established only when a ServerHello is in the \
+   trace or in flight (last conjunct of s2n_int_misc, D1b-xii, a231) and the \
+   initial parameters have the null suite (last conjunct of s2n_int_suite, \
+   D1b-xii, a228)"
+  (string_of_bool(
+     aconv (last(conjuncts(t159_let_body(def_rhs s2n_int_misc))))
+       `~(read (memory :> bytes8
+            (word_add (conn:int64)
+              (word s2n_connection__actual_protocol_version_established)))
+            (s:armstate) = word 0)
+        ==> tls_sent_sh mp` &&
+     aconv (last(conjuncts(t159_let_body(def_rhs s2n_int_suite))))
+       `read (memory :> bytes64
+          (word_add (read (memory :> bytes64
+                      (word_add (conn:int64) (word s2n_connection__initial)))
+                      (s:armstate))
+                    (word s2n_crypto_parameters__cipher_suite))) s =
+        word(pc + data_s2n_null_cipher_suite)`))
+  "true";;
+
+t159_check "3.46"
+  "the failed outcome of the read driver and of the message processor keeps \
+   the configuration (D1b-xii, a221): the failed disjuncts of s2n_drv_rd_post \
+   and s2n_drv_mp_post have s2n_cfg_ok and the block of the configuration \
+   live"
+  (string_of_bool(
+     let c = `s2n_cfg_ok (pc:num) (conn:int64) (s:armstate)` in
+     let m = `MEM (read (memory :> bytes64
+                  (word_add (conn:int64) (word s2n_connection__config)))
+                  (s:armstate), s2n_config_size)
+                 ((live:H->(int64#num)list) h')` in
+     t159_count c (def_rhs s2n_drv_rd_post) = 1 &&
+     t159_count m (def_rhs s2n_drv_rd_post) = 1 &&
+     t159_count c (def_rhs s2n_drv_mp_post) = 1 &&
+     t159_count m (def_rhs s2n_drv_mp_post) = 1))
+  "true";;
+
+t159_check "3.47"
+  "the stored ClientHello decodes from the last ClientHello message of the \
+   trace (D1b-xii, a198): the existential of s2n_int_ch has the conjunct \
+   tls_msg_ch m = SOME (tls_ch_repair hello)"
+  (string_of_bool(
+     t159_count
+       `tls_msg_ch (m:byte list) =
+        SOME (tls_ch_repair (hello:tls_client_hello))`
+       (def_rhs s2n_int_ch) = 1))
+  "true";;
+
+t159_check "3.48"
+  "the record MAC of the initial crypto parameters is a keyed HMAC of the \
+   algorithm NONE (D1b-xii, a228): the last conjunct of s2n_int_hashes"
+  (string_of_bool(
+     t159_count `s2n_hmac_keyed_gcc13_O2` (def_rhs s2n_int_hashes) = 1 &&
+     hyp s2n_int_hashes = [] && frees(concl s2n_int_hashes) = []))
+  "true";;
+
+t159_check "3.49"
+  "the stuffer alert_in is a view of the 2 bytes inside the connection and \
+   not growable (D1b-xii, a231): the last two conjuncts of s2n_int_shape \
+   (the data pointer and the size) and the last conjunct of s2n_int_blobs"
+  (string_of_bool(
+     let l = conjuncts(def_rhs s2n_int_shape) in
+     let n = length l in
+     aconv (el (n - 2) l)
+       `read (memory :> bytes64
+          (word_add (conn:int64) (word s2n_connection__alert_in)))
+          (s:armstate) =
+        word_add conn (word s2n_connection__alert_in_data)` &&
+     aconv (el (n - 1) l)
+       `read (memory :> bytes32
+          (word_add (conn:int64) (word (s2n_connection__alert_in + 8))))
+          (s:armstate) = word 2` &&
+     aconv (last(conjuncts(def_rhs s2n_int_blobs)))
+       `~bit 1 (read (memory :> bytes8
+          (word_add (conn:int64) (word (s2n_connection__alert_in + 36))))
+          (s:armstate))` &&
+     hyp s2n_int_shape = [] && hyp s2n_int_blobs = []))
+  "true";;
+
+t159_check "3.50"
+  "the initial parameters have the null suite whatever the buffer out \
+   holds (D15, a207): the last conjunct of s2n_int_out, not under the test \
+   of the data pointer of out"
+  (string_of_bool(
+     aconv (last(conjuncts(t159_let_body(def_rhs s2n_int_out))))
+       `read (memory :> bytes64
+          (word_add (ini:int64) (word s2n_crypto_parameters__cipher_suite)))
+          (s:armstate) = word(pc + data_s2n_null_cipher_suite)` &&
+     hyp s2n_int_out = [] && frees(concl s2n_int_out) = []))
+  "true";;
+
+t159_check "3.51"
+  "the static bytes and the record algorithms of the suites of TLS 1.3 \
+   (D16, a207): the last seven conjuncts of s2n_lib_static (the byte of \
+   s2n_unknown_protocol_version is 0; the HMAC algorithm 0 and the flags \
+   word 4 of the three record algorithms of TLS 1.3) and the last three of \
+   s2n_lib_init (the record_alg of the three suites of TLS 1.3)"
+  (string_of_bool(
+     let l = conjuncts(def_rhs s2n_lib_static) in
+     let n = length l in
+     let m = conjuncts(def_rhs s2n_lib_init) in
+     let k = length m in
+     n >= 7 && k >= 3 &&
+     aconv (el (n - 7) l)
+       `read (memory :> bytes8(word(pc + data_s2n_unknown_protocol_version)))
+          (s:armstate) = word 0` &&
+     aconv (el (n - 6) l)
+       `read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_aes128_gcm +
+          s2n_record_algorithm__hmac_alg))) (s:armstate) = word 0` &&
+     aconv (el (n - 5) l)
+       `read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_aes128_gcm +
+          s2n_record_algorithm__flags))) (s:armstate) = word 4` &&
+     aconv (last l)
+       `read (memory :> bytes32(word(pc +
+          data_s2n_tls13_record_alg_chacha20_poly1305 +
+          s2n_record_algorithm__flags))) (s:armstate) = word 4` &&
+     aconv (el (k - 3) m)
+       `read (memory :> bytes64(word(pc + data_s2n_tls13_aes_128_gcm_sha256 +
+          s2n_cipher_suite__record_alg))) (s:armstate) =
+        word(pc + data_s2n_tls13_record_alg_aes128_gcm)` &&
+     aconv (last m)
+       `read (memory :> bytes64(word(pc +
+          data_s2n_tls13_chacha20_poly1305_sha256 +
+          s2n_cipher_suite__record_alg))) (s:armstate) =
+        word(pc + data_s2n_tls13_record_alg_chacha20_poly1305)` &&
+     hyp s2n_lib_static = [] && hyp s2n_lib_init = [] &&
+     frees(concl s2n_lib_static) = [] && frees(concl s2n_lib_init) = []))
   "true";;
 
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;

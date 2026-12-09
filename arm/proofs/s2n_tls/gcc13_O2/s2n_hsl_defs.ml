@@ -451,6 +451,12 @@ let s2n_hsl_blind = new_definition
 (* accesses conn + 1792; on the dumps of the handlers it is 0 at the entry   *)
 (* and at the return of every send), so that the driver has the head form    *)
 (* again after the call from the one before it: S2N_HSL_KEEPO_IN_STATUS.     *)
+(*                                                                           *)
+(* D1b-xii (a228): the data pointer of buffer_in (conn + 1672) and its write *)
+(* cursor (conn + 1700) are the last two elements (17 and 18): the last      *)
+(* conjunct of s2n_srv_in_rel (a complete header means a block of buffer_in  *)
+(* and nothing unread beyond the record) reads them, so that the head form   *)
+(* after a send handler needs them kept (S2N_HSL_KEEPO_BUFIN).               *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_hsl_keepo = new_definition
@@ -488,7 +494,11 @@ let s2n_hsl_keepo = new_definition
      val(read (memory :> bytes32
        (word_add conn (word s2n_connection__buffer_in__read_cursor))) s);
      val(read (memory :> bytes32
-       (word_add conn (word s2n_connection__in_status))) s)]`;;
+       (word_add conn (word s2n_connection__in_status))) s);
+     val(read (memory :> bytes64
+       (word_add conn (word s2n_connection__buffer_in__blob__data))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__buffer_in__write_cursor))) s)]`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The repaired contracts.                                                   *)

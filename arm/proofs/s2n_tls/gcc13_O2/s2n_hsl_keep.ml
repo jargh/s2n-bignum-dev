@@ -200,6 +200,24 @@ let S2N_HSL_KEEPO_INPUT = prove
 (* needs the write cursor of header_in to be 5: it is 0 when the bytes at    *)
 (* the entry are empty, and it is kept)                                      *)
 
+(* the data pointer and the write cursor of buffer_in (the last two          *)
+(* elements of the list), which the last conjunct of s2n_srv_in_rel reads    *)
+
+let S2N_HSL_KEEPO_BUFIN = prove
+ (`!(conn:int64) (s:armstate) (s':armstate).
+     s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s
+     ==> read (memory :> bytes64 (word_add conn
+           (word s2n_connection__buffer_in__blob__data))) s' =
+         read (memory :> bytes64 (word_add conn
+           (word s2n_connection__buffer_in__blob__data))) s /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__buffer_in__write_cursor))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__buffer_in__write_cursor))) s`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_hsl_keepo; CONS_11; VAL_EQ] THEN
+  DISCH_TAC THEN ASM_REWRITE_TAC[]);;
+
 let S2N_HSL_KEEPO_IN_REL = prove
  (`!(conn:int64) (s:armstate) (s':armstate).
      s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s
@@ -207,7 +225,9 @@ let S2N_HSL_KEEPO_IN_REL = prove
   REPEAT GEN_TAC THEN DISCH_TAC THEN
   MP_TAC(SPECL [`conn:int64`; `s:armstate`; `s':armstate`]
                 S2N_HSL_KEEPO_INPUT) THEN
-  ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+  MP_TAC(SPECL [`conn:int64`; `s:armstate`; `s':armstate`]
+                S2N_HSL_KEEPO_BUFIN) THEN
+  ASM_REWRITE_TAC[] THEN REPEAT STRIP_TAC THEN
   REWRITE_TAC[s2n_srv_in_rel; LET_DEF; LET_END_DEF] THEN
   ASM_REWRITE_TAC[]);;
 

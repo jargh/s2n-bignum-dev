@@ -65,7 +65,9 @@ let s2n_fpl_misc = new_definition
      word_add conn (word s2n_connection__wire_bytes_in),8;
      word_add conn (word s2n_connection__wire_bytes_out),8;
      word_add conn (word s2n_connection__server),8;
-     word_add conn (word s2n_connection__client),8]`;;
+     word_add conn (word s2n_connection__client),8;
+     word_add conn (word s2n_connection__actual_protocol_version_established),
+       1]`;;
 
 (* the blob and the flags of handshake.io (s2n_int_hio) *)
 let s2n_fpl_hio = new_definition

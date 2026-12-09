@@ -112,7 +112,12 @@ let s2n_iwf_misc = new_definition
     (if tls_sent_sh ms then sec else ini) /\
     read (memory :> bytes64
       (word_add conn (word s2n_connection__client))) s =
-    (if 1 <= tls_nfin ms then sec else ini)`;;
+    (if 1 <= tls_nfin ms then sec else ini) /\
+    (~(read (memory :> bytes8
+          (word_add conn
+            (word s2n_connection__actual_protocol_version_established))) s =
+       word 0)
+     ==> tls_sent_sh mp)`;;
 
 let S2N_IWF_MISC_SPLIT = prove
  (`!(conn:int64) (g:tls_ghost) (s:armstate).

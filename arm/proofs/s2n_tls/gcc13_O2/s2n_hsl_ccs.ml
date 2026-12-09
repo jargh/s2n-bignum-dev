@@ -318,7 +318,15 @@ let S2N_HSL_LIFT_KEEPO = prove
      read (memory :> bytes32 (word_add conn
        (word s2n_connection__in_status))) s' =
      read (memory :> bytes32 (word_add conn
-       (word s2n_connection__in_status))) s
+       (word s2n_connection__in_status))) s /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__buffer_in__blob__data))) s' =
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__buffer_in__blob__data))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__buffer_in__write_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__buffer_in__write_cursor))) s
      ==> s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s`,
   REPEAT GEN_TAC THEN REWRITE_TAC[s2n_hsl_keepo] THEN
   STRIP_TAC THEN ASM_REWRITE_TAC[]);;
@@ -338,8 +346,9 @@ let hsl_field_kth w =
 let HSL_KEEP_FIELD_TAC keep_proof (asl,w) =
   let kth,a = hsl_field_kth w in keep_proof kth a (asl,w);;
 
-(* the seventeen fields (of out, the handshake state, the input side and the *)
-(* status of the record) are kept, as the equality of the lists              *)
+(* the nineteen fields (of out, the handshake state, the input side, the   *)
+(* status of the record and the buffer_in words) are kept, as the equality   *)
+(* of the lists                                                              *)
 
 let HSL_KEEPO_TAC keep_proof =
   SUBGOAL_THEN `s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s` ASSUME_TAC THENL

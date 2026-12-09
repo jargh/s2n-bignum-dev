@@ -770,6 +770,11 @@ let s2n_drv_post = new_definition
 (* the record and g' after it.                                               *)
 (* ------------------------------------------------------------------------- *)
 
+(* D1b-xii (a221): the failed outcome of the read and of the message         *)
+(* processor (s2n_drv_mp_post below) keeps the configuration: s2n_cfg_ok and *)
+(* the block of the configuration live (the deletion of the session after a  *)
+(* failed read reads it; nothing on those paths writes it).                  *)
+
 let s2n_drv_rd_post = new_definition
  `s2n_drv_rd_post (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
     (pkv:num->int64->num option) (ka:int64) (kl:num) (mds:num->int64)
@@ -801,7 +806,11 @@ let s2n_drv_rd_post = new_definition
            ~s2n_drv_blocked_type
               (read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno)))
                     s) /\
-           tls_step P cfg fair_r fair_w g g' OcFailed))`;;
+           tls_step P cfg fair_r fair_w g g' OcFailed /\
+           s2n_cfg_ok pc conn s /\
+           MEM (read (memory :> bytes64
+                 (word_add conn (word s2n_connection__config))) s,
+                s2n_config_size) (live h')))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The postcondition of s2n_handshake_message_process, for the ghost state g *)
@@ -831,7 +840,11 @@ let s2n_drv_mp_post = new_definition
           ~s2n_drv_blocked_type
              (read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno)))
                    s) /\
-          tls_step P cfg fair_r fair_w g g' OcFailed)`;;
+          tls_step P cfg fair_r fair_w g g' OcFailed /\
+          s2n_cfg_ok pc conn s /\
+          MEM (read (memory :> bytes64
+                (word_add conn (word s2n_connection__config))) s,
+               s2n_config_size) (live h'))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The state inside s2n_handshake_message_process: a record that the driver  *)

@@ -67,7 +67,11 @@ let s2n_srv_fields_in = new_definition
                 (word_add conn
                   (word s2n_connection__actual_protocol_version))) s =
          word 34) /\
-    tls_hrr_nocookie (tls_ev_msgs tr)`;;
+    tls_hrr_nocookie (tls_ev_msgs tr) /\
+    (let apv = val(read (memory :> bytes8
+                 (word_add conn
+                   (word s2n_connection__actual_protocol_version))) s) in
+     apv = 0 \/ apv = 33 \/ apv = 34)`;;
 
 (* The record that the driver has read and consumed: its header is complete  *)
 (* and the stuffer `in` has read all that is left of its fragment, which is  *)

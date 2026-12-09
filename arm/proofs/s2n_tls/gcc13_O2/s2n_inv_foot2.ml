@@ -57,7 +57,11 @@ let s2n_fpl_suite = new_definition
       (APPEND [word_add conn
                  (word s2n_connection__kex_params__server_ecc_evp_params),8;
                word_add conn
-                 (word s2n_connection__kex_params__client_ecc_evp_params),8]
+                 (word s2n_connection__kex_params__client_ecc_evp_params),8;
+               word_add conn (word s2n_connection__initial),8;
+               word_add (read (memory :> bytes64
+                          (word_add conn (word s2n_connection__initial))) s)
+                 (word s2n_crypto_parameters__cipher_suite),8]
               (s2n_fpl_pol conn s)))`;;
 
 let S2N_AGREE_SUITE = prove
@@ -358,6 +362,8 @@ let s2n_fpl_cfgok_c = new_definition
      word_add conn (word s2n_connection__managed_send_io),1;
      word_add conn (word s2n_connection__managed_recv_io),1;
      word_add conn (word s2n_connection__reader_warning_out),1;
+     word_add conn (word s2n_connection__early_data_expected),1;
+     word_add conn (word s2n_connection__handshake__renegotiation),1;
      word_add conn (word s2n_connection__cookie__data),8;
      word_add conn (word s2n_connection__cookie__size),4;
      word_add conn (word s2n_kem_srv_pkey),8]`;;

@@ -17,7 +17,13 @@
 (* (s2n_conn_suite: the secure parameters, the suite and its IANA value:     *)
 (* the roots of the connection and s2n_fp_suite) and, as the last region,    *)
 (* the memory of AWS-LC, whose contents the digest contexts are decoded      *)
-(* from (the decoders of the contexts are parameters of the part).           *)
+(* from (the decoders of the contexts are parameters of the part). Since     *)
+(* D1b-xii the part also reads the pointer to the initial crypto parameters  *)
+(* and the first 472 bytes of them (the 432 bytes of their record MAC, a    *)
+(* keyed HMAC of the algorithm NONE whose four digest contexts are objects   *)
+(* of AWS-LC, start at the offset 40: the region begins at the pointer, as   *)
+(* the sub-regions of the tactics need; it is written with the offset 0 for  *)
+(* the classification of the pointers).                                      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_inv_foot2_agr.ml";;
@@ -35,9 +41,13 @@ let s2n_fpl_hashes_c = new_definition
  `s2n_fpl_hashes_c (pc:num) (conn:int64) (s:armstate) : (int64#num)list =
     let hs = read (memory :> bytes64
                 (word_add conn (word s2n_connection__handshake__hashes))) s in
+    let ini = read (memory :> bytes64
+                (word_add conn (word s2n_connection__initial))) s in
     APPEND
      [word_add conn (word s2n_connection__handshake__hashes),8;
       hs,s2n_handshake_hashes_size;
+      word_add conn (word s2n_connection__initial),8;
+      word_add ini (word 0),472;
       word_add conn
         (word(s2n_connection__handshake__required_hash_algs + 1)),1;
       word_add conn
@@ -73,6 +83,7 @@ let S2N_AGR_HASHES_IFF = prove
     [s2n_fpl_hashes; s2n_fpl_hashes_c; s2n_fpl_roots; s2n_fp_suite]
     [s2n_int_hashes; s2n_handshake_hashes_gcc13_O2;
      s2n_hash_state_gcc13_O2; s2n_handshake_hashes_ctxs_gcc13_O2;
+     s2n_hmac_keyed_gcc13_O2; s2n_hmac_ctxs_gcc13_O2;
      s2n_conn_suite; ALL]
     [S2N_AGREE_BE16]);;
 
