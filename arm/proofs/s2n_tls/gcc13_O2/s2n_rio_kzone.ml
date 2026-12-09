@@ -10,11 +10,11 @@
 (* lemmas for the blindness lemmas S2N_RIO_KBLIND_F and S2N_RIO_KBLIND_N     *)
 (* (s2n_rio_kblind_spec.ml; the proofs are in s2n_rio_kblind_proof.ml).      *)
 (*                                                                           *)
-(* The read writes nine regions of the connection (s2n_rio_wrd), the block   *)
+(* The read writes twelve fields of the connection (s2n_rio_wrd), the block  *)
 (* of buffer_in, the callbacks' region, the errno location, the thread-local *)
 (* block and the stack window. The zone is the rest: the pieces of the       *)
 (* connection that it does not write (s2n_rkz_cpieces, the complement of the *)
-(* nine regions in the 4280 bytes of the connection), the known regions      *)
+(* twelve fields in the 4280 bytes of the connection), the known regions     *)
 (* (the first page, the image, its data, the region of AWS-LC), and the live *)
 (* blocks of the heap other than the connection and the block of buffer_in   *)
 (* (the list L: the block is only present when the connection has one).      *)
@@ -38,13 +38,14 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_env_blind_proof.ml";;
 
 
 (* the pieces of the connection that the read does not write: the bytes of  *)
-(* the connection without the nine regions of s2n_rio_wrd                    *)
+(* the connection without the twelve fields of s2n_rio_wrd                   *)
 let s2n_rkz_cpieces = new_definition
  `s2n_rkz_cpieces (conn:int64) : (int64#num)list =
-    [conn,1624; word_add conn (word 1629),27; word_add conn (word 1668),4;
+    [conn,104; word_add conn (word 112),8; word_add conn (word 128),1496;
+     word_add conn (word 1629),27; word_add conn (word 1668),4;
      word_add conn (word 1752),40;
      word_add conn (word 1796),300; word_add conn (word 2104),16;
-     word_add conn (word 2124),1461; word_add conn (word 3587),693]`;;
+     word_add conn (word 2128),1457; word_add conn (word 3587),693]`;;
 
 (* the known regions: the first page, the image, its data, (ka,kl); the     *)
 (* callbacks' region is written by the read                                  *)
@@ -152,13 +153,15 @@ let s2n_rkz_piece_tac : tactic =
 
 let S2N_RKZ_ZONE_CONN = prove
  (`!pc ka kl io iol (conn:int64) (L:(int64#num)list) k n.
-     (k + n <= 1624 \/
+     (k + n <= 104 \/
+      112 <= k /\ k + n <= 120 \/
+      128 <= k /\ k + n <= 1624 \/
       1629 <= k /\ k + n <= 1656 \/
       1668 <= k /\ k + n <= 1672 \/
       1752 <= k /\ k + n <= 1792 \/
       1796 <= k /\ k + n <= 2096 \/
       2104 <= k /\ k + n <= 2120 \/
-      2124 <= k /\ k + n <= 3585 \/
+      2128 <= k /\ k + n <= 3585 \/
       3587 <= k /\ k + n <= 4280)
      ==> EX (contained (word_add conn (word k),n))
             (s2n_rkz_zone pc ka kl io iol conn L)`,
@@ -894,7 +897,7 @@ let S2N_RKZ_ZC_FPL_SID = prove
       CONJ_TAC THENL
        [S2N_RKZ_ATOM_TAC;
         DISJ2_TAC THEN MATCH_MP_TAC S2N_RKZ_ZONE_CONN THEN
-        DISJ1_TAC THEN
+        DISJ2_TAC THEN DISJ2_TAC THEN DISJ1_TAC THEN
         MP_TAC(SPECL [`word_add (conn:int64) (word
           s2n_connection__session_id_len)`;
                       `s:armstate`] S2N_RD8_LT) THEN
@@ -1248,20 +1251,20 @@ let S2N_RKZ_ALL_FILTER_SUB = prove
 
 (* the first piece of the connection against a region of the rest *)
 let S2N_RKZ_NONOV_C0 = prove
- (`!(conn:int64) q m. 1624 <= q /\ q + m <= 4280
-     ==> nonoverlapping (word_add conn (word q),m) (conn,1624)`,
+ (`!(conn:int64) c q m. c <= q /\ q + m <= 4280
+     ==> nonoverlapping (word_add conn (word q),m) (conn,c)`,
   REPEAT STRIP_TAC THEN
-  MP_TAC(SPECL [`conn:int64`; `q:num`; `m:num`; `0`; `1624`]
+  MP_TAC(SPECL [`conn:int64`; `q:num`; `m:num`; `0`; `c:num`]
                S2N_NONOV_OFFSETS) THEN
   REWRITE_TAC[WORD_ADD_0] THEN ANTS_TAC THENL
    [REPEAT CONJ_TAC THENL
      [DISJ2_TAC THEN ASM_ARITH_TAC;
       CONV_TAC NUM_REDUCE_CONV THEN ASM_ARITH_TAC;
-      CONV_TAC NUM_REDUCE_CONV];
+      CONV_TAC NUM_REDUCE_CONV THEN ASM_ARITH_TAC];
     DISCH_THEN ACCEPT_TAC]);;
 
-(* the nine regions of the connection that the read writes are apart from *)
-(* the pieces of the connection that it does not                          *)
+(* the twelve fields of the connection that the read writes are apart from *)
+(* the pieces of the connection that it does not                           *)
 let s2n_rkz_holes = new_definition
  `s2n_rkz_holes (conn:int64) : (int64#num)list =
     [word_add conn (word s2n_connection__header_in_data),
@@ -1274,7 +1277,10 @@ let s2n_rkz_holes = new_definition
      word_add conn (word s2n_connection__wire_bytes_in),8;
      word_add conn (word s2n_connection__read_closed),4;
      word_add conn
-       (word s2n_connection__client_hello__legacy_record_version),2]`;;
+       (word s2n_connection__client_hello__legacy_record_version),2;
+     word_add conn (word s2n_connection__write_timer),8;
+     word_add conn (word s2n_connection__delay),8;
+     word_add conn (word s2n_connection__write_closed),4]`;;
 
 let S2N_RKZ_HOLES_APART = prove
  (`!(conn:int64).
@@ -1558,7 +1564,9 @@ let s2n_rkz_fpl_misc_rest = new_definition
      word_add conn (word s2n_connection__early_data_state),4;
      word_add conn (word s2n_connection__wire_bytes_out),8;
      word_add conn (word s2n_connection__server),8;
-     word_add conn (word s2n_connection__client),8]`;;
+     word_add conn (word s2n_connection__client),8;
+     word_add conn (word s2n_connection__actual_protocol_version_established),
+       1]`;;
 
 let S2N_RKZ_AGREE_MISC_REST = prove
  (`!(conn:int64) (g:tls_ghost) (s:armstate) (s':armstate).
@@ -2003,8 +2011,8 @@ let S2N_RKZ_INT_OUT_G = prove
     (s:armstate).
      tls_g_S g' = tls_g_S g /\ s2n_int_out pc conn live h g s
      ==> s2n_int_out pc conn live h g' s`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_int_out; LET_DEF; LET_END_DEF] THEN
-  STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+  REPEAT GEN_TAC THEN DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC MP_TAC) THEN
+  REWRITE_TAC[s2n_int_out; LET_DEF; LET_END_DEF] THEN ASM_REWRITE_TAC[]);;
 
 let S2N_RKZ_MISC_REST_G = prove
  (`!conn (g:tls_ghost) (g':tls_ghost) (s:armstate).

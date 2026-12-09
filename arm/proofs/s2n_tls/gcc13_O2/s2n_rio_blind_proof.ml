@@ -348,8 +348,23 @@ let s2n_rbl_goal2_tac : tactic =
 
 let s2n_rbl_rdf_defs = [s2n_rio_rdf];;
 
+(* the bound of the stack pointer of the environment, and the connection as *)
+(* an atomic fact of apartness                                               *)
+let S2N_RBL_FACTS_TAC : tactic =
+  fun (asl,w) ->
+    let env = s2n_rbl_fnd "s2n_srv_env_hyp" asl in
+    let fact = find (fun th ->
+        concl th = `sk + 130832 <= val (stackpointer:int64)`)
+      (CONJUNCTS (REWRITE_RULE [s2n_srv_env_hyp; s2n_srv_env_stack] env)) in
+    let alc = snd(find (fun (_,th) ->
+        negw_has_head "ALL" th &&
+        (try rand(concl th) = `[a:int64,n:num]` with Failure _ -> false) &&
+        is_abs(rand(rator(concl th)))) asl) in
+    MAP_EVERY ASSUME_TAC [fact; REWRITE_RULE[ALL] alc] (asl,w);;
+
 (* the disjunction of the outcomes: the blocked outcome (with the head       *)
-(* invariant at the new state) or the failed outcome                         *)
+(* invariant at the new state) or the failed outcome (the configuration,     *)
+(* with the facts of its structure that the transfer of s2n_cfg_ok needs)    *)
 let S2N_RBL_RDF_DISJ_TAC : tactic =
   FIRST_X_ASSUM(fun th ->
     if is_disj(concl th) then
@@ -366,9 +381,13 @@ let S2N_RBL_RDF_TAC : tactic =
   REPEAT GEN_TAC THEN STRIP_TAC THEN STRIP_TAC THEN
   negw_fl_unfold "s2n_rio_rdf" s2n_rbl_rdf_defs THEN
   S2N_RBL_PRE_TAC `h':H` THEN
+  S2N_RBL_FACTS_TAC THEN
   s2n_rbl_add_read S2N_RBL_AGREE32 "32" "word_add tlsb (word tls_s2n_errno)"
     (s2n_rbl_in_tac `(tlsb:int64,libs2n_tls_size)`) THEN
   s2n_rbl_add_read S2N_RBL_AGREE32 "32" "eloc" negw_acc_tac THEN
+  s2n_rbl_add_read S2N_RBL_AGREE_READ "64"
+    "word_add conn (word s2n_connection__config)"
+    (s2n_rbl_in_tac `(conn:int64,s2n_connection_size)`) THEN
   REWRITE_TAC s2n_rbl_rdf_defs THEN
   REPEAT CONJ_TAC THEN
   (fun (asl,w) ->
@@ -379,9 +398,11 @@ let S2N_RIO_BLIND_RDF_PROVED = prove(S2N_RIO_BLIND_RDF_STMT,
   S2N_RBL_RDF_TAC);;
 
 (* ------------------------------------------------------------------------- *)
-(* The agreement and classification lemmas of the two parts of the memory    *)
-(* part of the invariant inside the call that the transfer table does not    *)
-(* have: the record in `in` and the cursors of buffer_in.                    *)
+(* The agreement and classification lemmas of the parts of the memory part  *)
+(* of the invariant inside the call that the transfer table does not have:   *)
+(* the record in `in`, the cursors of buffer_in and the shape facts of       *)
+(* s2n_rio_recx (the stuffers alert_in and header_in, the protocol version   *)
+(* established).                                                             *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_rbl_fpl_in_rec = new_definition
@@ -430,6 +451,27 @@ let S2N_RBL_ZC_FPL_BUF_IN = prove
      s2n_zc pc ka kl io iol conn live h (s2n_rbl_fpl_buf_in conn)`,
   REPEAT GEN_TAC THEN S2N_ZC_FIELDS_TAC [s2n_rbl_fpl_buf_in]);;
 
+let s2n_rbl_fpl_recx = new_definition
+ `s2n_rbl_fpl_recx (conn:int64) : (int64#num)list =
+    [word_add conn (word s2n_connection__alert_in),8;
+     word_add conn (word (s2n_connection__alert_in + 8)),4;
+     word_add conn (word (s2n_connection__alert_in + 36)),1;
+     word_add conn (word s2n_connection__header_in),8;
+     word_add conn (word (s2n_connection__header_in + 8)),4;
+     word_add conn
+       (word s2n_connection__actual_protocol_version_established),1]`;;
+
+let S2N_RBL_AGREE_RECX = prove
+ (`!(conn:int64) (tr:tls_ev list) (s:armstate) (s':armstate).
+     s2n_agree (s2n_rbl_fpl_recx conn) s s'
+     ==> (s2n_rio_recx conn tr s' <=> s2n_rio_recx conn tr s)`,
+  S2N_AGREE_LEAF_TAC [s2n_rbl_fpl_recx] [s2n_rio_recx] []);;
+
+let S2N_RBL_ZC_FPL_RECX = prove
+ (`!pc ka kl io iol (conn:int64) (live:H->(int64#num)list) (h:H).
+     s2n_zc pc ka kl io iol conn live h (s2n_rbl_fpl_recx conn)`,
+  REPEAT GEN_TAC THEN S2N_ZC_FIELDS_TAC [s2n_rbl_fpl_recx]);;
+
 (* ------------------------------------------------------------------------- *)
 (* S2N_RIO_BLIND_REC: the state with the record in `in`.                     *)
 (* ------------------------------------------------------------------------- *)
@@ -440,7 +482,9 @@ let () = s2n_rbl_table :=
   ["s2n_drv_in_rec",
    s2n_xf_build S2N_RBL_AGREE_IN_REC S2N_RBL_ZC_FPL_IN_REC;
    "s2n_drv_buf_in",
-   s2n_xf_build S2N_RBL_AGREE_BUF_IN S2N_RBL_ZC_FPL_BUF_IN];;
+   s2n_xf_build S2N_RBL_AGREE_BUF_IN S2N_RBL_ZC_FPL_BUF_IN;
+   "s2n_rio_recx",
+   s2n_xf_build S2N_RBL_AGREE_RECX S2N_RBL_ZC_FPL_RECX];;
 
 let S2N_RBL_XFER_TAC : tactic =
   fun (asl,w) ->
@@ -466,20 +510,6 @@ let S2N_RBL_WIDEN_TAC : tactic =
     then ASSUME_TAC(MATCH_MP S2N_RBL_CONTAINED_MONO
            (CONJ th (ARITH_RULE `sk + 130720 <= sk + 130832`)))
     else NO_TAC);;
-
-(* the bound of the stack pointer of the environment, and the connection as *)
-(* an atomic fact of apartness                                               *)
-let S2N_RBL_FACTS_TAC : tactic =
-  fun (asl,w) ->
-    let env = s2n_rbl_fnd "s2n_srv_env_hyp" asl in
-    let fact = find (fun th ->
-        concl th = `sk + 130832 <= val (stackpointer:int64)`)
-      (CONJUNCTS (REWRITE_RULE [s2n_srv_env_hyp; s2n_srv_env_stack] env)) in
-    let alc = snd(find (fun (_,th) ->
-        negw_has_head "ALL" th &&
-        (try rand(concl th) = `[a:int64,n:num]` with Failure _ -> false) &&
-        is_abs(rand(rator(concl th)))) asl) in
-    MAP_EVERY ASSUME_TAC [fact; REWRITE_RULE[ALL] alc] (asl,w);;
 
 (* the words of the frame of the function: apart from the window            *)
 let s2n_rbl_frame_nonov (j:string) (m:string) : tactic =

@@ -11,7 +11,7 @@
 (* the call writes, except on the free bytes of the allocator.               *)
 (*                                                                           *)
 (* The argument is the one of the blindness lemmas of the write pass: the    *)
-(* window of the writes (nine regions of the connection, the block of        *)
+(* window of the writes (twelve fields of the connection, the block of       *)
 (* buffer_in, the stack window of the statement, the thread-local block, the *)
 (* errno location and the region of the callbacks) is apart from the zone    *)
 (* (s2n_rio_kzone.ml), the zone is where the parts read, so the two states   *)
