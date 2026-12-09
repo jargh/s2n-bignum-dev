@@ -40,6 +40,17 @@
 (* s2n_iow_flush_spec.ml (the read cursor of out is the old one plus the     *)
 (* number m of bytes sent, the write cursor and the high water mark are not  *)
 (* changed): s2n_handshake_message_send restates its failed outcome on them. *)
+(*                                                                           *)
+(* The antecedent has one more fact than that of s2n_iow_flush_spec.ml: the  *)
+(* region of the callbacks (io,iol) is apart from the stack region and from  *)
+(* the thread-local block whatever conn and blocked are (the statement of    *)
+(* s2n_iow_flush_spec.ml has the nonoverlapping facts of (io,iol) only for a *)
+(* connection and a blocked pointer that are not NULL). The conjunct that    *)
+(* inp of the region is as it was holds on every path, also for a NULL conn  *)
+(* or blocked, where the function writes its frame and the thread-local      *)
+(* block: io,iol is added to the two lists of regions that are apart from    *)
+(* the stack region and from the thread-local block (the unconditional       *)
+(* ones).                                                                    *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_flush_spec.ml";;
@@ -59,9 +70,35 @@ let s2n_iff_export (fair:term) (inp:term) (qb:term) : term =
    (fun t -> mk_conj(x0,mk_conj(bl,mk_conj(cf,mk_conj(fr,rand(rand t))))))
    qb;;
 
+(* io,iol is added to the unconditional lists of regions apart from the      *)
+(* stack region and from the thread-local block                              *)
+
+let s2n_iff_io (stmt:term) : term =
+  let l1 = `[(word pc:int64),libs2n_size;
+             (word(pc + libs2n_data):int64),libs2n_data_size;
+             (ea:int64),(el:num); (tlsb:int64),libs2n_tls_size]`
+  and l1' = `[(word pc:int64),libs2n_size;
+              (word(pc + libs2n_data):int64),libs2n_data_size;
+              (ea:int64),(el:num); (tlsb:int64),libs2n_tls_size;
+              (io:int64),(iol:num)]`
+  and l2 = `[(word pc:int64),libs2n_size;
+             (word(pc + libs2n_data):int64),libs2n_data_size;
+             (ea:int64),(el:num)]`
+  and l2' = `[(word pc:int64),libs2n_size;
+              (word(pc + libs2n_data):int64),libs2n_data_size;
+              (ea:int64),(el:num); (io:int64),(iol:num)]` in
+  let all1 = `ALL (nonoverlapping (word_sub (stackpointer:int64)
+                    (word(128 + n)),128 + n)):(int64#num)list->bool`
+  and all2 = `ALL (nonoverlapping ((tlsb:int64),libs2n_tls_size)):
+                (int64#num)list->bool` in
+  let st' = s2n_sfv_rep [mk_comb(all1,l1),mk_comb(all1,l1');
+                         mk_comb(all2,l2),mk_comb(all2,l2')] stmt in
+  if st' = stmt then failwith "s2n_iff_io: nothing replaced" else st';;
+
 let S2N_IOW_FLUSH_FAIR_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
-  s2n_sfv_variant 128 s2n_iff_export
-   S2N_IOW_FLUSH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT;;
+  s2n_iff_io
+   (s2n_sfv_variant 128 s2n_iff_export
+     S2N_IOW_FLUSH_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT);;
 
 let () =
   if frees S2N_IOW_FLUSH_FAIR_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT <> []

@@ -574,6 +574,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_conn_find_name_matching_certs_keep_proof.
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_establish_session_gen_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_stuffer_shift_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_flush_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_flush_fair_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_in_init_free0_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_fcm_regs_kv.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_recv_gen_proof.ml";;
