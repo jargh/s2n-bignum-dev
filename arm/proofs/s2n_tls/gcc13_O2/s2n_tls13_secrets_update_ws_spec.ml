@@ -5,17 +5,20 @@
 
 (* ========================================================================= *)
 (* s2n_tls13_secrets_update with the state of the hash workspace after it    *)
-(* for the client's Finished (TO BE PROVED: the statement is assumed). The   *)
-(* statement of s2n_tls13_secrets_update_spec.ml (hypotheses, state, frame)  *)
-(* with one more conjunct in the postcondition for TLS 1.3:                  *)
+(* for the secrets of CLIENT_FINISHED, SERVER_HELLO and SERVER_FINISHED      *)
+(* (proved in s2n_tls13_secrets_update_ws_proof.ml). The statement of        *)
+(* s2n_tls13_secrets_update_spec.ml (hypotheses, state, frame) with one more *)
+(* conjunct in the postcondition for TLS 1.3:                                *)
 (*                                                                           *)
 (*   when the secrets of the message are of type 0 and the message is the    *)
 (*   client's Finished (s2n_tls13_secrets_update derives the resumption      *)
-(*   master secret) and the call returns 0, the handshake hashes are, in     *)
-(*   AWS-LC's region m' at the return, in the state that                     *)
-(*   s2n_calculate_transcript_digest leaves (its postcondition): the states  *)
-(*   of the algorithms 1 to 7 as at the entry (bss) and the workspace        *)
-(*   consistent with (the hash of the PRF, no bytes, not ready).             *)
+(*   master secret), or of type 2 or 3 (the server's ServerHello and         *)
+(*   Finished: the handshake and the application traffic secrets, whether    *)
+(*   or not the Handshake Secret is extracted), and the call returns 0, the  *)
+(*   handshake hashes are, in AWS-LC's region m' at the return, in the       *)
+(*   state that s2n_calculate_transcript_digest leaves (its postcondition):  *)
+(*   the states of the algorithms 1 to 7 as at the entry (bss) and the       *)
+(*   workspace consistent with (the hash of the PRF, no bytes, not ready).   *)
 (*                                                                           *)
 (* WHY. s2n_int_hashes of the invariant of the drivers (toplevel_internal.   *)
 (* ml) says that the workspace of the handshake hashes is a hash state with  *)
@@ -24,14 +27,15 @@
 (* the committed statement of this function exports only the frame of the    *)
 (* other contexts (s2n_handshake_hashes_frame, with the context of the       *)
 (* workspace exempt) and has the 24 bytes of the workspace in its frame, so  *)
-(* the lift of s2n_finish_read (the client's Finished) cannot show the       *)
+(* the lifts of s2n_finish_read (the client's Finished) and of the tail of   *)
+(* the write pass (the server's ServerHello and Finished) cannot show the    *)
 (* invariant at the return. The facts are those of the call of the digest    *)
-(* function at the start of the message type CLIENT_FINISHED, kept by the    *)
-(* derivation of the resumption master secret (its frame has the stack, the  *)
-(* secret, AWS-LC's region with the relations of the other contexts kept,    *)
-(* and the thread-local block). The same conjunct for the types 1 to 3 (the  *)
-(* sender of the ServerHello and of the Finished in the write pass) is not   *)
-(* claimed here.                                                             *)
+(* function at the start of the message, kept by the derivation of the       *)
+(* secrets (their frames have the stack, the secrets, AWS-LC's region with   *)
+(* the relations of the digest contexts kept, the thread-local block and the *)
+(* regions of the callbacks and the allocator, never the struct of the       *)
+(* hashes). The same conjunct for the type 1 (CLIENT_HELLO with early data)  *)
+(* is not claimed.                                                           *)
 (* ========================================================================= *)
 
 
@@ -678,9 +682,10 @@ let S2N_TLS13_SECRETS_UPDATE_WS_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       s2n_tsu_secrets_gcc13_O2 H conn (val alg) (val stype)
                         sb2 ms s \/
                       read X0 s = word 0xffffffff)) /\
-                  (val stype = 0 /\
-                   s2n_conn_message_type_gcc13_O2 sm hs12 (val htype)
-                     (val mn) = CLIENT_FINISHED /\ read X0 s = word 0
+                  ((val stype = 0 /\
+                    s2n_conn_message_type_gcc13_O2 sm hs12 (val htype)
+                      (val mn) = CLIENT_FINISHED \/
+                    val stype = 2 \/ val stype = 3) /\ read X0 s = word 0
                    ==> ?m'. read (memory :> bytes(ka,kl)) s = m' /\
                             s2n_handshake_hashes_gcc13_O2 pc mds mdr m' hs ctx
                               (\a. if a = 0 then [] else bss a)

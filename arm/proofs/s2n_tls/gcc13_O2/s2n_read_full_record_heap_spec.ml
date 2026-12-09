@@ -93,7 +93,10 @@
 (* more: the stuffer in (bytes of it, cin), the status, the version bytes    *)
 (* (cv), the sequence number, the MAC state (macv) and the state of AWS-LC;  *)
 (* the stuffer in of the outcome of the fragment incomplete is the view of   *)
-(* the bytes received. The outcome of the failed allocation keeps the same   *)
+(* the bytes received, with its high water mark equal to its write cursor    *)
+(* and its blob not growable, and header_in as it was after the parse (read  *)
+(* cursor 0, write cursor and high water mark 5, its 5 bytes). The outcome  *)
+(* of the failed allocation keeps the same                                   *)
 (* (cp, spp, cr0 to cr9, in, the status, the version bytes, the sequence     *)
 (* number, the MAC state and AWS-LC), the counters wire_bytes_in and         *)
 (* read_closed, header_in as it was except for its read cursor (0 after the  *)
@@ -103,9 +106,9 @@
 (* except for what the blinding writes: its write timer and delay (in cr0),  *)
 (* the bytes of in from its read cursor and the word read_closed with the    *)
 (* one after it (in cr8): the ghosts cra, crb and crc are the bytes of cr0   *)
-(* and crd those of cr8 that it does not write; cp and spp are also kept     *)
-(* when the header is rejected, but not when the record does not parse (the  *)
-(* tail may write them). In the outcomes with a complete header (rejected,   *)
+(* and crd those of cr8 that it does not write; cp and spp are kept too     *)
+(* (the record parse puts the pointers back whether it succeeds or not).     *)
+(* In the outcomes with a complete header (rejected,                         *)
 (* fragment incomplete, complete record) the bits 1 to 7 of the byte at      *)
 (* s2n_connection__client_hello__legacy_record_version + 1 (the flag         *)
 (* record_version_recorded, whose bit 0 the header parse sets) are as they   *)
@@ -297,6 +300,20 @@ let rfh_c1_tm =
 let rfh_c3_tm =
   `read (memory :> bytes32(word_add conn (word s2n_connection__in_status))) s =
    isv /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__header_in__read_cursor))) s = word 0 /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__header_in__write_cursor))) s = word 5 /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__header_in__high_water_mark))) s = word 5 /\
+   read (memory :> bytelist(word_add conn
+          (word s2n_connection__header_in_data),5)) s =
+   CONS (t:byte) (APPEND (tls_u16 (v:int16)) (tls_u16 (len:int16))) /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__in__high_water_mark))) s =
+   word((val(hwc:int32) + (val(bwc:int32) - val(brc:int32)) + m) - 5) /\
+   ~bit 0 (read (memory :> bytes8(word_add conn
+          (word s2n_connection__in__blob__growable))) s) /\
    read (memory :> bytelist(seqp,8)) s = seq /\
    read (memory :> bytes(mac,432)) s = macv /\
    read (memory :> bytes(ka,kl)) s = am /\
@@ -319,8 +336,8 @@ let rfh_c3_tm =
 (* cursor, and read_closed with the word after it (2120 to 2127, the first  *)
 (* 4 bytes of cr8): the new ghosts cra, crb, crc (cr0 without the 16 bytes  *)
 (* of the timer and the delay) and crd (cr8 without its first 4 bytes). The *)
-(* pointers cp and spp are also kept when the header is rejected, not when  *)
-(* the record does not parse (the tail may write them)                      *)
+(* pointers cp and spp are kept too (with rfh_kept_hd_tm below, which the   *)
+(* record that does not parse also uses)                                    *)
 
 let rfh_kept_bl_tm =
   `read (memory :> bytes(conn,104)) s = cra /\
@@ -659,7 +676,7 @@ let S2N_READ_FULL_RECORD_HEAP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
   (* the record that does not parse (the first disjunct of the outcome with
      the decrypted record) keeps what the blinding does not write *)
   let x0m1 = rfh_at s1 `read X0 s = word 0xffffffff` in
-  let kbl = rfh_at s1 rfh_kept_bl_tm in
+  let kbl = rfh_at s1 rfh_kept_hd_tm in
   let dwc = rfh_at s1 rfh_dw_cfail_tm in
   let b4' = rfc_map
    (fun t -> is_disj t && is_conj(lhand t) && lhand(lhand t) = x0m1 &&

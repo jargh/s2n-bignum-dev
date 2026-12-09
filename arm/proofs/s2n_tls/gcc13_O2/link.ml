@@ -541,6 +541,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_group.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_cert.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_exit.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_secrets_update_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_secrets_update_ws_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_hsfin.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_try_delete_session_cache_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_calculate_finished_mac_ws_proof.ml";;

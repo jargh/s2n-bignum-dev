@@ -19,7 +19,9 @@
 (* the abstract side, the last about the invariant):                         *)
 (*  - S2N_RT20_ROOM: handshake.io has room for one more byte of the          *)
 (* incomplete tail hb (the first message of the handshake bytes read is not  *)
-(* larger than the capacity of handshake.io, class X10);                     *)
+(* larger than the capacity of handshake.io, class X10), at a state whose    *)
+(* bytes sent are the wire of the trace (without that fact no exit class     *)
+(* holds);                                                                   *)
 (*  - S2N_RT20_WRITER: at a state of the invariant in which the server       *)
 (* reads, the entry of the table at the message number is written by the     *)
 (* peer (writer 67);                                                         *)
@@ -163,6 +165,7 @@ let s2n_rt20_K = new_definition
 let S2N_RT20_ROOM_STMT =
  `!P cfg (g:tls_ghost) (ty:byte) (d:byte list) (p:bool) (k:num).
     tls_inv_abs P cfg g /\ tls_srv_reads P cfg g /\
+    tls_g_S g = tls_g_wire P g /\
     ~tls_srv_exit P cfg (tls_g_R (s2n_rio_g1 g ty d p k)) (tls_g_S g)
     ==> LENGTH (tls_g_hb g) < tls_hio_cap`;;
 let S2N_RT20_ROOM = assume_spec S2N_RT20_ROOM_STMT;;

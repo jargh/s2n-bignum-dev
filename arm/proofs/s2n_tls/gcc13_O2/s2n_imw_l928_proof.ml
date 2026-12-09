@@ -81,7 +81,8 @@ let S2N_IMX_SLOT_LOCAL = prove
 (* the local is apart from the fixed regions of the environment (the list   *)
 (* of the antecedent of the lift: the TLS block, *blocked, errno, the        *)
 (* region of the callbacks, the image, the data of the image, the first      *)
-(* page, the region of the events)                                           *)
+(* byte and the first page, the region of the events: both forms of the      *)
+(* first page, so that the proof does not depend on which the lift states)  *)
 let S2N_IMX_LOCAL_APART_TAC =
   SUBGOAL_THEN
    `nonoverlapping (word_sub stackpointer (word(sk + 130960)):int64,
@@ -106,7 +107,7 @@ let S2N_IMX_LOCAL_APART_TAC =
     `(eloc:int64),4`; `(ka:int64),(kl:num)`; `(io:int64),(iol:num)`;
     `(word pc:int64),(libs2n_size:num)`;
     `(word (pc + libs2n_data):int64),(libs2n_data_size:num)`;
-    `(word 0:int64),1`; `(ea:int64),(el:num)`];;
+    `(word 0:int64),1`; `(word 0:int64),4096`; `(ea:int64),(el:num)`];;
 
 (* ... and from the regions of the allocator *)
 let S2N_IMX_LOCAL_REGIONS_TAC =
