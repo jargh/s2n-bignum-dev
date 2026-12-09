@@ -20,6 +20,7 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_keep.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_pure_proof.ml";;
 
 (* ---- the antecedent of the callee, from the invariant ------------------ *)
 (* the heap ghost steps: the whole memory, the size of the blob of
@@ -1092,9 +1093,7 @@ let obb_ghost2_tac =
   ims_derive(fun g ->
     let inv = ims_find `tls_inv_abs (s2n_prims_of H SEAL OPEN pub pt dh ptv
       SIGN dps) cfg g` g in
-    let b = MP (SPECL [imwP; `cfg:tls_cfg`; `g:tls_ghost`] S2N_IMS_RO_BOUND)
-      inv in
-    MP (SPECL [`tls_g_ro g`] S2N_IMS_FILTER_LE) b);;
+    MP (SPECL [imwP; `cfg:tls_cfg`; `g:tls_ghost`] S2N_IMS_RO_BOUND) inv);;
 
 let obb_bound_tm =
   mk_binop `(<=):num->num->bool`

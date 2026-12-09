@@ -652,6 +652,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_ant_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_kx5_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_postq_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_rd_special_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_t20_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_t21_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_t22_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_read_io_proof.ml";;

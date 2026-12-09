@@ -33,12 +33,15 @@
 (* S2N_IMS_BLIND (the buffers of the connection are as before) and           *)
 (* S2N_IMS_BLIND_K4 (the output buffer is a new block of the allocator),     *)
 (* ASSUMED until the owner of the invariant proves them. Also assumed: the   *)
-(* bound of the number of records written (S2N_IMS_RO_BOUND), copies of the  *)
-(* discharge lemmas of the contracts of the record writer                    *)
+(* bound of the number of protected records written (S2N_IMS_RO_BOUND),      *)
+(* copies of the discharge lemmas of the contracts of the record writer      *)
 (* (S2N_IMS_RWD3_DISCH, S2N_IMS_IOWA_DISCH) and of the encrypt functions of  *)
-(* the ciphers (S2N_IMS_ENC_AES_GCM, S2N_IMS_ENC_CHACHA), and three facts of *)
-(* the abstract machine about a message in flight (S2N_IMS_FLIGHT_FACTS,     *)
-(* S2N_IMS_PROT_STATE, S2N_IMS_OUT_NONNIL).                                  *)
+(* the ciphers (S2N_IMS_ENC_AES_GCM, S2N_IMS_ENC_CHACHA), and facts of the   *)
+(* abstract machine about a message in flight (S2N_IMS_FLIGHT_FACTS,         *)
+(* S2N_IMS_PROT_STATE, S2N_IMS_OUT_NONNIL). The proofs of these four facts,  *)
+(* with no hypothesis, are in s2n_imw_ms_pure_proof.ml (the files of the     *)
+(* cases and of the lift need that file, whose theorems replace the assumed  *)
+(* ones).                                                                    *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_write_spec.ml";;
@@ -551,13 +554,14 @@ let () = if frees S2N_IMS_BLIND_K4_STMT <> []
 
 let S2N_IMS_BLIND_K4 = assume_spec S2N_IMS_BLIND_K4_STMT;;
 
-(* the bound of the number of records written (an abstract fact of the      *)
-(* conformance relation: the messages of a trace are of at most 2^24 + 3    *)
-(* bytes and there is a bounded number of them; a record carries at least   *)
-(* one byte)                                                                 *)
+(* the bound of the number of protected records written (an abstract fact   *)
+(* of the conformance relation: the messages of a trace are of at most       *)
+(* 2^24 + 3 bytes and there is a bounded number of them; a protected record  *)
+(* carries at least one byte of a protected message. The number of           *)
+(* change_cipher_spec records is not bounded by the trace relation)          *)
 let S2N_IMS_RO_BOUND_STMT =
- `!P cfg (g:tls_ghost). tls_inv_abs P cfg g ==> LENGTH (tls_g_ro g) <= 2 EXP
-   40`;;
+ `!P cfg (g:tls_ghost). tls_inv_abs P cfg g
+    ==> LENGTH (FILTER tls_rec_prot (tls_g_ro g)) <= 2 EXP 40`;;
 
 let S2N_IMS_RO_BOUND = assume_spec S2N_IMS_RO_BOUND_STMT;;
 
@@ -668,7 +672,7 @@ let S2N_IMS_OUT_NONNIL_STMT =
  `!P cfg (g:tls_ghost) (e:tls_ev).
     tls_inv_abs P cfg g /\ tls_g_fl g = [e] /\ tls_g_out P g = [] /\
     ((?m. e = EvMsg F m) /\ tls_sent_sh (tls_ev_msgs (tls_g_tr g)) \/
-     e = EvCcs F)
+     e = EvCcs F /\ (?m. MEM (EvMsg F m) (tls_g_tr g)))
     ==> ~(tls_g_S g = [])`;;
 
 let S2N_IMS_OUT_NONNIL = assume_spec S2N_IMS_OUT_NONNIL_STMT;;

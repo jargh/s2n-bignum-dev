@@ -20,8 +20,10 @@
 (* antecedent of the lift and from the facts of the invariant                *)
 (* (S2N_IMS_FACTS_OF_INV, proved here from the invariant and the             *)
 (* environment; the facts of the abstract machine about a message in flight  *)
-(* are the assumed lemmas S2N_IMS_FLIGHT_FACTS, S2N_IMS_PROT_STATE and       *)
-(* S2N_IMS_OUT_NONNIL of s2n_imw_ms_spec.ml).                                *)
+(* are the lemmas S2N_IMS_FLIGHT_FACTS, S2N_IMS_PROT_STATE and               *)
+(* S2N_IMS_OUT_NONNIL, which s2n_imw_ms_spec.ml assumes and                  *)
+(* s2n_imw_ms_pure_proof.ml proves, and S2N_IMS_CCS_MSG_OF_INV of that file  *)
+(* for the change_cipher_spec record).                                       *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_noop_proof.ml";;
@@ -29,6 +31,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_ccs_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_k4_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_oba_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_obb_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_pure_proof.ml";;
 
 (* ---- the facts of the invariant for the antecedents of the cases ------ *)
 
@@ -167,11 +170,19 @@ let glue_facts_ccs_th (g:goal) : thm =
                  S2N_IMS_FLIGHT_FACTS) (end_itlist CONJ [ab; fl;
                    glue_disj_ccs]) in
   let out0 = glue_out0 g in
+  (* the trace has a message of the server: the position of the connection
+     is a position of the rows 35 and 51 at which the record is the entry *)
+  let fi = ims_find `s2n_srv_fields_in (conn:int64) (tls_g_tr g)
+    (s:armstate)` g in
+  let fp = ims_find `s2n_srv_fl_pos (conn:int64) (tls_g_tr g) (tls_g_fl g)
+    (s:armstate)` g in
+  let msg = MP (SPECL [`conn:int64`; `tls_g_tr g`; `s:armstate`]
+                  S2N_IMS_CCS_MSG_OF_INV) (CONJ fi (REWRITE_RULE[fl] fp)) in
   let nn = MP (SPECL [`P:tls_prims`; `cfg:tls_cfg`; `g:tls_ghost`; e]
                  S2N_IMS_OUT_NONNIL)
     (end_itlist CONJ [ab; fl; out0;
       DISJ2 `(?m. EvCcs F = EvMsg F m) /\
-             tls_sent_sh (tls_ev_msgs (tls_g_tr g))` (REFL e)]) in
+             tls_sent_sh (tls_ev_msgs (tls_g_tr g))` (CONJ (REFL e) msg)]) in
   let ccs = DISCH `EvCcs F = EvCcs F` nn in
   MATCH_MP S2N_IMS_FACTS_OF_INV
     (end_itlist CONJ [inv; fl; glue_disj_ccs; CONJUNCT1 ff; CONJUNCT2 ff;
@@ -191,8 +202,8 @@ let glue_nonnil_th (g:goal) : thm =
   let sh = ims_find `tls_sent_sh (tls_ev_msgs (tls_g_tr g))` g in
   let out0 = glue_out0 g in
   let dj = DISJ1 (CONJ (EXISTS (`?m':byte list. EvMsg F m = EvMsg F m'`,
-                 `m:byte list`) (REFL `EvMsg F m`)) sh) `EvMsg F m = EvCcs F`
-                   in
+                 `m:byte list`) (REFL `EvMsg F m`)) sh)
+    `EvMsg F m = EvCcs F /\ (?m'. MEM (EvMsg F m') (tls_g_tr g))` in
   MP (SPECL [`P:tls_prims`; `cfg:tls_cfg`; `g:tls_ghost`; `EvMsg F m`]
         S2N_IMS_OUT_NONNIL) (end_itlist CONJ [ab; fl; out0; dj]);;
 
