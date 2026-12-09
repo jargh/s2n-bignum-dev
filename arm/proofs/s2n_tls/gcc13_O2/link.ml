@@ -553,6 +553,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_in_init_ek_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_recv_stuffer_fair_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_cbw_lemmas.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_recv_stuffer_fair_cbw_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_in_bytes_fair_cbw_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_in_bytes_fair_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_buffer_in_fair_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_sslv2_record_header_parse_inconn_proof.ml";;
