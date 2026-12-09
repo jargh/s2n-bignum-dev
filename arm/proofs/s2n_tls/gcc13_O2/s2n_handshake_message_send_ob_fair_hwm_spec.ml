@@ -24,7 +24,9 @@
 (*    function that the flush calls uses 48 bytes below the frame of the    *)
 (*    send function, which the window must contain);                         *)
 (*  - on every path the call leaves inp of the region (io,iol) as it was:    *)
-(*    inp(read (memory :> bytes(io,iol)) s) = inp st;                        *)
+(*    inp(read (memory :> bytes(io,iol)) s) = inp st (for a NULL connection  *)
+(*    too: the region is stated apart from the stack window and the          *)
+(*    thread-local block, which that path writes);                           *)
 (*  - in the outcome of a failed flush of the first record (the one that the *)
 (*    driver reports as a blocked write): the flags word of the connection   *)
 (*    is the old one with bit 6 (write_fd_broken) set if errno is 32 (EPIPE),*)
@@ -113,6 +115,9 @@ let S2N_HANDSHAKE_MESSAGE_SEND_OB_FAIR_HWM_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STM
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
       [word 0,1; word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
        ea,el] /\
+     ALL (nonoverlapping (io,iol))
+      [word_sub stackpointer (word((sk + n) + 4368)),(sk + n) + 4368;
+       tlsb,libs2n_tls_size] /\
      (~(conn = word 0)
       ==> ~(blocked = word 0) /\ ~(odata = word 0) /\
           ~bit 17 cfl /\ ~bit 2 cfl /\

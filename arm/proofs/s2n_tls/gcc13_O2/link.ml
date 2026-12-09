@@ -663,6 +663,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_write_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_read_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_tail_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imr_env_blind_done_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imr_clean_lift_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_tailx_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_flight_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_loop_proof.ml";;
