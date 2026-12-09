@@ -93,7 +93,7 @@ let S2N_HSSH_HRR_SEND_CONTRACT_STMT =
          align heap_repr live alloc free mdr mo mds H HL aeadv blkv cipv ao
          aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz sko
          SIGN dps xv xo dhv dho rko ro tl tt P cfg
-         (s2n_hssh_hrr_foot n pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
+         (s2n_hssh_hrr_foot n pc imp hs12 sm12 pkv ka kl blkv aeadv
             cipv kv P cfg conn recvf sendf rctx sctx io iol inpf outpf live
             sk tlsb)`;;
 

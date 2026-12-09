@@ -1878,7 +1878,7 @@ let S2N_HSSH_KEX_OWN_NIL = prove
 (* regions that the handler writes, and the decoders of AWS-LC's region at   *)
 (* its four contexts are kept, since the handler changes them only at the    *)
 (* contexts of the handshake hashes (the frame of s2n_handshake_hashes_      *)
-(* frame_gcc13_O2) from which the four contexts differ (s2n_hssh_hash_dist). *)
+(* frame_gcc13_O2) from which the four contexts differ (s2n_int_hashes).    *)
 (* ------------------------------------------------------------------------- *)
 
 (* sub-reads of a region on which the states agree *)
@@ -2902,15 +2902,98 @@ let hssh_ctxs_tm =
  `s2n_handshake_hashes_ctxs_gcc13_O2
     (\a. EL a [ctx0:int64; ctx1; ctx2; ctx3; ctx4; ctx5; ctx6; ctx7])`;;
 
-let hssh_n5_tm =
- `!(ictx:int64) (ikctx:int64) (octx:int64) (okctx:int64) (mkey:byte list).
-     s2n_hmac_keyed_gcc13_O2 pc mds mdr H m
-       (word_add (ini:int64) (word 40)) ictx ikctx octx okctx 0 mkey s
-     ==> ALL (\q. ~(MEM q (CONS (word 0:int64)
-                  (s2n_handshake_hashes_ctxs_gcc13_O2
-                    (\a. EL a [ctx0:int64; ctx1; ctx2; ctx3; ctx4; ctx5;
-                               ctx6; ctx7])))))
-             [ictx; ikctx; octx; okctx]`;;
+(* the four contexts of the keyed HMAC of the initial parameters at the     *)
+(* entry state: the contexts that a state determines (the pointers are read *)
+(* from its memory) and the distinctness of the invariant (s2n_int_hashes,  *)
+(* D1b-xiv) from the eight contexts of the handshake hashes, with NULL      *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HSSH_CTXS_UNIQ = prove
+ (`!pc mdr m (st:int64) ictx ikctx octx okctx ictx' ikctx' octx' okctx'
+    (s:armstate).
+     s2n_hmac_ctxs_gcc13_O2 pc mdr m st ictx ikctx octx okctx s /\
+     s2n_hmac_ctxs_gcc13_O2 pc mdr m st ictx' ikctx' octx' okctx' s
+     ==> ictx = ictx' /\ ikctx = ikctx' /\ octx = octx' /\ okctx = okctx' /\
+         ~(ictx = word 0) /\ ~(ikctx = word 0) /\ ~(octx = word 0) /\
+         ~(okctx = word 0)`,
+  REWRITE_TAC[s2n_hmac_ctxs_gcc13_O2] THEN REPEAT STRIP_TAC THEN
+  ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[]);;
+
+let S2N_HSSH_N5_OF_ENTRY = prove
+ (`!pc mds mdr (H:num->byte list->byte list) m ms fl ka kl (P:tls_prims)
+    (conn:int64) (hs:int64) (ini:int64) (c0:int64) (c1:int64) (c2:int64)
+    (c3:int64) (c4:int64) (c5:int64) (c6:int64) (c7:int64) (s:armstate).
+     tls_p_H P = H /\ read (memory :> bytes(ka,kl)) s = m /\
+     read (memory :> bytes64 (word_add conn (word 1912))) s = hs /\
+     read (memory :> bytes64 (word_add conn (word 168))) s = ini /\
+     read (memory :> bytes64 (word_add hs (word (440 + 32)))) s = c0 /\
+     read (memory :> bytes64 (word_add hs (word 32))) s = c1 /\
+     read (memory :> bytes64 (word_add hs (word (56 + 32)))) s = c2 /\
+     read (memory :> bytes64 (word_add hs (word (112 + 32)))) s = c3 /\
+     read (memory :> bytes64 (word_add hs (word (168 + 32)))) s = c4 /\
+     read (memory :> bytes64 (word_add hs (word (224 + 32)))) s = c5 /\
+     read (memory :> bytes64 (word_add hs (word (280 + 32)))) s = c6 /\
+     read (memory :> bytes64 (word_add hs (word (336 + 32)))) s = c7 /\
+     s2n_int_hashes pc mds mdr ka kl P conn ms fl s
+     ==> !ictx ikctx octx okctx mkey.
+           s2n_hmac_keyed_gcc13_O2 pc mds mdr H m (word_add ini (word 40))
+             ictx ikctx octx okctx 0 mkey s
+           ==> ALL (\q. ~(MEM q (CONS (word 0:int64)
+                 (s2n_handshake_hashes_ctxs_gcc13_O2
+                   (\a. EL a [c0; c1; c2; c3; c4; c5; c6; c7])))))
+                 [ictx; ikctx; octx; okctx]`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MAP_EVERY X_GEN_TAC [`ictx:int64`; `ikctx:int64`; `octx:int64`;
+                       `okctx:int64`; `mkey:byte list`] THEN DISCH_TAC THEN
+  SUBGOAL_THEN
+   `s2n_handshake_hashes_ctxs_gcc13_O2
+      (\a. read (memory :> bytes64 (word_add hs (word
+             (if a = 0 then 440 + 32 else 56 * (a - 1) + 32)))) s) =
+    s2n_handshake_hashes_ctxs_gcc13_O2
+      (\a. EL a [c0; c1; c2; c3; c4; c5; c6; c7])` ASSUME_TAC THENL
+   [REWRITE_TAC[s2n_handshake_hashes_ctxs_gcc13_O2] THEN
+    CONV_TAC(DEPTH_CONV BETA_CONV) THEN
+    CONV_TAC(DEPTH_CONV NUM_RED_CONV) THEN
+    REWRITE_TAC[COND_CLAUSES] THEN
+    CONV_TAC(DEPTH_CONV EL_CONV) THEN
+    RULE_ASSUM_TAC(CONV_RULE(DEPTH_CONV NUM_RED_CONV)) THEN
+    ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th -> hsl_is_app "s2n_int_hashes" th)) THEN
+  REWRITE_TAC[s2n_int_hashes; LET_DEF; LET_END_DEF] THEN
+  ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(fun th -> let l = CONJUNCTS th in
+    let ex = last l in
+    X_CHOOSE_THEN `ictx0:int64` (X_CHOOSE_THEN `ikctx0:int64`
+      (X_CHOOSE_THEN `octx0:int64` (X_CHOOSE_THEN `okctx0:int64`
+      (X_CHOOSE_THEN `mkey0:byte list` STRIP_ASSUME_TAC)))) ex) THEN
+  MP_TAC(SPECL [`pc:num`; `mdr:num->int64->num->byte list->bool`; `m:num`;
+                `word_add (ini:int64) (word 40)`; `ictx:int64`; `ikctx:int64`;
+                `octx:int64`; `okctx:int64`; `ictx0:int64`; `ikctx0:int64`;
+                `octx0:int64`; `okctx0:int64`; `s:armstate`]
+               S2N_HSSH_CTXS_UNIQ) THEN
+  ANTS_TAC THENL
+   [CONJ_TAC THENL
+     [UNDISCH_TAC `s2n_hmac_keyed_gcc13_O2 pc mds mdr H m
+        (word_add (ini:int64) (word 40)) ictx ikctx octx okctx 0 mkey s` THEN
+      REWRITE_TAC[s2n_hmac_keyed_gcc13_O2] THEN STRIP_TAC THEN
+      FIRST_ASSUM ACCEPT_TAC;
+      FIRST_X_ASSUM(MP_TAC o check (fun th ->
+        hsl_is_app "s2n_hmac_keyed_gcc13_O2" th && free_in `ictx0:int64`
+          (concl th))) THEN
+      REWRITE_TAC[s2n_hmac_keyed_gcc13_O2] THEN
+      STRIP_TAC THEN ASM_REWRITE_TAC[]];
+    ALL_TAC] THEN
+  STRIP_TAC THEN
+  REPEAT(FIRST_X_ASSUM(SUBST_ALL_TAC o check (fun th ->
+    is_eq(concl th) && is_var(lhs(concl th)) &&
+    mem (fst(dest_var(lhs(concl th))))
+        ["ictx"; "ikctx"; "octx"; "okctx"]))) THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th -> has_const_named "ALL" (concl th) &&
+    has_const_named "s2n_handshake_hashes_ctxs_gcc13_O2" (concl th) &&
+    not(is_forall(concl th)) && free_in `ictx0:int64` (concl th))) THEN
+  ASM_REWRITE_TAC[ALL; MEM] THEN
+  CONV_TAC(DEPTH_CONV BETA_CONV) THEN ASM_MESON_TAC[]);;
 
 let HSSH_HRR_AF_B2_TAC =
   HSSH_AF_KEEPN S2N_HSSH_AGREE64 HSSH_NOVLIST
@@ -2935,26 +3018,19 @@ let HSSH_HRR_AF_B2_TAC =
           "s2n_handshake_hashes_frame_gcc13_O2" with Failure _ -> false) in
     ASSUME_TAC(CONJUNCT1(REWRITE_RULE[s2n_handshake_hashes_frame_gcc13_O2]
       fr))) THEN
-  SUBGOAL_THEN hssh_n5_tm ASSUME_TAC THENL
-   [REPEAT GEN_TAC THEN DISCH_TAC THEN
-    SUBGOAL_THEN `~(ictx:int64 = word 0) /\ ~(ikctx:int64 = word 0) /\
-                  ~(octx:int64 = word 0) /\ ~(okctx:int64 = word 0)`
-      ASSUME_TAC THENL
-     [UNDISCH_TAC `s2n_hmac_keyed_gcc13_O2 pc mds mdr H m
-         (word_add (ini:int64) (word 40)) ictx ikctx octx okctx 0 mkey s` THEN
-      REWRITE_TAC[s2n_hmac_keyed_gcc13_O2; s2n_hmac_ctxs_gcc13_O2] THEN
-      STRIP_TAC THEN ASM_REWRITE_TAC[];
-      ALL_TAC] THEN
-    FIRST_ASSUM(MP_TAC o check (fun th -> hsl_is_app "s2n_hssh_hash_dist" th))
-    THEN
-    REWRITE_TAC[s2n_hssh_hash_dist; LET_DEF; LET_END_DEF] THEN
-    DISCH_THEN(MP_TAC o SPECL [`ictx:int64`; `ikctx:int64`; `octx:int64`;
-                               `okctx:int64`; `mkey:byte list`]) THEN
-    ASM_REWRITE_TAC[] THEN
-    REWRITE_TAC[ALL; MEM; s2n_handshake_hashes_ctxs_gcc13_O2] THEN
-    CONV_TAC(DEPTH_CONV(BETA_CONV ORELSEC EL_CONV)) THEN
-    ASM_REWRITE_TAC[] THEN CONV_TAC TAUT;
-    ALL_TAC];;
+  W(fun (asl,_) ->
+    let ent = hssh_find_asm asl (fun th ->
+      hsl_is_app "s2n_int_hashes" th &&
+      not(free_in `s':armstate` (concl th))) in
+    let ea = snd(strip_comb(concl ent)) in
+    MP_TAC(SPECL [el 0 ea; el 1 ea; el 2 ea;
+                  `H:num->byte list->byte list`; `m:num`; el 7 ea; el 8 ea;
+                  el 3 ea; el 4 ea; el 5 ea; `conn:int64`; `hs:int64`;
+                  `ini:int64`; `ctx0:int64`; `ctx1:int64`; `ctx2:int64`;
+                  `ctx3:int64`; `ctx4:int64`; `ctx5:int64`; `ctx6:int64`;
+                  `ctx7:int64`; `s:armstate`] S2N_HSSH_N5_OF_ENTRY) THEN
+    ANTS_TAC THENL [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+    DISCH_THEN ASSUME_TAC);;
 
 let HSSH_HRR_AF_HASHES_TAC =
   HSSH_HRR_AF_B2_TAC THEN

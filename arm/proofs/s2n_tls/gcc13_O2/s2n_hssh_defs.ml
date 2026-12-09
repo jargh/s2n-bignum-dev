@@ -492,39 +492,6 @@ let s2n_hssh_hrr_inv = new_definition
         (word_add conn (word s2n_ecdhe_server_curve))) s)) s)`;;
 
 (* ------------------------------------------------------------------------- *)
-(* The four digest contexts of the keyed HMAC of the initial crypto          *)
-(* parameters (s2n_int_hashes, D1b-xii B2) are not among the eight digest    *)
-(* contexts of the handshake hashes (the pointers at the offsets 32, 88,     *)
-(* 144, 200, 256, 312, 368 and 472 of the block of the hashes). The          *)
-(* handler of the HelloRetryRequest changes the decoders of AWS-LC's region  *)
-(* at the contexts of the handshake hashes only (and at the NULL pointer,    *)
-(* the frame of its callees): the contexts of the HMAC are kept only if they *)
-(* are not among them. NOT IN THE INVARIANT OF D1b-xiii (the distinctness of *)
-(* the twelve context pointers is item D1b-xiv of the list of a228 and       *)
-(* a205): the foot of the handler states it, so that the lemma is proved on  *)
-(* the repaired form; with D1b-xiv it follows from the invariant and the     *)
-(* conjunct leaves the foot.                                                 *)
-(* ------------------------------------------------------------------------- *)
-
-let s2n_hssh_hash_dist = new_definition
- `s2n_hssh_hash_dist (pc:num) (mds:num->int64)
-    (mdr:num->int64->num->byte list->bool) (ka:int64) (kl:num)
-    (P:tls_prims) (conn:int64) (s:armstate) <=>
-    (let hs = read (memory :> bytes64
-          (word_add conn (word s2n_connection__handshake__hashes))) s
-     and ini = read (memory :> bytes64
-          (word_add conn (word s2n_connection__initial))) s in
-     !ictx ikctx octx okctx mkey.
-       s2n_hmac_keyed_gcc13_O2 pc mds mdr (tls_p_H P)
-         (read (memory :> bytes(ka,kl)) s)
-         (word_add ini (word s2n_crypto_parameters__client_record_mac))
-         ictx ikctx octx okctx 0 mkey s
-       ==> ALL (\q. ALL (\off. ~(q = read (memory :> bytes64
-                                (word_add hs (word off))) s))
-                        [32; 56 + 32; 112 + 32; 168 + 32; 224 + 32;
-                         280 + 32; 336 + 32; 440 + 32])
-               [ictx; ikctx; octx; okctx])`;;
-
 (* ------------------------------------------------------------------------- *)
 (* The message of the HelloRetryRequest that the handler writes, as a        *)
 (* function of the state at its entry: the ServerHello with the random of   *)
@@ -572,7 +539,6 @@ let s2n_hssh_hrr_msg = new_definition
 let s2n_hssh_hrr_foot = new_definition
  `s2n_hssh_hrr_foot (n:num) (pc:num) (imp:string->int64) (hs12:num)
     (sm12:num) (pkv:num->int64->num option) (ka:int64) (kl:num)
-    (mds:num->int64) (mdr:num->int64->num->byte list->bool)
     (blkv:num->int64->num option)
     (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
     (kv:num->int64->kex_obj option) (P:tls_prims) (cfg:tls_cfg)
@@ -613,5 +579,4 @@ let s2n_hssh_hrr_foot = new_definition
         (word s2n_connection__handshake__client_hello_received),1;
       word_add conn (word s2n_connection__client_hello__parsed),1]
      (\m. (aeadv m,blkv m,cipv m,kv m,pkv m)) ka kl s /\
-    s2n_hssh_hrr_pos conn hs12 g s /\
-    s2n_hssh_hash_dist pc mds mdr ka kl P conn s`;;
+    s2n_hssh_hrr_pos conn hs12 g s`;;
