@@ -29,6 +29,7 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_defs.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_stmts_spec.ml";;
 
 let S2N_RRS_GF_FIELDS = prove
  (`!(g:tls_ghost) k.

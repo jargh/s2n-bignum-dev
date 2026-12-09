@@ -29,6 +29,7 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_rdf_lemmas.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_helpers.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* Regions of the connection at offsets.                                     *)

@@ -18,8 +18,10 @@
 (* the heap before. S2N_RRS_RDF_N5F is the failed outcome (closed, I/O):    *)
 (* the machine fails (S2N_RRS_STEP_FAILED), the environment and the checks   *)
 (* of the configuration hold at the state after the call by the blindness    *)
-(* lemma (S2N_RRS_KBF), the connection and the configuration are live        *)
-(* blocks of the heap after the call. The blocked outcome is S2N_RRS_RDF_N5B *)
+(* lemma (S2N_RRS_KBF), the relation of the configuration to AWS-LC's        *)
+(* region, the heap part of the connection and s2n_int_heap hold there as    *)
+(* well (S2N_RRS_IH5), the connection and the configuration are live blocks  *)
+(* of the heap after the call. The blocked outcome is S2N_RRS_RDF_N5B        *)
 (* (s2n_rrs_rdf_n5_spec.ml); S2N_RRS_RDF_N5 is the union.                    *)
 (* ========================================================================= *)
 
@@ -28,7 +30,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_rdf_n5b_proof.ml";;
 
 (* the failed outcome *)
 
-let rrs_n5f_final (hp:term) : tactic =
+let rrs_n5f_final (bz:bool) (hp:term) : tactic =
   let n x = rrs_rf_gets x in
   let eqv x = rrs_rf_eqv x in
   let gfs = map snd (filter (fun (nm,_) -> nm = "gf") !rrs_rf_f) in
@@ -75,6 +77,12 @@ let rrs_n5f_final (hp:term) : tactic =
   let kn = rrs_rf_kn () in
   let env = rrs_rf_pick "s2n_srv_env" kn in
   let cfgok = rrs_rf_pick "s2n_cfg_ok" kn in
+  (* the configuration and heap parts of the head invariant at the state *)
+  (* after the call, from the instance of S2N_RRS_IH5                    *)
+  let ih = (fun (facts,args) -> rrs_h5_instance S2N_RRS_IH5 args facts)
+             (rrs_n5b_hfacts bz hp) in
+  let cfg_rel = CONJUNCT1 ih and srv_heap = CONJUNCT1 (CONJUNCT2 ih)
+  and int_heap = CONJUNCT2 (CONJUNCT2 ih) in
   let cfg_s' = CONJUNCT1 (MP
     (n "read X0 s' = word 4294967295 ==> \
         read (memory :> bytes64 (word_add conn (word 8))) s' = cfgp /\\ \
@@ -95,6 +103,9 @@ let rrs_n5f_final (hp:term) : tactic =
      [ACCEPT_TAC not_blocked;
       ACCEPT_TAC step_failed;
       ACCEPT_TAC cfgok;
+      ACCEPT_TAC cfg_rel;
+      ACCEPT_TAC srv_heap;
+      ACCEPT_TAC int_heap;
       REWRITE_TAC[cfg_s'] THEN
       ACCEPT_TAC (CONJUNCT1 (CONJUNCT2 (rrs_rf_th "mem_hp")))]];;
 
@@ -102,7 +113,7 @@ let rrs_n5f_branch (bz:bool) : tactic =
   W(fun (asl,w) ->
     rrs_rf_prepare asl;
     let hp = rrs_n5_facts bz in
-    rrs_n5f_final hp);;
+    rrs_n5f_final bz hp);;
 
 let S2N_RRS_RDF_N5F = prove(S2N_RRS_RDF_N5F_STMT,
   rrs_rf_setup_tac THEN
