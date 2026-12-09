@@ -629,6 +629,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_kblind_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_kblind_n_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_kblind_c_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_kblind_a_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_kblind_x_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_rt_lib.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_tx_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_t23_proof.ml";;
