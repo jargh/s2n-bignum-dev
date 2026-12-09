@@ -308,6 +308,10 @@ let s2n_rio_rdf = new_definition
         (read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s) /\
       tls_step P cfg fair_r fair_w g g' OcFailed /\
       s2n_cfg_ok pc conn s /\
+      s2n_cfg_rel pkv ka kl conn cfg s /\
+      s2n_srv_heap conn live h' s /\
+      s2n_int_heap pc cfg conn live h'
+        (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
       MEM (read (memory :> bytes64
              (word_add conn (word s2n_connection__config))) s,
            s2n_config_size) (live h')))`;;

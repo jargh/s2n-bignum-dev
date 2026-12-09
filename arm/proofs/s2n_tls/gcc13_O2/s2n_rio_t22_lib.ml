@@ -31,6 +31,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_pure_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_rt_lib.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_message_process_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_calculate_stacktrace_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_t22_cfg_spec.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* The cursors of `in` and the pure facts of a handshake record that has     *)
@@ -209,13 +210,15 @@ let S2N_RIO_T22_RD_OF_MP = prove
     TRY(FIRST_ASSUM ACCEPT_TAC) THEN
     DISJ2_TAC THEN CONJ_TAC THENL
      [FIRST_ASSUM ACCEPT_TAC;
-      DISJ2_TAC THEN CONJ_TAC THENL
+      DISJ2_TAC THEN REPEAT CONJ_TAC THENL
        [FIRST_ASSUM ACCEPT_TAC;
         MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `fair_r:bool`;
                       `fair_w:bool`; `g:tls_ghost`; `word 22:byte`;
                       `d:byte list`; `p:bool`; `k:num`; `g'':tls_ghost`;
                       `OcFailed`] S2N_RIO_PURE_STEP) THEN
-        DISCH_THEN MATCH_MP_TAC THEN ASM_REWRITE_TAC[]]]]);;
+        DISCH_THEN MATCH_MP_TAC THEN ASM_REWRITE_TAC[];
+        FIRST_ASSUM ACCEPT_TAC;
+        FIRST_ASSUM ACCEPT_TAC]]]);;
 
 let S2N_RIO_T22_POST_RD_STMT =
   let facts = parse_term
@@ -618,18 +621,25 @@ let S2N_RIO_T22_ARITH =
 let s2n_rio_t22_mp_inst (asl:(string*thm)list) : thm =
   let h0 = s2n_rio_h0 asl in
   let cs = CONJUNCTS h0 in
-  let env = el 0 cs and hP = el 1 cs and hcbw = el 2 cs and ht12 = el 3 cs
-  and hrio = el 4 cs in
+  let pick p = find (fun th -> p (concl th)) cs in
+  let env = pick (has_const_named "s2n_srv_env_hyp")
+  and h256 = pick (fun c -> c = `256 <= cbw`)
+  and hcbw = pick (fun c -> c = `cbw <= 120000`)
+  and hrio = pick (has_const_named "s2n_drv_hyps_rio") in
   let (a1,a2,a3) = S2N_RIO_T22_ARITH in
   let sh = SPECL (s2n_rio_t22_args_of S2N_RIO_W_ENV_SHIFT
                     ["n",`130832`; "n1",`130720`; "d",`112`])
                  S2N_RIO_W_ENV_SHIFT in
   let env' = MP sh (CONJ env
-    (CONJ a1 (CONJ (MP (SPEC `cbw:num` a2) hcbw) a3))) in
+    (CONJ a1 (CONJ (MP (SPEC `cbw:num` a2) (CONJ h256 hcbw)) a3))) in
   let hm = SPECL (s2n_rio_t22_args_of S2N_RIO_HYPS_MP_OF_RIO
                     ["n",`130624`]) S2N_RIO_HYPS_MP_OF_RIO in
   let hmp = MP hm hrio in
-  MP s2n_rio_t22_mp_spec (CONJ env' (CONJ hP (CONJ hcbw (CONJ ht12 hmp))));;
+  let facts = env' :: hmp :: cs in
+  let rec prove_conj tm =
+    if is_conj tm then CONJ (prove_conj (lhand tm)) (prove_conj (rand tm))
+    else find (fun th -> aconv (concl th) tm) facts in
+  MP s2n_rio_t22_mp_spec (prove_conj s2n_rio_t22_mp_hyps);;
 
 (* ------------------------------------------------------------------------- *)
 (* Tools of the proofs of the parts.                                         *)
@@ -675,31 +685,68 @@ let blind_head_gh (asl,w) =
                     `sk + 130832`; `s:armstate`; `s':armstate`])
              S2N_RIO_BLIND_HEAD) (s2n_rio_h0 asl);;
 
-(* the heap and the callbacks' region survive a frame with the stack window  *)
-(* and the thread-local block (S2N_RT_J_FRAME)                               *)
+(* The epilogue writes registers only: the memory at the end of the function *)
+(* is that of the state of the return of mp. The predicates of the memory    *)
+(* that the failed outcome of mp has (the heap, the callbacks' region,       *)
+(* s2n_cfg_ok and the block of the configuration) therefore hold at the end. *)
+
+let S2N_RIO_T22_REGS_J = prove
+ (`!regions align (heap_repr:H->armstate->bool) (live:H->(int64#num)list)
+    alloc free (h:H) io iol (inpf:num->byte list) (outpf:num->byte list)
+    (x:byte list) (y:byte list) pc conn (s:armstate) s'.
+     allocator_model regions align heap_repr live alloc free /\
+     heap_repr h s /\
+     inpf (read (memory :> bytes(io,iol)) s) = x /\
+     outpf (read (memory :> bytes(io,iol)) s) = y /\
+     s2n_cfg_ok pc conn s /\
+     MEM (read (memory :> bytes64
+            (word_add conn (word s2n_connection__config))) s,
+          s2n_config_size) (live h) /\
+     (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
+      MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28; X29;
+                 X30; SP]) s s'
+     ==> heap_repr h s' /\
+         inpf (read (memory :> bytes(io,iol)) s') = x /\
+         outpf (read (memory :> bytes(io,iol)) s') = y /\
+         s2n_cfg_ok pc conn s' /\
+         MEM (read (memory :> bytes64
+                (word_add conn (word s2n_connection__config))) s',
+              s2n_config_size) (live h)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN
+   `!a k. read (memory :> bytes(a:int64,k:num)) (s':armstate) =
+          read (memory :> bytes(a,k)) (s:armstate)` ASSUME_TAC THENL
+   [REPEAT GEN_TAC THEN
+    FIRST_ASSUM(fun th -> ACCEPT_TAC(SPEC_ALL(MATCH_MP S2N_RT_REGS_KEEP th)));
+    ALL_TAC] THEN
+  REPEAT CONJ_TAC THENL
+   [MP_TAC(SPECL [`regions:(int64#num)list`; `align:num`;
+      `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
+      `alloc:H->num->int64#H`; `free:H->int64->H`; `h:H`; `s:armstate`;
+      `s':armstate`; `[]:(int64#num)list`] S2N_HSL_HEAP_KEEP) THEN
+    ANTS_TAC THENL
+     [REWRITE_TAC[ALL; S2N_HSL_READ_BYTES8] THEN ASM_REWRITE_TAC[];
+      DISCH_THEN ACCEPT_TAC];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    MATCH_MP_TAC S2N_RIO_T22_CFG_REGS THEN EXISTS_TAC `s:armstate` THEN
+    ASM_REWRITE_TAC[];
+    RULE_ASSUM_TAC(REWRITE_RULE[S2N_HSL_READ_BYTES64]) THEN
+    REWRITE_TAC[S2N_HSL_READ_BYTES64] THEN ASM_REWRITE_TAC[]]);;
+
+(* the frame of the epilogue: the registers of the statements *)
+let s2n_rio_t22_cregs = parse_term
+ "MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
+  MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28; X29; X30; SP]";;
+
+(* the facts of the failed outcome that the registers' frame keeps *)
 let blind_fa (asl,w) =
   SPECL [`regions:(int64#num)list`; `align:num`;
          `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
          `alloc:H->num->int64#H`; `free:H->int64->H`; `h'':H`; `io:int64`;
-         `iol:num`; fst s2n_rt_win; snd s2n_rt_win; `tlsb:int64`;
-         `inpf:num->byte list`; `outpf:num->byte list`;
-         `tls_g_inp g''`; `tls_g_S g''`; `s:armstate`; `s':armstate`]
-        S2N_RT_J_FRAME;;
-
-(* the frame of the statements of the stack window and the TLS block: its   *)
-(* idempotence, from that of the same frame with the regions as a list       *)
-let s2n_rt_c0m = parse_term
- "MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-  MAYCHANGE [X19; X20; X21; X22; X23; X24; X25; X26; X27; X28; X29; X30; SP]
-    ,,
-  MAYCHANGE (MAP (\\r. memory :> bytes r)
-    [word_sub stackpointer (word (sk + 130832)):int64,sk + 130832;
-     tlsb:int64,libs2n_tls_size])";;
-
-let s2n_rt_c0_eq = (REWRITE_CONV[MAP] THENC DEPTH_CONV BETA_CONV) s2n_rt_c0m;;
-
-let s2n_rt_c0_idem =
-  SUBS [s2n_rt_c0_eq] (S2N_HSL_FRAME_IDEMPOT_RULE s2n_rt_c0m);;
+         `iol:num`; `inpf:num->byte list`; `outpf:num->byte list`;
+         `tls_g_inp g''`; `tls_g_S g''`; `pc:num`; `conn:int64`;
+         `s:armstate`; `s':armstate`] S2N_RIO_T22_REGS_J;;
 
 (* the intermediate postconditions of C: the registers of the return, the   *)
 (* result of mp and the facts of its outcome; the invariants are the last   *)
@@ -745,17 +792,22 @@ let s2n_rio_t22_fa_post () =
   let sf p t = try p t with Failure _ -> false in
   let f p = find (sf p) cs in
   let has v t = can (find_term (fun u -> u = v)) t in
+  let is_mem t = fst(dest_const(fst(strip_comb t))) = "MEM" in
+  let mem_arg t = fst(dest_pair(hd(snd(strip_comb t)))) in
   let x0 = f (fun t -> is_eq t && lhand t = `read X0 s`)
   and inp = f (fun t -> is_eq t && has `inpf:num->byte list` t)
   and outp = f (fun t -> is_eq t && has `outpf:num->byte list` t &&
                          not (has `inpf:num->byte list` t))
-  and mem = f (fun t -> fst(dest_const(fst(strip_comb t))) = "MEM")
+  and mem = f (fun t -> is_mem t && mem_arg t = `conn:int64`)
+  and memc = f (fun t -> is_mem t && not (mem_arg t = `conn:int64`))
   and errno = f (fun t -> is_neg t)
   and step = f (fun t -> has_const_named "tls_step" t)
+  and cfgok = f (fun t -> has_const_named "s2n_cfg_ok" t)
   and pf = f (fun t -> has_const_named "s2n_rio_pf22" t)
   and hr = f (fun t -> fst(dest_var(fst(strip_comb t))) = "heap_repr") in
-  (list_mk_conj [s2n_rio_t22_ret2; x0; errno; mem; step; pf; hr; inp; outp],
-   [hr; inp; outp]);;
+  (list_mk_conj [s2n_rio_t22_ret2; x0; errno; mem; step; pf; hr; inp; outp;
+                 cfgok; memc],
+   [hr; inp; outp; cfgok; memc]);;
 
 (* the conversion of the precondition of a goal *)
 let s2n_rio_pre_conv c = CONV_TAC(RATOR_CONV(RATOR_CONV(RAND_CONV c)));;
@@ -765,6 +817,15 @@ let s2n_rio_mono_pth = prove
  (`!(R:armstate->armstate->bool) R' s s'.
      R s s' ==> R subsumed R' ==> R' s s'`,
   REWRITE_TAC[subsumed] THEN MESON_TAC[]);;
+
+let S2N_RIO_MONO_FRAME_TAC =
+  W(fun (asl,w) ->
+    let s = rand(rator w) and s' = rand w in
+    FIRST_ASSUM(MATCH_MP_TAC o GEN `R':armstate->armstate->bool` o
+                MATCH_MP (SPEC_ALL s2n_rio_mono_pth) o
+                check (is_frame_between s s')) THEN
+    REWRITE_TAC[ETA_AX; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
+    SUBSUMED_MAYCHANGE_TAC);;
 
 let S2N_RIO_CONTRA_TAC =
   FIRST_ASSUM(fun th ->

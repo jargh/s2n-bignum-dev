@@ -27,8 +27,10 @@
 (*    callbacks' region for a failure).                                      *)
 (* The proofs of the parts that use assumed statements are sequences of     *)
 (* steps on the goal stack (refine(by tac)); the hypotheses of S2N_RIO_T22   *)
-(* are BLIND_REC, BLIND_HEAD, the statement of mp and that of               *)
-(* s2n_calculate_stacktrace.                                                 *)
+(* are BLIND_REC, BLIND_HEAD, the statement of mp, that of                   *)
+(* s2n_calculate_stacktrace, S2N_RT_CFGOK_KEEP (the error report keeps the   *)
+(* configuration) and S2N_RIO_T22_CFG_REGS (the epilogue, which writes       *)
+(* registers only, keeps s2n_cfg_ok).                                        *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_t22_lib.ml";;
@@ -299,17 +301,15 @@ let S2N_RIO_T22C =
   ee (ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[]);
   ee (CONJ_TAC THENL [CONV_TAC WORD_RULE; S2N_RIO_FRAME_TAC]);
   (* failure *)
-  ee (MATCH_MP_TAC ENSURES_FRAME_SUBSUMED THEN EXISTS_TAC s2n_rt_c0 THEN
-      CONJ_TAC THENL [S2N_RT_SUBSUMED_TAC; ALL_TAC]);
+  ee (MATCH_MP_TAC ENSURES_FRAME_SUBSUMED THEN
+      EXISTS_TAC s2n_rio_t22_cregs THEN
+      CONJ_TAC THENL [S2N_RIO_SUBSUMED_TAC; ALL_TAC]);
   let (post_fa,jcs_fa) = s2n_rio_t22_fa_post () in
   ee (MATCH_MP_TAC ENSURES_POSTCONDITION_THM THEN
       EXISTS_TAC (mk_abs(`s:armstate`,post_fa)) THEN
       CONJ_TAC THENL [s2n_rio_t22_post_tac; ALL_TAC]);
   ee (S2N_RIO_INV_TAC2 jcs_fa [`T`] blind_fa S2N_RIO_NOEXTRA_DTAC
-        (REPEAT CONJ_TAC THEN
-         FIRST [FIRST_ASSUM ACCEPT_TAC;
-                ONCE_REWRITE_TAC[S2N_HSL_NONOV_SYM] THEN
-                FIRST_ASSUM ACCEPT_TAC]));
+        (REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC));
   ee (ENSURES_INIT_TAC "s0");
   ee S2N_RIO_NORM_ASSUMS_TAC;
   ee S2N_RIO_STACK_DENORM_TAC;
@@ -318,7 +318,7 @@ let S2N_RIO_T22C =
   ee (CONJ_TAC THENL
        [CONV_TAC WORD_RULE;
         REWRITE_TAC[GSYM MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
-        S2N_RIO_MONOTONE_TAC s2n_rt_c0_idem]);
+        S2N_RIO_MONO_FRAME_TAC]);
   (* the escape and the unclaimed failure of mp are those of the function *)
   ee (MATCH_MP_TAC ENSURES_ALREADY THEN CONJ_TAC THENL
    [X_GEN_TAC `s:armstate` THEN BETA_TAC THEN STRIP_TAC THENL
