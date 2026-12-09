@@ -74,6 +74,22 @@ let s2n_imw_flushed = new_definition
  `s2n_imw_flushed (P:tls_prims) (g:tls_ghost) : tls_ghost =
     s2n_imw_with_S g (tls_g_wire P g)`;;
 
+(* the parts of the invariant of the drivers (s2n_drv_inv) that the          *)
+(* invariant inside a call (s2n_srv_inv_send_in) does not have: the head of  *)
+(* the ghost state (what is in flight is one message or record, and the      *)
+(* handshake bytes pending are those of a reader or of an exit), the         *)
+(* pending input bytes of the connection, the cursors of its input buffers   *)
+(* and the position (the message number is at least 1 once the TLS 1.3      *)
+(* machine is chosen). The senders keep them (their contracts keep the       *)
+(* words that these read); the lifts and the label lemmas carry them from    *)
+(* the invariant at the call to the invariant after it.                      *)
+let s2n_imw_drvonly = new_definition
+ `s2n_imw_drvonly (P:tls_prims) (cfg:tls_cfg) (conn:int64) (g:tls_ghost)
+                  (s:armstate) <=>
+    tls_head_ok P cfg g /\
+    s2n_srv_pending_in conn s = tls_g_rest g /\
+    s2n_srv_in_rel conn s /\ s2n_srv_pos_ok conn s`;;
+
 let s2n_imw_post = new_definition
  `s2n_imw_post (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
    (stackpointer:int64) (returnaddress:int64) (tlsb:int64) (ea:int64) (el:num)
@@ -691,6 +707,7 @@ let S2N_IMW_WRITE_HEADER_STMT =
                  aeadv
                  cipv kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
                  live h g s /\
+               s2n_imw_drvonly P cfg conn g s /\
                s2n_srv_io_msg conn [mt; word 0; word 0; word 0] s /\
                s2n_hsl_hio_ok conn live h (tls_g_tr g) s /\
                s2n_hsl_keepo conn s = kepto)
@@ -758,6 +775,7 @@ let S2N_IMW_FINISH_HEADER_STMT =
                  aeadv
                  cipv kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
                  live h g s /\
+               s2n_imw_drvonly P cfg conn g s /\
                s2n_srv_io_hmsg conn mt body s /\
                s2n_hsl_hio_ok conn live h (tls_g_tr g) s /\
                s2n_hsl_keepo conn s = kepto)
@@ -1102,6 +1120,7 @@ let S2N_IMW_L1320_STMT =
                  aeadv
                  cipv kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
                  live h gF s /\
+               s2n_imw_drvonly P cfg conn gF s /\
                s2n_srv_io_msg conn [word(tls13_sm_message_type_gcc13_O2 i);
                     word 0; word 0; word 0] s /\
                s2n_hsl_hio_ok conn live h (tls_g_tr gF) s /\
@@ -1203,6 +1222,7 @@ let S2N_IMW_L848_STMT =
                  aeadv
                  cipv kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
                  live h1 g1 s /\
+               s2n_imw_drvonly P cfg conn g1 s /\
                s2n_srv_io_hmsg conn mt body s /\
                s2n_hsl_keepo conn s = kepto /\
                s2n_drv_measure conn g1 s = n)
@@ -1297,6 +1317,7 @@ let S2N_IMW_L848C_STMT =
                  aeadv
                  cipv kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
                  live h1 g1 s /\
+               s2n_imw_drvonly P cfg conn g1 s /\
                s2n_srv_io_ccs conn s /\
                s2n_hsl_keepo conn s = kepto /\
                s2n_drv_measure conn g1 s = n)
@@ -1869,4 +1890,3 @@ let () = if frees S2N_IMW_L1360_STMT <> []
          then failwith "S2N_IMW_L1360_STMT: free variables";;
 
 let S2N_IMW_L1360 = assume_spec S2N_IMW_L1360_STMT;;
-
