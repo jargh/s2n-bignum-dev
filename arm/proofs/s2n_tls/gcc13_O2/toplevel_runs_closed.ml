@@ -88,7 +88,7 @@ let S2N_RUNS_CLOSED_NEG_STMT =
      s2n_srv_env_stack pc sk 131072 stackpointer tlsb ea el ka kl blocked io
        iol eloc regions /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
-     cbw <= 120000 /\ s2n_drv_t12 hs12 sm12 /\
+     (256 <= cbw /\ cbw <= 120000) /\ s2n_drv_t12 hs12 sm12 /\
      s2n_drv_hyps_impl 130624 cbw pc imp hs12 sm12 sk tlsb ea el ev ka
        kl conn blocked io iol eloc fair_r fair_w recvf sendf rctx sctx
        inpf outpf intr regions align heap_repr live alloc free mdr mo

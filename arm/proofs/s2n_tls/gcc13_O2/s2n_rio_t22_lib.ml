@@ -611,7 +611,8 @@ let s2n_rio_t22_args_of th numbers =
 let S2N_RIO_T22_ARITH =
   let a1 = EQT_ELIM(NUM_REDUCE_CONV `130720 + 112 <= 130832`)
   and a3 = EQT_ELIM(NUM_REDUCE_CONV `112 MOD 16 = 0`)
-  and a2 = ARITH_RULE `!cbw. cbw <= 120000 ==> cbw <= 130720` in
+  and a2 = ARITH_RULE
+    `!cbw. (256 <= cbw /\ cbw <= 120000) ==> cbw <= 130720` in
   (a1,a2,a3);;
 
 let s2n_rio_t22_mp_inst (asl:(string*thm)list) : thm =

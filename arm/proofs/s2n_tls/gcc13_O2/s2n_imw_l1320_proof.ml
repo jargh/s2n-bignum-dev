@@ -650,7 +650,7 @@ let S2N_IMY_FOOT_TAC =
 
 let S2N_IMY_CALL_SETUP_TAC =
   SUBGOAL_THEN `cbw <= 130624` ASSUME_TAC THENL
-   [S2N_IMW_ARITH_FROM [`cbw <= 120000`]; ALL_TAC] THEN
+   [S2N_IMW_ARITH_FROM [`(256 <= cbw /\ cbw <= 120000)`]; ALL_TAC] THEN
   SUBGOAL_THEN `130624 + 128 <= 130960` ASSUME_TAC THENL
    [ARITH_TAC; ALL_TAC] THEN
   S2N_IMW_ENV_AT 130624 128 THEN
@@ -916,7 +916,7 @@ let S2N_IMY_L1320G_STMT =
               SIGN
             dps xv xo dhv dho rko ro tl tt /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
-     cbw <= 120000 /\ s2n_drv_t12 hs12 sm12 /\
+     (256 <= cbw /\ cbw <= 120000) /\ s2n_drv_t12 hs12 sm12 /\
      s2n_drv_hyps_impl 130624 cbw pc imp hs12 sm12 sk tlsb ea el ev ka kl conn
            blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv

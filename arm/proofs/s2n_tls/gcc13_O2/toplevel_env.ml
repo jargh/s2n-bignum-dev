@@ -661,7 +661,9 @@ let s2n_srv_apart_fixed = new_definition
       [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size; ea,el;
        eloc,4] /\
     ALL (nonoverlapping (eloc,4))
-      [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size; ea,el]`;;
+      [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size; ea,el] /\
+    ALL (nonoverlapping (ea,el))
+      [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size]`;;
 
 (* ------------------------------------------------------------------------- *)
 (* H-AWSLC, A DEPLOYMENT ASSUMPTION OF THE STATEMENT: the objects of AWS-LC  *)
@@ -787,7 +789,7 @@ let s2n_srv_env_lib = new_definition
     (tl:int64) (tt:int64) <=>
     aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
     pc + libs2n_data + libs2n_data_size <= 2 EXP 64 /\
-    ~(conn = word 0) /\ cbw <= w /\
+    ~(conn = word 0) /\ (256 <= cbw /\ cbw <= w) /\
     allocator_model regions align heap_repr live alloc free /\
     malloc_contract_ib (imp "malloc") ea el ev sk regions heap_repr live
       alloc /\

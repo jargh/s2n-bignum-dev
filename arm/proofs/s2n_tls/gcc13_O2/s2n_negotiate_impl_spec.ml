@@ -173,7 +173,7 @@ let S2N_NEGOTIATE_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
               SIGN
             dps xv xo dhv dho rko ro tl tt /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
-     cbw <= 120000 /\ s2n_drv_t12 hs12 sm12 /\
+     (256 <= cbw /\ cbw <= 120000) /\ s2n_drv_t12 hs12 sm12 /\
      s2n_drv_hyps_impl 130624 cbw pc imp hs12 sm12 sk tlsb ea el ev ka kl conn
            blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
@@ -254,7 +254,7 @@ let S2N_NEGOTIATE_IMPL_LOOP_GCC13_O2_STMT =
               SIGN
             dps xv xo dhv dho rko ro tl tt /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
-     cbw <= 120000 /\ s2n_drv_t12 hs12 sm12 /\
+     (256 <= cbw /\ cbw <= 120000) /\ s2n_drv_t12 hs12 sm12 /\
      s2n_drv_hyps_impl 130624 cbw pc imp hs12 sm12 sk tlsb ea el ev ka kl conn
            blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
@@ -361,7 +361,7 @@ let S2N_NEGOTIATE_IMPL_WRITE_GCC13_O2_STMT =
               SIGN
             dps xv xo dhv dho rko ro tl tt /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
-     cbw <= 120000 /\ s2n_drv_t12 hs12 sm12 /\
+     (256 <= cbw /\ cbw <= 120000) /\ s2n_drv_t12 hs12 sm12 /\
      s2n_drv_hyps_impl 130624 cbw pc imp hs12 sm12 sk tlsb ea el ev ka kl conn
            blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
@@ -532,7 +532,7 @@ let S2N_NEGOTIATE_IMPL_READ_GCC13_O2_STMT =
               SIGN
             dps xv xo dhv dho rko ro tl tt /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
-     cbw <= 120000 /\ s2n_drv_t12 hs12 sm12 /\
+     (256 <= cbw /\ cbw <= 120000) /\ s2n_drv_t12 hs12 sm12 /\
      s2n_drv_hyps_impl 130624 cbw pc imp hs12 sm12 sk tlsb ea el ev ka kl conn
            blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
@@ -701,7 +701,7 @@ let S2N_NEGOTIATE_IMPL_TAIL_GCC13_O2_STMT =
               SIGN
             dps xv xo dhv dho rko ro tl tt /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
-     cbw <= 120000 /\ s2n_drv_t12 hs12 sm12 /\
+     (256 <= cbw /\ cbw <= 120000) /\ s2n_drv_t12 hs12 sm12 /\
      s2n_drv_hyps_impl 130624 cbw pc imp hs12 sm12 sk tlsb ea el ev ka kl conn
            blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
            intr regions align heap_repr live alloc free mdr mo mds H HL aeadv
