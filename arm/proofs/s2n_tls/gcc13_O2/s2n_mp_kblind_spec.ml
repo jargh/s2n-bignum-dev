@@ -156,7 +156,11 @@ let s2n_mp_heap_k = new_definition
                                word(pc + libs2n_data),libs2n_data_size] \/
              (EX (contained r) (live h) /\
               ALL (nonoverlapping r) (s2n_owned conn s)))
-        (s2n_fp_foreign cfg conn ms s)`;;
+        (s2n_fp_foreign cfg conn ms s) /\
+    (let config = read (memory :> bytes64
+                    (word_add conn (word s2n_connection__config))) s in
+     ALL (\r. SND r = 0 \/ nonoverlapping r (config,s2n_config_size))
+         (s2n_owned conn s))`;;
 
 let S2N_MP_INT_HEAP_SPLIT = prove
  (`!pc cfg conn (live:H->(int64#num)list) (h:H) ms s.

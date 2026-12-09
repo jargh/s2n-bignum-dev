@@ -1,0 +1,304 @@
+(*
+ * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
+ *)
+
+(* ========================================================================= *)
+(* THE PROOF OF s2n_handshake_read_io: the definitions and the small lemmas  *)
+(* that the statements of its parts (s2n_rio_stmts_spec.ml) and the proofs   *)
+(* of the parts share.                                                       *)
+(*                                                                           *)
+(* The statement of the function has the head invariant s2n_drv_head at the  *)
+(* entry and, for each outcome of the call, the postcondition s2n_drv_rd_    *)
+(* post. The proof cuts the code at labels; the parts are lemmas about the  *)
+(* states at those labels, whose invariants are the ones below.              *)
+(*                                                                           *)
+(*  - s2n_rio_g1 g ty d p k: the ghost state after the record (type ty,      *)
+(*    fragment d, protected or not p) has been read, with k bytes taken from *)
+(*    the input: the record is in ri, nothing is left in rest, nothing is in *)
+(*    flight. s2n_rio_gf g k: the failed state of the same bytes: the        *)
+(*    record is the rest (read and not accepted); tls_step to it with the    *)
+(*    outcome failed holds of every record that the read delivers.           *)
+(*  - s2n_rio_acc g ty d: the record is one that the wire of tls13_server_   *)
+(*    trace.ml accepts (tls_wire_in: a handshake record, a change_cipher_    *)
+(*    spec record with the byte 1, an alert user_canceled after the          *)
+(*    ServerHello); s2n_rio_wire P g1: its wire part holds of g1.            *)
+(*  - s2n_rio_recm, s2n_rio_recc: the memory part and the internal part of   *)
+(*    the invariant inside the call (s2n_drv_inv_mid) at the state with the  *)
+(*    record in `in` (header_in complete, the fragment d unread, the         *)
+(*    incomplete tail hb in handshake.io): the internal part depends on the  *)
+(*    records read (the sequence number of the client): it holds only for    *)
+(*    a record that the wire accepts.                                        *)
+(*  - s2n_rio_rdf: the outcomes of the call of s2n_read_full_record that     *)
+(*    return -1 (blocked on read, with the head invariant at the new ghost   *)
+(*    state; failed, not of the type blocked); s2n_rio_rdok: the outcome     *)
+(*    that returns 0 with a record in `in` (the type is stored at the        *)
+(*    record_type variable and the flag isSSLv2 is 0, on the stack of the    *)
+(*    caller: stackpointer is that of the entry of the function).            *)
+(* ========================================================================= *)
+
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_read_io_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_lift.ml";;
+
+(* ------------------------------------------------------------------------- *)
+(* The ghost states of a record that has been read.                          *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_rio_g1 = new_definition
+ `s2n_rio_g1 (g:tls_ghost) (ty:byte) (d:byte list) (p:bool) (k:num)
+    : tls_ghost =
+    TlsGhost (tls_g_ss g) (tls_g_tr g) []
+             (APPEND (tls_g_ri g) [TlsRec ty d p]) (tls_g_ro g)
+             (APPEND (tls_g_R g) (SUB_LIST(0,k) (tls_g_inp g)))
+             [] (tls_g_S g)
+             (SUB_LIST(k,LENGTH (tls_g_inp g) - k) (tls_g_inp g))`;;
+
+let s2n_rio_gf = new_definition
+ `s2n_rio_gf (g:tls_ghost) (k:num) : tls_ghost =
+    TlsGhost (tls_g_ss g) (tls_g_tr g) [] (tls_g_ri g) (tls_g_ro g)
+             (APPEND (tls_g_R g) (SUB_LIST(0,k) (tls_g_inp g)))
+             (APPEND (tls_g_rest g) (SUB_LIST(0,k) (tls_g_inp g)))
+             (tls_g_S g)
+             (SUB_LIST(k,LENGTH (tls_g_inp g) - k) (tls_g_inp g))`;;
+
+let s2n_rio_acc = new_definition
+ `s2n_rio_acc (g:tls_ghost) (ty:byte) (d:byte list) <=>
+    ty = word 22 \/ ty = word 20 /\ d = [word 1] \/
+    ty = word 21 /\ LENGTH d = 2 /\ EL 1 d = word 90 /\
+    tls_sent_sh (tls_ev_msgs (tls_g_tr g))`;;
+
+let s2n_rio_wire = new_definition
+ `s2n_rio_wire (P:tls_prims) (g:tls_ghost) <=>
+    tls_wire_in P (tls_ms_suite (tls_ev_msgs (tls_g_tr g))) (tls_g_ss g)
+      (tls_sh_prefix (tls_ev_msgs (tls_g_tr g))) 0 (tls_g_ri g)
+      (tls_g_R g) /\
+    tls_ri_epochs (tls_sent_sh (tls_ev_msgs (tls_g_tr g))) (tls_g_ri g)`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The invariant inside the call after a record has been read into `in`.    *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_rio_recm = new_definition
+ `s2n_rio_recm (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
+    (pkv:num->int64->num option) (ka:int64) (kl:num)
+    (cfg:tls_cfg) (conn:int64) (recvf:int64) (sendf:int64) (rctx:int64)
+    (sctx:int64) (io:int64) (iol:num)
+    (inpf:num->byte list) (outpf:num->byte list) (live:H->(int64#num)list)
+    (h:H) (g:tls_ghost) (hb:byte list) (d:byte list) (s:armstate) <=>
+    tls_hs_incomplete hb /\
+    inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g /\
+    outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g /\
+    s2n_drv_mem_mid pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
+      (tls_g_tr g) (tls_g_ri g) d s /\
+    s2n_srv_pos_ok conn s /\
+    s2n_srv_hs_in conn hb s /\
+    s2n_srv_heap conn live h s`;;
+
+let s2n_rio_recc = new_definition
+ `s2n_rio_recc (pc:num) (ka:int64) (kl:num) (mds:num->int64)
+    (mdr:num->int64->num->byte list->bool) (blkv:num->int64->num option)
+    (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+    (kv:num->int64->kex_obj option) (P:tls_prims) (cfg:tls_cfg)
+    (conn:int64) (live:H->(int64#num)list) (h:H) (g:tls_ghost)
+    (s:armstate) <=>
+    s2n_drv_int_core pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g
+      s`;;
+
+let S2N_RIO_INV_MID_REC = prove
+ (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
+    kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
+    (live:H->(int64#num)list) (h:H) g hb d s.
+     s2n_drv_inv_mid pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P
+       cfg conn recvf sendf rctx sctx io iol inpf outpf live h g hb d s /\
+     s2n_srv_pos_ok conn s <=>
+     tls_g_fl g = [] /\ tls_g_rest g = [] /\
+     (?st. tls_view_mid P cfg (tls_g_ss g) (tls_g_tr g) (tls_g_ri g)
+             (tls_g_ro g) (tls_g_R g) (tls_g_rest g) (tls_g_S g)
+             (APPEND hb d) st F) /\
+     s2n_rio_recm pc imp hs12 sm12 pkv ka kl cfg conn recvf sendf rctx sctx
+       io iol inpf outpf live h g hb d s /\
+     s2n_rio_recc pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g s`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_drv_inv_mid; s2n_rio_recm; s2n_rio_recc] THEN
+  EQ_TAC THEN STRIP_TAC THEN ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The outcomes of the call of s2n_read_full_record from the head state.     *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_rio_rdf = new_definition
+ `s2n_rio_rdf (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
+    (pkv:num->int64->num option) (ka:int64) (kl:num) (mds:num->int64)
+    (mdr:num->int64->num->byte list->bool) (blkv:num->int64->num option)
+    (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+    (kv:num->int64->kex_obj option) (P:tls_prims) (cfg:tls_cfg)
+    (fair_r:bool) (fair_w:bool) (conn:int64) (recvf:int64) (sendf:int64)
+      (rctx:int64)
+    (sctx:int64) (tlsb:int64) (eloc:int64) (io:int64)
+    (iol:num) (inpf:num->byte list) (outpf:num->byte list)
+    (heap_repr:H->armstate->bool) (live:H->(int64#num)list)
+    (g:tls_ghost) (g':tls_ghost) (h':H) (s:armstate) <=>
+    heap_repr h' s /\ MEM (conn,s2n_connection_size) (live h') /\
+    s2n_srv_env pc imp hs12 sm12 s /\
+    inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g' /\
+    outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g' /\
+    ((read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s =
+      word S2N_ERR_IO_BLOCKED /\
+      read (memory :> bytes32 eloc) s = word 11 /\
+      tls_step P cfg fair_r fair_w g g' OcBlockedRead /\
+      tls_g_ss g' = tls_g_ss g /\ tls_g_tr g' = tls_g_tr g /\
+      tls_g_ri g' = tls_g_ri g /\ tls_g_ro g' = tls_g_ro g /\
+      tls_g_S g' = tls_g_S g /\
+      s2n_drv_head pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv
+        P cfg conn recvf sendf rctx sctx io iol inpf outpf live h' g' s) \/
+     (~s2n_drv_blocked_type
+        (read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s) /\
+      tls_step P cfg fair_r fair_w g g' OcFailed))`;;
+
+let S2N_RIO_RD_POST_OF_RDF = prove
+ (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
+    kv P cfg fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol inpf
+    outpf (heap_repr:H->armstate->bool) (live:H->(int64#num)list) g g'
+    (h':H) s.
+     s2n_rio_rdf pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol inpf outpf
+       heap_repr live g g' h' s /\
+     read X0 s = word 0xffffffff
+     ==> s2n_drv_rd_post pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
+           kv P cfg fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol
+           inpf outpf heap_repr live g g' s`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_rio_rdf; s2n_drv_rd_post] THEN
+  STRIP_TAC THEN EXISTS_TAC `h':H` THEN ASM_REWRITE_TAC[] THEN
+  DISJ2_TAC THEN ASM_REWRITE_TAC[]);;
+
+let s2n_rio_rdok = new_definition
+ `s2n_rio_rdok (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
+    (pkv:num->int64->num option) (ka:int64) (kl:num) (mds:num->int64)
+    (mdr:num->int64->num->byte list->bool) (blkv:num->int64->num option)
+    (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
+    (kv:num->int64->kex_obj option) (P:tls_prims) (cfg:tls_cfg)
+    (fair_r:bool) (fair_w:bool) (conn:int64) (recvf:int64) (sendf:int64)
+      (rctx:int64)
+    (sctx:int64) (io:int64)
+    (iol:num) (inpf:num->byte list) (outpf:num->byte list)
+    (heap_repr:H->armstate->bool) (live:H->(int64#num)list)
+    (stackpointer:int64) (g:tls_ghost) (ty:byte) (d:byte list) (p:bool)
+    (k:num) (hb:byte list) (h':H) (s:armstate) <=>
+    heap_repr h' s /\ MEM (conn,s2n_connection_size) (live h') /\
+    k <= LENGTH (tls_g_inp g) /\ 0 < k /\
+    read (memory :> bytes32 (word_sub stackpointer (word 36))) s = word 0 /\
+    read (memory :> bytes8 (word_sub stackpointer (word 37))) s = ty /\
+    read (memory :> bytes32 (word_add conn
+      (word s2n_connection__in__read_cursor))) s = word 0 /\
+    hb = tls_g_hb g /\
+    tls_step P cfg fair_r fair_w g (s2n_rio_gf g k) OcFailed /\
+    s2n_rio_recm pc imp hs12 sm12 pkv ka kl cfg conn recvf sendf rctx sctx
+      io iol inpf outpf live h' (s2n_rio_g1 g ty d p k) hb d s /\
+    (s2n_rio_acc g ty d
+     ==> s2n_rio_wire P (s2n_rio_g1 g ty d p k) /\
+         s2n_rio_recc pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h'
+           (s2n_rio_g1 g ty d p k) s)`;;
+
+(* ------------------------------------------------------------------------- *)
+(* Facts of the head invariant that every part uses: the configuration has   *)
+(* QUIC off, the connection and the configuration are live blocks (so apart  *)
+(* from everything that the regions of the allocator are apart from, the     *)
+(* stack window included), and the GOT slot of __tls_get_addr.               *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_RIO_HEAD_QUIC = prove
+ (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
+    kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
+    (live:H->(int64#num)list) (h:H) g s.
+     s2n_drv_head pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       conn recvf sendf rctx sctx io iol inpf outpf live h g s
+     ==> ~bit 2 (read (memory :> bytes8 conn) s) /\
+         ~bit 1 (read (memory :> bytes8
+                 (read (memory :> bytes64 (word_add conn (word 8))) s)) s)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_drv_head; s2n_drv_inv; s2n_drv_core; s2n_drv_mem;
+              s2n_cfg_ok; LET_DEF; LET_END_DEF; WORD_ADD_0] THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+
+let S2N_RIO_LIVE_REGION = prove
+ (`!regions align heap_repr live alloc free (h:H) (s:armstate)
+    (p:int64) (n:num).
+     allocator_model regions align heap_repr live alloc free /\
+     heap_repr h s /\ MEM (p,n) (live h)
+     ==> EX (contained (p,n)) regions`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[allocator_model] THEN STRIP_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o SPECL [`h:H`; `s:armstate`] o check (fun th ->
+     can (find_term (fun t -> is_const t && fst(dest_const t) = "PAIRWISE"))
+         (concl th))) THEN
+  ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(MP_TAC o CONJUNCT1) THEN REWRITE_TAC[GSYM ALL_MEM] THEN
+  DISCH_THEN(MP_TAC o SPEC `(p:int64,n:num)`) THEN ASM_REWRITE_TAC[] THEN
+  SIMP_TAC[]);;
+
+let S2N_RIO_LIVE_APART = prove
+ (`!regions align heap_repr live alloc free (h:H) (s:armstate)
+    (p:int64) (n:num) (y:int64#num).
+     allocator_model regions align heap_repr live alloc free /\
+     heap_repr h s /\ MEM (p,n) (live h) /\
+     ALL (nonoverlapping y) regions
+     ==> nonoverlapping (p,n) y`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MATCH_MP_TAC EX_CONTAINED_NONOVERLAPPING THEN
+  EXISTS_TAC `regions:(int64#num)list` THEN ASM_REWRITE_TAC[] THEN
+  MP_TAC(ISPECL [`regions:(int64#num)list`; `align:num`;
+                 `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
+                 `alloc:H->num->int64#H`; `free:H->int64->H`; `h:H`;
+                 `s:armstate`; `p:int64`; `n:num`] S2N_RIO_LIVE_REGION) THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_RIO_HEAD_MEMS = prove
+ (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
+    kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
+    (live:H->(int64#num)list) (h:H) g s.
+     s2n_drv_head pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       conn recvf sendf rctx sctx io iol inpf outpf live h g s
+     ==> MEM (conn,s2n_connection_size) (live h) /\
+         MEM (read (memory :> bytes64 (word_add conn (word 8))) s,
+              s2n_config_size) (live h)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_drv_head; s2n_drv_inv; s2n_drv_core; s2n_drv_int_core;
+              s2n_srv_heap; s2n_int_heap; LET_DEF; LET_END_DEF] THEN
+  MESON_TAC[]);;
+
+let S2N_RIO_HEAD_APART = prove
+ (`!regions align heap_repr live alloc free pc imp hs12 sm12 pkv ka kl mds mdr
+    blkv aeadv (cipv:num->int64->C option) kv P cfg conn recvf sendf rctx sctx
+    io iol inpf outpf (h:H) g s (y:int64#num).
+     allocator_model regions align heap_repr live alloc free /\
+     heap_repr h s /\
+     s2n_drv_head pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
+     ALL (nonoverlapping y) regions
+     ==> nonoverlapping (conn,s2n_connection_size) y /\
+         nonoverlapping (read (memory :> bytes64 (word_add conn (word 8))) s,
+                         s2n_config_size) y`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPEC_ALL S2N_RIO_HEAD_MEMS) THEN ANTS_TAC THENL
+   [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  STRIP_TAC THEN CONJ_TAC THEN
+  MATCH_MP_TAC S2N_RIO_LIVE_APART THEN
+  MAP_EVERY EXISTS_TAC [`regions:(int64#num)list`; `align:num`;
+    `heap_repr:H->armstate->bool`; `live:H->(int64#num)list`;
+    `alloc:H->num->int64#H`; `free:H->int64->H`; `h:H`; `s:armstate`] THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_RIO_RDF_GOT = prove
+ (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
+    kv P cfg fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol inpf
+    outpf (heap_repr:H->armstate->bool) (live:H->(int64#num)list) g g'
+    (h':H) s.
+     s2n_rio_rdf pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       fair_r fair_w conn recvf sendf rctx sctx tlsb eloc io iol inpf outpf
+       heap_repr live g g' h' s
+     ==> read (memory :> bytes64(word(pc + got_tls_get_addr))) s =
+         imp "__tls_get_addr"`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_rio_rdf] THEN
+  DISCH_THEN(fun th ->
+    ASSUME_TAC(CONJUNCT1(CONJUNCT2(CONJUNCT2 th)))) THEN
+  FIRST_ASSUM(fun th ->
+    ACCEPT_TAC(CONJUNCT1(MATCH_MP S2N_HSL_ENV_GOT th))));;
