@@ -247,11 +247,16 @@ let TLS_RECORD_NE_NIL = prove
  (`!t v f. ~(tls_record (t,v,f) = [])`,
   REWRITE_TAC[tls_record; NOT_CONS_NIL]);;
 
+let TLS_N_PROT_NIL = prove(`tls_n_prot [] = 0`, REWRITE_TAC[tls_n_prot]);;
+
+let TLS_TWO64_NOT_LE_0 = prove(`~(2 EXP 64 <= 0)`,
+  CONV_TAC NUM_REDUCE_CONV);;
+
 let TLS_SRV_EXIT_NOT_WILD = prove
  (`!P cfg S. ~tls_srv_exit P cfg [] S`,
   REPEAT GEN_TAC THEN
   REWRITE_TAC[tls_srv_exit; tls_x0; tls_x7; tls_x8; tls_x9; tls_x10;
-              tls_x11; tls_x13] THEN
+              tls_x11; tls_x13; tls_x14] THEN
   DISCH_THEN(REPEAT_TCL DISJ_CASES_THEN
     (REPEAT_TCL CHOOSE_THEN STRIP_ASSUME_TAC)) THENL
    [ASM_MESON_TAC[TLS_VIEW_NO_INPUT_REST];
@@ -266,6 +271,8 @@ let TLS_SRV_EXIT_NOT_WILD = prove
     (* X13: the record of the close_notify is a record, so not empty *)
     ASM_MESON_TAC[TLS_VIEW_NO_INPUT_REST; APPEND_EQ_NIL; TLS_RECORD_NE_NIL;
                   TLS_CLOSE_NOTIFY_REC_SHAPE];
+    (* X14: the view of no bytes has no records *)
+    ASM_MESON_TAC[TLS_VIEW_NO_INPUT_RI; TLS_N_PROT_NIL; TLS_TWO64_NOT_LE_0];
     ASM_MESON_TAC[TLS_VIEW_NO_INPUT]]);;
 
 (* a124: regression and tests of the revised definitions. Load order, in a
@@ -821,7 +828,7 @@ rep "X5-: second ClientHello with two entries (the library rejects it)" "false"
 (* HelloRetryRequest (P-256) that AWS-LC decodes (ptvP: 65 bytes that start  *)
 (* with 4). The tests of X5 above had a verdict ptv that accepts everything. *)
 let x12q ms ch = evb (subst [ptvP,`P:tls_prims`; ms,`ms:(byte list)list`;
-   ch,`ch:tls_client_hello`] `tls_x12 P ms ch`);;
+   ch,`ch:tls_client_hello`] `tls_x12 P ex_hrr_cfg ms ch`);;
 let exit2p ch = evb (subst [ptvP,`P:tls_prims`; hms,`ms:(byte list)list`;
    ch,`ch:tls_client_hello`] `tls_exit_ch P ex_hrr_cfg ms ch`);;
 let p256_short = (0x17, 4 :: k 63) and p256_bad2 = (0x17, 5 :: k 64);;
@@ -859,6 +866,43 @@ rep "X12-: three messages before the ClientHello" "false"
           rfc8448_hrr_client_hello_2]` (ch2_ks [p256_bad]));;
 rep "X12: ms = [CH1; HRR] with the rejected entry (the same, directly)"
   "true" (x12q hms (ch2_ks [p256_bad]));;
+
+(* X12 and the legality of the group: a decoded entry for P-256 is not      *)
+(* enough when P-256 is not in the supported_groups of the second hello     *)
+(* (the library keeps the entry only for a curve whose slot is recorded) or *)
+(* when the policy does not allow it. The extension data of the variants    *)
+(* are registered with the decoder of the group lists.                      *)
+let grp_ext gs =
+  let n = 2 * length gs in
+  let d = [n lsr 8; n land 255] @
+          List.concat (map (fun g -> [g lsr 8; g land 255]) gs) in
+  ignore(reg_dec `tls_get_named_group_list` (bl d)
+           (mk_list(map w16 gs,`:int16`)));
+  ext 0x0a d;;
+let ch2_gs gs = ch2_with (map (fun e -> if fst(dest_pair e) = w16 0x0a
+                                        then grp_ext gs else e) ch2_exts);;
+let hcfg3 = `TlsCfg (tls_cfg_suites ex_hrr_cfg) [word 0x001d:int16]
+  (tls_cfg_certs ex_hrr_cfg)`;;
+let exit2pc cfg ch = evb (subst [ptvP,`P:tls_prims`; hms,`ms:(byte list)list`;
+   cfg,`cfg:tls_cfg`; ch,`ch:tls_client_hello`] `tls_exit_ch P cfg ms ch`);;
+let x12qc cfg ms ch = evb (subst [ptvP,`P:tls_prims`; ms,`ms:(byte list)list`;
+   cfg,`cfg:tls_cfg`; ch,`ch:tls_client_hello`] `tls_x12 P cfg ms ch`);;
+let x5q ms ch = evb (subst [ms,`ms:(byte list)list`; ch,`ch:tls_client_hello`]
+   `tls_x5 ms ch`);;
+rep "X12: P-256 entry that decodes, P-256 not in the supported_groups"
+  "true" (exit2pc `ex_hrr_cfg` (ch2_gs [0x1d]));;
+rep "X12 only: ... (tls_x12 holds, tls_x5 does not)" "true false"
+  (x12qc `ex_hrr_cfg` hms (ch2_gs [0x1d]) ^ " " ^ x5q hms (ch2_gs [0x1d]));;
+rep "X12-: ... P-256 in the supported_groups after x25519" "false"
+  (exit2pc `ex_hrr_cfg` (ch2_gs [0x1d; 0x17]));;
+rep "X12-: ... P-256 alone in the supported_groups" "false"
+  (exit2pc `ex_hrr_cfg` (ch2_gs [0x17]));;
+rep "X12: the entry decodes and P-256 is offered, the policy has x25519 only"
+  "true" (exit2pc hcfg3 ch2);;
+rep "X12: ... P-256 not offered, a policy with x25519 and P-256 (hcfg2)"
+  "true" (exit2pc hcfg2 (ch2_gs [0x1d]));;
+rep "X12-: ... P-256 offered, a policy with x25519 and P-256 (hcfg2)"
+  "false" (exit2pc hcfg2 ch2);;
 
 (* ---- 1.5 the library's decoder accepts what RFC 8446's does not           *)
 (* ----------                                                                *)

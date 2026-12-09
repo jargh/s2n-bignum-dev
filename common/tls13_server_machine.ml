@@ -178,10 +178,12 @@ let tls_hs_complete = new_definition
 (* message followed by at least one more byte (X9, tls_x9), or the first     *)
 (* message of the handshake bytes that follow the messages of the trace has  *)
 (* a complete header and is larger than the capacity of handshake.io (X10,   *)
-(* tls_x10), or a record of the bytes read has a length field above the size *)
-(* of buffer_in (X11, tls_x11), or the records accepted are followed by an   *)
-(* alert record that is a close_notify (X13, tls_x13), or the bytes read R   *)
-(* contain a complete ClientHello in one of the classes X1 to X6, X12        *)
+(* tls_x10), or a record of the bytes read does not fit in buffer_in with    *)
+(* its header (5 + its length field is above the size of buffer_in, a limit  *)
+(* of the scope: X11, tls_x11), or the records accepted are followed by an   *)
+(* alert record that is a close_notify (X13, tls_x13), or the records        *)
+(* accepted include 2^64 protected ones or more (X14, tls_x14), or the bytes *)
+(* read R contain a complete ClientHello in one of the classes X1 to X6, X12 *)
 (* (tls_exit_ch) after a legal exchange that is MAXIMAL: the server owes     *)
 (* nothing at that point (its state of A.2 is one in which it waits for the  *)
 (* client, S_START or S_WAIT_FINISHED, tls_srv_waits: the driver reads only  *)
@@ -349,17 +351,25 @@ let tls_x10 = new_definition
 (* X11: the size of buffer_in. The receive path of the image                 *)
 (* (s2n_recv_buffer_in, s2n_read_full_record) gives buffer_in the size       *)
 (* tls_rec_cap = 16384 bytes (s2n_stuffer_resize_if_empty at the first       *)
-(* receive) and compacts it (s2n_stuffer_shift) when a record does not fit   *)
-(* after the unread bytes, but it grows the stuffer, a reallocation, only    *)
-(* for a record whose length field is above that size, which the statements  *)
-(* of the receive functions exclude: a record of the bytes read whose header *)
+(* receive) and reads a record, its five-byte header and its fragment, in    *)
+(* place in it: the data of the stuffer in of the connection, which holds    *)
+(* the fragment, is at the offset 5 of the data of buffer_in (the parts      *)
+(* s2n_int_bufs and s2n_srv_in_rel of the invariant of the read driver).     *)
+(* When the header and the fragment together, 5 + the length field, do not   *)
+(* fit in tls_rec_cap bytes, the image compacts buffer_in                    *)
+(* (s2n_stuffer_shift: the data of the record is then at the offset 0) and   *)
+(* that layout no longer holds. So a record of the bytes read whose header   *)
 (* (the first five bytes of what is left of the bytes read after the records *)
-(* accepted, as for X0) has a length field above tls_rec_cap is out of       *)
-(* scope. (The plaintext maximum of RFC 8446, 5.1 is 2^14 = 16384; an        *)
-(* encrypted record may legally have up to 16640 bytes, which the class does *)
-(* not claim: the handshake records of a client are far below.) The class is *)
-(* decided on the bytes read as soon as the header has been read, before the *)
-(* fragment, like X0, and is monotone in them.                               *)
+(* accepted, as for X0) has tls_rec_cap < 5 + its length field is out of     *)
+(* scope. THIS IS A LIMIT OF THE SCOPE OF THE VERIFICATION, NOT A RULE OF    *)
+(* THE PROTOCOL: RFC 8446, 5.1 allows a plaintext fragment of up to 2^14 =   *)
+(* 16384 bytes and 5.2 an encrypted record of up to 2^14 + 256 = 16640 bytes *)
+(* (tls_plaintext_wf, tls_ciphertext_wf), so the records with a length field *)
+(* from 16380 up to 16384 (plaintext) or 16640 (encrypted) are legal, and    *)
+(* the class claims nothing after them (the handshake messages of a client   *)
+(* are far below). The class is decided on the bytes read as soon as the     *)
+(* header has been read, before the fragment, like X0, and is monotone in    *)
+(* them.                                                                     *)
 (* ------------------------------------------------------------------------- *)
 
 let tls_rec_cap = new_definition `tls_rec_cap = 16384`;;
@@ -368,7 +378,7 @@ let tls_x11 = new_definition
  `tls_x11 P cfg (R:byte list) (S:byte list) <=>
     ?ss tr ri ro rest st S0.
       tls_srv_view P cfg ss tr ri ro R rest S0 [] st F /\
-      5 <= LENGTH rest /\ tls_rec_cap < tls_num [EL 3 rest; EL 4 rest] /\
+      5 <= LENGTH rest /\ tls_rec_cap < 5 + tls_num [EL 3 rest; EL 4 rest] /\
       tls_srv_waits st /\
       S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
 
@@ -412,11 +422,33 @@ let tls_x13 = new_definition
       tls_srv_waits st /\
       S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
 
+(* ------------------------------------------------------------------------- *)
+(* X14: the sequence number of the record layer. The model numbers the       *)
+(* protected records that the server reads from 0 with a number              *)
+(* (tls_wire_in; tls_n_prot ri is the number of the next one), the library   *)
+(* with a 64-bit counter: they agree below 2^64 records. The image counts    *)
+(* the bytes read modulo 2^64 as well (wire_bytes_in is LENGTH R MOD 2^64),  *)
+(* so no invariant bounds the number of records that were read. A view that  *)
+(* has 2^64 protected records or more is out of scope: a scope limit that    *)
+(* costs nothing, since no run of the image reads that many records (they    *)
+(* are at least 2^64 times 22 bytes). As X9 to X13 the class is decided on   *)
+(* the bytes read as soon as the last of the records has been read, in a     *)
+(* state in which the server waits for the client, and is monotone in them.  *)
+(* ------------------------------------------------------------------------- *)
+
+let tls_x14 = new_definition
+ `tls_x14 P cfg (R:byte list) (S:byte list) <=>
+    ?ss tr ri ro rest st S0.
+      tls_srv_view P cfg ss tr ri ro R rest S0 [] st F /\
+      2 EXP 64 <= tls_n_prot ri /\
+      tls_srv_waits st /\
+      S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
+
 let tls_srv_exit = new_definition
  `tls_srv_exit P cfg (R:byte list) (S:byte list) <=>
     tls_x0 P cfg R S \/ tls_x7 P cfg R S \/ tls_x8 P cfg R S \/
     tls_x9 P cfg R S \/ tls_x10 P cfg R S \/ tls_x11 P cfg R S \/
-    tls_x13 P cfg R S \/
+    tls_x13 P cfg R S \/ tls_x14 P cfg R S \/
     ?ss tr ri ro rest pend st S0.
       tls_srv_view P cfg ss tr ri ro R rest S0 pend st F /\
       ~(pend = []) /\ tls_exit_msg P cfg (tls_ev_msgs tr) pend /\
@@ -618,6 +650,25 @@ let TLS_X13_MONO = prove
     ASM_REWRITE_TAC[];
     MATCH_MP_TAC TLS_IS_PREFIX_APPEND_R THEN ASM_REWRITE_TAC[]]);;
 
+let TLS_X14_MONO = prove
+ (`!P cfg R S (more:byte list) (more':byte list).
+     tls_x14 P cfg R S
+     ==> tls_x14 P cfg (APPEND R more) (APPEND S more')`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_x14] THEN
+  DISCH_THEN(X_CHOOSE_THEN `ss:byte list` (X_CHOOSE_THEN `tr:tls_ev list`
+    (X_CHOOSE_THEN `ri:tls_rec list` (X_CHOOSE_THEN `ro:tls_rec list`
+    (X_CHOOSE_THEN `rest:byte list` (X_CHOOSE_THEN `st:tls_server_state`
+    (X_CHOOSE_THEN `S0:byte list` STRIP_ASSUME_TAC))))))) THEN
+  MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`; `ri:tls_rec list`;
+    `ro:tls_rec list`; `APPEND (rest:byte list) more`; `st:tls_server_state`;
+    `S0:byte list`] THEN
+  REPEAT CONJ_TAC THENL
+   [MATCH_MP_TAC TLS_VIEW_MORE THEN ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    MATCH_MP_TAC TLS_IS_PREFIX_APPEND_R THEN ASM_REWRITE_TAC[]]);;
+
 let TLS_SRV_EXIT_MONO = prove
  (`!P cfg R S (more:byte list) (more':byte list).
      tls_srv_exit P cfg R S
@@ -631,8 +682,9 @@ let TLS_SRV_EXIT_MONO = prove
     ASM_MESON_TAC[TLS_X10_MONO];
     ASM_MESON_TAC[TLS_X11_MONO];
     ASM_MESON_TAC[TLS_X13_MONO];
+    ASM_MESON_TAC[TLS_X14_MONO];
     DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN
-    DISJ2_TAC THEN DISJ2_TAC THEN
+    DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN
     FIRST_X_ASSUM(X_CHOOSE_THEN `ss:byte list` (X_CHOOSE_THEN `tr:tls_ev list`
       (X_CHOOSE_THEN `ri:tls_rec list` (X_CHOOSE_THEN `ro:tls_rec list`
       (X_CHOOSE_THEN `rest:byte list` (X_CHOOSE_THEN `pend:byte list`
@@ -936,9 +988,9 @@ let TLS_X9_OF_PEND = prove
 (* toplevel_drivers.ml). The hypotheses come from the invariant and the      *)
 (* precondition as for TLS_X9_OF_MID. The class X11 is decided on the view   *)
 (* of the bytes before the record: TLS_X11_OF_VIEW is the exit when what is  *)
-(* left of the bytes read (rest) begins with a header with a length field    *)
-(* above tls_rec_cap, and TLS_REC_FITS_OF_VIEW the case in which the escape  *)
-(* was not taken.                                                            *)
+(* left of the bytes read (rest) begins with a header whose length field     *)
+(* makes 5 + it above tls_rec_cap, and TLS_REC_FITS_OF_VIEW the case in      *)
+(* which the escape was not taken (the header and the fragment fit).         *)
 (* ------------------------------------------------------------------------- *)
 
 let TLS_X10_OF_MID = prove
@@ -985,7 +1037,7 @@ let TLS_X11_OF_VIEW = prove
  (`!P cfg ss tr ri ro R rest S st.
      tls_srv_view P cfg ss tr ri ro R rest S [] st F /\
      tls_srv_waits st /\ S = tls_srv_wire P tr ss ro /\
-     5 <= LENGTH rest /\ tls_rec_cap < tls_num [EL 3 rest; EL 4 rest]
+     5 <= LENGTH rest /\ tls_rec_cap < 5 + tls_num [EL 3 rest; EL 4 rest]
      ==> tls_srv_exit P cfg R S`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   REWRITE_TAC[tls_srv_exit] THEN
@@ -1005,13 +1057,51 @@ let TLS_REC_FITS_OF_VIEW = prove
      tls_srv_view P cfg ss tr ri ro R rest S [] st F /\
      tls_srv_waits st /\ S = tls_srv_wire P tr ss ro /\
      ~tls_srv_exit P cfg R S /\ 5 <= LENGTH rest
-     ==> tls_num [EL 3 rest; EL 4 rest] <= tls_rec_cap`,
+     ==> 5 + tls_num [EL 3 rest; EL 4 rest] <= tls_rec_cap`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   REWRITE_TAC[GSYM NOT_LT] THEN DISCH_TAC THEN
   MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `ss:byte list`;
                 `tr:tls_ev list`; `ri:tls_rec list`; `ro:tls_rec list`;
                 `R:byte list`; `rest:byte list`; `S:byte list`;
                 `st:tls_server_state`] TLS_X11_OF_VIEW) THEN
+  ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[]);;
+
+(* The class X14 from a view: the exit when the records read include 2^64    *)
+(* protected ones or more (the sequence number of the next one is not the    *)
+(* counter of the library), and the case in which the escape was not taken:  *)
+(* the protected records of the view number less than 2^64.                  *)
+
+let TLS_X14_OF_VIEW = prove
+ (`!P cfg ss tr ri ro R rest S st.
+     tls_srv_view P cfg ss tr ri ro R rest S [] st F /\
+     tls_srv_waits st /\ S = tls_srv_wire P tr ss ro /\
+     2 EXP 64 <= tls_n_prot ri
+     ==> tls_srv_exit P cfg R S`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[tls_srv_exit] THEN
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ1_TAC THEN REWRITE_TAC[tls_x14] THEN
+  MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`; `ri:tls_rec list`;
+    `ro:tls_rec list`; `rest:byte list`; `st:tls_server_state`;
+    `S:byte list`] THEN
+  REPEAT CONJ_TAC THENL
+   [FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
+    FIRST_ASSUM ACCEPT_TAC;
+    REWRITE_TAC[tls_is_prefix] THEN EXISTS_TAC `[]:byte list` THEN
+    REWRITE_TAC[APPEND_NIL]]);;
+
+let TLS_N_PROT_FITS_OF_VIEW = prove
+ (`!P cfg ss tr ri ro R rest S st.
+     tls_srv_view P cfg ss tr ri ro R rest S [] st F /\
+     tls_srv_waits st /\ S = tls_srv_wire P tr ss ro /\
+     ~tls_srv_exit P cfg R S
+     ==> tls_n_prot ri < 2 EXP 64`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[GSYM NOT_LE] THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `ss:byte list`;
+                `tr:tls_ev list`; `ri:tls_rec list`; `ro:tls_rec list`;
+                `R:byte list`; `rest:byte list`; `S:byte list`;
+                `st:tls_server_state`] TLS_X14_OF_VIEW) THEN
   ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[]);;
 
 (* ------------------------------------------------------------------------- *)
@@ -1043,7 +1133,7 @@ let TLS_EXIT_MSG_OF_MID = prove
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   REWRITE_TAC[tls_srv_exit] THEN
   DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN
-  DISJ2_TAC THEN DISJ2_TAC THEN
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN
   MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`;
     `ri:tls_rec list`; `ro:tls_rec list`; `rest:byte list`; `u:byte list`;
     `st:tls_server_state`; `S:byte list`] THEN
