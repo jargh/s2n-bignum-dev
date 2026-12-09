@@ -40,9 +40,12 @@
 (* s2n_int_shape, s2n_int_blobs: header_in is the inline buffer of the       *)
 (* connection and `in` a view inside the live block of buffer_in), so that   *)
 (* the regions are apart from what K reads (second defect, found by the      *)
-(* prover of the lemma). The proof of S2N_RIO_ALERT_HEAD                     *)
-(* (s2n_rio_t21_head_proof.ml) shows the bits from the values that the       *)
-(* callees leave (the wipes keep bit 0 of the flags bytes).                  *)
+(* prover of the lemma). S2N_MP_KBLIND_STMT has the same facts since         *)
+(* D1b-xiv: they are taken out of its antecedent and put last, once, so that *)
+(* the statement is the one that is proved (s2n_rio_t21_kblind_proof.ml).    *)
+(* The proof of S2N_RIO_ALERT_HEAD (s2n_rio_t21_head_proof.ml) shows the     *)
+(* bits from the values that the callees leave (the wipes keep bit 0 of the  *)
+(* flags bytes).                                                             *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_t21_spec.ml";;
@@ -71,8 +74,13 @@ let S2N_RT21_KBLIND_STMT =
   let stuf = `s2n_int_bufs (conn:int64) (live:H->(int64#num)list) (h:H)
                 (s:armstate) /\
               s2n_int_shape conn s /\ s2n_int_blobs conn live h s` in
-  let ant' = list_mk_conj(conjuncts (vsubst [`130832`,`w:num`] ant) @
-                          conjuncts stuf) in
+  let is_stuf c =
+    try mem (fst(dest_const(fst(strip_comb c))))
+            ["s2n_int_bufs"; "s2n_int_shape"; "s2n_int_blobs"]
+    with Failure _ -> false in
+  let ant0 = filter (fun c -> not (is_stuf c))
+                    (conjuncts (vsubst [`130832`,`w:num`] ant)) in
+  let ant' = list_mk_conj(ant0 @ conjuncts stuf) in
   list_mk_forall(subtract vs [`w:num`],mk_imp(ant',con'));;
 
 let () = if frees S2N_RT21_KBLIND_STMT <> [] then
