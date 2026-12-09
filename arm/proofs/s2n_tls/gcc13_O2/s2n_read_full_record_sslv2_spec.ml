@@ -88,8 +88,12 @@
 (* with no bytes left to read and not alloced, buffer_in valid with its      *)
 (* data, the configuration cfg of the connection not NULL with its clock     *)
 (* callback clk and context cctx and the high water mark ihwm of in at most  *)
-(* its size (what the contract of the error blinding reads), and the regions *)
-(* that are written apart. The receive callback has the contract             *)
+(* its size (what the contract of the error blinding reads), the slot of     *)
+(* clock_gettime in the GOT (it holds cgf: the default clock reads it, so    *)
+(* the contract of the clock callback and that of the error blinding have    *)
+(* cgf as their last parameter and a fact of their preconditions about the   *)
+(* slot), and the regions that are written apart. The receive callback has   *)
+(* the contract                                                              *)
 (* s2n_recv_contract_of1 fair (s2n_io_fair.ml; fair = F is the committed     *)
 (* contract) and the error blinding the contract                             *)
 (* s2n_blinding_contract_gcc13_O2 with the contracts of the library          *)
@@ -156,7 +160,8 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_config__monotonic_clock"; "s2n_config__monotonic_clock_ctx";
    "libs2n_data"; "libs2n_data_size"; "got_errno_location"; "got_memmove";
    "got_memset"; "got_nanosleep"; "got_RAND_public_bytes";
-   "s2n_public_random"; "TLS_APPLICATION_DATA"; "S2N_ERR_CLOSED";
+   "got_clock_gettime"; "s2n_public_random"; "TLS_APPLICATION_DATA";
+   "S2N_ERR_CLOSED";
    "S2N_ERR_IO_BLOCKED"; "S2N_ERR_IO"; "tls_s2n_errno"];;
 
 let () = assert (layout "s2n_connection__header_in_data" = 1624 &&
@@ -175,7 +180,7 @@ let S2N_READ_FULL_RECORD_SSLV2_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    isize ic ifl recvf ctx wb rcl ihwm v t ma mi st pc returnaddress
    stackpointer tga errf eloc mmf msf ka kl nsf rpf cfg clk cctx
    (rko:num->R) am tlsb ea el ev io iol inp intr (outp:num->byte list)
-   (fair:bool).
+   (fair:bool) cgf.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
@@ -184,14 +189,14 @@ let S2N_READ_FULL_RECORD_SSLV2_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(recvf = word 0)
       ==> s2n_recv_contract_of1 fair recvf 256 pc tga tlsb ea el ev eloc ctx
            io iol inp outp intr) /\
-     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx cgf /\
      nanosleep_contract nsf ea el ev 4016 /\
      rand_public_bytes_contract rpf ea el ev 3904 ka kl rko /\
      s2n_public_random_contract_gcc13_O2 (word(pc + s2n_public_random)) pc
       tga rpf 3904 ka kl rko tlsb ea el ev /\
      s2n_blinding_contract_gcc13_O2
       (word(pc + s2n_connection_apply_error_blinding)) pc tga msf nsf rpf
-      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko /\
+      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko cgf /\
      ~(conn = word 0) /\ val conn + s2n_connection_size <= 2 EXP 64 /\
      ~(cfg = word 0) /\ val cfg + s2n_config_size <= 2 EXP 64 /\
      val ihwm <= val isize /\
@@ -302,6 +307,8 @@ let S2N_READ_FULL_RECORD_SSLV2_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes64(word(pc + got_nanosleep))) s = nsf /\
                read (memory :> bytes64(word(pc + got_RAND_public_bytes))) s =
                rpf /\
+               read (memory :> bytes64(word(pc + got_clock_gettime))) s =
+               cgf /\
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\

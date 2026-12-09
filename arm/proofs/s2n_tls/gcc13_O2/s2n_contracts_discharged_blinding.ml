@@ -33,10 +33,10 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_apply_error_blinding_proof.ml"
 
 let S2N_BLINDING_CONTRACT_DISCHARGE = prove
  (`!pc tga msf nsf rpf tlsb ea el ev conn cfg clk ctx fr frl ka kl
-    (ko:num->K).
+    (ko:num->K) cgf.
      s2n_blinding_contract_gcc13_O2
       (word(pc + s2n_connection_apply_error_blinding)) pc tga msf nsf rpf
-      tlsb ea el ev conn cfg clk ctx fr frl ka kl ko`,
+      tlsb ea el ev conn cfg clk ctx fr frl ka kl ko cgf`,
   REPEAT GEN_TAC THEN REWRITE_TAC[s2n_blinding_contract_gcc13_O2] THEN
   REPEAT GEN_TAC THEN
   MATCH_ACCEPT_TAC

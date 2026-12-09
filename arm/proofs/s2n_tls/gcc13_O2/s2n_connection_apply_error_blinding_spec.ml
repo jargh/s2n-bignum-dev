@@ -56,8 +56,10 @@
 (* callback clk with context ctx), and is relative to the contracts of the   *)
 (* functions outside the image that the code calls (tls_get_addr_contract,   *)
 (* memset_contract, the clock callback s2n_timer_clock_contract_gcc13_O2     *)
-(* with its own region (fr,frl), nanosleep_contract with the 4016 bytes of   *)
-(* stack that it may use, and rand_public_bytes_contract with 3904 bytes)    *)
+(* with its own region (fr,frl) and the slot of the GOT of clock_gettime     *)
+(* (cgf: the contract has it as a fact of its precondition, and so does the  *)
+(* statement), nanosleep_contract with the 4016 bytes of stack that it may   *)
+(* use, and rand_public_bytes_contract with 3904 bytes)                      *)
 (* and to the contract s2n_public_random_contract_gcc13_O2 of the function   *)
 (* s2n_public_random of the image, which has no proof (see s2n_connection_   *)
 (* apply_error_blinding_callees_spec.ml; it has the contract of the          *)
@@ -120,7 +122,7 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__write_closed"; "s2n_config_size";
    "s2n_config__max_blinding"; "s2n_config__monotonic_clock";
    "s2n_config__monotonic_clock_ctx"; "got_tls_get_addr"; "got_memset";
-   "got_nanosleep"; "got_RAND_public_bytes";
+   "got_nanosleep"; "got_RAND_public_bytes"; "got_clock_gettime";
    "data_s_s2n_stack_traces_enabled"; "libs2n_data"; "libs2n_data_size";
    "S2N_ERR_NULL"; "S2N_ERR_CANCELLED"; "S2N_ERR_CLOSED";
    "S2N_ERR_MISSING_CLIENT_CERT"; "S2N_ERR_CIPHER_NOT_SUPPORTED";
@@ -154,12 +156,12 @@ let s2n_blinding_closes_gcc13_O2 = new_definition
 let S2N_CONNECTION_APPLY_ERROR_BLINDING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
  =
  `!guard conn pc returnaddress stackpointer tga msf nsf rpf tlsb ea el ev e
-   idata hwm ifl cfg cfw mbd clk ctx bl fr frl ka kl (ko:num->K) m.
+   idata hwm ifl cfg cfw mbd clk ctx bl fr frl ka kl (ko:num->K) m cgf.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memset_contract msf ea el ev /\
-     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl ctx /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl ctx cgf /\
      nanosleep_contract nsf ea el ev 4016 /\
      rand_public_bytes_contract rpf ea el ev 3904 ka kl ko /\
      s2n_public_random_contract_gcc13_O2 (word(pc + s2n_public_random)) pc
@@ -237,6 +239,8 @@ let S2N_CONNECTION_APPLY_ERROR_BLINDING_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT
                read (memory :> bytes64(word(pc + got_nanosleep))) s = nsf /\
                read (memory :> bytes64(word(pc + got_RAND_public_bytes))) s =
                rpf /\
+               read (memory :> bytes64(word(pc + got_clock_gettime))) s =
+               cgf /\
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\
@@ -334,13 +338,13 @@ let s2n_blinding_contract_gcc13_O2 = new_definition
     (f:int64) (pc:num) (tga:int64) (msf:int64) (nsf:int64) (rpf:int64)
     (tlsb:int64) (ea:int64) (el:num) (ev:num) (conn:int64) (cfg:int64)
     (clk:int64) (ctx:int64) (fr:int64) (frl:num) (ka:int64) (kl:num)
-    (ko:num->K) <=>
+    (ko:num->K) (cgf:int64) <=>
   !guard returnaddress stackpointer e idata hwm ifl cfw mbd bl m.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memset_contract msf ea el ev /\
-     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl ctx /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl ctx cgf /\
      nanosleep_contract nsf ea el ev 4016 /\
      rand_public_bytes_contract rpf ea el ev 3904 ka kl ko /\
      s2n_public_random_contract_gcc13_O2 (word(pc + s2n_public_random)) pc
@@ -417,6 +421,8 @@ let s2n_blinding_contract_gcc13_O2 = new_definition
                read (memory :> bytes64(word(pc + got_nanosleep))) s = nsf /\
                read (memory :> bytes64(word(pc + got_RAND_public_bytes))) s =
                rpf /\
+               read (memory :> bytes64(word(pc + got_clock_gettime))) s =
+               cgf /\
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\

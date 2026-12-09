@@ -9,8 +9,9 @@
 (*                                                                           *)
 (* - s2n_timer_clock_contract_gcc13_O2 (s2n_timer_start_spec.ml) for the     *)
 (*   library's default clock s2n_default_monotonic_clock, whose own region   *)
-(*   (fr,frl) is errno (eloc,4), when the environment (ea,el) contains the   *)
-(*   GOT slot of clock_gettime and fixes it (its contents ev give the slot). *)
+(*   (fr,frl) is errno (eloc,4), given the contract of clock_gettime at cgf: *)
+(*   the contract has the GOT slot of clock_gettime, which holds cgf, as a   *)
+(*   fact of its precondition, so that nothing is assumed of the slot.       *)
 (* - The callback contracts of the extension types for the pre_shared_key    *)
 (*   extension: s2n_extension_send_should_send_contract_gcc13_O2 for         *)
 (*   s2n_server_psk_should_send (true when the chosen PSK pointer of the     *)
@@ -129,35 +130,15 @@ let S2N_CD1_FIELD_TAC rule k =
 let S2N_CD1_TIMER_CLOCK_DEFAULT = prove
  (`!pc cgf eloc ea el ev ctx.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     s2n_default_monotonic_clock_clock_gettime_contract cgf eloc ea el ev /\
-     (!s. read (memory :> bytes(ea,el)) s = ev
-          ==> read (memory :> bytes64(word(pc + got_clock_gettime))) s =
-              cgf) /\
-     contained (word(pc + got_clock_gettime),8) (ea,el)
+     s2n_default_monotonic_clock_clock_gettime_contract cgf eloc ea el ev
      ==> s2n_timer_clock_contract_gcc13_O2
           (word(pc + s2n_default_monotonic_clock)) 256 pc ea el ev eloc 4
-          ctx`,
+          ctx cgf`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   REWRITE_TAC[s2n_timer_clock_contract_gcc13_O2; ALL] THEN
   MAP_EVERY X_GEN_TAC
    [`out:int64`; `returnaddress:int64`; `stackpointer:int64`] THEN
   STRIP_TAC THEN
-  SUBGOAL_THEN
-   `!a:int64 m. nonoverlapping (a,m) (ea:int64,el)
-                ==> nonoverlapping (a,m)
-                     (word(pc + got_clock_gettime):int64,8)`
-  ASSUME_TAC THENL
-   [REPEAT STRIP_TAC THEN MATCH_MP_TAC NONOVERLAPPING_SUBREGIONS THEN
-    MAP_EVERY EXISTS_TAC [`a:int64`; `m:num`; `ea:int64`; `el:num`] THEN
-    ASM_REWRITE_TAC[S2N_CD1_CONTAINED_REFL];
-    ALL_TAC] THEN
-  SUBGOAL_THEN
-   `nonoverlapping (word_sub stackpointer (word 256),256)
-                   (word(pc + got_clock_gettime):int64,8) /\
-    nonoverlapping (eloc:int64,4) (word(pc + got_clock_gettime):int64,8)`
-  STRIP_ASSUME_TAC THENL
-   [CONJ_TAC THEN FIRST_X_ASSUM MATCH_MP_TAC THEN ASM_REWRITE_TAC[];
-    ALL_TAC] THEN
   MP_TAC(SPECL
    [`out:int64`; `pc:num`; `returnaddress:int64`; `stackpointer:int64`;
     `cgf:int64`; `eloc:int64`; `ea:int64`; `el:num`; `ev:num`]

@@ -21,7 +21,9 @@
 (* s2n_timer_clock_contract_gcc13_O2 of s2n_timer_start_spec.ml, which does  *)
 (* not specify the time t that it stores (so the statement only says that    *)
 (* there is one) nor its result (so the result is 0 or -1). The function     *)
-(* uses 48 bytes of stack for its frame and 256 more for the callback.       *)
+(* uses 48 bytes of stack for its frame and 256 more for the callback. The   *)
+(* contract has the slot of the GOT of clock_gettime (cgf) as a fact of its  *)
+(* precondition, as in s2n_timer_start_spec.ml, and so does the statement.   *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -34,24 +36,27 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_timer_start_spec.ml";;
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_timer_elapsed"; "s2n_config__monotonic_clock";
    "s2n_config__monotonic_clock_ctx"; "s2n_config_size";
-   "S2N_ERR_CANCELLED"];;
+   "S2N_ERR_CANCELLED"; "got_clock_gettime"];;
 
 let S2N_TIMER_ELAPSED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
  `!config timer nanoseconds clk ctx time0 pc returnaddress stackpointer tga
-   tlsb ea el ev fr frl.
+   tlsb ea el ev fr frl cgf.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
-     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl ctx /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl ctx cgf /\
      ALL (nonoverlapping (word_sub stackpointer (word 304),304))
          [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
+          word(pc + got_clock_gettime),8;
           word(pc + data_s_s2n_stack_traces_enabled),1;
           tlsb,libs2n_tls_size; ea,el; fr,frl; timer,8] /\
      ALL (nonoverlapping (tlsb,libs2n_tls_size))
          [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
+          word(pc + got_clock_gettime),8;
           word(pc + data_s_s2n_stack_traces_enabled),1; ea,el; fr,frl] /\
      ALL (nonoverlapping (fr,frl))
          [word pc,libs2n_size; word(pc + got_tls_get_addr),8;
+          word(pc + got_clock_gettime),8;
           word(pc + data_s_s2n_stack_traces_enabled),1; ea,el] /\
      ALL (nonoverlapping (timer,8)) [word pc,libs2n_size; fr,frl] /\
      ALL (nonoverlapping (nanoseconds,8))
@@ -71,6 +76,8 @@ let S2N_TIMER_ELAPSED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                       (word s2n_config__monotonic_clock_ctx))) s = ctx /\
                read (memory :> bytes64 timer) s = time0 /\
                read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga /\
+               read (memory :> bytes64(word(pc + got_clock_gettime))) s =
+               cgf /\
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\

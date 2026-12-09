@@ -643,7 +643,7 @@ let s2n_bek_subs =
                      `ctx:int64`;
                      `pc:num`; `read X30 s`; `read SP s`; `tga:int64`;
                      `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`;
-                     `fr:int64`; `frl:num`; `e:int32`] k THEN
+                     `fr:int64`; `frl:num`; `cgf:int64`; `e:int32`] k THEN
              s2n_bek_resolve_tac)];;
 let s2n_bek_run_stop stops =
   s2n_bek_run_tac (s2n_bek_ex,s2n_bek_subs) stops;;
@@ -663,7 +663,7 @@ let s2n_bek_intro_tac =
     `idata:int64`; `hwm:int32`; `ifl:byte`; `cfg:int64`; `cfw:int32`;
     `mbd:int32`; `clk:int64`; `ctx:int64`; `bl:int32`; `fr:int64`;
     `frl:num`; `ka:int64`; `kl:num`; `ko:num->K`;
-    `m:num`] THEN
+    `m:num`; `cgf:int64`] THEN
   REWRITE_TAC[ALL; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
   DISCH_THEN(fun th ->
     let aligned,rest = CONJ_PAIR th in

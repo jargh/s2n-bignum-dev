@@ -115,8 +115,10 @@
 (* takes the contracts of the library functions that the code calls: the     *)
 (* monotonic clock callback clk of the configuration (called with the        *)
 (* context cctx; its own region is the errno location (eloc,4), as for the   *)
-(* default clock), nanosleep and RAND_public_bytes (with their GOT slots nsf *)
-(* and rpf and the decoder rko of AWS-LC's region), and the contract         *)
+(* default clock, and the slot of the GOT of clock_gettime, which holds cgf  *)
+(* and which the default clock reads, is a fact of the precondition),        *)
+(* nanosleep and RAND_public_bytes (with their GOT slots nsf and rpf and the *)
+(* decoder rko of AWS-LC's region), and the contract                         *)
 (* s2n_public_random_contract_gcc13_O2 of s2n_public_random, which has no    *)
 (* proof: the rejection loop of that function ends only if the random        *)
 (* generator does not return rejected numbers for ever, so that a final      *)
@@ -238,8 +240,9 @@ let () = List.iter (fun n -> ignore(layout n))
    "S2N_ERR_CLOSED"; "S2N_ERR_IO_BLOCKED"; "S2N_ERR_IO";
    "S2N_ERR_EARLY_DATA_TRIAL_DECRYPT"; "S2N_ERR_MAX_INNER_PLAINTEXT_SIZE";
    "S2N_ERR_STUFFER_OUT_OF_DATA"; "s2n_public_random"; "got_nanosleep";
-   "got_RAND_public_bytes"; "s2n_config_size"; "s2n_config__monotonic_clock";
-   "s2n_config__monotonic_clock_ctx"; "s2n_connection__config"];;
+   "got_RAND_public_bytes"; "got_clock_gettime"; "s2n_config_size";
+   "s2n_config__monotonic_clock"; "s2n_config__monotonic_clock_ctx";
+   "s2n_connection__config"];;
 
 let () = assert (layout "s2n_connection__client" = 576 &&
                  layout "s2n_connection__server" = 584 &&
@@ -378,7 +381,7 @@ let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    (rko:num->R)
    (OPEN:num->byte list->byte list->byte list->byte list->
          (byte list)option)
-   am tlsb ea el ev io iol inp intr.
+   am tlsb ea el ev io iol inp intr cgf.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
@@ -387,14 +390,14 @@ let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(recvf = word 0)
       ==> s2n_connection_recv_stuffer_recv_contract_gcc13_O2 recvf 256 pc
            tga tlsb ea el ev eloc ctx io iol inp intr) /\
-     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx cgf /\
      nanosleep_contract nsf ea el ev 4016 /\
      rand_public_bytes_contract rpf ea el ev 3904 ka kl rko /\
      s2n_public_random_contract_gcc13_O2 (word(pc + s2n_public_random)) pc
       tga rpf 3904 ka kl rko tlsb ea el ev /\
      s2n_blinding_contract_gcc13_O2
       (word(pc + s2n_connection_apply_error_blinding)) pc tga msf nsf rpf
-      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko /\
+      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko cgf /\
      (c = word(pc + data_s2n_null_cipher)
       ==> evp_md_ctx_md_contract mdf ea el ev sk ka kl mdr mds /\
           evp_md_ctx_size_contract szf ea el ev sk ka kl mdr HL /\
@@ -641,6 +644,8 @@ let S2N_READ_FULL_RECORD_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes64(word(pc + got_nanosleep))) s = nsf /\
                read (memory :> bytes64(word(pc + got_RAND_public_bytes))) s =
                rpf /\
+               read (memory :> bytes64(word(pc + got_clock_gettime))) s =
+               cgf /\
                read (memory :> bytes64(word(pc + got_EVP_MD_CTX_md))) s =
                mdf /\
                read (memory :> bytes64(word(pc + got_EVP_MD_CTX_size))) s =
