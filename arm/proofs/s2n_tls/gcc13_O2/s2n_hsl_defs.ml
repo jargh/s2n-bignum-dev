@@ -73,7 +73,8 @@ let s2n_hsl_int_bufs_nohio = new_definition
                  (word_add conn (word s2n_connection__buffer_in))) s
      and bsz = val(read (memory :> bytes32
                  (word_add conn (word (s2n_connection__buffer_in + 8)))) s)
-     in ind = word 0 \/ (ind = word_add bd (word 5) /\ insz + 5 <= bsz))`;;
+     in (ind = word 0 \/ (ind = word_add bd (word 5) /\ insz + 5 <= bsz)) /\
+        (~(bd = word 0) ==> bsz = 16384))`;;
 
 let S2N_HSL_INT_BUFS_SPLIT = prove
  (`!(conn:int64) (live:H->(int64#num)list) (h:H) (s:armstate).
@@ -569,7 +570,7 @@ let s2n_hs_ccs_send_contract_rep = new_definition
                     (read X0 s = word 0xffffffff \/
                      read X0 s = word 0 /\
                      s2n_hsl_keepo conn s = kepto /\
-                     s2n_srv_io_ccs conn s /\
+                     s2n_srv_io_msg conn [word 1] s /\
                      s2n_srv_inv_send_in pc imp hs12 sm12 pkv ka kl mds mdr
                        blkv aeadv cipv kv P cfg conn recvf sendf rctx sctx io
                        iol inpf outpf live h'
@@ -893,7 +894,19 @@ let s2n_hs_recv_contract_rep = new_definition
                s2n_srv_io_body conn body s /\
                s2n_hsl_hio_ok conn live h (tls_g_tr g) s /\
                foot stackpointer h g body s /\
-               s2n_hsl_keepv conn s = kept)
+               s2n_hsl_keepv conn s = kept /\
+               (let t = val(read (memory :> bytes32 (word_add conn
+                              (word s2n_connection__handshake__handshake_type)
+                              )) s)
+                and mn = val(read (memory :> bytes32 (word_add conn
+                              (word s2n_connection__handshake__message_number)
+                              )) s) in
+                tls13_sm_writer_gcc13_O2
+                  (EL mn (tls13_handshake_row_gcc13_O2 t)) = 67 /\
+                tls13_sm_record_type_gcc13_O2
+                  (EL mn (tls13_handshake_row_gcc13_O2 t)) = TLS_HANDSHAKE /\
+                mt = word(tls13_sm_message_type_gcc13_O2
+                  (EL mn (tls13_handshake_row_gcc13_O2 t)))))
           (\s. read PC s = returnaddress /\
                ?h'. heap_repr h' s /\
                     MEM (conn,s2n_connection_size) (live h') /\

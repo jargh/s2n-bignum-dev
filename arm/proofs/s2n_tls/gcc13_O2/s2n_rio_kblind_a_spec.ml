@@ -63,7 +63,8 @@ let s2n_rka_dec : string =
         ["pkv"; "aeadv"; "blkv"; "cipv"; "kv"] @ [s2n_rka_dec_mdr]);;
 
 (* the last conjunct of s2n_int_hashes at the state st: the HMAC state of    *)
-(* the record MAC of the initial parameters                                  *)
+(* the record MAC of the initial parameters, with its four contexts apart    *)
+(* from the eight contexts of the handshake hashes (D1b-xiv, B2)             *)
 let s2n_rka_mac_at (st:string) : string =
   "(let ini = read (memory :> bytes64 \
       (word_add conn (word s2n_connection__initial))) " ^ st ^ " in \
@@ -71,7 +72,12 @@ let s2n_rka_mac_at (st:string) : string =
       s2n_hmac_keyed_gcc13_O2 pc mds mdr (tls_p_H P) \
         (read (memory :> bytes(ka,kl)) " ^ st ^ ") \
         (word_add ini (word s2n_crypto_parameters__client_record_mac)) \
-        ictx ikctx octx okctx 0 mkey " ^ st ^ ")";;
+        ictx ikctx octx okctx 0 mkey " ^ st ^ " /\\ \
+      ALL (\\q. ~MEM q (s2n_handshake_hashes_ctxs_gcc13_O2 \
+            (\\a. read (memory :> bytes64 (word_add (read (memory :> bytes64 \
+              (word_add conn (word s2n_connection__handshake__hashes))) " ^
+  st ^ ") (word (if a = 0 then 440 + 32 else 56 * (a - 1) + 32)))) " ^
+  st ^ "))) [ictx; ikctx; octx; okctx])";;
 
 let S2N_RIO_KBLIND_A_STMT =
   s2n_rio_kb_stmt ""

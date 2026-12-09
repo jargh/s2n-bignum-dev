@@ -42,7 +42,13 @@
 (* regions: the lemma is for the states in which it does not (s2n_drv_in_rec *)
 (* says so inside the function). The other bits of these bytes               *)
 (* (s2n_int_blobs: the growable and tainted bits) are read by the stuffer    *)
-(* part of the invariant, which is not in s2n_mp_K.                          *)
+(* part of the invariant, which is not in s2n_mp_K. The antecedent has that  *)
+(* stuffer part (s2n_int_bufs, s2n_int_shape, s2n_int_blobs; D1b-xiv, found  *)
+(* by the prover of the lemma for the record reader): the last region of     *)
+(* s2n_mp_wbuf is read through pointers of the state (the data and the high  *)
+(* water mark of `in`), and without the facts of the stuffers (`in` is a     *)
+(* view inside the live block of buffer_in) it could cover bytes that K      *)
+(* reads, e.g. the struct of the stored hello.                               *)
 (*                                                                           *)
 (* s2n_mp_K is the invariant of the head (s2n_drv_head), of the state inside *)
 (* s2n_handshake_message_process (s2n_drv_inv_mid) and of the call of a      *)
@@ -341,6 +347,8 @@ let S2N_MP_KBLIND_STMT =
     heap_repr h s /\
     ~bit 0 (read (memory :> bytes8
               (word_add conn (word s2n_connection__in__alloced))) s) /\
+    s2n_int_bufs conn live h s /\ s2n_int_shape conn s /\
+    s2n_int_blobs conn live h s /\
     s2n_mp_K pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg conn
       recvf sendf rctx sctx io iol inpf outpf live h g s
     ==> s2n_hsl_blind

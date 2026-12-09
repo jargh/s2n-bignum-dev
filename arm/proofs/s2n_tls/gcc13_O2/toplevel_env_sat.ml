@@ -25,6 +25,12 @@
 (* bundle at the window s2n_skw (H-SK in toplevel_env.ml); the contract of   *)
 (* s2n_public_random (s2n_lib_rng, an image function) is vacuous in the     *)
 (* first witness and not in the second (its code is the image's).            *)
+(*                                                                           *)
+(* D1b-xiv (a238): s2n_lib_vcs (toplevel_env.ml, H-NOFAIL: the library does  *)
+(* not fail in the decoder of a key share) is a conjunct of the bundle but   *)
+(* not of s2n_lib_small, so that the first witness satisfies it (vacuously)  *)
+(* and the second does not contain it: the code mov x0,#0 ; ret cannot meet  *)
+(* it.                                                                       *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_env.ml";;
@@ -47,9 +53,9 @@ let env_sat_str tm =
 let env_sat_unfold_defs =
   [s2n_srv_env_lib; s2n_srv_env_stack; s2n_lib_prims; s2n_lib_digest;
    s2n_lib_aead; s2n_lib_kex; s2n_lib_sign; s2n_lib_misc; s2n_lib_libc;
-   s2n_lib_small; s2n_lib_ks; s2n_lib_rng;
+   s2n_lib_small; s2n_lib_ks; s2n_lib_vcs; s2n_lib_vc; s2n_lib_rng;
    s2n_lib_ties; s2n_srv_apart_fixed; s2n_srv_apart_stack;
-   s2n_hash_sizes_law];;
+   s2n_hash_sizes_law; s2n_hfr_hlaw];;
 
 let env_sat_bundle_th =
   REWRITE_RULE (env_sat_unfold_defs @ [ALLPAIRS; ALL; ALL_APPEND])
@@ -128,7 +134,9 @@ let S2N_ENV_SAT_TERM =
     (\(h:H). []:(int64#num)list) (\(h:H) (n:num). (word 0:int64,h))
     (\(h:H) (p:int64). h)
     (\(m:num) (p:int64) (a:num) (bs:byte list). F) (\(m:num). @x:K. T)
-    (\(a:num). word 0:int64) (\(a:num) (m:byte list). []:byte list)
+    (\(a:num). word 0:int64)
+    (\(a:num) (m:byte list). REPLICATE (EL a s2n_hash_digest_sizes_gcc13_O2)
+                                       (word 0:byte))
     (\(a:num). EL a s2n_hash_digest_sizes_gcc13_O2)
     (\(m:num) (p:int64). NONE:(num#byte list)option)
     (\(m:num) (p:int64). NONE:num option)

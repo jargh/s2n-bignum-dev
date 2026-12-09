@@ -161,7 +161,11 @@ let s2n_fpl_fresh_c = new_definition
      word_add conn (word s2n_connection__client_hello),832;
      word_add conn
        (word s2n_connection__handshake_params__peer_sig_scheme_list__len),1;
-     word_add conn (word(s2n_connection__server_name + 255)),1]`;;
+     word_add conn (word(s2n_connection__server_name + 255)),1;
+     word_add conn
+       (word (s2n_connection__kex_params__client_kem_group_params + 16)),72;
+     word_add conn
+       (word (s2n_connection__kex_params__client_kem_group_params + 96)),8]`;;
 
 let s2n_fpl_fresh_sni = new_definition
  `s2n_fpl_fresh_sni (conn:int64) (s:armstate) : (int64#num)list =
@@ -865,6 +869,12 @@ let s2n_fpl_hi_stuffer = new_definition
 
 (* the fields of the connection that s2n_int_heap reads: the six stuffers,  *)
 (* the pointers to the blocks that the connection owns and the stored hello *)
+(*                                                                           *)
+(* D1b-xiv (a210): handshake.io has no flags byte in the list (the byte at  *)
+(* 36 of its stuffer, the two forms): s2n_owned does not read it (the        *)
+(* stuffer owns its blob whatever the byte says: the handlers of the         *)
+(* messages write it) and nothing else of s2n_int_heap does; the other five  *)
+(* stuffers keep theirs (s2n_owned reads their alloced bit).                 *)
 let s2n_fpl_hi_c = new_definition
  `s2n_fpl_hi_c (conn:int64) : (int64#num)list =
     APPEND (s2n_fpl_hi_stuffer conn s2n_connection__header_in)
@@ -872,7 +882,17 @@ let s2n_fpl_hi_c = new_definition
       (APPEND (s2n_fpl_hi_stuffer conn s2n_connection__in)
        (APPEND (s2n_fpl_hi_stuffer conn s2n_connection__out)
         (APPEND (s2n_fpl_hi_stuffer conn s2n_connection__alert_in)
-         (APPEND (s2n_fpl_hi_stuffer conn s2n_connection__handshake__io)
+         (APPEND
+           [word_add conn (word s2n_connection__handshake__io),8;
+            word_add (word_add conn (word s2n_connection__handshake__io))
+              (word 8),4;
+            word_add (word_add conn (word s2n_connection__handshake__io))
+              (word 12),4;
+            word_add (word_add conn (word s2n_connection__handshake__io))
+              (word 16),1;
+            word_add conn (word (s2n_connection__handshake__io + 8)),4;
+            word_add conn (word (s2n_connection__handshake__io + 12)),4;
+            word_add conn (word (s2n_connection__handshake__io + 16)),1]
           [word_add conn (word s2n_connection__prf_space),8;
            word_add conn (word s2n_connection__handshake__hashes),8;
            word_add conn (word s2n_connection__initial),8;

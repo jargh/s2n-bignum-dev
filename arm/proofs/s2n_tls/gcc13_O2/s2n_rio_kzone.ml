@@ -1143,7 +1143,11 @@ let s2n_rkz_fpl_fresh_c = new_definition
      word_add conn (word s2n_connection__client_hello),832;
      word_add conn
        (word s2n_connection__handshake_params__peer_sig_scheme_list__len),1;
-     word_add conn (word(s2n_connection__server_name + 255)),1]`;;
+     word_add conn (word(s2n_connection__server_name + 255)),1;
+     word_add conn
+       (word (s2n_connection__kex_params__client_kem_group_params + 16)),72;
+     word_add conn
+       (word (s2n_connection__kex_params__client_kem_group_params + 96)),8]`;;
 
 let s2n_rkz_fpl_fresh = new_definition
  `s2n_rkz_fpl_fresh (conn:int64) (s:armstate) : (int64#num)list =

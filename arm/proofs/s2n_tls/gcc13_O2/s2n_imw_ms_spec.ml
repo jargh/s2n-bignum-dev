@@ -143,7 +143,8 @@ let s2n_ims_bufs = new_definition
                  (word_add conn (word s2n_connection__buffer_in))) s
      and bsz = val(read (memory :> bytes32
                  (word_add conn (word (s2n_connection__buffer_in + 8)))) s)
-     in ind = word 0 \/ (ind = word_add bd (word 5) /\ insz + 5 <= bsz))`;;
+     in (ind = word 0 \/ (ind = word_add bd (word 5) /\ insz + 5 <= bsz)) /\
+        (~(bd = word 0) ==> bsz = 16384))`;;
 
 (* the blob of out, as s2n_int_out has it *)
 let s2n_ims_outk = new_definition

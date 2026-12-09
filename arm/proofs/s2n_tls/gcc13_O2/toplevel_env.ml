@@ -24,6 +24,7 @@
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_mem.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_io_fair.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_public_random_contract_ek.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_lib_vc_hvc_spec.ml";;
 
 let () = ignore(layout "s2n_public_random");;
 
@@ -164,6 +165,15 @@ let s2n_hash_sizes_law = new_definition
  `s2n_hash_sizes_law (HL:num->num) <=>
     HL 1 = 16 /\ HL 2 = 20 /\ HL 3 = 28 /\ HL 4 = 32 /\ HL 5 = 48 /\
     HL 6 = 64 /\ HL 7 = 36 /\ HL 8 = 64`;;
+
+(* D1b-xiv (a205): the digests of the algorithms 1 to 7 of H have the        *)
+(* lengths HL (the contracts of the digest group give the length of the      *)
+(* digest only for the calls that succeed, and the transcript after a        *)
+(* HelloRetryRequest has 4 + LENGTH (H a CH1) bytes of the first hello).     *)
+
+let s2n_hfr_hlaw = new_definition
+ `s2n_hfr_hlaw (H:tls_hashf) (HL:num->num) <=>
+    !a x. 1 <= a /\ a <= 7 ==> LENGTH (H a x) = HL a`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The contracts of the digest group, for the imports at imp "NAME".         *)
@@ -476,6 +486,12 @@ let s2n_lib_prims = new_definition
 (* the lookup in the domain-name map: 4096 less 352), and RAND_public_bytes  *)
 (* and nanosleep, which the error blinding takes at 3904 and 4016 (the       *)
 (* lemmas S2N_SKM3_* of s2n_skmono3_spec.ml give those windows).             *)
+(*                                                                           *)
+(* D1b-xiv (a238): s2n_lib_vcs, below, is a conjunct of s2n_srv_env_lib of   *)
+(* its own, not part of s2n_lib_ks: s2n_lib_small is in the second witness   *)
+(* of toplevel_env_sat.ml, whose contracts are proved by running the code    *)
+(* mov x0,#0 ; ret, and the contracts of the decoder of a key share cannot   *)
+(* be met by it (they say that the library does not fail).                   *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_lib_ks = new_definition
@@ -523,6 +539,25 @@ let s2n_lib_small = new_definition
     rand_public_bytes_contract (imp "RAND_public_bytes") ea el ev skw ka kl
       rko /\
     nanosleep_contract (imp "nanosleep") ea el ev skw`);;
+
+(* D1b-xiv (a238, H_VC, H-NOFAIL): s2n_lib_vc (s2n_lib_vc_hvc_spec.ml),     *)
+(* seven contracts of the functions that the decoder of a point of a key     *)
+(* share calls (EVP_PKEY_new, EVP_PKEY_set_type for X25519, EVP_PKEY_set1_   *)
+(* tls_encodedpoint with the verdict ptv and the key, the creation and the   *)
+(* set-up of the context of an EC curve and EVP_PKEY_paramgen): one ensures  *)
+(* each, with the post of the generic contract and no failure of the         *)
+(* library, at the window s2n_skw. This is the named deployment hypothesis   *)
+(* H-NOFAIL: no resource failure (allocation) in decoding a key share;       *)
+(* without it the image skips a valid share and answers with a               *)
+(* HelloRetryRequest where the server of RFC 8446 sends a ServerHello. Each  *)
+(* contract implies the generic one at the arguments of its precondition.    *)
+
+let s2n_lib_vcs = new_definition
+ (subst [mk_small_numeral s2n_skw, `skw:num`]
+ `s2n_lib_vcs (imp:string->int64) (ea:int64) (el:num) (ev:num) (ka:int64)
+    (kl:num) (kv:num->int64->kex_obj option) (kko:num->M) (pt:tls_ptf)
+    (ptv:num->byte list->bool) <=>
+    s2n_lib_vc imp ea el ev skw ka kl kv kko pt ptv tls_nid_share_size`);;
 
 (* ------------------------------------------------------------------------- *)
 (* THE RANDOM NUMBER FUNCTION OF THE IMAGE: s2n_public_random(bound, out)    *)
@@ -805,7 +840,7 @@ let s2n_srv_env_lib = new_definition
       cipv ao aeads SEAL OPEN kv kko pub pt dh ptv kct kss pkv scv mpc ksz
       sko SIGN dps xv xo dhv dho rko ro tl tt /\
     ALL (\(a:int64,n:num). val a + n < 2 EXP 64) regions /\
-    s2n_aead_len_law SEAL /\ s2n_hash_sizes_law HL /\
+    s2n_aead_len_law SEAL /\ s2n_hash_sizes_law HL /\ s2n_hfr_hlaw H HL /\
     (~(recvf = word 0)
      ==> s2n_recv_contract_of1 fair_r recvf cbw pc (imp "__tls_get_addr")
            tlsb ea el ev eloc rctx io iol inpf outpf intr) /\
@@ -813,6 +848,7 @@ let s2n_srv_env_lib = new_definition
      ==> s2n_send_contract_of1 fair_w sendf cbw pc (imp "__tls_get_addr")
            tlsb ea el ev eloc sctx io iol inpf outpf intr) /\
     s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions /\
+    s2n_lib_vcs imp ea el ev ka kl kv kko pt ptv /\
     s2n_lib_small imp ea el ev ka kl mdr mo mds H HL aeadv blkv cipv ao aeads
       SEAL OPEN kv kko pt rko regions heap_repr live alloc free /\
     s2n_lib_rng pc imp ea el ev ka kl rko tlsb`;;

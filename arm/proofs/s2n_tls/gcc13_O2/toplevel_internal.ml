@@ -258,6 +258,12 @@ let s2n_int_stuffer = new_definition
     rc <= wc /\ wc <= hwm /\ hwm <= size /\
     (bit 0 fl ==> data = word 0 \/ MEM (data,size) (live h))`;;
 
+(* D1b-xiv (a228): the last conjunct: a block of buffer_in has 16384 bytes  *)
+(* (tls_rec_cap, the size that the first receive gives it with the function  *)
+(* s2n_stuffer_resize_if_empty): the image grows it only for a record whose  *)
+(* header and fragment do not fit, 5 + length > 16384, which is the exit     *)
+(* class X11.                                                                *)
+
 let s2n_int_bufs = new_definition
  `s2n_int_bufs (conn:int64) (live:H->(int64#num)list) (h:H)
               (s:armstate) <=>
@@ -273,7 +279,8 @@ let s2n_int_bufs = new_definition
                  (word_add conn (word s2n_connection__buffer_in))) s
      and bsz = val(read (memory :> bytes32
                  (word_add conn (word (s2n_connection__buffer_in + 8)))) s)
-     in ind = word 0 \/ (ind = word_add bd (word 5) /\ insz + 5 <= bsz))`;;
+     in (ind = word 0 \/ (ind = word_add bd (word 5) /\ insz + 5 <= bsz)) /\
+        (~(bd = word 0) ==> bsz = 16384))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* handshake.io, the stuffer that the handlers of the messages write: it     *)
@@ -523,6 +530,13 @@ let s2n_int_ch = new_definition
 (* NONE, whose four digest contexts are objects of AWS-LC                    *)
 (* (s2n_hmac_keyed_gcc13_O2): the record reader of the plaintext records     *)
 (* keeps it.                                                                 *)
+(* D1b-xiv (a205, a228): inside the existential, the four contexts are not   *)
+(* among the eight contexts of the handshake hashes (ctx 0 to ctx 7: the     *)
+(* forward-only frames of the digest group, s2n_hmac_frame, exclude only     *)
+(* the contexts that a call updates; without this fact the keyed state is    *)
+(* lost after one hash update). The four contexts are pairwise distinct and  *)
+(* not NULL by s2n_hmac_ctxs_gcc13_O2, the eight by s2n_handshake_hashes_    *)
+(* gcc13_O2.                                                                 *)
 
 let s2n_int_hashes = new_definition
  `s2n_int_hashes (pc:num) (mds:num->int64)
@@ -558,7 +572,9 @@ let s2n_int_hashes = new_definition
        s2n_hmac_keyed_gcc13_O2 pc mds mdr (tls_p_H P)
          (read (memory :> bytes(ka,kl)) s)
          (word_add ini (word s2n_crypto_parameters__client_record_mac))
-         ictx ikctx octx okctx 0 mkey s)`;;
+         ictx ikctx octx okctx 0 mkey s /\
+       ALL (\q. ~MEM q (s2n_handshake_hashes_ctxs_gcc13_O2 ctx))
+           [ictx; ikctx; octx; okctx])`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The secrets at their slots (48 bytes each in the connection; the secret   *)
@@ -940,6 +956,14 @@ let s2n_sni_ptr = new_definition
         (word(s2n_connection__handshake_params__exact_sni_matches +
               8 * k)))) s`;;
 
+(* D1b-xiv (a238): the last two items of the first conjunct (before the     *)
+(* first hello): the 72 bytes of the three blobs of the client's KEM         *)
+(* parameters (conn + 784) and the key slot of the curve of its KEM group    *)
+(* (conn + 864) are zero (the connection is new or wiped, and the policy has *)
+(* no KEM group). They are NOT claimed after the first hello: the callbacks  *)
+(* of a hello prove of that region only the pointers at 768, 776 and 856 and *)
+(* that the slot at 864 holds a key or NULL (the key share callback).        *)
+
 let s2n_int_fresh = new_definition
  `s2n_int_fresh (conn:int64) (ms:(byte list)list) (s:armstate) <=>
     let chs = FILTER (\m. ~(m = []) /\ HD m = tls_msg_client_hello) ms in
@@ -978,7 +1002,18 @@ let s2n_int_fresh = new_definition
               s2n_connection__kex_params__client_ecc_evp_params +
               s2n_ecc_evp_params__evp_pkey] /\
          read (memory :> bytes
-           (word_add conn (word s2n_connection__client_hello),832)) s = 0) /\
+           (word_add conn (word s2n_connection__client_hello),832)) s = 0 /\
+         read (memory :> bytes8
+           (word_add conn
+             (word s2n_connection__actual_protocol_version))) s = word 0 /\
+         read (memory :> bytes
+           (word_add conn
+             (word (s2n_connection__kex_params__client_kem_group_params +
+                    16)),72)) s = 0 /\
+         read (memory :> bytes64
+           (word_add conn
+             (word (s2n_connection__kex_params__client_kem_group_params +
+                    96)))) s = word 0) /\
     (~(chs = []) ==> ~bit 2 fl /\ ~bit 5 fl) /\
     (tls_has_hrr ms /\ LENGTH chs = 1
      ==> ~bit 4 fl /\
@@ -996,7 +1031,11 @@ let s2n_int_fresh = new_definition
     ((chs = [] \/ (tls_has_hrr ms /\ LENGTH chs = 1))
      ==> ~bit 0 (read (memory :> bytes8
            (word_add conn
-             (word s2n_connection__handshake__client_hello_received))) s)) /\
+             (word s2n_connection__handshake__client_hello_received))) s) /\
+         ~bit s2n_connection__handshake__renegotiation_bit
+           (read (memory :> bytes8
+             (word_add conn
+               (word s2n_connection__handshake__renegotiation))) s)) /\
     (~(chs = [])
      ==> (let msc = s2n_connection__kex_params__mutually_supported_curves in
           ALL (\j. let p = read (memory :> bytes64

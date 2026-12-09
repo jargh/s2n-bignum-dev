@@ -1102,7 +1102,7 @@ let S2N_HCP_INT_BUFS = prove
     FIRST (map (fun off ->
       s2n_hcp_stuffer_step off THEN FIRST_ASSUM ACCEPT_TAC)
       [1632; 1672; 1712; 1752; 1816; 1872]);
-    S2N_HCP_KEEP_TAC THEN FIRST_ASSUM ACCEPT_TAC]);;
+    S2N_HCP_KEEP_TAC THEN REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC]);;
 
 (* ------------------------------------------------------------------------- *)
 (* The output buffer.                                                        *)
@@ -1571,22 +1571,40 @@ let S2N_HCP_INT_HASHES = prove
         (X_CHOOSE_THEN `ikctx:int64`
           (X_CHOOSE_THEN `octx:int64`
             (X_CHOOSE_THEN `okctx:int64`
-              (X_CHOOSE_THEN `mkey:byte list` ASSUME_TAC))))) THEN
+              (X_CHOOSE_THEN `mkey:byte list` STRIP_ASSUME_TAC))))) THEN
       MAP_EVERY EXISTS_TAC [`ictx:int64`; `ikctx:int64`; `octx:int64`;
                             `okctx:int64`; `mkey:byte list`] THEN
-      MP_TAC(SPECL [`pc:num`; `mds:num->int64`;
-                    `mdr:num->int64->num->byte list->bool`;
-                    `tls_p_H P:num->byte list->byte list`;
-                    `read (memory :> bytes(ka,kl)) s0`;
-                    `read (memory :> bytes(ka,kl)) s1`;
-                    `read (memory :> bytes64
-                       (word_add conn (word s2n_connection__initial))) s0`;
-                    `ictx:int64`; `ikctx:int64`; `octx:int64`;
-                    `okctx:int64`; `mkey:byte list`; `s0:armstate`;
-                    `s1:armstate`] S2N_HCP_INI_HMAC_KEPT) THEN
-      ANTS_TAC THENL
-       [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;
-        DISCH_THEN ACCEPT_TAC]]));;
+      CONJ_TAC THENL
+       [MP_TAC(SPECL [`pc:num`; `mds:num->int64`;
+                      `mdr:num->int64->num->byte list->bool`;
+                      `tls_p_H P:num->byte list->byte list`;
+                      `read (memory :> bytes(ka,kl)) s0`;
+                      `read (memory :> bytes(ka,kl)) s1`;
+                      `read (memory :> bytes64
+                         (word_add conn (word s2n_connection__initial))) s0`;
+                      `ictx:int64`; `ikctx:int64`; `octx:int64`;
+                      `okctx:int64`; `mkey:byte list`; `s0:armstate`;
+                      `s1:armstate`] S2N_HCP_INI_HMAC_KEPT) THEN
+        ANTS_TAC THENL
+         [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;
+          DISCH_THEN ACCEPT_TAC];
+        (* D1b-xiv, B2: the four contexts are none of the eight contexts of
+           the hashes, whose pointers are those of the entry *)
+        W(fun (asl,w) ->
+          let is_ctxs t = is_comb t && is_const(rator t) &&
+            fst(dest_const(rator t)) = "s2n_handshake_hashes_ctxs_gcc13_O2" in
+          let ctxs1 = find_term is_ctxs w in
+          let h0 = snd(find (fun (_,th) ->
+            (try fst(dest_const(fst(strip_comb(concl th)))) = "ALL"
+             with Failure _ -> false) &&
+            can (find_term is_ctxs) (concl th)) asl) in
+          let ctxs0 = find_term is_ctxs (concl h0) in
+          SUBGOAL_THEN (mk_eq(ctxs1,ctxs0))
+            (fun eq -> SUBST1_TAC eq THEN ACCEPT_TAC h0) THEN
+          REWRITE_TAC[s2n_handshake_hashes_ctxs_gcc13_O2; CONS_11] THEN
+          REPEAT CONJ_TAC THEN CONV_TAC(DEPTH_CONV BETA_CONV) THEN
+          CONV_TAC s2n_hcp_small_conv THEN REWRITE_TAC[COND_CLAUSES] THEN
+          S2N_HCP_KEEP2_TAC)]]));;
 
 (* ------------------------------------------------------------------------- *)
 (* What a ClientHello handler finds in the connection, after the hello.      *)
@@ -3661,6 +3679,7 @@ let S2N_HCP_SUITE_CORE = prove
     if s2n_hcp_hd th = "ALL" &&
        s2n_hcp_has_c "s2n_static_ras_gcc13_O2" (concl th) &&
        not(s2n_hcp_has_c "s2n_static_suites_gcc13_O2" (concl th)) &&
+       s2n_hcp_has_c "GABS" (concl th) &&
        s2n_hcp_has_c "SND" (concl th) = false
     then MP_TAC(MP (SPEC `(a:num,lim:num)` (REWRITE_RULE[GSYM ALL_MEM] th))
                    (ASSUME `MEM (a:num,lim:num) s2n_static_ras_gcc13_O2`))
