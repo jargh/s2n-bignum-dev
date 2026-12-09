@@ -119,10 +119,16 @@ let s2n_rio_cond_ssl2 = new_definition
  `s2n_rio_cond_ssl2 (g:tls_ghost) <=>
     ~(s2n_rio_stream g = []) /\ 128 <= val(HD(s2n_rio_stream g))`;;
 
+(* the exit class X11 (tls_x11 of common/tls13_server_machine.ml): the     *)
+(* header and the fragment of the record do not fit in the 16384 bytes of   *)
+(* buffer_in (5 + the length field above tls_rec_cap, a limit of the scope  *)
+(* of the model, a226c)                                                     *)
+
 let s2n_rio_cond_x11 = new_definition
  `s2n_rio_cond_x11 (g:tls_ghost) <=>
     5 <= LENGTH(s2n_rio_stream g) /\
-    tls_rec_cap < tls_num [EL 3 (s2n_rio_stream g); EL 4 (s2n_rio_stream g)]`;;
+    tls_rec_cap < 5 + tls_num [EL 3 (s2n_rio_stream g);
+                               EL 4 (s2n_rio_stream g)]`;;
 
 (* ------------------------------------------------------------------------- *)
 (* RD: the state at +0x1fc (the registers set for the call, the type and the *)
