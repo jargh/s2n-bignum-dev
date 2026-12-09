@@ -93,8 +93,8 @@
 (*                                                                           *)
 (* The callees that use AWS-LC or the allocator are given by the contracts   *)
 (* of s2n_client_key_share_callees_spec.ml, hypotheses of the statement,     *)
-(* with the stacks that their theorems need for 2000 bytes of stack of       *)
-(* AWS-LC and of the allocator (2048, 2032, 2224 and 2112 bytes);            *)
+(* with the stacks that their theorems need for 3072 bytes of stack of       *)
+(* AWS-LC and of the allocator (3120, 3104, 3296 and 3184 bytes);            *)
 (* s2n_client_key_share_recv_proof.ml also derives the version               *)
 (* (..._RECV_CALLEES_...) whose hypotheses are those of the theorems of the  *)
 (* callees. The statement assumes that the policy's KEM preferences are set  *)
@@ -112,7 +112,7 @@
 (* and the connection do not wrap around the end of the address space, which *)
 (* the data of the stuffer end before (so that the data of a share are not   *)
 (* NULL, even for an empty one). It uses 304 bytes of stack for its frame    *)
-(* and 2224 more for its callees.                                            *)
+(* and 3296 more for its callees.                                            *)
 (* ========================================================================= *)
 
 needs "common/tls13.ml";;
@@ -806,7 +806,7 @@ let s2n_ks_recv_apart_gcc13_O2 = new_definition
     (extension:int64) (ka:int64) (kl:num) (regions:(int64#num)list)
     (r:int64#num) <=>
     ALL (nonoverlapping r)
-     [conn,s2n_connection_size; word_sub stackpointer (word 2528),2528;
+     [conn,s2n_connection_size; word_sub stackpointer (word 3600),3600;
       tlsb,libs2n_tls_size; extension,40; ka,kl] /\
     ALL (nonoverlapping r) regions`;;
 
@@ -858,19 +858,19 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    (kv:num->int64->kex_obj option) (ko:num->K) pt regions align
    (heap_repr:H->armstate->bool) live alloc free.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\ 2528 <= val stackpointer /\
+     aligned 16 stackpointer /\ 3600 <= val stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      memmove_contract mmf ea el ev /\
      s2n_ks_read_point_contract_gcc13_O2 pc tga tlsb ea el ev /\
-     s2n_ks_parse_point_contract_gcc13_O2 pc 2048 tga pnf stf s1f cnf pif
+     s2n_ks_parse_point_contract_gcc13_O2 pc 3120 tga pnf stf s1f cnf pif
       scf pgf cff tlsb ea el ev ka kl kv ko pt /\
-     s2n_ks_params_free_contract_gcc13_O2 pc 2032 pff ea el ev ka kl kv ko /\
-     s2n_ks_kem_recv_contract_gcc13_O2 pc 2224 regions heap_repr live alloc
+     s2n_ks_params_free_contract_gcc13_O2 pc 3104 pff ea el ev ka kl kv ko /\
+     s2n_ks_kem_recv_contract_gcc13_O2 pc 3296 regions heap_repr live alloc
       fm ff tga msf mmf tlsb ea el ev /\
-     s2n_ks_kem_free_contract_gcc13_O2 pc 2112 regions heap_repr live ff tga
+     s2n_ks_kem_free_contract_gcc13_O2 pc 3184 regions heap_repr live ff tga
       msf pff tlsb ea el ev ka kl kv ko /\
      allocator_model regions align heap_repr live alloc free /\
-     ALL (nonoverlapping (word_sub stackpointer (word 2528),2528))
+     ALL (nonoverlapping (word_sub stackpointer (word 3600),3600))
          [word 0,1; word pc,libs2n_size;
           word(pc + libs2n_data),libs2n_data_size; tlsb,libs2n_tls_size;
           ea,el; ka,kl] /\
@@ -883,14 +883,14 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      ALLPAIRS nonoverlapping
       [word 0,1; word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
        ea,el; tlsb,libs2n_tls_size;
-       word_sub stackpointer (word 2528),2528; ka,kl]
+       word_sub stackpointer (word 3600),3600; ka,kl]
       regions /\
      (!x. MEM x bl ==> MEM x (live h)) /\
      (~(conn = word 0) /\ ~(extension = word 0)
       ==> val conn + s2n_connection_size <= 2 EXP 64 /\
           ALL (nonoverlapping (conn,s2n_connection_size))
            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-            word_sub stackpointer (word 2528),2528; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 3600),3600; tlsb,libs2n_tls_size;
             ea,el; ka,kl; extension,40; bdata,val bsize] /\
           ALL (nonoverlapping (conn,s2n_connection_size)) regions /\
           ~(bdata = word 0) /\
@@ -898,11 +898,11 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           val bdata + val bsize < 2 EXP 64 /\
           ALL (nonoverlapping (extension,40))
            [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-            word_sub stackpointer (word 2528),2528; tlsb,libs2n_tls_size;
+            word_sub stackpointer (word 3600),3600; tlsb,libs2n_tls_size;
             ea,el; ka,kl; bdata,val bsize] /\
           ALL (nonoverlapping (extension,40)) regions /\
           ALL (nonoverlapping (bdata,val bsize))
-           [word_sub stackpointer (word 2528),2528; tlsb,libs2n_tls_size;
+           [word_sub stackpointer (word 3600),3600; tlsb,libs2n_tls_size;
             ka,kl] /\
           ALL (nonoverlapping (bdata,val bsize)) regions /\
           (ce0 = word 0 \/ ?v. kv m ce0 = SOME(Kex_pkey v)) /\
@@ -912,7 +912,7 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           (~(config = word 0)
            ==> ALL (nonoverlapping (config,s2n_config_size))
                 [conn,s2n_connection_size;
-                 word_sub stackpointer (word 2528),2528;
+                 word_sub stackpointer (word 3600),3600;
                  tlsb,libs2n_tls_size; extension,40; ka,kl] /\
                ALL (nonoverlapping (config,s2n_config_size)) regions /\
                (~(override = word 0 /\ cpolicy = word 0)
@@ -1201,7 +1201,7 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
            (if conn = word 0 \/ extension = word 0
             then MAYCHANGE [memory :> bytes(tlsb,libs2n_tls_size);
                             memory :> bytes(word_sub stackpointer
-                                             (word 2528),2528)]
+                                             (word 3600),3600)]
             else MAYCHANGE [memory :> bytes(word_add extension (word 24),4);
                             memory :> bytes(word_add extension (word 36),1);
                             memory :> bytes(word_add conn
@@ -1220,7 +1220,7 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                             memory :> bytes(ka,kl);
                             memory :> bytes(tlsb,libs2n_tls_size);
                             memory :> bytes(word_sub stackpointer
-                                             (word 2528),2528)]) ,,
+                                             (word 3600),3600)]) ,,
            MAYCHANGE (MAP (\r. memory :> bytes r) regions))`;;
 
 let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
@@ -1232,22 +1232,22 @@ let S2N_CLIENT_KEY_SHARE_RECV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 (* by the hypotheses of the lemmas of s2n_client_key_share_callees_proof.ml  *)
 (* that give them (with s2n_cks_replace_hyps of                              *)
 (* s2n_client_key_share_parse_ecc_spec.ml): the contracts of the AWS-LC      *)
-(* functions, malloc and free with 2000 bytes of stack, and memset.          *)
+(* functions, malloc and free with 3072 bytes of stack, and memset.          *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_cks_recv_alloc_hyps =
-  [`malloc_contract fm ea el ev 2000 regions (heap_repr:H->armstate->bool)
+  [`malloc_contract fm ea el ev 3072 regions (heap_repr:H->armstate->bool)
      live alloc`;
-   `free_contract ff ea el ev 2000 regions (heap_repr:H->armstate->bool)
+   `free_contract ff ea el ev 3072 regions (heap_repr:H->armstate->bool)
      live free`;
    `memset_contract msf ea el ev`];;
 
 let s2n_cks_recv_contracts =
   s2n_cks_parse_ecc_contracts @
-  [`s2n_ks_kem_recv_contract_gcc13_O2 pc 2224 regions
+  [`s2n_ks_kem_recv_contract_gcc13_O2 pc 3296 regions
      (heap_repr:H->armstate->bool) live alloc fm ff tga msf mmf tlsb ea el
      ev`,s2n_cks_recv_alloc_hyps;
-   `s2n_ks_kem_free_contract_gcc13_O2 pc 2112 regions
+   `s2n_ks_kem_free_contract_gcc13_O2 pc 3184 regions
      (heap_repr:H->armstate->bool) live ff tga msf pff tlsb ea el ev ka kl
      (kv:num->int64->kex_obj option) (ko:num->K)`,
    tl s2n_cks_recv_alloc_hyps @ s2n_cks_evp_free_hyps];;

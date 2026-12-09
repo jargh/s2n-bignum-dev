@@ -28,16 +28,16 @@
 (*                                                                           *)
 (* The callees that use AWS-LC are given by the contracts of                 *)
 (* s2n_client_key_share_callees_spec.ml, as for                              *)
-(* s2n_client_key_share_parse_ecc (2048 bytes of stack for the parse and     *)
-(* 2032 for the free); the proof file also derives the version on the        *)
+(* s2n_client_key_share_parse_ecc (3120 bytes of stack for the parse and     *)
+(* 3104 for the free); the proof file also derives the version on the        *)
 (* theorems of the callees (..._PARTIAL_ECC_CALLEES_...), whose hypotheses   *)
-(* are the contracts of the AWS-LC functions with 2000 bytes of stack. The  *)
+(* are the contracts of the AWS-LC functions with 3072 bytes of stack. The  *)
 (* statement assumes, as for s2n_client_key_share_parse_ecc, that key_share  *)
 (* and kem_group_params are not NULL, that the key of the curve's parameters *)
 (* is NULL on entry, that cs bytes are left in the stuffer and that its data *)
 (* pointer and the address of the point are not NULL, and that the stack and *)
 (* the parameters do not wrap around the end of the address space. It uses   *)
-(* 32 bytes of stack for its frame and 2128 more for its callee.             *)
+(* 32 bytes of stack for its frame and 3200 more for its callee.             *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -55,15 +55,15 @@ let S2N_CLIENT_KEY_SHARE_RECV_HYBRID_PARTIAL_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRE
    returnaddress stackpointer tga pnf stf s1f cnf pif scf pgf cff pff tlsb
    ea el ev ka kl (kv:num->int64->kex_obj option) (ko:num->K) pt.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\ 2160 <= val stackpointer /\
+     aligned 16 stackpointer /\ 3232 <= val stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      s2n_ks_read_point_contract_gcc13_O2 pc tga tlsb ea el ev /\
-     s2n_ks_parse_point_contract_gcc13_O2 pc 2048 tga pnf stf s1f cnf pif
+     s2n_ks_parse_point_contract_gcc13_O2 pc 3120 tga pnf stf s1f cnf pif
       scf pgf cff tlsb ea el ev ka kl kv ko pt /\
-     s2n_ks_params_free_contract_gcc13_O2 pc 2032 pff ea el ev ka kl kv ko /\
+     s2n_ks_params_free_contract_gcc13_O2 pc 3104 pff ea el ev ka kl kv ko /\
      ~(key_share = word 0) /\ ~(kem_group_params = word 0) /\
      val kem_group_params + 104 <= 2 EXP 64 /\
-     ALL (nonoverlapping (word_sub stackpointer (word 2160),2160))
+     ALL (nonoverlapping (word_sub stackpointer (word 3232),3232))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           tlsb,libs2n_tls_size; ea,el; ka,kl; key_share,40;
           kem_group_params,104] /\
@@ -81,16 +81,16 @@ let S2N_CLIENT_KEY_SHARE_RECV_HYBRID_PARTIAL_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRE
           ea,el] /\
      (~(kem_group = word 0)
       ==> nonoverlapping (word_add kem_group (word s2n_kem_group__curve),8)
-                         (word_sub stackpointer (word 2160),2160) /\
+                         (word_sub stackpointer (word 3232),3232) /\
           (~(curve = word 0)
            ==> val rc + val cs <= val wc /\ ~(data = word 0) /\
                ~(word_add data (word(val rc)) = word 0) /\
                ALL (nonoverlapping (curve,32))
-                [word_sub stackpointer (word 2160),2160;
+                [word_sub stackpointer (word 3232),3232;
                  tlsb,libs2n_tls_size; ka,kl; key_share,40;
                  kem_group_params,104] /\
                ALL (nonoverlapping (word_add data (word(val rc)),val cs))
-                [word_sub stackpointer (word 2160),2160;
+                [word_sub stackpointer (word 3232),3232;
                  tlsb,libs2n_tls_size; ka,kl; key_share,40;
                  kem_group_params,104]))
      ==> ensures arm
@@ -174,7 +174,7 @@ let S2N_CLIENT_KEY_SHARE_RECV_HYBRID_PARTIAL_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRE
                              SOME(Kex_pkey(Evp_pkey_public (val nid)
                                              (pt (val nid) b))))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 2160),2160);
+           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 3232),3232);
                       memory :> bytes(word_add key_share (word 24),4);
                       memory :> bytes(word_add key_share (word 36),1);
                       memory :> bytes(word_add kem_group_params (word 88),16);

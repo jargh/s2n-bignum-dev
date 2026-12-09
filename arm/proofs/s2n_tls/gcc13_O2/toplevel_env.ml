@@ -23,6 +23,38 @@
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_mem.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_io_fair.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_public_random_contract_ek.ml";;
+
+let () = ignore(layout "s2n_public_random");;
+
+(* ------------------------------------------------------------------------- *)
+(* H-SK: THE TWO WINDOWS OF THE LIBRARY'S STACK (the only place of the two   *)
+(* numerals: the definitions below are built with them). A contract of a     *)
+(* library function (AWS-LC, the allocator, the C library) says that a call  *)
+(* uses at most a window of bytes below its stack pointer and changes       *)
+(* nothing else of the stack. A contract at a window gives the contract at   *)
+(* every larger window, not at a smaller one, and some statements of the     *)
+(* committed specs need their contracts at a window that is fixed by their   *)
+(* own stack numerals (the key share callback and what it calls, the record  *)
+(* layer, the lookup in the domain-name map). So the environment has two     *)
+(* windows, both hypotheses about the image that are measured on the code    *)
+(* and not proved here (the figures of the review, with lazy binding of the  *)
+(* imports, the worst case):                                                 *)
+(*  - s2n_skw = 3072, the SMALL class: the digest and AEAD functions, the    *)
+(*    allocator and the functions of the key share callback; they use up to  *)
+(*    about 2100 bytes (the decoding of a point of a key share), 1700 (an    *)
+(*    AEAD seal) and 1200 (a digest); the conjunct s2n_lib_small of the      *)
+(*    library part of the environment has their contracts at this window;    *)
+(*  - s2n_skmax = 24576, the bound of the parameter sk of the BIG class (the *)
+(*    contracts of s2n_lib_prims: signing, key agreement, KEM, X.509 and the *)
+(*    other functions, and the small ones again at sk): the sender side is   *)
+(*    generic in sk <= s2n_skmax; the largest users are ECDSA (2600 to       *)
+(*    5200), the derivation of a shared secret (up to 5900), RSA-PSS (18700) *)
+(*    and the encapsulation of ML-KEM-1024 (23800).                          *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_skw = 3072;;
+let s2n_skmax = 24576;;
 
 (* ------------------------------------------------------------------------- *)
 (* The primitives of the RFC side from the parameters of the contracts: the  *)
@@ -425,6 +457,90 @@ let s2n_lib_prims = new_definition
       rko ro /\
     (!k. val(ksz k) <= 17405)`;;
 
+(* ------------------------------------------------------------------------- *)
+(* THE SMALL CLASS (H-SK above): the contracts of the functions that the key *)
+(* share callback calls, at the window s2n_skw (the statements of s2n_       *)
+(* client_key_share_recv_gen_spec.ml and s2n_client_key_share_recv_gen_kv_   *)
+(* spec.ml take them at that window; malloc and free in the form of the      *)
+(* heap with the blocks inside it, from which the form of the callback is    *)
+(* ALLOC_IB_MALLOC_OLD and ALLOC_IB_FREE_OLD), the digest and AEAD groups    *)
+(* at s2n_skw, for the statements with a stack numeral of their own (the     *)
+(* record layer: at most 4032 of library and 3568 less 64 for the AEAD seal; *)
+(* the lookup in the domain-name map: 4096 less 352), and RAND_public_bytes  *)
+(* and nanosleep, which the error blinding takes at 3904 and 4016 (the       *)
+(* lemmas S2N_SKM3_* of s2n_skmono3_spec.ml give those windows).             *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_lib_ks = new_definition
+ (subst [mk_small_numeral s2n_skw, `skw:num`]
+ `s2n_lib_ks (imp:string->int64) (ea:int64) (el:num) (ev:num) (ka:int64)
+    (kl:num) (kv:num->int64->kex_obj option) (kko:num->M) (pt:tls_ptf)
+    (regions:(int64#num)list) (heap_repr:H->armstate->bool)
+    (live:H->(int64#num)list) (alloc:H->num->int64#H) (free:H->int64->H) <=>
+    evp_pkey_new_contract (imp "EVP_PKEY_new") ea el ev skw ka kl kv kko /\
+    evp_pkey_set_type_contract (imp "EVP_PKEY_set_type") ea el ev skw ka kl
+      kv kko /\
+    evp_pkey_set1_tls_encodedpoint_contract
+      (imp "EVP_PKEY_set1_tls_encodedpoint") ea el ev skw ka kl kv kko pt /\
+    evp_pkey_ctx_new_id_contract (imp "EVP_PKEY_CTX_new_id") ea el ev skw ka
+      kl kv kko /\
+    evp_pkey_ctx_init_contract (imp "EVP_PKEY_paramgen_init") ea el ev skw ka
+      kl kv kko /\
+    evp_pkey_ctx_set_ec_paramgen_curve_nid_contract
+      (imp "EVP_PKEY_CTX_set_ec_paramgen_curve_nid") ea el ev skw ka kl kv
+      kko /\
+    evp_pkey_paramgen_contract (imp "EVP_PKEY_paramgen") ea el ev skw ka kl
+      kv kko /\
+    evp_pkey_ctx_free_contract (imp "EVP_PKEY_CTX_free") ea el ev skw ka kl
+      kv kko /\
+    evp_pkey_free_contract (imp "EVP_PKEY_free") ea el ev skw ka kl kv kko /\
+    malloc_contract_ib (imp "malloc") ea el ev skw regions heap_repr live
+      alloc /\
+    free_contract_ib (imp "free") ea el ev skw regions heap_repr live free`);;
+
+let s2n_lib_small = new_definition
+ (subst [mk_small_numeral s2n_skw, `skw:num`]
+ `s2n_lib_small (imp:string->int64) (ea:int64) (el:num) (ev:num) (ka:int64)
+    (kl:num) (mdr:num->int64->num->byte list->bool) (mo:num->K)
+    (mds:num->int64) (H:tls_hashf) (HL:num->num)
+    (aeadv:num->int64->(num#byte list)option) (blkv:num->int64->num option)
+    (cipv:num->int64->C option) (ao:num->L) (aeads:num->int64)
+    (SEAL:tls_sealf) (OPEN:tls_openf) (kv:num->int64->kex_obj option)
+    (kko:num->M) (pt:tls_ptf) (rko:num->R) (regions:(int64#num)list)
+    (heap_repr:H->armstate->bool) (live:H->(int64#num)list)
+    (alloc:H->num->int64#H) (free:H->int64->H) <=>
+    s2n_lib_digest imp ea el ev skw ka kl mdr mo mds H HL /\
+    s2n_lib_aead imp ea el ev skw ka kl aeadv blkv cipv ao aeads SEAL OPEN /\
+    s2n_lib_ks imp ea el ev ka kl kv kko pt regions heap_repr live alloc
+      free /\
+    rand_public_bytes_contract (imp "RAND_public_bytes") ea el ev skw ka kl
+      rko /\
+    nanosleep_contract (imp "nanosleep") ea el ev skw`);;
+
+(* ------------------------------------------------------------------------- *)
+(* THE RANDOM NUMBER FUNCTION OF THE IMAGE: s2n_public_random(bound, out)    *)
+(* draws numbers with s2n_get_public_random_data (RAND_public_bytes, a       *)
+(* small-class function) until one is below the largest multiple of the      *)
+(* bound. Its contract in the EK form (s2n_public_random_contract_ek.ml,     *)
+(* which implies the committed s2n_public_random_contract_gcc13_O2) is an    *)
+(* environment hypothesis, not a theorem: the loop ends only if the          *)
+(* generator does not return rejected numbers for ever (a liveness           *)
+(* assumption: H-RNG-ERR, class ENV of CONTRACT_AUDIT.md), and it says what  *)
+(* the error blinding needs of the error code. It is stated at the window    *)
+(* s2n_skw of the generator (its own frames are the 112 bytes of the         *)
+(* contract); the statements that take it at the window 3904 of the error    *)
+(* blinding use S2N_SKM3_PUBLIC_RANDOM_EK_MONO (with the generator's         *)
+(* contract of the small class).                                             *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_lib_rng = new_definition
+ (subst [mk_small_numeral s2n_skw, `skw:num`]
+ `s2n_lib_rng (pc:num) (imp:string->int64) (ea:int64) (el:num) (ev:num)
+    (ka:int64) (kl:num) (rko:num->R) (tlsb:int64) <=>
+    s2n_public_random_contract_ek_gcc13_O2 (word(pc + s2n_public_random)) pc
+      (imp "__tls_get_addr") (imp "RAND_public_bytes") skw ka kl rko tlsb ea
+      el ev`);;
+
 
 (* ------------------------------------------------------------------------- *)
 (* The application traffic keys (RFC 8446, 7.3) installed at the end of the  *)
@@ -687,20 +803,26 @@ let s2n_srv_env_lib = new_definition
     (~(sendf = word 0)
      ==> s2n_send_contract_of1 fair_w sendf cbw pc (imp "__tls_get_addr")
            tlsb ea el ev eloc sctx io iol inpf outpf intr) /\
-    s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions`;;
+    s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions /\
+    s2n_lib_small imp ea el ev ka kl mdr mo mds H HL aeadv blkv cipv ao aeads
+      SEAL OPEN kv kko pt rko regions heap_repr live alloc free /\
+    s2n_lib_rng pc imp ea el ev ka kl rko tlsb`;;
 
 (* The per-call part: the stack pointer is aligned and has room for the      *)
 (* window (sk + w), *blocked is not NULL, the regions are apart (above), and *)
-(* sk <= 2000: the contracts of the library functions (AWS-LC, the           *)
-(* allocator, the C library) at the window sk allow each of them at most sk  *)
-(* bytes of stack, and the statements of the callbacks that the handlers     *)
-(* call (the key share callback and what it calls) are stated at the window  *)
-(* 2000. It is a hypothesis about the image, the stack depth of the library  *)
-(* functions that a call reaches, which is measured on the code and not      *)
-(* proved here; the satisfiability of the environment is shown with          *)
-(* sk = 2000 (toplevel_env_sat.ml).                                          *)
+(* sk <= s2n_skmax = 24576 (H-SK above): the contracts of the library        *)
+(* functions (AWS-LC, the allocator, the C library) at the window sk allow   *)
+(* each of them at most sk bytes of stack; the statements that need their    *)
+(* contracts at a smaller window of their own (the key share callback and    *)
+(* what it calls, the record layer, the lookup) take them from the small     *)
+(* class s2n_lib_small, at the window s2n_skw = 3072, whatever sk is. It is  *)
+(* a hypothesis about the image, the stack depth of the library functions    *)
+(* that a call reaches, which is measured on the code and not proved here;   *)
+(* the satisfiability of the environment is shown with sk = s2n_skmax and    *)
+(* the small class at s2n_skw (toplevel_env_sat.ml).                         *)
 
 let s2n_srv_env_stack = new_definition
+ (subst [mk_small_numeral s2n_skmax, `skmax:num`]
  `s2n_srv_env_stack (pc:num) (sk:num) (w:num) (stackpointer:int64)
      (tlsb:int64) (ea:int64) (el:num) (ka:int64) (kl:num) (blocked:int64)
      (io:int64) (iol:num) (eloc:int64) (regions:(int64#num)list) <=>
@@ -708,7 +830,7 @@ let s2n_srv_env_stack = new_definition
     ~(blocked = word 0) /\
     s2n_srv_apart_stack pc sk w stackpointer tlsb ea el ka kl blocked io iol
       eloc regions /\
-    sk <= 2000`;;
+    sk <= skmax`);;
 
 let s2n_srv_env_hyp = new_definition
  `s2n_srv_env_hyp (pc:num) (imp:string->int64) (sk:num) (w:num) (cbw:num)

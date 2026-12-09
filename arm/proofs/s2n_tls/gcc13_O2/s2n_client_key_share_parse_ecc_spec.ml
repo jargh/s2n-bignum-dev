@@ -31,10 +31,10 @@
 (*                                                                           *)
 (* The callees are given by the contracts of                                 *)
 (* s2n_client_key_share_callees_spec.ml (hypotheses of the statement), with  *)
-(* 2048 bytes of stack for the parse and 2032 for the free (2000 for AWS-LC  *)
+(* 3120 bytes of stack for the parse and 3104 for the free (3072 for AWS-LC  *)
 (* in both); s2n_client_key_share_parse_ecc_proof.ml also derives the        *)
 (* version (..._PARSE_ECC_CALLEES_...) whose hypotheses are those of the     *)
-(* theorems of the callees: the contracts of the AWS-LC functions with 2000  *)
+(* theorems of the callees: the contracts of the AWS-LC functions with 3072  *)
 (* bytes of stack. AWS-LC's state is the region (ka,kl) with the decoder kv  *)
 (* of crypto_kex_contracts.ml.                                               *)
 (*                                                                           *)
@@ -44,7 +44,7 @@
 (* that its data pointer and the address of the point (data + rc) are not    *)
 (* NULL, and that the stack does not wrap around the end of the address      *)
 (* space (the blob of the point in the frame is then not NULL). It uses 80   *)
-(* bytes of stack for its frame and 2048 more for its callees.               *)
+(* bytes of stack for its frame and 3120 more for its callees.               *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/relative.ml";;
@@ -73,14 +73,14 @@ let S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    stackpointer tga pnf stf s1f cnf pif scf pgf cff pff tlsb ea el ev ka kl
    (kv:num->int64->kex_obj option) (ko:num->K) pt.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
-     aligned 16 stackpointer /\ 2128 <= val stackpointer /\
+     aligned 16 stackpointer /\ 3200 <= val stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
      s2n_ks_read_point_contract_gcc13_O2 pc tga tlsb ea el ev /\
-     s2n_ks_parse_point_contract_gcc13_O2 pc 2048 tga pnf stf s1f cnf pif
+     s2n_ks_parse_point_contract_gcc13_O2 pc 3120 tga pnf stf s1f cnf pif
       scf pgf cff tlsb ea el ev ka kl kv ko pt /\
-     s2n_ks_params_free_contract_gcc13_O2 pc 2032 pff ea el ev ka kl kv ko /\
+     s2n_ks_params_free_contract_gcc13_O2 pc 3104 pff ea el ev ka kl kv ko /\
      ~(key_share = word 0) /\ ~(ecc_params = word 0) /\
-     ALL (nonoverlapping (word_sub stackpointer (word 2128),2128))
+     ALL (nonoverlapping (word_sub stackpointer (word 3200),3200))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           tlsb,libs2n_tls_size; ea,el; ka,kl; key_share,40;
           ecc_params,16] /\
@@ -100,10 +100,10 @@ let S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
       ==> val rc + val cs <= val wc /\ ~(data = word 0) /\
           ~(word_add data (word(val rc)) = word 0) /\
           ALL (nonoverlapping (curve,32))
-           [word_sub stackpointer (word 2128),2128; tlsb,libs2n_tls_size;
+           [word_sub stackpointer (word 3200),3200; tlsb,libs2n_tls_size;
             ka,kl; key_share,40; ecc_params,16] /\
           ALL (nonoverlapping (word_add data (word(val rc)),val cs))
-           [word_sub stackpointer (word 2128),2128; tlsb,libs2n_tls_size;
+           [word_sub stackpointer (word 3200),3200; tlsb,libs2n_tls_size;
             ka,kl; key_share,40; ecc_params,16])
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
@@ -173,7 +173,7 @@ let S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                                 SOME(Kex_pkey(Evp_pkey_public (val nid)
                                                 (pt (val nid) b))))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
-           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 2128),2128);
+           MAYCHANGE [memory :> bytes(word_sub stackpointer (word 3200),3200);
                       memory :> bytes(word_add key_share (word 24),4);
                       memory :> bytes(word_add key_share (word 36),1);
                       memory :> bytes(ecc_params,16);
@@ -188,7 +188,7 @@ let S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 (* The version on the theorems of the callees: the statement with the three *)
 (* contracts replaced by the hypotheses of the lemmas of                     *)
 (* s2n_client_key_share_callees_proof.ml that give them, the contracts of    *)
-(* the AWS-LC functions with 2000 bytes of stack (the reading of the point  *)
+(* the AWS-LC functions with 3072 bytes of stack (the reading of the point  *)
 (* needs only the contract of __tls_get_addr). s2n_cks_replace_hyps stmt r   *)
 (* replaces each conjunct c of the hypothesis of stmt by the list assoc c r, *)
 (* keeping only the first copy of a conjunct that occurs more than once.     *)
@@ -206,33 +206,33 @@ let s2n_cks_replace_hyps stmt r =
   else failwith "s2n_cks_replace_hyps: new free variables";;
 
 let s2n_cks_evp_parse_hyps =
-  [`evp_pkey_new_contract pnf ea el ev 2000 ka kl
+  [`evp_pkey_new_contract pnf ea el ev 3072 ka kl
      (kv:num->int64->kex_obj option) (ko:num->K)`;
-   `evp_pkey_set_type_contract stf ea el ev 2000 ka kl
+   `evp_pkey_set_type_contract stf ea el ev 3072 ka kl
      (kv:num->int64->kex_obj option) (ko:num->K)`;
-   `evp_pkey_set1_tls_encodedpoint_contract s1f ea el ev 2000 ka kl
+   `evp_pkey_set1_tls_encodedpoint_contract s1f ea el ev 3072 ka kl
      (kv:num->int64->kex_obj option) (ko:num->K) pt`;
-   `evp_pkey_ctx_new_id_contract cnf ea el ev 2000 ka kl
+   `evp_pkey_ctx_new_id_contract cnf ea el ev 3072 ka kl
      (kv:num->int64->kex_obj option) (ko:num->K)`;
-   `evp_pkey_ctx_init_contract pif ea el ev 2000 ka kl
+   `evp_pkey_ctx_init_contract pif ea el ev 3072 ka kl
      (kv:num->int64->kex_obj option) (ko:num->K)`;
-   `evp_pkey_ctx_set_ec_paramgen_curve_nid_contract scf ea el ev 2000 ka kl
+   `evp_pkey_ctx_set_ec_paramgen_curve_nid_contract scf ea el ev 3072 ka kl
      (kv:num->int64->kex_obj option) (ko:num->K)`;
-   `evp_pkey_paramgen_contract pgf ea el ev 2000 ka kl
+   `evp_pkey_paramgen_contract pgf ea el ev 3072 ka kl
      (kv:num->int64->kex_obj option) (ko:num->K)`;
-   `evp_pkey_ctx_free_contract cff ea el ev 2000 ka kl
+   `evp_pkey_ctx_free_contract cff ea el ev 3072 ka kl
      (kv:num->int64->kex_obj option) (ko:num->K)`];;
 
 let s2n_cks_evp_free_hyps =
-  [`evp_pkey_free_contract pff ea el ev 2000 ka kl
+  [`evp_pkey_free_contract pff ea el ev 3072 ka kl
      (kv:num->int64->kex_obj option) (ko:num->K)`];;
 
 let s2n_cks_parse_ecc_contracts =
   [`s2n_ks_read_point_contract_gcc13_O2 pc tga tlsb ea el ev`,[];
-   `s2n_ks_parse_point_contract_gcc13_O2 pc 2048 tga pnf stf s1f cnf pif
+   `s2n_ks_parse_point_contract_gcc13_O2 pc 3120 tga pnf stf s1f cnf pif
      scf pgf cff tlsb ea el ev ka kl (kv:num->int64->kex_obj option)
      (ko:num->K) pt`,s2n_cks_evp_parse_hyps;
-   `s2n_ks_params_free_contract_gcc13_O2 pc 2032 pff ea el ev ka kl
+   `s2n_ks_params_free_contract_gcc13_O2 pc 3104 pff ea el ev ka kl
      (kv:num->int64->kex_obj option) (ko:num->K)`,s2n_cks_evp_free_hyps];;
 
 let S2N_CLIENT_KEY_SHARE_PARSE_ECC_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =

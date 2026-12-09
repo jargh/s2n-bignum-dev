@@ -20,7 +20,11 @@
 (* groups, of clock_gettime, setsockopt and nanosleep are proved by running  *)
 (* that code; memset, memmove, memcpy, strlen, memcmp, strcmp, the table of  *)
 (* __ctype_tolower_loc, __tls_get_addr and __errno_location need real code   *)
-(* and are not in it (TOPLEVEL_DESIGN.md 7.3 (2)).                           *)
+(* and are not in it (TOPLEVEL_DESIGN.md 7.3 (2)). Both witnesses have       *)
+(* sk = s2n_skmax and the small class s2n_lib_small, a conjunct of the       *)
+(* bundle at the window s2n_skw (H-SK in toplevel_env.ml); the contract of   *)
+(* s2n_public_random (s2n_lib_rng, an image function) is vacuous in the     *)
+(* first witness and not in the second (its code is the image's).            *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_env.ml";;
@@ -43,6 +47,7 @@ let env_sat_str tm =
 let env_sat_unfold_defs =
   [s2n_srv_env_lib; s2n_srv_env_stack; s2n_lib_prims; s2n_lib_digest;
    s2n_lib_aead; s2n_lib_kex; s2n_lib_sign; s2n_lib_misc; s2n_lib_libc;
+   s2n_lib_small; s2n_lib_ks; s2n_lib_rng;
    s2n_lib_ties; s2n_srv_apart_fixed; s2n_srv_apart_stack;
    s2n_hash_sizes_law];;
 
@@ -63,6 +68,7 @@ let env_sat_bcon =
                    h <> "" && (let n = String.length h in
                      n >= 8 && String.sub h (n-8) 8 = "contract" ||
                      n >= 11 && String.sub h (n-11) 11 = "contract_ib" ||
+                     h = "s2n_public_random_contract_ek_gcc13_O2" ||
                      h = "allocator_model" || h = "s2n_aead_len_law"))
          env_sat_batoms;;
 
@@ -111,7 +117,8 @@ let env_sat_vac_tac =
 (* the witnesses *)
 
 let S2N_ENV_SAT_TERM =
- `s2n_srv_env_hyp 268435456 (\n:string. word 536870912:int64) 2000 131072 256
+ subst [mk_small_numeral s2n_skmax, `skmax:num`]
+ `s2n_srv_env_hyp 268435456 (\n:string. word 536870912:int64) skmax 131072 256
     (word 2147483648:int64) (word 805306368:int64) (word 536870912:int64) 8
     (2 EXP 64) (word 1073741824:int64) 16 (word 2415919104:int64)
     (word 1342177280:int64) (word 1610612736:int64) 16
@@ -305,14 +312,15 @@ let env_sat_stub_contract_tac =
 (* env_sat.ml for the rest).                                                 *)
 
 let S2N_ENV_SAT2_TERM =
+ subst [mk_small_numeral s2n_skmax, `skmax:num`]
  `4 divides ea /\ ea < 2 EXP 64
   ==> s2n_lib_digest (\n:string. word ea:int64) (word ea:int64) 8
-        (num_of_bytelist env_sat_s0_mc) 2000 (word 1073741824:int64) 16
+        (num_of_bytelist env_sat_s0_mc) skmax (word 1073741824:int64) 16
         (\(m:num) (p:int64) (a:num) (bs:byte list). F) (\(m:num). @x:K. T)
         (\(a:num). word 0:int64) (\(a:num) (m:byte list). []:byte list)
         (\(a:num). EL a s2n_hash_digest_sizes_gcc13_O2) /\
       s2n_lib_aead (\n:string. word ea:int64) (word ea:int64) 8
-        (num_of_bytelist env_sat_s0_mc) 2000 (word 1073741824:int64) 16
+        (num_of_bytelist env_sat_s0_mc) skmax (word 1073741824:int64) 16
         (\(m:num) (p:int64). NONE:(num#byte list)option)
         (\(m:num) (p:int64). NONE:num option)
         (\(m:num) (p:int64). NONE:C option) (\(m:num). @x:L. T)
@@ -322,7 +330,7 @@ let S2N_ENV_SAT2_TERM =
         (\(a:num) (k:byte list) (n:byte list) (d:byte list) (c:byte list).
            NONE:(byte list)option) /\
       s2n_lib_kex (\n:string. word ea:int64) (word ea:int64) 8
-        (num_of_bytelist env_sat_s0_mc) 2000 (word 1073741824:int64) 16
+        (num_of_bytelist env_sat_s0_mc) skmax (word 1073741824:int64) 16
         (\(m:num) (p:int64). NONE:kex_obj option) (\(m:num). @x:M. T)
         (\(a:num) (b:num). []:byte list) (\(a:num) (b:byte list). []:byte list)
         (\(a:num) (b:num) (c:byte list). []:byte list)
@@ -330,7 +338,7 @@ let S2N_ENV_SAT2_TERM =
         (\(a:num) (b:byte list) (c:num). []:byte list)
         (\(a:num) (b:byte list) (c:num). []:byte list) /\
       s2n_lib_sign (\n:string. word ea:int64) (word ea:int64) 8
-        (num_of_bytelist env_sat_s0_mc) 2000 (word 1073741824:int64) 16
+        (num_of_bytelist env_sat_s0_mc) skmax (word 1073741824:int64) 16
         (\(m:num) (p:int64) (a:num) (bs:byte list). F)
         (\(a:num). word 0:int64) (\(a:num) (m:byte list). []:byte list)
         (\(m:num) (p:int64). NONE:num option)
@@ -340,17 +348,35 @@ let S2N_ENV_SAT2_TERM =
         (\(v:evp_sign_ctx) (d:byte list) (r:num). []:byte list)
         (\(k:num). (word 0:int32,word 0:int32)) /\
       s2n_lib_misc 268435456 (\n:string. word ea:int64) (word ea:int64) 8
-        (num_of_bytelist env_sat_s0_mc) 2000 (word 1073741824:int64) 16
+        (num_of_bytelist env_sat_s0_mc) skmax (word 1073741824:int64) 16
         (\(m:num) (p:int64). NONE:x509_obj option) (\(m:num). @x:X. T)
         (\(m:num) (p:int64). F) (\(m:num). @x:D. T) (\(m:num). @x:R. T) /\
       malloc_contract_ib (word ea:int64) (word ea:int64) 8
-        (num_of_bytelist env_sat_s0_mc) 2000 ([]:(int64#num)list)
+        (num_of_bytelist env_sat_s0_mc) skmax ([]:(int64#num)list)
         (\(h:H) (s:armstate). T) (\(h:H). []:(int64#num)list)
         (\(h:H) (n:num). (word 0:int64,h)) /\
       free_contract_ib (word ea:int64) (word ea:int64) 8
-        (num_of_bytelist env_sat_s0_mc) 2000 ([]:(int64#num)list)
+        (num_of_bytelist env_sat_s0_mc) skmax ([]:(int64#num)list)
         (\(h:H) (s:armstate). T) (\(h:H). []:(int64#num)list)
         (\(h:H) (p:int64). h) /\
+      s2n_lib_small (\n:string. word ea:int64) (word ea:int64) 8
+        (num_of_bytelist env_sat_s0_mc) (word 1073741824:int64) 16
+        (\(m:num) (p:int64) (a:num) (bs:byte list). F) (\(m:num). @x:K. T)
+        (\(a:num). word 0:int64) (\(a:num) (m:byte list). []:byte list)
+        (\(a:num). EL a s2n_hash_digest_sizes_gcc13_O2)
+        (\(m:num) (p:int64). NONE:(num#byte list)option)
+        (\(m:num) (p:int64). NONE:num option)
+        (\(m:num) (p:int64). NONE:C option) (\(m:num). @x:L. T)
+        (\(a:num). word 0:int64)
+        (\(a:num) (k:byte list) (n:byte list) (d:byte list) (p:byte list).
+           APPEND p (REPLICATE 16 (word 0:byte)))
+        (\(a:num) (k:byte list) (n:byte list) (d:byte list) (c:byte list).
+           NONE:(byte list)option)
+        (\(m:num) (p:int64). NONE:kex_obj option) (\(m:num). @x:M. T)
+        (\(a:num) (b:byte list). []:byte list) (\(m:num). @x:R. T)
+        ([]:(int64#num)list)
+        (\(h:H) (s:armstate). T) (\(h:H). []:(int64#num)list)
+        (\(h:H) (n:num). (word 0:int64,h)) (\(h:H) (p:int64). h) /\
       s2n_default_monotonic_clock_clock_gettime_contract (word ea:int64)
         (word 1879048192:int64) (word ea:int64) 8
         (num_of_bytelist env_sat_s0_mc) /\
@@ -358,7 +384,7 @@ let S2N_ENV_SAT2_TERM =
         (word 1879048192:int64) (word ea:int64) 8
         (num_of_bytelist env_sat_s0_mc) /\
       nanosleep_contract (word ea:int64) (word ea:int64) 8
-        (num_of_bytelist env_sat_s0_mc) 2000`;;
+        (num_of_bytelist env_sat_s0_mc) skmax`;;
 
 let env_sat_extra_defs =
   mapfilter (fun h ->
@@ -368,7 +394,8 @@ let env_sat_extra_defs =
     "s2n_socket_write_cork_setsockopt_contract"; "nanosleep_contract"];;
 
 let env_sat_sat2_groups =
-  [s2n_lib_digest; s2n_lib_aead; s2n_lib_kex; s2n_lib_sign; s2n_lib_misc];;
+  [s2n_lib_digest; s2n_lib_aead; s2n_lib_kex; s2n_lib_sign; s2n_lib_misc;
+   s2n_lib_small; s2n_lib_ks];;
 
 let env_sat_sat2_hyps = `4 divides ea /\ ea < 2 EXP 64`;;
 

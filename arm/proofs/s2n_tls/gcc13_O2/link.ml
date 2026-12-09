@@ -592,6 +592,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_transport_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_kept_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_geom_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_skmono_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_skmono2_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_skmono3_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_append_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_inv_agree.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_inv_foot.ml";;

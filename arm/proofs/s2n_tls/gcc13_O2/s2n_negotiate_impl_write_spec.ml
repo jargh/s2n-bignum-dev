@@ -82,15 +82,20 @@ let s2n_imw_flushed = new_definition
 (* handshake bytes pending are those of a reader or of an exit), the         *)
 (* pending input bytes of the connection, the cursors of its input buffers   *)
 (* and the position (the message number is at least 1 once the TLS 1.3      *)
-(* machine is chosen). The senders keep them (their contracts keep the       *)
-(* words that these read); the lifts and the label lemmas carry them from    *)
+(* machine is chosen), the status of the record in progress (none at a head  *)
+(* state) and, with nothing in flight, the bytes sent are the wire (D1b-xi:  *)
+(* the last conjuncts of s2n_drv_mem and s2n_drv_core). The senders keep     *)
+(* them (their contracts keep the words that these read; inside a send call  *)
+(* something is in flight); the lifts and the label lemmas carry them from   *)
 (* the invariant at the call to the invariant after it.                      *)
 let s2n_imw_drvonly = new_definition
  `s2n_imw_drvonly (P:tls_prims) (cfg:tls_cfg) (conn:int64) (g:tls_ghost)
                   (s:armstate) <=>
     tls_head_ok P cfg g /\
     s2n_srv_pending_in conn s = tls_g_rest g /\
-    s2n_srv_in_rel conn s /\ s2n_srv_pos_ok conn s`;;
+    s2n_srv_in_rel conn s /\ s2n_srv_pos_ok conn s /\
+    s2n_srv_in_status conn s /\
+    (tls_g_fl g = [] ==> tls_g_S g = tls_g_wire P g)`;;
 
 let s2n_imw_post = new_definition
  `s2n_imw_post (pc:num) (imp:string->int64) (hs12:num) (sm12:num)

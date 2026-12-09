@@ -983,7 +983,7 @@ let s2n_drv_inv_mid = new_definition
 (* The numeric antecedent of the lemma of each lift (176 <= sk + n, 112 <=   *)
 (* sk + n, 1248 <= n, 1280 <= n for the change_cipher_spec send, the         *)
 (* change_cipher_spec receive, the Finished send and the Finished receive;   *)
-(* 1360 <= n and 65888 <= sk + n for the ClientHello receive: sk <= 2000     *)
+(* 1360 <= n and 65888 <= sk + n for the ClientHello receive: sk <= 24576   *)
 (* comes from the environment, s2n_srv_env_stack) is kept in the conjunct,   *)
 (* as the lemmas state it; the handlers whose lifts are not committed yet    *)
 (* (the HelloRetryRequest, the ServerHello, the EncryptedExtensions, the     *)

@@ -19,7 +19,7 @@
 (*    allocator and are not at address 0, which the theorem needs to know    *)
 (*    that they are apart from the blobs of the connection (an invariant of  *)
 (*    the contract's states, added with ENSURES_PHI);                        *)
-(*  - the separation facts of the theorem (its 2528 bytes of stack inside    *)
+(*  - the separation facts of the theorem (its 3600 bytes of stack inside    *)
 (*    the 65536 of the contract, the regions of the allocator, the           *)
 (*    structures of the library and of the second region) follow from those  *)
 (*    of the contract and from the environment hypothesis of the instance;   *)
@@ -55,10 +55,10 @@ let S2N_CKSGK_APART_ENV = prove
     (ka:int64) kl (regions:(int64#num)list) (r:int64#num).
      s2n_cksg_env_gcc13_O2 pc xa xl r /\
      ALL (nonoverlapping (word(pc + libs2n_data),libs2n_data_size))
-      [conn,s2n_connection_size; word_sub sp (word 2528),2528;
+      [conn,s2n_connection_size; word_sub sp (word 3600),3600;
        tlsb,libs2n_tls_size; stuffer,40; ka,kl] /\
      ALL (nonoverlapping (xa,xl))
-      [conn,s2n_connection_size; word_sub sp (word 2528),2528;
+      [conn,s2n_connection_size; word_sub sp (word 3600),3600;
        tlsb,libs2n_tls_size; stuffer,40; ka,kl] /\
      ALL (nonoverlapping (word(pc + libs2n_data),libs2n_data_size)) regions /\
      ALL (nonoverlapping (xa,xl)) regions
@@ -137,8 +137,8 @@ let S2N_CKSGK_HEAP_ZERO = prove
     REWRITE_TAC[GSYM ALL_MEM; FORALL_PAIR_THM; FST] THEN ASM_MESON_TAC[]]);;
 
 let S2N_CKSGK_STACK_EQ = prove
- (`!(sp:int64). word_sub sp (word 2528) =
-                word_add (word_sub sp (word 65536)) (word 63008)`,
+ (`!(sp:int64). word_sub sp (word 3600) =
+                word_add (word_sub sp (word 65536)) (word 61936)`,
   GEN_TAC THEN CONV_TAC WORD_RULE);;
 
 (* ------------------------------------------------------------------------- *)
@@ -323,13 +323,13 @@ let S2N_CKSGK_ENV_TAC =
   SUBGOAL_THEN
    `ALL (nonoverlapping (word(pc + libs2n_data):int64,libs2n_data_size))
      [(conn:int64),s2n_connection_size;
-      word_sub (stackpointer:int64) (word 2528),2528;
+      word_sub (stackpointer:int64) (word 3600),3600;
       (tlsb:int64),libs2n_tls_size; (stuffer:int64),40; (ka:int64),kl]`
    ASSUME_TAC THENL [S2N_CKSGK_NONOV_TAC; ALL_TAC] THEN
   SUBGOAL_THEN
    `ALL (nonoverlapping (xa:int64,xl))
      [(conn:int64),s2n_connection_size;
-      word_sub (stackpointer:int64) (word 2528),2528;
+      word_sub (stackpointer:int64) (word 3600),3600;
       (tlsb:int64),libs2n_tls_size; (stuffer:int64),40; (ka:int64),kl]`
    ASSUME_TAC THENL [S2N_CKSGK_NONOV_TAC; ALL_TAC] THEN
   REPEAT CONJ_TAC THEN

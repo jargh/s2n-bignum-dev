@@ -876,22 +876,22 @@ let s2n_kskv_sim2 th =
             "s2n_kskv_sim2: could not discharge the precondition"));;
 
 let S2N_KSKV_SP_NONZERO = prove
- (`!sp:int64 k. 2528 <= val(word_add sp (word 2528)) /\ 0 < k /\ k <= 2528
+ (`!sp:int64 k. 3600 <= val(word_add sp (word 3600)) /\ 0 < k /\ k <= 3600
                 ==> ~(word_add sp (word k) = word 0)`,
   REPEAT GEN_TAC THEN REWRITE_TAC[GSYM VAL_EQ_0; VAL_WORD_ADD; VAL_WORD;
                                   DIMINDEX_64] THEN
   MP_TAC(ISPEC `sp:int64` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_64] THEN
   STRIP_TAC THEN STRIP_TAC THEN
-  SUBGOAL_THEN `k MOD 2 EXP 64 = k /\ 2528 MOD 2 EXP 64 = 2528`
+  SUBGOAL_THEN `k MOD 2 EXP 64 = k /\ 3600 MOD 2 EXP 64 = 3600`
    (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]) THEN REWRITE_TAC[th]) THENL
    [CONJ_TAC THEN MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC; ALL_TAC] THEN
-  ASM_CASES_TAC `val(sp:int64) + 2528 < 2 EXP 64` THENL
+  ASM_CASES_TAC `val(sp:int64) + 3600 < 2 EXP 64` THENL
    [SUBGOAL_THEN `(val(sp:int64) + k) MOD 2 EXP 64 = val sp + k`
      SUBST1_TAC THENL [MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC; ASM_ARITH_TAC];
     ALL_TAC] THEN
-  UNDISCH_TAC `2528 <= (val(sp:int64) + 2528) MOD 2 EXP 64` THEN
+  UNDISCH_TAC `3600 <= (val(sp:int64) + 3600) MOD 2 EXP 64` THEN
   SUBGOAL_THEN
-   `(val(sp:int64) + 2528) MOD 2 EXP 64 = (val sp + 2528) - 2 EXP 64`
+   `(val(sp:int64) + 3600) MOD 2 EXP 64 = (val sp + 3600) - 2 EXP 64`
    SUBST1_TAC THENL
    [MATCH_MP_TAC MOD_UNIQ THEN EXISTS_TAC `1` THEN ASM_ARITH_TAC;
     ASM_ARITH_TAC]);;
@@ -927,7 +927,7 @@ let S2N_KSKV_PRESERVED_TAC =
 
 let s2n_kskv_ru16_0 = s2n_kskv_sim
   S2N_STUFFER_READ_UINT16_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-  [`extension:int64`; `word_add stackpointer (word 2346):int64`;
+  [`extension:int64`; `word_add stackpointer (word 3418):int64`;
    `bdata:int64`; `bsize:int32`; `rc:int32`; `wc:int32`;
    `read (memory :> bytes16(word_add bdata (word(val(rc:int32))))) s`;
    `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `mmf:int64`;
@@ -1000,7 +1000,7 @@ let S2N_KSKV_LENGTH_BOUND = prove
 
 let s2n_kskv_ru16_1 = s2n_kskv_sim
   S2N_STUFFER_READ_UINT16_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-  [`extension:int64`; `word_add stackpointer (word 2346):int64`;
+  [`extension:int64`; `word_add stackpointer (word 3418):int64`;
    `bdata:int64`; `bsize:int32`; `rc:int32`; `wc:int32`;
    `word_bytereverse(word n:int16)`;
    `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `mmf:int64`;
@@ -1110,8 +1110,8 @@ let s2n_kskv_rd_any u rct =
   s2n_kskv_rd u rct (subst [rct,`rr:int32`]
     `read (memory :> bytes16(word_add bdata (word(val(rr:int32))))) s`);;
 
-let s2n_kskv_u1 = `word_add stackpointer (word 2348):int64`
-and s2n_kskv_u2 = `word_add stackpointer (word 2350):int64`;;
+let s2n_kskv_u1 = `word_add stackpointer (word 3420):int64`
+and s2n_kskv_u2 = `word_add stackpointer (word 3422):int64`;;
 
 let S2N_KSKV_TO_HEAD_TAC =
   S2N_KSKV_HEAD_TAC THEN S2N_PC_TAC[] THEN
@@ -1248,7 +1248,7 @@ let s2n_kskv_rraw_tac cur len = s2n_kskv_sim
 
 let s2n_kskv_binit_tac cur len = s2n_kskv_sim
   S2N_BLOB_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-  [`word_add stackpointer (word 2360):int64`;
+  [`word_add stackpointer (word 3432):int64`;
    subst [cur,`cur:int32`] `word_add bdata (word(val(cur:int32) + 4)):int64`;
    mk_comb(`word:num->int32`,len);
    `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `tlsb:int64`;
@@ -1256,8 +1256,8 @@ let s2n_kskv_binit_tac cur len = s2n_kskv_sim
 
 let s2n_kskv_sinit_tac = s2n_kskv_sim
   S2N_STUFFER_INIT_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-  [`word_add stackpointer (word 2384):int64`;
-   `word_add stackpointer (word 2360):int64`; `V24:num`;
+  [`word_add stackpointer (word 3456):int64`;
+   `word_add stackpointer (word 3432):int64`; `V24:num`;
    `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `tlsb:int64`;
    `ea:int64`; `el:num`; `ev:num`];;
 
@@ -1265,15 +1265,15 @@ let s2n_kskv_sskip_tac len k =
   ASSUME_TAC(SPEC len LE_0) THEN
   ASSUME_TAC(SPEC len (ARITH_RULE `!n. ~(n < 0 + n)`)) THEN
   s2n_kskv_sim S2N_STUFFER_SKIP_WRITE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-  [`word_add stackpointer (word 2384):int64`; mk_comb(`word:num->int32`,len);
+  [`word_add stackpointer (word 3456):int64`; mk_comb(`word:num->int32`,len);
    mk_comb(`word:num->int32`,len); `word 0:int32`; `word 0:int32`;
-   `read (memory :> bytes8(word_add stackpointer (word 2420))) s`;
+   `read (memory :> bytes8(word_add stackpointer (word 3492))) s`;
    `pc:num`; `read X30 s`; `read SP s`; `tga:int64`; `tlsb:int64`;
    `ea:int64`; `el:num`; `ev:num`] k;;
 
 let s2n_kskv_eccp_tac = s2n_kskv_sim
   S2N_CONNECTION_GET_ECC_PREFERENCES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-  [`conn:int64`; `word_add stackpointer (word 2352):int64`; `config:int64`;
+  [`conn:int64`; `word_add stackpointer (word 3424):int64`; `config:int64`;
    `override:int64`; `cpolicy:int64`; `ep:int64`; `pc:num`; `read X30 s`;
    `read SP s`; `tga:int64`; `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`];;
 
@@ -1283,7 +1283,7 @@ let S2N_KSKV_V24_TAC sname =
   let s = mk_var(sname,`:armstate`) in
   ABBREV_TAC (mk_eq(`V24:num`,
     list_mk_comb(`read:(armstate,num)component->armstate->num`,
-      [`memory :> bytes(word_add stackpointer (word 2360),24)`; s]))) THEN
+      [`memory :> bytes(word_add stackpointer (word 3432),24)`; s]))) THEN
   W(fun (asl,w) ->
     let th = snd(find (fun (_,th) -> is_eq(concl th) &&
                                      rhs(concl th) = `V24:num`) asl) in
@@ -1302,7 +1302,7 @@ let S2N_KSKV_V24_AFTER_TAC =
   W(fun (asl,w) ->
     let s = rand w in
     let lt = mk_comb(mk_comb(`read:(armstate,num)component->armstate->num`,
-      `memory :> bytes(word_add stackpointer (word 2384),24)`), s) in
+      `memory :> bytes(word_add stackpointer (word 3456),24)`), s) in
     let th = snd(find (fun (_,th) -> is_eq(concl th) &&
       rand(concl th) = `V24:num` && lhand(concl th) = lt) asl) in
     let fth = CONV_RULE(REWRITE_CONV[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THENC
@@ -1750,7 +1750,7 @@ let rec S2N_KSKV_KEEPS_TAC g =
    (REPEAT GEN_TAC THEN DISCH_TAC THEN S2N_KSKV_MAYCHANGE_KEEP_TAC)) g;;
 
 let s2n_kskv_five =
-  `[conn:int64,4280; stackpointer:int64,2528; tlsb:int64,36;
+  `[conn:int64,4280; stackpointer:int64,3600; tlsb:int64,36;
     extension:int64,40; ka:int64,kl:num]`;;
 
 let s2n_kskv_all_regions =
@@ -2274,23 +2274,23 @@ let s2n_kskv_ccf1 =
   s2n_kskv_ccf_v "(i + 1)" "(APPEND (vc:bool list) [bc])";;
 
 let s2n_kskv_common =
- ["read SP s = word_add stackpointer (word 2224)";
-  "read X29 s = word_add stackpointer (word 2224)";
+ ["read SP s = word_add stackpointer (word 3296)";
+  "read X29 s = word_add stackpointer (word 3296)";
   "read X19 s = conn";
   "read X21 s = extension";
-  "read (memory :> bytes64 (word_add stackpointer (word 2224))) s = x29_init";
-  "read (memory :> bytes64 (word_add stackpointer (word 2232))) s = " ^
+  "read (memory :> bytes64 (word_add stackpointer (word 3296))) s = x29_init";
+  "read (memory :> bytes64 (word_add stackpointer (word 3304))) s = " ^
   "returnaddress";
-  "read (memory :> bytes64 (word_add stackpointer (word 2240))) s = x19_init";
-  "read (memory :> bytes64 (word_add stackpointer (word 2248))) s = x20_init";
-  "read (memory :> bytes64 (word_add stackpointer (word 2256))) s = x21_init";
-  "read (memory :> bytes64 (word_add stackpointer (word 2264))) s = x22_init";
-  "read (memory :> bytes64 (word_add stackpointer (word 2272))) s = x23_init";
-  "read (memory :> bytes64 (word_add stackpointer (word 2280))) s = x24_init";
-  "read (memory :> bytes64 (word_add stackpointer (word 2288))) s = x25_init";
-  "read (memory :> bytes64 (word_add stackpointer (word 2296))) s = x26_init";
-  "read (memory :> bytes64 (word_add stackpointer (word 2304))) s = x27_init";
-  "read (memory :> bytes64 (word_add stackpointer (word 2312))) s = x28_init";
+  "read (memory :> bytes64 (word_add stackpointer (word 3312))) s = x19_init";
+  "read (memory :> bytes64 (word_add stackpointer (word 3320))) s = x20_init";
+  "read (memory :> bytes64 (word_add stackpointer (word 3328))) s = x21_init";
+  "read (memory :> bytes64 (word_add stackpointer (word 3336))) s = x22_init";
+  "read (memory :> bytes64 (word_add stackpointer (word 3344))) s = x23_init";
+  "read (memory :> bytes64 (word_add stackpointer (word 3352))) s = x24_init";
+  "read (memory :> bytes64 (word_add stackpointer (word 3360))) s = x25_init";
+  "read (memory :> bytes64 (word_add stackpointer (word 3368))) s = x26_init";
+  "read (memory :> bytes64 (word_add stackpointer (word 3376))) s = x27_init";
+  "read (memory :> bytes64 (word_add stackpointer (word 3384))) s = x28_init";
   "read (memory :> bytes64 (word_add conn (word 8))) s = config";
   "read (memory :> bytes64 (word_add conn (word 16))) s = override";
   "read (memory :> bytes8 (word_add conn (word 163))) s = actual";
@@ -2373,9 +2373,9 @@ let s2n_kskv_hkeep_tm h =
 let s2n_kskv_loop_regs =
  ["read X20 s = word_add conn (word 616)";
   "read X22 s = word_add conn (word 872)";
-  "read X26 s = word_add stackpointer (word 2348)";
-  "read (memory :> bytes64 (word_add stackpointer (word 2320))) s = " ^
-  "word_add stackpointer (word 2350)"];;
+  "read X26 s = word_add stackpointer (word 3420)";
+  "read (memory :> bytes64 (word_add stackpointer (word 3392))) s = " ^
+  "word_add stackpointer (word 3422)"];;
 
 let s2n_kskv_kept_cc cc =
   "read (memory :> bytes64 (word_add conn (word 648))) s = " ^ cc;;
@@ -2514,20 +2514,20 @@ let s2n_kskv_k i = "SND(EL " ^ i ^ " (es:(int16#byte list)list))";;
 
 let s2n_kskv_len i = "LENGTH(" ^ s2n_kskv_k i ^ ")";;
 
-(* The share's stuffer at sp + 2384 (its blob at sp + 2360)                 *)
+(* The share's stuffer at sp + 3456 (its blob at sp + 3432)                 *)
 let s2n_kskv_x27 = ["read X27 s = word_zx (" ^ s2n_kskv_g "i" ^ ")"];;
 
 let s2n_kskv_share =
- ["read X24 s = word_add stackpointer (word 2384)";
-  "read (memory :> bytes16 (word_add stackpointer (word 2348))) s = " ^
+ ["read X24 s = word_add stackpointer (word 3456)";
+  "read (memory :> bytes16 (word_add stackpointer (word 3420))) s = " ^
   s2n_kskv_g "i";
-  "read (memory :> bytes64 (word_add stackpointer (word 2384))) s = " ^
+  "read (memory :> bytes64 (word_add stackpointer (word 3456))) s = " ^
   "word_add bdata (word(val (cur:int32) + 4))";
-  "read (memory :> bytes32 (word_add stackpointer (word 2392))) s = " ^
+  "read (memory :> bytes32 (word_add stackpointer (word 3464))) s = " ^
   "word(" ^ s2n_kskv_len "i" ^ ")";
-  "read (memory :> bytes16 (word_add stackpointer (word 2392))) s = " ^
+  "read (memory :> bytes16 (word_add stackpointer (word 3464))) s = " ^
   "word(" ^ s2n_kskv_len "i" ^ ")";
-  "read (memory :> bytes32 (word_add stackpointer (word 2412))) s = " ^
+  "read (memory :> bytes32 (word_add stackpointer (word 3484))) s = " ^
   "word(" ^ s2n_kskv_len "i" ^ ")";
   "read (memory :> bytelist (word_add bdata (word(val (cur:int32) + 4)), " ^
   s2n_kskv_len "i" ^ ")) s = " ^ s2n_kskv_k "i"];;
@@ -2545,10 +2545,10 @@ let s2n_kskv_B1 =
    (s2n_kskv_common @ s2n_kskv_loop_regs @ s2n_kskv_iter @
     s2n_kskv_kept "i" @ s2n_kskv_held @ s2n_kskv_share @
     s2n_kskv_x27 @
-    ["read X25 s = word_add stackpointer (word 2352)";
+    ["read X25 s = word_add stackpointer (word 3424)";
      "read X0 s = ep";
-     "read (memory :> bytes64 (word_add stackpointer (word 2352))) s = ep";
-     "read (memory :> bytes32 (word_add stackpointer (word 2408))) s = " ^
+     "read (memory :> bytes64 (word_add stackpointer (word 3424))) s = ep";
+     "read (memory :> bytes32 (word_add stackpointer (word 3480))) s = " ^
      "word 0";
      s2n_kskv_tables_tm; s2n_kskv_hkeep_tm "hh"]);;
 
@@ -2569,9 +2569,9 @@ let s2n_kskv_B2 =
    (s2n_kskv_common @ s2n_kskv_loop_regs @ s2n_kskv_iter @
     [s2n_kskv_B2_ex] @
     tl(s2n_kskv_kept "i") @ s2n_kskv_res_b @ s2n_kskv_share @
-    ["read X25 s = word_add stackpointer (word 2352)";
+    ["read X25 s = word_add stackpointer (word 3424)";
      "((!j. j < nc ==> ~((cid:num->int16) j = " ^ s2n_kskv_g "i" ^ ")) " ^
-     "==> read (memory :> bytes32 (word_add stackpointer (word 2408))) s = " ^
+     "==> read (memory :> bytes32 (word_add stackpointer (word 3480))) s = " ^
      "word 0)";
      s2n_kskv_tables_tm; s2n_kskv_hkeep_tm "hh"]);;
 
@@ -2944,8 +2944,8 @@ let s2n_kskv_EC =
    (s2n_kskv_common @ s2n_kskv_loop_regs @ s2n_kskv_iter @
     s2n_kskv_kept "i" @ s2n_kskv_held @ s2n_kskv_share @
     s2n_kskv_x27 @
-    ["read X25 s = word_add stackpointer (word 2352)";
-     "read (memory :> bytes32 (word_add stackpointer (word 2408))) s = " ^
+    ["read X25 s = word_add stackpointer (word 3424)";
+     "read (memory :> bytes32 (word_add stackpointer (word 3480))) s = " ^
      "word 0";
      "read X2 s = word j"; "read X3 s = carr"; "read X4 s = word nc";
      s2n_kskv_tables_tm; s2n_kskv_hkeep_tm "hh"]);;
@@ -3295,7 +3295,7 @@ let S2N_KSKV_ECC_ITER_TAC j =
 (* nonoverlapping (r,n) (B,M) for the regions B of the frame, from the     *)
 (* facts about an enclosing region of r                                    *)
 let s2n_kskv_frame_regions =
-  [`conn:int64,4280`; `stackpointer:int64,2528`; `tlsb:int64,36`;
+  [`conn:int64,4280`; `stackpointer:int64,3600`; `tlsb:int64,36`;
    `extension:int64,40`; `ka:int64,kl:num`];;
 
 let S2N_KSKV_SEP_TAC rs =
@@ -3330,8 +3330,8 @@ let s2n_kskv_M1 =
   s2n_kskv_q
    (s2n_kskv_common @ s2n_kskv_loop_regs @ s2n_kskv_iter @
     s2n_kskv_kept "i" @ s2n_kskv_held @ s2n_kskv_share @
-    ["read X25 s = word_add stackpointer (word 2352)";
-     "read (memory :> bytes32 (word_add stackpointer (word 2408))) s = " ^
+    ["read X25 s = word_add stackpointer (word 3424)";
+     "read (memory :> bytes32 (word_add stackpointer (word 3480))) s = " ^
      "word 0";
      "read X1 s = (cp:num->int64) m1";
      "read X28 s = word_add conn (word 512)";
@@ -3415,29 +3415,29 @@ let S2N_KSKV_ECC_NOMATCH_TAC n =
 (* ------------------------------------------------------------------------- *)
 
 let S2N_KSKV_SP_BOUND = prove
- (`!sp:int64 k. 2528 <= val(word_add sp (word 2528)) /\ k <= 2528
+ (`!sp:int64 k. 3600 <= val(word_add sp (word 3600)) /\ k <= 3600
                 ==> k <= val(word_add sp (word k))`,
   REPEAT GEN_TAC THEN REWRITE_TAC[VAL_WORD_ADD; VAL_WORD; DIMINDEX_64] THEN
   MP_TAC(ISPEC `sp:int64` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_64] THEN
   STRIP_TAC THEN STRIP_TAC THEN
-  SUBGOAL_THEN `k MOD 2 EXP 64 = k /\ 2528 MOD 2 EXP 64 = 2528`
+  SUBGOAL_THEN `k MOD 2 EXP 64 = k /\ 3600 MOD 2 EXP 64 = 3600`
    (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]) THEN REWRITE_TAC[th]) THENL
    [CONJ_TAC THEN MATCH_MP_TAC MOD_LT THEN
-    UNDISCH_TAC `k <= 2528` THEN ARITH_TAC; ALL_TAC] THEN
-  ASM_CASES_TAC `val(sp:int64) + 2528 < 2 EXP 64` THENL
+    UNDISCH_TAC `k <= 3600` THEN ARITH_TAC; ALL_TAC] THEN
+  ASM_CASES_TAC `val(sp:int64) + 3600 < 2 EXP 64` THENL
    [SUBGOAL_THEN `(val(sp:int64) + k) MOD 2 EXP 64 = val sp + k`
      SUBST1_TAC THENL
      [MATCH_MP_TAC MOD_LT THEN
-      MAP_EVERY UNDISCH_TAC [`val(sp:int64) + 2528 < 2 EXP 64`; `k <= 2528`]
+      MAP_EVERY UNDISCH_TAC [`val(sp:int64) + 3600 < 2 EXP 64`; `k <= 3600`]
       THEN ARITH_TAC;
       ARITH_TAC];
     ALL_TAC] THEN
-  UNDISCH_TAC `2528 <= (val(sp:int64) + 2528) MOD 2 EXP 64` THEN
+  UNDISCH_TAC `3600 <= (val(sp:int64) + 3600) MOD 2 EXP 64` THEN
   SUBGOAL_THEN
-   `(val(sp:int64) + 2528) MOD 2 EXP 64 = (val sp + 2528) - 2 EXP 64`
+   `(val(sp:int64) + 3600) MOD 2 EXP 64 = (val sp + 3600) - 2 EXP 64`
    SUBST1_TAC THENL
    [MATCH_MP_TAC MOD_UNIQ THEN EXISTS_TAC `1` THEN
-    MAP_EVERY UNDISCH_TAC [`~(val(sp:int64) + 2528 < 2 EXP 64)`;
+    MAP_EVERY UNDISCH_TAC [`~(val(sp:int64) + 3600 < 2 EXP 64)`;
                            `val(sp:int64) < 2 EXP 64`] THEN ARITH_TAC;
     MAP_EVERY UNDISCH_TAC [`val(sp:int64) < 2 EXP 64`] THEN ARITH_TAC]);;
 
@@ -3468,13 +3468,13 @@ let s2n_kskv_aws_args =
    `kv:num->int64->kex_obj option`; `ko:num->K`;
    `pt:num->byte list->byte list`];;
 
-(* The parse of the curve's share into the new parameters at sp + 2424, and *)
+(* The parse of the curve's share into the new parameters at sp + 3496, and *)
 (* the split on the key pk that it leaves                                   *)
 let s2n_kskv_pecc_tac k =
   s2n_kskv_sim
    S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-   ([`word_add stackpointer (word 2384):int64`; `cpm:int64`;
-     `word_add stackpointer (word 2424):int64`;
+   ([`word_add stackpointer (word 3456):int64`; `cpm:int64`;
+     `word_add stackpointer (word 3496):int64`;
      `word_add bdata (word(val(cur:int32) + 4)):int64`; `word 0:int32`;
      `word(LENGTH(SND(EL i (es:(int16#byte list)list)))):int32`;
      `(csz:num->byte) m1`; `(cnid:num->int32) m1`;
@@ -3490,7 +3490,7 @@ let s2n_kskv_pecc_tac k =
 let s2n_kskv_pfree_tac k =
   let pfth =
     REWRITE_RULE[s2n_ks_params_free_contract_gcc13_O2]
-     (ASSUME `s2n_ks_params_free_contract_gcc13_O2 pc 2032 pff ea el ev ka kl
+     (ASSUME `s2n_ks_params_free_contract_gcc13_O2 pc 3104 pff ea el ev ka kl
                (kv:num->int64->kex_obj option) (ko:num->K)`) in
   W(fun (asl,w) ->
     let s = rand w in
@@ -3632,7 +3632,7 @@ let S2N_KSKV_ESEP_TAC =
           `val(wc:int32) <= val(bsize:int32)`] THEN
         ARITH_TAC];
       ALL_TAC])
-   [`conn:int64,4280`; `stackpointer:int64,2528`; `tlsb:int64,36`;
+   [`conn:int64,4280`; `stackpointer:int64,3600`; `tlsb:int64,36`;
     `ka:int64,kl:num`];;
 
 let S2N_KSKV_ECC_PARSE_TAC =
@@ -3846,9 +3846,9 @@ let s2n_kskv_kem_base =
   s2n_kskv_held2 @
   tl(s2n_kskv_kept "i") @ s2n_kskv_share @
   ["((!j. j < nc ==> ~((cid:num->int16) j = " ^ s2n_kskv_g "i" ^ ")) " ^
-   "==> read (memory :> bytes32 (word_add stackpointer (word 2408))) s = " ^
+   "==> read (memory :> bytes32 (word_add stackpointer (word 3480))) s = " ^
    "word 0)";
-   "read (memory :> bytes64 (word_add stackpointer (word 2352))) s = kp";
+   "read (memory :> bytes64 (word_add stackpointer (word 3424))) s = kp";
    "read X28 s = word_zx (" ^ s2n_kskv_g "i" ^ ")"];;
 
 let s2n_kskv_K =
@@ -4151,32 +4151,32 @@ let S2N_KSKV_CMP_SUM16 = prove
     ASM_SIMP_TAC[MOD_LT]]);;
 
 let S2N_KSKV_SP_TOP = prove
- (`!sp:int64 k n. 2528 <= val(word_add sp (word 2528)) /\ k + n <= 2528
+ (`!sp:int64 k n. 3600 <= val(word_add sp (word 3600)) /\ k + n <= 3600
                   ==> val(word_add sp (word k)) + n <= 2 EXP 64`,
   REPEAT GEN_TAC THEN REWRITE_TAC[VAL_WORD_ADD; VAL_WORD; DIMINDEX_64] THEN
   MP_TAC(ISPEC `sp:int64` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_64] THEN
   STRIP_TAC THEN STRIP_TAC THEN
-  SUBGOAL_THEN `k MOD 2 EXP 64 = k /\ 2528 MOD 2 EXP 64 = 2528`
+  SUBGOAL_THEN `k MOD 2 EXP 64 = k /\ 3600 MOD 2 EXP 64 = 3600`
    (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]) THEN REWRITE_TAC[th]) THENL
    [CONJ_TAC THEN MATCH_MP_TAC MOD_LT THEN
-    UNDISCH_TAC `k + n <= 2528` THEN ARITH_TAC; ALL_TAC] THEN
-  ASM_CASES_TAC `val(sp:int64) + 2528 < 2 EXP 64` THENL
+    UNDISCH_TAC `k + n <= 3600` THEN ARITH_TAC; ALL_TAC] THEN
+  ASM_CASES_TAC `val(sp:int64) + 3600 < 2 EXP 64` THENL
    [SUBGOAL_THEN `(val(sp:int64) + k) MOD 2 EXP 64 = val sp + k`
      SUBST1_TAC THENL
      [MATCH_MP_TAC MOD_LT THEN
       MAP_EVERY UNDISCH_TAC
-       [`val(sp:int64) + 2528 < 2 EXP 64`; `k + n <= 2528`]
+       [`val(sp:int64) + 3600 < 2 EXP 64`; `k + n <= 3600`]
       THEN ARITH_TAC;
       MAP_EVERY UNDISCH_TAC
-       [`val(sp:int64) + 2528 < 2 EXP 64`; `k + n <= 2528`]
+       [`val(sp:int64) + 3600 < 2 EXP 64`; `k + n <= 3600`]
       THEN ARITH_TAC];
     ALL_TAC] THEN
-  UNDISCH_TAC `2528 <= (val(sp:int64) + 2528) MOD 2 EXP 64` THEN
+  UNDISCH_TAC `3600 <= (val(sp:int64) + 3600) MOD 2 EXP 64` THEN
   SUBGOAL_THEN
-   `(val(sp:int64) + 2528) MOD 2 EXP 64 = (val sp + 2528) - 2 EXP 64`
+   `(val(sp:int64) + 3600) MOD 2 EXP 64 = (val sp + 3600) - 2 EXP 64`
    SUBST1_TAC THENL
    [MATCH_MP_TAC MOD_UNIQ THEN EXISTS_TAC `1` THEN
-    MAP_EVERY UNDISCH_TAC [`~(val(sp:int64) + 2528 < 2 EXP 64)`;
+    MAP_EVERY UNDISCH_TAC [`~(val(sp:int64) + 3600 < 2 EXP 64)`;
                            `val(sp:int64) < 2 EXP 64`] THEN ARITH_TAC;
     MAP_EVERY UNDISCH_TAC [`val(sp:int64) < 2 EXP 64`] THEN ARITH_TAC]);;
 
@@ -4338,7 +4338,7 @@ let S2N_KSKV_KFACTS_TAC parts =
    [MATCH_MP_TAC S2N_KSKV_ADD_NONZERO THEN EXISTS_TAC `4280` THEN
     ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV;
     ALL_TAC] THEN
-  MP_TAC(SPECL [`stackpointer:int64`; `2424`; `104`] S2N_KSKV_SP_TOP) THEN
+  MP_TAC(SPECL [`stackpointer:int64`; `3496`; `104`] S2N_KSKV_SP_TOP) THEN
   ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV; DISCH_TAC];;
 
 let s2n_kskv_pcoff g =
@@ -4378,7 +4378,7 @@ let S2N_KSKV_KSEP_TAC parts =
                   s2n_kskv_lenk)] THEN
           ARITH_TAC];
         ALL_TAC])
-     [`conn:int64,4280`; `stackpointer:int64,2528`; `tlsb:int64,36`;
+     [`conn:int64,4280`; `stackpointer:int64,3600`; `tlsb:int64,36`;
       `ka:int64,kl:num`]) parts;;
 
 (* ------------------------------------------------------------------------- *)
@@ -4860,7 +4860,7 @@ let S2N_KSKV_INTRO_TAC =
     `bdata:int64`; `bsize:int32`; `rc:int32`; `wc:int32`; `l:byte list`;
     `m:num`; `h:H`; `bl:(int64#num)list`; `cont:int64#num->num`; `pc:num`;
     `returnaddress:int64`] THEN
-  WORD_FORALL_OFFSET_TAC 2528 THEN
+  WORD_FORALL_OFFSET_TAC 3600 THEN
   MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `tga:int64`; `mmf:int64`;
     `msf:int64`; `fm:int64`; `ff:int64`; `pnf:int64`; `stf:int64`;
     `s1f:int64`; `cnf:int64`; `pif:int64`; `scf:int64`; `pgf:int64`;
@@ -4893,7 +4893,7 @@ let S2N_KSKV_INTRO_TAC =
   S2N_KSKV_HKEEP_FOLD_TAC;;
 
 let S2N_KSKV_NULL_FRAME =
-  `[tlsb:int64,36; stackpointer:int64,2528]`;;
+  `[tlsb:int64,36; stackpointer:int64,3600]`;;
 
 let S2N_KSKV_NULL_CONN_TAC =
   REPEAT(DISCH_THEN(K ALL_TAC)) THEN
@@ -4940,7 +4940,7 @@ let S2N_KSKV_START_TAC =
    [UNDISCH_TAC `val(bdata:int64) + val(bsize:int32) < 2 EXP 64` THEN
     ARITH_TAC;
     ALL_TAC] THEN
-  MP_TAC(SPECL [`stackpointer:int64`; `2346`] S2N_KSKV_SP_NONZERO) THEN
+  MP_TAC(SPECL [`stackpointer:int64`; `3418`] S2N_KSKV_SP_NONZERO) THEN
   ANTS_TAC THENL
    [ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV; DISCH_TAC] THEN
   S2N_KSKV_PURE_TAC `LENGTH(l:byte list) = val(wc:int32) - val(rc:int32)`
@@ -4955,7 +4955,7 @@ let S2N_KSKV_RES0_TAC =
   S2N_KSKV_KEEP_GEN_TAC "keepH0";;
 
 let S2N_KSKV_C1_PATH_TAC =
-  S2N_KSKV_SP_FACTS_TAC [2348; 2350; 2352; 2360; 2384; 2424; 2432] THEN
+  S2N_KSKV_SP_FACTS_TAC [3420; 3422; 3424; 3432; 3456; 3496; 3504] THEN
   S2N_KSKV_RES0_TAC THEN S2N_KSKV_PRESERVED_TAC THEN
   S2N_KSKV_HEAD0_TAC ALL_TAC THEN
   ABBREV_TAC `cur = word_add rc (word 2):int32` THEN
@@ -5087,7 +5087,7 @@ let S2N_KSKV_CASE_B_TAC =
      [`val(rc:int32) + 2 + LENGTH(t:byte list) = val(wc:int32)`;
       `0 < LENGTH(t:byte list)`] THEN ARITH_TAC;
     ALL_TAC] THEN
-  S2N_KSKV_SP_FACTS_TAC [2348; 2350; 2352; 2360; 2384; 2424; 2432] THEN
+  S2N_KSKV_SP_FACTS_TAC [3420; 3422; 3424; 3432; 3456; 3496; 3504] THEN
   ASM_CASES_TAC `LENGTH(t:byte list) < 2` THENL
    [SUBGOAL_THEN `LENGTH(t:byte list) < 4 /\
                   val(wc:int32) < val(word_add rc (word 2):int32) + 2`
@@ -5261,7 +5261,7 @@ let S2N_KSKV_B16_TAC sname =
     let c = concl th in
     if is_eq c && lhs c =
        list_mk_comb(`read:(armstate,int32)component->armstate->int32`,
-         [`memory :> bytes32 (word_add stackpointer (word 2392))`; s])
+         [`memory :> bytes32 (word_add stackpointer (word 3464))`; s])
     then ASSUME_TAC(MATCH_MP S2N_KSKV_BYTES32_16
            (CONJ th (ASSUME
              `LENGTH(SND(EL i (es:(int16#byte list)list))) < 65536`)))
@@ -5389,7 +5389,7 @@ let S2N_KSKV_HSIDE_TAC =
 
 (* ------------------------------------------------------------------------- *)
 (* The hybrid shares through the heap. s2n_kem_recv_public_key allocates the *)
-(* public key of the new parameters at sp + 2424; when the share is accepted *)
+(* public key of the new parameters at sp + 3496; when the share is accepted *)
 (* the client's parameters are freed and the new ones are copied over them   *)
 (* and zeroed; at 0x414c4 the new parameters are freed. The paths from       *)
 (* 0x41400 end at 0x414c4 with s2n_kskv_R (the verdict of the entry, the     *)
@@ -5713,7 +5713,7 @@ let S2N_KSKV_BLOB_FIELDS = prove
   REWRITE_TAC[READ_BYTES_DIV; READ_BYTES_MOD] THEN
   CONV_TAC NUM_REDUCE_CONV);;
 
-(* At 0x414c4, before the free of the new parameters at sp + 2424: the      *)
+(* At 0x414c4, before the free of the new parameters at sp + 3496: the      *)
 (* verdict bk of the entry, the state hr of the allocator, AWS-LC's region  *)
 (* mr (mr1 before the key nkey of the new parameters was made), the client's *)
 (* blobs and KEM group key, and the public key blob nb1 and key nkey of the  *)
@@ -5731,10 +5731,10 @@ let s2n_kskv_R_ex =
      "read (memory :> bytes (word_add conn (word 808),24)) s = cr2";
      "read (memory :> bytes (word_add conn (word 832),24)) s = cr3";
      "read (memory :> bytes64 (word_add conn (word 864))) s = kr";
-     "read (memory :> bytes (word_add stackpointer (word 2440),24)) s = nb1";
-     "read (memory :> bytes (word_add stackpointer (word 2464),24)) s = 0";
-     "read (memory :> bytes (word_add stackpointer (word 2488),24)) s = 0";
-     "read (memory :> bytes64 (word_add stackpointer (word 2520))) s = nkey";
+     "read (memory :> bytes (word_add stackpointer (word 3512),24)) s = nb1";
+     "read (memory :> bytes (word_add stackpointer (word 3536),24)) s = 0";
+     "read (memory :> bytes (word_add stackpointer (word 3560),24)) s = 0";
+     "read (memory :> bytes64 (word_add stackpointer (word 3592))) s = nkey";
      s2n_kskv_hkeep_tm "hr";
      "s2n_ks_recv_heap_gcc13_O2 (live:H->(int64#num)list) hr " ^
      "(bl:(int64#num)list) cr1 cr2 cr3";
@@ -5753,7 +5753,7 @@ let s2n_kskv_R_ex =
 let s2n_kskv_R =
   s2n_kskv_q
    (s2n_kskv_common @ s2n_kskv_loop_regs @ s2n_kskv_iter @
-    ["read X27 s = word_add stackpointer (word 2424)";
+    ["read X27 s = word_add stackpointer (word 3496)";
      s2n_kskv_R_ex; s2n_kskv_tables_tm]);;
 
 (* A call through the heap (S2N_KGF_SUB_TAC of s2n_kem_group_free_proof.ml  *)
@@ -5875,13 +5875,13 @@ let S2N_KSKV_ZX16_NZ = prove
 (* The contracts of s2n_kem_recv_public_key and s2n_kem_group_free          *)
 let s2n_kskv_krecv_th =
   REWRITE_RULE[s2n_ks_kem_recv_contract_gcc13_O2]
-   (ASSUME `s2n_ks_kem_recv_contract_gcc13_O2 pc 2224 regions
+   (ASSUME `s2n_ks_kem_recv_contract_gcc13_O2 pc 3296 regions
              (heap_repr:H->armstate->bool) (live:H->(int64#num)list)
              (alloc:H->num->int64#H) fm ff tga msf mmf tlsb ea el ev`);;
 
 let s2n_kskv_kfree_th =
   REWRITE_RULE[s2n_ks_kem_free_contract_gcc13_O2]
-   (ASSUME `s2n_ks_kem_free_contract_gcc13_O2 pc 2112 regions
+   (ASSUME `s2n_ks_kem_free_contract_gcc13_O2 pc 3184 regions
              (heap_repr:H->armstate->bool) (live:H->(int64#num)list) ff tga
              msf pff tlsb ea el ev ka kl (kv:num->int64->kex_obj option)
              (ko:num->K)`);;
@@ -5985,8 +5985,8 @@ let s2n_kskv_krecv_call rct k =
     S2N_KSKV_HSUB_TAC (s2n_kskv_ex,s2n_kskv_krecv_th)
      (s2n_kskv_krecv_rw asl rct) [S2N_KSKV_ALL_T]
      s2n_kskv_krecv_post
-     [`word_add stackpointer (word 2384):int64`;
-      `word_add stackpointer (word 2432):int64`; `kkmm:int64`;
+     [`word_add stackpointer (word 3456):int64`;
+      `word_add stackpointer (word 3504):int64`; `kkmm:int64`;
       `(kpk:num->int16) m2`;
       `word_add bdata (word(val(cur:int32) + 4)):int64`; s2n_kskv_lenw;
       rct; s2n_kskv_lenw; xt; `hh:H`;
@@ -6003,8 +6003,8 @@ let s2n_kskv_krecv_call rct k =
 let s2n_kskv_hyb_call rct off k =
   s2n_kskv_sim2
  S2N_CLIENT_KEY_SHARE_RECV_HYBRID_PARTIAL_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT
-   [`word_add stackpointer (word 2384):int64`;
-    `word_add stackpointer (word 2424):int64`; `kgm:int64`;
+   [`word_add stackpointer (word 3456):int64`;
+    `word_add stackpointer (word 3496):int64`; `kgm:int64`;
     `kcvm:int64`; `word_add bdata (word(val(cur:int32) + 4)):int64`;
     rct; s2n_kskv_lenw; `(kcs:num->byte) m2`; `(kcnid:num->int32) m2`;
     list_mk_comb(`SUB_LIST:num#num->byte list->byte list`,
@@ -6052,9 +6052,9 @@ let S2N_KSKV_V24_TAC a =
 (* of the zeroed part and its three blobs                                  *)
 let S2N_KSKV_ZINIT_TAC =
   MAP_EVERY (fun k -> S2N_KSKV_B64_TAC (s2n_kskv_spk k))
-    [2440; 2456; 2472; 2488; 2504] THEN
+    [3512; 3528; 3544; 3560; 3576] THEN
   MAP_EVERY (fun k -> S2N_KSKV_V24_TAC (s2n_kskv_spk k))
-    [2440; 2464; 2488];;
+    [3512; 3536; 3560];;
 
 (* Before the copy at 0x41490: the public key blob nbv of the new           *)
 (* parameters (its fields from s2n_kem_recv_public_key), its unknown words  *)
@@ -6063,7 +6063,7 @@ let S2N_KSKV_COPY_PRE_TAC =
   W(fun (asl,w) ->
     let s = rand w in
     let st t = vsubst [s,`s:armstate`] t in
-    let a = s2n_kskv_spk 2440 in
+    let a = s2n_kskv_spk 3512 in
     let bth = CONV_RULE(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)
                 (ISPECL [a; s] S2N_KSKV_BLOB_READS) in
     MP_TAC bth THEN ASM_REWRITE_TAC[] THEN
@@ -6071,23 +6071,23 @@ let S2N_KSKV_COPY_PRE_TAC =
     SUBGOAL_THEN
      (mk_comb(`(bit 0):byte->bool`,
         mk_comb(`s2n_blobv_flags`,
-          st `read (memory :> bytes(word_add stackpointer (word 2440),24))
+          st `read (memory :> bytes(word_add stackpointer (word 3512),24))
                     s`)))
     ASSUME_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
     ABBREV_TAC (mk_eq(`nbv:num`,
-      st `read (memory :> bytes(word_add stackpointer (word 2440),24)) s`))
+      st `read (memory :> bytes(word_add stackpointer (word 3512),24)) s`))
     THEN
     ABBREV_TAC (mk_eq(`qb:int64`,
-      st `read (memory :> bytes64(word_add stackpointer (word 2448))) s`))
+      st `read (memory :> bytes64(word_add stackpointer (word 3520))) s`))
     THEN
     ABBREV_TAC (mk_eq(`qc:int64`,
-      st `read (memory :> bytes64(word_add stackpointer (word 2456))) s`))
+      st `read (memory :> bytes64(word_add stackpointer (word 3528))) s`))
     THEN
     MP_TAC(CONV_RULE(RAND_CONV s2n_kskv_addr_conv)
              (ISPECL [a; s] S2N_READ_BYTES24)) THEN
     ASM_REWRITE_TAC[] THEN DISCH_THEN(ASSUME_TAC o SYM) THEN
     MAP_EVERY (fun k -> TRY(S2N_KSKV_B128_TAC (s2n_kskv_spk k)))
-      [2424; 2440; 2456; 2472; 2488; 2504]);;
+      [3496; 3512; 3528; 3544; 3560; 3576]);;
 
 (* After the copy, at 0x414c4: the client's parameters and the zeroed new  *)
 (* ones                                                                   *)
@@ -6095,11 +6095,11 @@ let S2N_KSKV_COPY_POST_TAC =
   MAP_EVERY (fun k -> S2N_KSKV_B64_TAC (s2n_kskv_connk k))
     [768; 784; 800; 816; 832; 848] THEN
   MAP_EVERY (fun k -> S2N_KSKV_B64_TAC (s2n_kskv_spk k))
-    [2424; 2440; 2456; 2472; 2488; 2504] THEN
+    [3496; 3512; 3528; 3544; 3560; 3576] THEN
   MAP_EVERY (fun k -> S2N_KSKV_V24_TAC (s2n_kskv_connk k))
     [784; 808; 832] THEN
   MAP_EVERY (fun k -> S2N_KSKV_V24_TAC (s2n_kskv_spk k))
-    [2440; 2464; 2488];;
+    [3512; 3536; 3560];;
 
 let s2n_kskv_value asl t =
   rhs(concl(snd(find (fun (_,th) -> is_eq(concl th) && lhs(concl th) = t)
@@ -6191,7 +6191,7 @@ let S2N_KSKV_RFREE_TAC =
   ARM_STEPS_TAC s2n_kskv_ex [1;2] THEN
   S2N_KSKV_HSUB_TAC (s2n_kskv_ex,s2n_kskv_kfree_th) [] []
    (fun _ _ -> ALL_TAC)
-   [`word_add stackpointer (word 2424):int64`; `nb1:num`; `0`; `0`;
+   [`word_add stackpointer (word 3496):int64`; `nb1:num`; `0`; `0`;
     `nkey:int64`; `bl:(int64#num)list`; `mr:num`; `hr:H`;
     `cont:int64#num->num`; `read X30 s`; `read SP s`] 3 THEN
   ARM_STEPS_TAC s2n_kskv_ex [4] THEN
@@ -6285,7 +6285,7 @@ let s2n_kskv_cfree_call k =
     let st t = vsubst [s,`s:armstate`] t in
     let m1 = s2n_kskv_value asl (st `read (memory :> bytes (ka,kl)) s`)
     and nk = s2n_kskv_value asl
-      (st `read (memory :> bytes64 (word_add stackpointer (word 2520))) s`) in
+      (st `read (memory :> bytes64 (word_add stackpointer (word 3592))) s`) in
     SUBGOAL_THEN
      `s2n_ks_recv_heap_gcc13_O2 (live:H->(int64#num)list) h1
         (bl:(int64#num)list) cb1 cb2 cb3`
@@ -6342,7 +6342,7 @@ let S2N_KSKV_R_PROVE_TAC s =
     let hr = s2n_kskv_heap_state asl s in
     let mr = value (st `read (memory :> bytes (ka,kl)) s`) in
     let nkey = value
-      (st `read (memory :> bytes64 (word_add stackpointer (word 2520))) s`) in
+      (st `read (memory :> bytes64 (word_add stackpointer (word 3592))) s`) in
     let nk0 = nkey = `word 0:int64` in
     let mr1 = if nk0 then mr else `mm2:num` in
     let cr k = value (st (subst [s2n_kskv_connk k,`a:int64`]
@@ -6350,13 +6350,13 @@ let S2N_KSKV_R_PROVE_TAC s =
     let kr = value
       (st `read (memory :> bytes64 (word_add conn (word 864))) s`) in
     let nbt =
-      st `read (memory :> bytes(word_add stackpointer (word 2440),24)) s` in
+      st `read (memory :> bytes(word_add stackpointer (word 3512),24)) s` in
     let nb1,nbfields = try value nbt,false with Failure _ -> nbt,true in
     let ws = [if accept then `T` else `F`; hr; mr1; mr; cr 784; cr 808;
               cr 832; kr; nb1; nkey] in
     let fields_tac =
       if not nbfields then ALL_TAC else
-      let a = s2n_kskv_spk 2440 in
+      let a = s2n_kskv_spk 3512 in
       MP_TAC(CONV_RULE(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)
                (ISPECL [a; s] S2N_KSKV_BLOB_READS)) THEN
       ASM_REWRITE_TAC[] THEN
@@ -6488,9 +6488,9 @@ let S2N_KSKV_KHPATH_TAC cfg =
   S2N_KSKV_KFACTS_TAC parts THEN S2N_KSKV_KSEP_TAC parts THEN
   S2N_KSKV_KH_FACTS_TAC THEN
   (if cfg = "kf" then S2N_KSKV_KH_NZ_TAC s2n_kskv_pk else ALL_TAC) THEN
-  SUBGOAL_THEN `2160 <= val(word_add stackpointer (word 2224):int64)`
+  SUBGOAL_THEN `3232 <= val(word_add stackpointer (word 3296):int64)`
   ASSUME_TAC THENL
-   [UNDISCH_TAC `2224 <= val(word_add stackpointer (word 2224):int64)` THEN
+   [UNDISCH_TAC `3296 <= val(word_add stackpointer (word 3296):int64)` THEN
     ARITH_TAC;
     ALL_TAC] THEN
   S2N_KSKV_KRECV_FACTS_TAC krc THEN
@@ -6557,13 +6557,13 @@ let S2N_KSKV_C2_SETUP_TAC =
          (es:(int16#byte list)list)) + LENGTH(t:byte list)`;
       `LENGTH(l:byte list) - 2 = n`; `n < 65536`] THEN ARITH_TAC;
     ALL_TAC] THEN
-  S2N_KSKV_SP_FACTS_TAC [2348; 2350; 2352; 2360; 2384; 2424; 2432] THEN
-  MP_TAC(SPECL [`stackpointer:int64`; `2224`] S2N_KSKV_SP_BOUND) THEN
+  S2N_KSKV_SP_FACTS_TAC [3420; 3422; 3424; 3432; 3456; 3496; 3504] THEN
+  MP_TAC(SPECL [`stackpointer:int64`; `3296`] S2N_KSKV_SP_BOUND) THEN
   ANTS_TAC THENL
    [ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV; DISCH_TAC] THEN
-  SUBGOAL_THEN `2128 <= val(word_add stackpointer (word 2224):int64)`
+  SUBGOAL_THEN `3200 <= val(word_add stackpointer (word 3296):int64)`
   ASSUME_TAC THENL
-   [UNDISCH_TAC `2224 <= val(word_add stackpointer (word 2224):int64)` THEN
+   [UNDISCH_TAC `3296 <= val(word_add stackpointer (word 3296):int64)` THEN
     ARITH_TAC;
     ALL_TAC] THEN
   SUBGOAL_THEN `~(word_add conn (word 648):int64 = word 0)` ASSUME_TAC THENL
@@ -6685,7 +6685,7 @@ let S2N_CLIENT_KEY_SHARE_RECV_KV_GCC13_O2_IMAGE_SUBROUTINE_CORRECT = prove
 
 (* ------------------------------------------------------------------------- *)
 (* The theorem with the contracts of the callees discharged by the lemmas of *)
-(* s2n_client_key_share_callees_proof.ml (the callees' stacks of 2000 bytes  *)
+(* s2n_client_key_share_callees_proof.ml (the callees' stacks of 3072 bytes  *)
 (* plus their own frames).                                                   *)
 (* ------------------------------------------------------------------------- *)
 
@@ -6710,7 +6710,7 @@ let S2N_CLIENT_KEY_SHARE_RECV_KV_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN
   FIRST [MATCH_MP_TAC S2N_KS_READ_POINT_CONTRACT_GCC13_O2 THEN
          ASM_REWRITE_TAC[];
-         S2N_KSKV_STACK_TAC 2048 48 S2N_KS_PARSE_POINT_CONTRACT_GCC13_O2;
-         S2N_KSKV_STACK_TAC 2032 32 S2N_KS_PARAMS_FREE_CONTRACT_GCC13_O2;
-         S2N_KSKV_STACK_TAC 2224 224 S2N_KS_KEM_RECV_CONTRACT_GCC13_O2;
-         S2N_KSKV_STACK_TAC 2112 112 S2N_KS_KEM_FREE_CONTRACT_GCC13_O2]);;
+         S2N_KSKV_STACK_TAC 3120 48 S2N_KS_PARSE_POINT_CONTRACT_GCC13_O2;
+         S2N_KSKV_STACK_TAC 3104 32 S2N_KS_PARAMS_FREE_CONTRACT_GCC13_O2;
+         S2N_KSKV_STACK_TAC 3296 224 S2N_KS_KEM_RECV_CONTRACT_GCC13_O2;
+         S2N_KSKV_STACK_TAC 3184 112 S2N_KS_KEM_FREE_CONTRACT_GCC13_O2]);;

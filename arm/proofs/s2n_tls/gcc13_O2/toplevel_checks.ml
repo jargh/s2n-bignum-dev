@@ -947,15 +947,107 @@ t159_check "3.23"
   "true";;
 
 t159_check "3.24"
-  "the stack depth of the library functions is at most 2000 (the stack part \
-   of the environment), and the contract of the ClientHello receive handler \
-   in the three bundles of the drivers has the numeric antecedent of its \
-   lift"
+  "the stack depth of the library functions is at most s2n_skmax = 24576 \
+   (the stack part of the environment: H-SK), and the contract of the \
+   ClientHello receive handler in the three bundles of the drivers has the \
+   numeric antecedent of its lift"
   (string_of_bool(
-     has_sub (def_rhs s2n_srv_env_stack) `(sk:num) <= 2000` &&
+     s2n_skmax = 24576 &&
+     has_sub (def_rhs s2n_srv_env_stack)
+       (subst [mk_small_numeral s2n_skmax, `skmax:num`]
+              `(sk:num) <= skmax`) &&
      forall (fun th ->
        has_sub (def_rhs th) `1360 <= (n:num) /\ 65888 <= (sk:num) + n`)
        [s2n_drv_hyps_mp; s2n_drv_hyps_rio; s2n_drv_hyps_impl]))
+  "true";;
+
+(* the head constant and the names of the arguments (numerals as digits)    *)
+let t159_arg_names args =
+  map (fun a -> if is_var a then fst(dest_var a)
+                else if is_numeral a then string_of_int(dest_small_numeral a)
+                else string_of_term a) args;;
+let t159_app_names tm =
+  let h,args = strip_comb tm in
+  (try fst(dest_const h) with Failure _ -> "?"),t159_arg_names args;;
+
+t159_check "3.24b"
+  "H-SK: the small class s2n_lib_small (the digest and AEAD groups, the \
+   contracts of the key share callback s2n_lib_ks, RAND_public_bytes and \
+   nanosleep) is a conjunct of the library part of the environment at the \
+   window s2n_skw = 3072, the same for every sk, and the nine contracts of \
+   AWS-LC of s2n_lib_ks are those of the key agreement group s2n_lib_kex at \
+   that window"
+  (string_of_bool(
+     s2n_skw = 3072 &&
+     (let w = string_of_int s2n_skw in
+      let names tm = t159_app_names tm in
+      let envc = conjuncts(def_rhs s2n_srv_env_lib)
+      and small = conjuncts(def_rhs s2n_lib_small)
+      and ks = conjuncts(def_rhs s2n_lib_ks)
+      and kex = conjuncts(def_rhs s2n_lib_kex) in
+      names(el (length envc - 2) envc) =
+        ("s2n_lib_small",
+         ["imp"; "ea"; "el"; "ev"; "ka"; "kl"; "mdr"; "mo"; "mds"; "H"; "HL";
+          "aeadv"; "blkv"; "cipv"; "ao"; "aeads"; "SEAL"; "OPEN"; "kv";
+          "kko"; "pt"; "rko"; "regions"; "heap_repr"; "live"; "alloc";
+          "free"]) &&
+      length small = 5 &&
+      names(el 0 small) =
+        ("s2n_lib_digest",
+         ["imp"; "ea"; "el"; "ev"; w; "ka"; "kl"; "mdr"; "mo"; "mds"; "H";
+          "HL"]) &&
+      names(el 1 small) =
+        ("s2n_lib_aead",
+         ["imp"; "ea"; "el"; "ev"; w; "ka"; "kl"; "aeadv"; "blkv"; "cipv";
+          "ao"; "aeads"; "SEAL"; "OPEN"]) &&
+      names(el 2 small) =
+        ("s2n_lib_ks",
+         ["imp"; "ea"; "el"; "ev"; "ka"; "kl"; "kv"; "kko"; "pt"; "regions";
+          "heap_repr"; "live"; "alloc"; "free"]) &&
+      names(el 3 small) =
+        ("rand_public_bytes_contract",
+         ["imp \"RAND_public_bytes\""; "ea"; "el"; "ev"; w; "ka"; "kl";
+          "rko"]) &&
+      names(el 4 small) =
+        ("nanosleep_contract",
+         ["imp \"nanosleep\""; "ea"; "el"; "ev"; w]) &&
+      length ks = 11 &&
+      forall (fun a ->
+        exists (aconv (subst [`sk:num`, mk_small_numeral s2n_skw] a)) kex)
+        (fst(chop_list 9 ks)) &&
+      names(el 9 ks) =
+        ("malloc_contract_ib",
+         ["imp \"malloc\""; "ea"; "el"; "ev"; w; "regions"; "heap_repr";
+          "live"; "alloc"]) &&
+      names(el 10 ks) =
+        ("free_contract_ib",
+         ["imp \"free\""; "ea"; "el"; "ev"; w; "regions"; "heap_repr";
+          "live"; "free"])) &&
+     not(has_var_named (def_rhs s2n_lib_small) "sk") &&
+     not(has_var_named (def_rhs s2n_lib_ks) "sk") &&
+     hyp s2n_lib_small = [] && hyp s2n_lib_ks = [] &&
+     frees(concl s2n_lib_small) = [] && frees(concl s2n_lib_ks) = []))
+  "true";;
+
+t159_check "3.24c"
+  "H-RNG-ERR: the contract of s2n_public_random in the EK form (the \
+   generator's contract at the small window, the liveness hypothesis of the \
+   rejection loop) is the last conjunct of the library part of the \
+   environment, at the window s2n_skw"
+  (string_of_bool(
+     (let names tm = t159_app_names tm in
+      let envc = conjuncts(def_rhs s2n_srv_env_lib) in
+      names(last envc) =
+        ("s2n_lib_rng",
+         ["pc"; "imp"; "ea"; "el"; "ev"; "ka"; "kl"; "rko"; "tlsb"]) &&
+      (let h,args = strip_comb(def_rhs s2n_lib_rng) in
+       fst(dest_const h) = "s2n_public_random_contract_ek_gcc13_O2" &&
+       aconv (hd args) `word(pc + s2n_public_random):int64` &&
+       t159_arg_names (tl args) =
+         ["pc"; "imp \"__tls_get_addr\""; "imp \"RAND_public_bytes\"";
+          string_of_int s2n_skw; "ka"; "kl"; "rko"; "tlsb"; "ea"; "el";
+          "ev"])) &&
+     hyp s2n_lib_rng = [] && frees(concl s2n_lib_rng) = []))
   "true";;
 
 t159_check "3.25"

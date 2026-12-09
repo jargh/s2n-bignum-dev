@@ -54,22 +54,22 @@ let S2N_CKS_PARSE_ECC_RC = prove
   REWRITE_TAC[S2N_CKS_PARSE_ECC_ZX8]);;
 
 let S2N_CKS_PARSE_ECC_SP_NONZERO = prove
- (`!sp:int64 k. 2128 <= val(word_add sp (word 2128)) /\ 0 < k /\ k <= 2128
+ (`!sp:int64 k. 3200 <= val(word_add sp (word 3200)) /\ 0 < k /\ k <= 3200
                 ==> ~(word_add sp (word k) = word 0)`,
   REPEAT GEN_TAC THEN REWRITE_TAC[GSYM VAL_EQ_0; VAL_WORD_ADD; VAL_WORD;
                                   DIMINDEX_64] THEN
   MP_TAC(ISPEC `sp:int64` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_64] THEN
   STRIP_TAC THEN STRIP_TAC THEN
-  SUBGOAL_THEN `k MOD 2 EXP 64 = k /\ 2128 MOD 2 EXP 64 = 2128`
+  SUBGOAL_THEN `k MOD 2 EXP 64 = k /\ 3200 MOD 2 EXP 64 = 3200`
    (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]) THEN REWRITE_TAC[th]) THENL
    [CONJ_TAC THEN MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC; ALL_TAC] THEN
-  ASM_CASES_TAC `val(sp:int64) + 2128 < 2 EXP 64` THENL
+  ASM_CASES_TAC `val(sp:int64) + 3200 < 2 EXP 64` THENL
    [SUBGOAL_THEN `(val(sp:int64) + k) MOD 2 EXP 64 = val sp + k`
      SUBST1_TAC THENL [MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC; ASM_ARITH_TAC];
     ALL_TAC] THEN
-  UNDISCH_TAC `2128 <= (val(sp:int64) + 2128) MOD 2 EXP 64` THEN
+  UNDISCH_TAC `3200 <= (val(sp:int64) + 3200) MOD 2 EXP 64` THEN
   SUBGOAL_THEN
-   `(val(sp:int64) + 2128) MOD 2 EXP 64 = (val sp + 2128) - 2 EXP 64`
+   `(val(sp:int64) + 3200) MOD 2 EXP 64 = (val sp + 3200) - 2 EXP 64`
    SUBST1_TAC THENL
    [MATCH_MP_TAC MOD_UNIQ THEN EXISTS_TAC `1` THEN ASM_ARITH_TAC;
     ASM_ARITH_TAC]);;
@@ -121,16 +121,16 @@ let S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   let c1th = REWRITE_RULE[s2n_ks_read_point_contract_gcc13_O2]
    (ASSUME `s2n_ks_read_point_contract_gcc13_O2 pc tga tlsb ea el ev`)
   and c2th = REWRITE_RULE[s2n_ks_parse_point_contract_gcc13_O2]
-   (ASSUME `s2n_ks_parse_point_contract_gcc13_O2 pc 2048 tga pnf stf s1f cnf
+   (ASSUME `s2n_ks_parse_point_contract_gcc13_O2 pc 3120 tga pnf stf s1f cnf
               pif scf pgf cff tlsb ea el ev ka kl
               (kv:num->int64->kex_obj option) (ko:num->K) pt`)
   and c3th = REWRITE_RULE[s2n_ks_params_free_contract_gcc13_O2]
-   (ASSUME `s2n_ks_params_free_contract_gcc13_O2 pc 2032 pff ea el ev ka kl
+   (ASSUME `s2n_ks_params_free_contract_gcc13_O2 pc 3104 pff ea el ev ka kl
               (kv:num->int64->kex_obj option) (ko:num->K)`) in
   MAP_EVERY X_GEN_TAC [`key_share:int64`; `curve:int64`; `ecc_params:int64`;
     `data:int64`; `rc:int32`; `wc:int32`; `cs:byte`; `nid:int32`;
     `b:byte list`; `m:num`; `pc:num`; `returnaddress:int64`] THEN
-  WORD_FORALL_OFFSET_TAC 2128 THEN
+  WORD_FORALL_OFFSET_TAC 3200 THEN
   MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `tga:int64`; `pnf:int64`;
     `stf:int64`; `s1f:int64`; `cnf:int64`; `pif:int64`; `scf:int64`;
     `pgf:int64`; `cff:int64`; `pff:int64`; `tlsb:int64`; `ea:int64`;
@@ -166,7 +166,7 @@ let S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   (* The facts about the share size, the cursors and the blob of the point *)
   STRIP_TAC THEN
   MP_TAC(SPEC `cs:byte` S2N_CKS_PARSE_ECC_ZX8) THEN STRIP_TAC THEN
-  MP_TAC(SPECL [`stackpointer:int64`; `2104`]
+  MP_TAC(SPECL [`stackpointer:int64`; `3176`]
     S2N_CKS_PARSE_ECC_SP_NONZERO) THEN
   ANTS_TAC THENL
    [ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV; DISCH_TAC] THEN
@@ -188,10 +188,10 @@ let S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   ARM_STEPS_TAC ex (1--13) THEN
   S2N_CKS_PARSE_ECC_W1_TAC "s13" THEN
   sim c1th [`key_share:int64`; `word_zx(cs:byte):int32`;
-            `word_add stackpointer (word 2104):int64`; `data:int64`;
+            `word_add stackpointer (word 3176):int64`; `data:int64`;
             `rc:int32`; `wc:int32`; `read X30 s`; `read SP s`] 14 THEN
   ARM_STEPS_TAC ex (15--19) THEN
-  sim c2th [`word_add stackpointer (word 2104):int64`; `ecc_params:int64`;
+  sim c2th [`word_add stackpointer (word 3176):int64`; `ecc_params:int64`;
             `word_add data (word(val(rc:int32))):int64`;
             `word_zx(cs:byte):int32`; `b:byte list`; `curve:int64`;
             `nid:int32`; `cs:byte`; `m:num`; `read X30 s`; `read SP s`]
@@ -230,7 +230,7 @@ let S2N_CLIENT_KEY_SHARE_PARSE_ECC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
 (* ------------------------------------------------------------------------- *)
 (* The version on the theorems of the callees. S2N_CKS_STACK_TAC n k lemma   *)
 (* proves a contract with the stack n from the lemma that gives it with the  *)
-(* stack sk + k, for sk = n - k (2000).                                      *)
+(* stack sk + k, for sk = n - k (3072).                                      *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_CKS_STACK_TAC n k lemma =
@@ -249,5 +249,5 @@ let S2N_CLIENT_KEY_SHARE_PARSE_ECC_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN
   FIRST [MATCH_MP_TAC S2N_KS_READ_POINT_CONTRACT_GCC13_O2 THEN
          ASM_REWRITE_TAC[];
-         S2N_CKS_STACK_TAC 2048 48 S2N_KS_PARSE_POINT_CONTRACT_GCC13_O2;
-         S2N_CKS_STACK_TAC 2032 32 S2N_KS_PARAMS_FREE_CONTRACT_GCC13_O2]);;
+         S2N_CKS_STACK_TAC 3120 48 S2N_KS_PARSE_POINT_CONTRACT_GCC13_O2;
+         S2N_CKS_STACK_TAC 3104 32 S2N_KS_PARAMS_FREE_CONTRACT_GCC13_O2]);;

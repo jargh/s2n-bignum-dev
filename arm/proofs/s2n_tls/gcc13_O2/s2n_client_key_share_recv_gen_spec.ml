@@ -7,7 +7,7 @@
 (* s2n_client_key_share_recv(conn, extension) (s2n_client_key_share_recv_    *)
 (* spec.ml) meets the generalized contract of the recv callbacks of          *)
 (* s2n_extension_recv_gen_spec.ml: it allocates (the KEM public key of a     *)
-(* hybrid group), calls AWS-LC, and uses 304 + 2224 bytes of stack, which    *)
+(* hybrid group), calls AWS-LC, and uses 304 + 3296 bytes of stack, which    *)
 (* the contract of s2n_extension_recv_spec.ml (512 bytes, one region, no     *)
 (* heap) did not allow.                                                      *)
 (*                                                                           *)
@@ -27,7 +27,7 @@
 (* (xa,xl) and the region (ea,el) have their contents, as for the send       *)
 (* callback of key_share (s2n_server_key_share_send_gen_spec.ml). The        *)
 (* contracts of AWS-LC, malloc and free are those of the theorem of the      *)
-(* function, with 2000 bytes of stack of the library.                        *)
+(* function, with 3072 bytes of stack of the library.                        *)
 (*                                                                           *)
 (* The outcomes the contract allows are those of the theorem of the          *)
 (* function, with the library's verdict on each share left free:             *)
@@ -179,19 +179,19 @@ let S2N_CLIENT_KEY_SHARE_RECV_GEN_GCC13_O2_STMT =
    (kv:num->int64->kex_obj option)
    (pt:num->byte list->byte list).
      allocator_model regions align heap_repr live alloc free /\
-     evp_pkey_new_contract pnf ea el ev 2000 ka kl kv ko /\
-     evp_pkey_set_type_contract stf ea el ev 2000 ka kl kv ko /\
-     evp_pkey_set1_tls_encodedpoint_contract s1f ea el ev 2000 ka kl kv ko
+     evp_pkey_new_contract pnf ea el ev 3072 ka kl kv ko /\
+     evp_pkey_set_type_contract stf ea el ev 3072 ka kl kv ko /\
+     evp_pkey_set1_tls_encodedpoint_contract s1f ea el ev 3072 ka kl kv ko
       pt /\
-     evp_pkey_ctx_new_id_contract cnf ea el ev 2000 ka kl kv ko /\
-     evp_pkey_ctx_init_contract pif ea el ev 2000 ka kl kv ko /\
-     evp_pkey_ctx_set_ec_paramgen_curve_nid_contract scf ea el ev 2000 ka kl
+     evp_pkey_ctx_new_id_contract cnf ea el ev 3072 ka kl kv ko /\
+     evp_pkey_ctx_init_contract pif ea el ev 3072 ka kl kv ko /\
+     evp_pkey_ctx_set_ec_paramgen_curve_nid_contract scf ea el ev 3072 ka kl
       kv ko /\
-     evp_pkey_paramgen_contract pgf ea el ev 2000 ka kl kv ko /\
-     evp_pkey_ctx_free_contract cff ea el ev 2000 ka kl kv ko /\
-     evp_pkey_free_contract pff ea el ev 2000 ka kl kv ko /\
-     malloc_contract fm ea el ev 2000 regions heap_repr live alloc /\
-     free_contract ff ea el ev 2000 regions heap_repr live free /\
+     evp_pkey_paramgen_contract pgf ea el ev 3072 ka kl kv ko /\
+     evp_pkey_ctx_free_contract cff ea el ev 3072 ka kl kv ko /\
+     evp_pkey_free_contract pff ea el ev 3072 ka kl kv ko /\
+     malloc_contract fm ea el ev 3072 regions heap_repr live alloc /\
+     free_contract ff ea el ev 3072 regions heap_repr live free /\
      s2n_elp_bytes_gcc13_O2 cc s2n_connection__config 8 = val config /\
      s2n_elp_bytes_gcc13_O2 cc s2n_connection__security_policy_override 8 =
      val override /\
