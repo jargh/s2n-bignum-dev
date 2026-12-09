@@ -14,6 +14,7 @@
 (* ========================================================================= *)
 
 needs "common/tls13_server_policy_kats.ml";;
+needs "common/tls13_server_sanity.ml";;
 
 (* ---- the exchange of a server that has read nothing is empty ---------- *)
 
@@ -250,17 +251,21 @@ let TLS_SRV_EXIT_NOT_WILD = prove
  (`!P cfg S. ~tls_srv_exit P cfg [] S`,
   REPEAT GEN_TAC THEN
   REWRITE_TAC[tls_srv_exit; tls_x0; tls_x7; tls_x8; tls_x9; tls_x10;
-              tls_x11] THEN
+              tls_x11; tls_x13] THEN
   DISCH_THEN(REPEAT_TCL DISJ_CASES_THEN
     (REPEAT_TCL CHOOSE_THEN STRIP_ASSUME_TAC)) THENL
    [ASM_MESON_TAC[TLS_VIEW_NO_INPUT_REST];
     ASM_MESON_TAC[TLS_VIEW_NO_INPUT_RI; APPEND_EQ_NIL; NOT_CONS_NIL];
-    ASM_MESON_TAC[TLS_VIEW_NO_INPUT_REST; APPEND_EQ_NIL; TLS_RECORD_NE_NIL];
+    ASM_MESON_TAC[TLS_VIEW_NO_INPUT_REST; APPEND_EQ_NIL; TLS_RECORD_NE_NIL;
+                  TLS_CCS_REC_SHAPE];
     ASM_MESON_TAC[TLS_VIEW_OF_MID_ANY; TLS_VIEW_NO_INPUT_RI; APPEND_EQ_NIL;
                   NOT_CONS_NIL];
     ASM_MESON_TAC[TLS_VIEW_OF_MID_ANY; TLS_VIEW_NO_INPUT_RI; APPEND_EQ_NIL;
                   NOT_CONS_NIL];
     ASM_MESON_TAC[TLS_VIEW_NO_INPUT_REST; LENGTH; ARITH_RULE `~(5 <= 0)`];
+    (* X13: the record of the close_notify is a record, so not empty *)
+    ASM_MESON_TAC[TLS_VIEW_NO_INPUT_REST; APPEND_EQ_NIL; TLS_RECORD_NE_NIL;
+                  TLS_CLOSE_NOTIFY_REC_SHAPE];
     ASM_MESON_TAC[TLS_VIEW_NO_INPUT]]);;
 
 (* a124: regression and tests of the revised definitions. Load order, in a
@@ -673,8 +678,8 @@ Printf.printf "3.3 lemmas proved: first %d last %d hyps\n%!"
 
 (* ---- 3.2 scope: neither early data nor a PSK offer is in scope --------- *)
 print_string "--- 3.2 scope\n";;
-Compute.add_thms [tls_exit_ch; tls_exit_msg; tls_x4; tls_x5; tls_ch_in_scope]
-  ex_cs;;
+Compute.add_thms [tls_exit_ch; tls_exit_msg; tls_x4; tls_x5; tls_x12;
+                  tls_has_valid_share; tls_ch_in_scope] ex_cs;;
 
 (* a124 ev2c: tests of the exit classes, the key-bound signature, scope and
    the lenient ClientHello decoder.                                        *)
@@ -691,7 +696,8 @@ let ext n bytes = mk_pair(w16 n, bl bytes);;
 let mk_exts l = let lst = mk_list(l,`:int16#byte list`) in
   mk_comb(mk_const("SOME",[(type_of lst,mk_vartype "A")]), lst);;
 
-Compute.add_thms [tls_exit_ch; tls_exit_msg; tls_x4; tls_x5; tls_ch_in_scope;
+Compute.add_thms [tls_exit_ch; tls_exit_msg; tls_x4; tls_x5; tls_x12;
+                  tls_has_valid_share; tls_ch_in_scope;
                   tls_opt_ex; tls_p_ptv; tls_one_other_share;
                   tls_opt_nonempty] ex_cs;;
 
@@ -810,6 +816,49 @@ rep "X5-: second ClientHello with one P-256 entry (rebuilt)" "false"
   (exit2 (ch2_ks [p256_ok]));;
 rep "X5-: second ClientHello with two entries (the library rejects it)" "false"
   (exit2 (ch2_ks [p256_ok; x25519_ok]));;
+
+(* X12: the second ClientHello has no entry for the group of the            *)
+(* HelloRetryRequest (P-256) that AWS-LC decodes (ptvP: 65 bytes that start  *)
+(* with 4). The tests of X5 above had a verdict ptv that accepts everything. *)
+let x12q ms ch = evb (subst [ptvP,`P:tls_prims`; ms,`ms:(byte list)list`;
+   ch,`ch:tls_client_hello`] `tls_x12 P ms ch`);;
+let exit2p ch = evb (subst [ptvP,`P:tls_prims`; hms,`ms:(byte list)list`;
+   ch,`ch:tls_client_hello`] `tls_exit_ch P ex_hrr_cfg ms ch`);;
+let p256_short = (0x17, 4 :: k 63) and p256_bad2 = (0x17, 5 :: k 64);;
+rep "X12-: the RFC 8448 second ClientHello (one P-256 entry that decodes)"
+  "false" (exit2p ch2);;
+rep "X12: one P-256 entry that AWS-LC rejects (first byte 3)" "true"
+  (exit2p (ch2_ks [p256_bad]));;
+rep "X12: ... one P-256 entry of 64 bytes" "true"
+  (exit2p (ch2_ks [p256_short]));;
+rep "X12: ... two P-256 entries, both rejected" "true"
+  (exit2p (ch2_ks [p256_bad; p256_bad2]));;
+rep "X12: ... an x25519 entry that decodes and a P-256 one that does not"
+  "true" (exit2p (ch2_ks [x25519_ok; p256_bad]));;
+rep "X12-: ... two P-256 entries, one of them decodes" "false"
+  (exit2p (ch2_ks [p256_bad; p256_ok]));;
+rep "X12-: ... an x25519 entry and a P-256 one that decode" "false"
+  (exit2p (ch2_ks [x25519_ok; p256_ok]));;
+rep "X12: an empty list of entries" "true" (exit2p (ch2_ks []));;
+rep "X12: no key_share extension (X5 as well)" "true"
+  (exit2p (ch2_with (drop_ext ch2_exts 0x33)));;
+rep "X12: one x25519 entry that decodes (X5 as well)" "true"
+  (exit2p (ch2_ks [x25519_ok]));;
+rep "X12 only: the entry for P-256 is rejected (tls_x5 does not hold)" "false"
+  (evb (subst [hms,`ms:(byte list)list`;
+               ch2_ks [p256_bad],`ch:tls_client_hello`] `tls_x5 ms ch`));;
+(* the first ClientHello and the other lengths of the trace are not in X12 *)
+rep "X12-: the first ClientHello (ms = []), a rejected P-256 entry only"
+  "false" (x12q `[]:(byte list)list` (ch_ks [p256_bad]));;
+rep "X12-: ... and an empty list of entries" "false"
+  (x12q `[]:(byte list)list` (ch_ks []));;
+rep "X12-: ms = [CH1] (a ClientHello that follows a ClientHello)" "false"
+  (x12q `[rfc8448_hrr_client_hello_1]` (ch2_ks [p256_bad]));;
+rep "X12-: three messages before the ClientHello" "false"
+  (x12q `[rfc8448_hrr_client_hello_1; rfc8448_hrr_hello_retry_request;
+          rfc8448_hrr_client_hello_2]` (ch2_ks [p256_bad]));;
+rep "X12: ms = [CH1; HRR] with the rejected entry (the same, directly)"
+  "true" (x12q hms (ch2_ks [p256_bad]));;
 
 (* ---- 1.5 the library's decoder accepts what RFC 8446's does not           *)
 (* ----------                                                                *)

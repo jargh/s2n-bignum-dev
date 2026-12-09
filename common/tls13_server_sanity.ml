@@ -152,6 +152,53 @@ let TLS_UNPROTECT_UNIQ = prove
    [ASM_MESON_TAC[option_INJ]; ALL_TAC] THEN
   ASM_MESON_TAC[option_INJ; PAIR_EQ]);;
 
+(* a record that opens is a protected record: the bytes are an encrypted     *)
+(* record of the type 23 (the class X13 uses it for the record after those   *)
+(* of a view)                                                                *)
+let TLS_UNPROTECT_RECORD = prove
+ (`!OPEN a k iv sn r t d.
+     tls_unprotect OPEN a k iv sn r t d
+     ==> ?e. r = tls_record(word 23,word 771,e)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_unprotect] THEN
+  DISCH_THEN(X_CHOOSE_THEN `e:byte list` (X_CHOOSE_THEN `inner:byte list`
+    (X_CHOOSE_THEN `pad:num` STRIP_ASSUME_TAC))) THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th -> can (find_term (fun t ->
+    try fst(dest_const t) = "tls_get_ciphertext" with _ -> false))
+    (concl th))) THEN
+  REWRITE_TAC[MATCH_MP TLS_DECODE_DECODES TLS_DECODES_GET_CIPHERTEXT;
+              tls_ciphertext_wf; tls_bounded] THEN
+  STRIP_TAC THEN EXISTS_TAC `e:byte list` THEN ASM_REWRITE_TAC[]);;
+
+(* the record of a close_notify (class X13) is a record of the type 21 (the  *)
+(* plaintext one) or 23 (the protected one)                                  *)
+let TLS_CLOSE_NOTIFY_REC_SHAPE = prove
+ (`!P ss tr ri r. tls_close_notify_rec P ss tr ri r
+     ==> ?t v e. r = tls_record(t,v,e) /\ (t = word 21 \/ t = word 23)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_close_notify_rec] THEN
+  DISCH_THEN(X_CHOOSE_THEN `lv:byte` DISJ_CASES_TAC) THENL
+   [POP_ASSUM(X_CHOOSE_THEN `v:int16` ASSUME_TAC) THEN
+    MAP_EVERY EXISTS_TAC [`word 21:byte`; `v:int16`; `[lv:byte; word 0]`] THEN
+    ASM_REWRITE_TAC[];
+    POP_ASSUM(MP_TAC o MATCH_MP TLS_UNPROTECT_RECORD) THEN
+    DISCH_THEN(X_CHOOSE_THEN `e:byte list` ASSUME_TAC) THEN
+    MAP_EVERY EXISTS_TAC [`word 23:byte`; `word 771:int16`; `e:byte list`] THEN
+    ASM_REWRITE_TAC[]]);;
+
+(* the record of a change_cipher_spec (class X8) is a record of the type 20  *)
+(* (the plaintext one) or 23 (the protected one)                             *)
+let TLS_CCS_REC_SHAPE = prove
+ (`!P ss tr ri r. tls_ccs_rec P ss tr ri r
+     ==> ?t v e. r = tls_record(t,v,e) /\ (t = word 20 \/ t = word 23)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_ccs_rec] THEN
+  DISCH_THEN(X_CHOOSE_THEN `u:byte` DISJ_CASES_TAC) THENL
+   [POP_ASSUM(X_CHOOSE_THEN `v:int16` ASSUME_TAC) THEN
+    MAP_EVERY EXISTS_TAC [`word 20:byte`; `v:int16`; `[u:byte]`] THEN
+    ASM_REWRITE_TAC[];
+    POP_ASSUM(MP_TAC o MATCH_MP TLS_UNPROTECT_RECORD) THEN
+    DISCH_THEN(X_CHOOSE_THEN `e:byte list` ASSUME_TAC) THEN
+    MAP_EVERY EXISTS_TAC [`word 23:byte`; `word 771:int16`; `e:byte list`] THEN
+    ASM_REWRITE_TAC[]]);;
+
 let uniq_take th_tm = FIRST_X_ASSUM(fun th ->
   if concl th = th_tm then SUBST_ALL_TAC th else NO_TAC);;
 let uniq_use_imp a = FIRST_X_ASSUM(fun th ->

@@ -454,6 +454,17 @@ let tls_group_legal = new_definition
 let tls_has_share = new_definition
  `tls_has_share ch (g:int16) <=> tls_opt_has g (tls_ch_shares ch)`;;
 
+(* The client sent a key share for the group g that AWS-LC decodes: an entry *)
+(* of the group g whose key_exchange is accepted as a public key of the      *)
+(* group of NID tls_group_nid g (ptv of the primitives: the right length and *)
+(* on the curve). The library ignores the entries that it does not decode    *)
+(* (X4, X12).                                                                *)
+
+let tls_has_valid_share = new_definition
+ `tls_has_valid_share P ch (g:int16) <=>
+    tls_opt_ex (\h k. h = g /\ tls_p_ptv P (tls_group_nid g) k)
+               (tls_ch_shares ch)`;;
+
 (* The signature schemes that RFC 8446, 4.2.3 allows in a CertificateVerify *)
 (* (4.4.3: "RSA signatures MUST use an RSASSA-PSS algorithm" and "the SHA-1 *)
 (* algorithm MUST NOT be used in any signatures of CertificateVerify         *)
@@ -861,6 +872,25 @@ let tls_srv_ok = new_definition
 (*  X6  (first ClientHello) no key_share extension: the library sends a     *)
 (*      HelloRetryRequest with no key_share extension (4.1.4: "would not     *)
 (*      result in any change").                                              *)
+(*  X12 (second ClientHello, after the HelloRetryRequest m2 for the group g) *)
+(*      the key_share extension has no entry for g that AWS-LC decodes       *)
+(*      (tls_has_valid_share: ptv of the primitives, as in X4): no           *)
+(*      extension, an empty list, entries for other groups only, entries for *)
+(*      g whose points the library rejects (off the curve, of the wrong      *)
+(*      length or empty), or an extension that does not decode. X12 contains *)
+(*      X5, which stays as it is (it needs no primitives). The library keeps *)
+(*      no client key then (the curve of the client is NULL, which the key   *)
+(*      share selection of the TLS 1.3 machine allows), sends nothing wrong  *)
+(*      at that point and fails later, at the ServerHello that it has to     *)
+(*      send (a bad key share), where RFC 8446, 4.1.2 and 4.2.8 ask for an   *)
+(*      abort with illegal_parameter: a client error that the image treats   *)
+(*      late. The key exchange of the invariant (the client key is NULL      *)
+(*      exactly when the hello has no share for the group chosen) fails      *)
+(*      after a hello whose only entry for g is rejected, so nothing is      *)
+(*      claimed. The class is for the second hello only (the first one, with *)
+(*      no usable share, gets a HelloRetryRequest: X4, X6); it is            *)
+(*      conservative where the library fails at once (an empty list, two     *)
+(*      entries);                                                            *)
 (*  X0  (a statement about the bytes read, not about a message) the next     *)
 (*      record to read, after the complete records accepted, starts with a   *)
 (*      byte that has the bit 7 set: the library reads it with the framing   *)
@@ -875,20 +905,33 @@ let tls_srv_ok = new_definition
 (*      S2N_ERR_NULL and has sent them in a handshake record (probes R-144,  *)
 (*      R-168 of the oracle: an echo of bytes of the client; not claimed);   *)
 (*      see tls_x7 (part 7);                                                 *)
-(*  X8  after a HelloRetryRequest, a change_cipher_spec record that follows  *)
-(*      the beginning of the second ClientHello (a fragment of it): the      *)
-(*      library accepts the record and DROPS the fragment (handshake.io is   *)
-(*      empty at the end of the call, which is blocked on read; the rest of  *)
-(*      the message then fails: probe ccs_discard, R-158 of the oracle,      *)
-(*      so the memory is not that of the view (RFC 8446, 5.1 forbids         *)
-(*      the interleaving); see tls_x8 (part 7);                              *)
+(*  X8  a change_cipher_spec record that follows an incomplete handshake     *)
+(*      message (a fragment of a ClientHello, after a HelloRetryRequest or   *)
+(*      in any other state in which the server waits for the client,         *)
+(*      tls_srv_waits), plaintext with ANY byte or protected with the inner  *)
+(*      type 20 and one byte: the library accepts the record (its handler    *)
+(*      looks only at the first byte of handshake.io) and DROPS the fragment *)
+(*      (handshake.io is empty at the end of the call, which is blocked on   *)
+(*      read; the rest of the message then fails: probe ccs_discard, R-158   *)
+(*      of the oracle), so the memory is not that of the view (RFC 8446, 5.1 *)
+(*      forbids the interleaving); see tls_x8 (part 7);                      *)
 (*  X9  a handshake record that holds, after the messages of the trace, a   *)
 (*      complete message followed by at least one more byte (any bytes: a    *)
 (*      coalesced record, RFC 8446, 5.1; a Finished and a byte, a            *)
 (*      ClientHello and a second message): the library calls the handler of  *)
 (*      the first message with the bytes after it still unread, and fails    *)
 (*      on them (BAD_MESSAGE), so that nothing is claimed; see tls_x9        *)
-(*      (part 7).                                                            *)
+(*      (part 7);                                                            *)
+(*  X13 an alert record of two bytes whose description is close_notify (0),  *)
+(*      at any level (the record read has type 21: a plaintext one, or a     *)
+(*      protected one; the class does not ask that the ServerHello be sent,  *)
+(*      which only makes it larger), in a state in which the server waits    *)
+(*      for the client: the library accepts it in every state, marks the     *)
+(*      connection closed for reading and returns 0, and the driver wipes    *)
+(*      the record and goes on; the wire of the model (tls_wire_in) has only *)
+(*      the alerts [level; 90] (user_canceled), and a close_notify during    *)
+(*      the handshake (legal: RFC 8446, 6.1) has no step in the model, so    *)
+(*      nothing is claimed; see tls_x13 (part 7).                            *)
 (* ------------------------------------------------------------------------- *)
 
 let tls_x4 = new_definition
@@ -920,15 +963,181 @@ let tls_x5 = define
       (tls_dec_typed tls_msg_server_hello tls_get_server_hello m2) /\
   tls_x5 (CONS m1 (CONS m2 (CONS m3 r))) ch = F`;;
 
+(* X12 (second ClientHello, after the HelloRetryRequest m2 for the group g): *)
+(* the key_share extension has no entry for g that AWS-LC decodes            *)
+(* (tls_has_valid_share). The group is the one of the HelloRetryRequest      *)
+(* (tls_hrr_group), as in X5. The class holds of the second ClientHello of   *)
+(* the trace [m1; m2] only: the first one is not in it (a missing or         *)
+(* unusable share there means a HelloRetryRequest; X4 and X6 are its         *)
+(* classes). It contains X5, which stays as it is: it needs no primitives.   *)
+
+let tls_x12 = define
+ `tls_x12 P [] (ch:tls_client_hello) = F /\
+  tls_x12 P [m1] ch = F /\
+  tls_x12 P [m1;m2] ch =
+    tls_opt_all
+      (\hrr. tls_opt_all (\g. ~tls_has_valid_share P ch g)
+                         (tls_hrr_group hrr))
+      (tls_dec_typed tls_msg_server_hello tls_get_server_hello m2) /\
+  tls_x12 P (CONS m1 (CONS m2 (CONS m3 r))) ch = F`;;
+
 let tls_exit_ch = new_definition
  `tls_exit_ch P (cfg:tls_cfg) (ms:(byte list)list) (ch:tls_client_hello) <=>
     ~tls_ch_in_scope ch \/ tls_ch_sigalgs ch = NONE \/
     ~tls_opt_nonempty (tls_ch_groups ch) \/
     (ms = [] /\ (tls_ch_ext ch tls_ext_key_share = NONE \/
                  tls_x4 P cfg ch)) \/
-    tls_x5 ms ch`;;
+    tls_x5 ms ch \/ tls_x12 P ms ch`;;
 
 
 let tls_exit_msg = new_definition
  `tls_exit_msg P (cfg:tls_cfg) (ms:(byte list)list) (m:byte list) <=>
     ?ch. tls_msg_ch m = SOME ch /\ tls_exit_ch P cfg ms ch`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The class X12 (tls_x12): the second ClientHello after a                   *)
+(* HelloRetryRequest for the group g has no entry for g that AWS-LC decodes. *)
+(* It holds exactly when that is the case (TLS_X12_CLAUSE), contains X5      *)
+(* (TLS_X12_X5), is a class of tls_exit_ch (TLS_X12_EXIT) and is empty for   *)
+(* every other trace than [CH1; HRR] (TLS_X12_SHAPE: the first ClientHello,  *)
+(* which gets a HelloRetryRequest when it has no usable share, is not in     *)
+(* it). A ClientHello of the second kind that is not in tls_exit_ch has an   *)
+(* entry for g that AWS-LC decodes (TLS_NOT_EXIT_VALID_SHARE, with the       *)
+(* entry in TLS_HAS_VALID_SHARE_MEM; for the pending message m, with         *)
+(* ~tls_exit_msg, TLS_NOT_EXIT_MSG_VALID_SHARE): what the key exchange of    *)
+(* the invariant needs to show that the client key is not NULL.              *)
+(* ------------------------------------------------------------------------- *)
+
+let TLS_EX_FST_MEM = prove
+ (`!(l:(int16#byte list)list) (g:int16) (q:byte list->bool).
+     EX (\(h,k). h = g /\ q k) l <=> ?k. MEM (g,k) l /\ q k`,
+  LIST_INDUCT_TAC THEN REWRITE_TAC[EX; MEM] THEN
+  X_GEN_TAC `g:int16` THEN X_GEN_TAC `q:byte list->bool` THEN
+  X_CHOOSE_THEN `h1:int16` (X_CHOOSE_THEN `k1:byte list` SUBST_ALL_TAC)
+    (ISPEC `h:int16#byte list` PAIR_SURJECTIVE) THEN
+  ASM_REWRITE_TAC[PAIR_EQ] THEN CONV_TAC(DEPTH_CONV GEN_BETA_CONV) THEN
+  MESON_TAC[]);;
+
+let TLS_HAS_VALID_SHARE_MEM = prove
+ (`!P ch (g:int16).
+     tls_has_valid_share P ch g <=>
+     ?ks k. tls_ch_shares ch = SOME ks /\ MEM (g,k) ks /\
+            tls_p_ptv P (tls_group_nid g) k`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_has_valid_share] THEN
+  MP_TAC(ISPEC `tls_ch_shares ch` (cases "option")) THEN STRIP_TAC THEN
+  ASM_REWRITE_TAC[tls_opt_ex; option_DISTINCT; OPTION_INJ] THEN
+  REWRITE_TAC[TLS_EX_FST_MEM] THEN MESON_TAC[]);;
+
+let TLS_HAS_VALID_SHARE_HAS = prove
+ (`!P ch (g:int16). tls_has_valid_share P ch g ==> tls_has_share ch g`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[TLS_HAS_VALID_SHARE_MEM; tls_has_share] THEN
+  DISCH_THEN(X_CHOOSE_THEN `ks:(int16#byte list)list`
+    (X_CHOOSE_THEN `k:byte list` STRIP_ASSUME_TAC)) THEN
+  ASM_REWRITE_TAC[tls_opt_has] THEN
+  UNDISCH_TAC `MEM (g:int16,k:byte list) ks` THEN
+  SPEC_TAC(`ks:(int16#byte list)list`,`l:(int16#byte list)list`) THEN
+  LIST_INDUCT_TAC THEN REWRITE_TAC[MEM; tls_mem_fst] THEN
+  X_CHOOSE_THEN `h1:int16` (X_CHOOSE_THEN `k1:byte list` SUBST_ALL_TAC)
+    (ISPEC `h:int16#byte list` PAIR_SURJECTIVE) THEN
+  REWRITE_TAC[tls_mem_fst; PAIR_EQ] THEN ASM_MESON_TAC[]);;
+
+let TLS_X12_NO_SHARE_CASES = prove
+ (`!P ch (g:int16).
+     (tls_ch_ext ch tls_ext_key_share = NONE \/
+      tls_one_other_share (tls_ch_shares ch) g)
+     ==> ~tls_has_valid_share P ch g`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_has_valid_share] THEN
+  ASM_CASES_TAC `tls_ch_ext ch tls_ext_key_share = NONE` THENL
+   [ASM_REWRITE_TAC[tls_ch_shares; tls_opt_ex; EX] THEN REWRITE_TAC[];
+    ASM_REWRITE_TAC[] THEN
+    MP_TAC(ISPEC `tls_ch_shares ch` (cases "option")) THEN
+    STRIP_TAC THEN ASM_REWRITE_TAC[tls_one_other_share; tls_opt_ex] THEN
+    MP_TAC(ISPEC `a:(int16#byte list)list` (cases "list")) THEN
+    STRIP_TAC THEN ASM_REWRITE_TAC[tls_one_other_share; EX] THEN
+    MP_TAC(ISPEC `a1:(int16#byte list)list` (cases "list")) THEN
+    STRIP_TAC THEN ASM_REWRITE_TAC[tls_one_other_share; EX] THEN
+    X_CHOOSE_THEN `g2:int16` (X_CHOOSE_THEN `k:byte list` SUBST_ALL_TAC)
+      (ISPEC `a0:int16#byte list` PAIR_SURJECTIVE) THEN
+    REWRITE_TAC[tls_one_other_share; EX] THEN
+    CONV_TAC(DEPTH_CONV GEN_BETA_CONV) THEN
+    REWRITE_TAC[] THEN MESON_TAC[]]);;
+
+let TLS_X12_MS_CASES = prove
+ (`!ms:(byte list)list.
+     ms = [] \/ (?m1. ms = [m1]) \/ (?m1 m2. ms = [m1;m2]) \/
+     (?m1 m2 m3 r. ms = CONS m1 (CONS m2 (CONS m3 r)))`,
+  GEN_TAC THEN
+  MP_TAC(ISPEC `ms:(byte list)list` list_CASES) THEN
+  DISCH_THEN(DISJ_CASES_THEN2 SUBST_ALL_TAC
+    (X_CHOOSE_THEN `m1:byte list` (X_CHOOSE_THEN `r1:(byte list)list`
+      SUBST_ALL_TAC))) THENL [REWRITE_TAC[]; ALL_TAC] THEN
+  MP_TAC(ISPEC `r1:(byte list)list` list_CASES) THEN
+  DISCH_THEN(DISJ_CASES_THEN2 SUBST_ALL_TAC
+    (X_CHOOSE_THEN `m2:byte list` (X_CHOOSE_THEN `r2:(byte list)list`
+      SUBST_ALL_TAC))) THENL [MESON_TAC[]; ALL_TAC] THEN
+  MP_TAC(ISPEC `r2:(byte list)list` list_CASES) THEN
+  DISCH_THEN(DISJ_CASES_THEN2 SUBST_ALL_TAC
+    (X_CHOOSE_THEN `m3:byte list` (X_CHOOSE_THEN `r3:(byte list)list`
+      SUBST_ALL_TAC))) THENL [MESON_TAC[]; ALL_TAC] THEN
+  MESON_TAC[]);;
+
+let TLS_X12_X5 = prove
+ (`!P ms ch. tls_x5 ms ch ==> tls_x12 P ms ch`,
+  REPEAT GEN_TAC THEN
+  MP_TAC(SPEC `ms:(byte list)list` TLS_X12_MS_CASES) THEN
+  DISCH_THEN(REPEAT_TCL DISJ_CASES_THEN
+    (REPEAT_TCL CHOOSE_THEN SUBST_ALL_TAC)) THEN
+  REWRITE_TAC[tls_x5; tls_x12] THEN
+  MP_TAC(ISPEC `tls_dec_typed tls_msg_server_hello tls_get_server_hello m2`
+    (cases "option")) THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[tls_opt_all] THEN
+  MP_TAC(ISPEC `tls_hrr_group a` (cases "option")) THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[tls_opt_all] THEN
+  MESON_TAC[TLS_X12_NO_SHARE_CASES]);;
+
+let TLS_X12_EXIT = prove
+ (`!P cfg ms ch. tls_x12 P ms ch ==> tls_exit_ch P cfg ms ch`,
+  REWRITE_TAC[tls_exit_ch] THEN MESON_TAC[]);;
+
+let TLS_X12_SHAPE = prove
+ (`!P (ch:tls_client_hello).
+     ~tls_x12 P [] ch /\
+     (!m1. ~tls_x12 P [m1] ch) /\
+     (!m1 m2 m3 r. ~tls_x12 P (CONS m1 (CONS m2 (CONS m3 r))) ch)`,
+  REWRITE_TAC[tls_x12]);;
+
+let TLS_X12_CLAUSE = prove
+ (`!P m1 m2 ch (hrr:tls_server_hello) g.
+     tls_dec_typed tls_msg_server_hello tls_get_server_hello m2 = SOME hrr /\
+     tls_hrr_group hrr = SOME g
+     ==> (tls_x12 P [m1;m2] ch <=> ~tls_has_valid_share P ch g)`,
+  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[tls_x12; tls_opt_all]);;
+
+let TLS_NOT_EXIT_VALID_SHARE = prove
+ (`!P cfg m1 m2 ch (hrr:tls_server_hello) g.
+     tls_dec_typed tls_msg_server_hello tls_get_server_hello m2 = SOME hrr /\
+     tls_hrr_group hrr = SOME g /\
+     ~tls_exit_ch P cfg [m1;m2] ch
+     ==> tls_has_valid_share P ch g`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPECL [`P:tls_prims`; `m1:byte list`; `m2:byte list`;
+                `ch:tls_client_hello`; `hrr:tls_server_hello`; `g:int16`]
+               TLS_X12_CLAUSE) THEN
+  ASM_REWRITE_TAC[] THEN
+  UNDISCH_TAC `~tls_exit_ch P cfg [m1;m2] ch` THEN
+  REWRITE_TAC[tls_exit_ch] THEN MESON_TAC[]);;
+
+let TLS_NOT_EXIT_MSG_VALID_SHARE = prove
+ (`!P cfg m1 m2 m ch (hrr:tls_server_hello) g.
+     tls_msg_ch m = SOME ch /\
+     tls_dec_typed tls_msg_server_hello tls_get_server_hello m2 = SOME hrr /\
+     tls_hrr_group hrr = SOME g /\
+     ~tls_exit_msg P cfg [m1;m2] m
+     ==> tls_has_valid_share P ch g`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MATCH_MP_TAC TLS_NOT_EXIT_VALID_SHARE THEN
+  MAP_EVERY EXISTS_TAC [`cfg:tls_cfg`; `m1:byte list`; `m2:byte list`;
+                        `hrr:tls_server_hello`] THEN
+  ASM_REWRITE_TAC[] THEN
+  UNDISCH_TAC `~tls_exit_msg P cfg [m1;m2] m` THEN
+  REWRITE_TAC[tls_exit_msg] THEN ASM_MESON_TAC[]);;

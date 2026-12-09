@@ -173,22 +173,24 @@ let tls_hs_complete = new_definition
 (* EXIT. Either the next record to read starts with a byte that has the bit  *)
 (* 7 set (class X0, tls_x0), or a ClientHello is followed in its record by   *)
 (* the beginning of another message (X7, tls_x7), or a change_cipher_spec    *)
-(* record follows the beginning of the second ClientHello (X8, tls_x8), or a *)
+(* record follows an incomplete handshake message (X8, tls_x8), or a         *)
 (* handshake record holds, after the messages of the trace, a complete       *)
 (* message followed by at least one more byte (X9, tls_x9), or the first     *)
 (* message of the handshake bytes that follow the messages of the trace has  *)
 (* a complete header and is larger than the capacity of handshake.io (X10,   *)
 (* tls_x10), or a record of the bytes read has a length field above the size *)
-(* of buffer_in (X11, tls_x11), or the bytes read R contain a complete       *)
-(* ClientHello that is in one of the classes X1 to X6 (tls_exit_ch) after a  *)
-(* legal exchange that is MAXIMAL: the server owes nothing at that point     *)
-(* (its state of A.2 is one in which it waits for the client, S_START or     *)
-(* S_WAIT_FINISHED, tls_srv_waits: the driver reads only there) and the      *)
-(* bytes sent up to then (S0) are all those of the trace (the driver flushes *)
-(* before it reads), and the bytes sent S extend them. Nothing is said of    *)
-(* what is sent after that message. (The first draft did not ask for the     *)
-(* maximal exchange: a ClientHello followed by an exit-class ClientHello in  *)
-(* the stream excused any bytes sent: item 1.1 of the second review.)        *)
+(* of buffer_in (X11, tls_x11), or the records accepted are followed by an   *)
+(* alert record that is a close_notify (X13, tls_x13), or the bytes read R   *)
+(* contain a complete ClientHello in one of the classes X1 to X6, X12        *)
+(* (tls_exit_ch) after a legal exchange that is MAXIMAL: the server owes     *)
+(* nothing at that point (its state of A.2 is one in which it waits for the  *)
+(* client, S_START or S_WAIT_FINISHED, tls_srv_waits: the driver reads only  *)
+(* there) and the bytes sent up to then (S0) are all those of the trace (the *)
+(* driver flushes before it reads), and the bytes sent S extend them.        *)
+(* Nothing is said of what is sent after that message. (The first draft did  *)
+(* not ask for the maximal exchange: a ClientHello followed by an exit-class *)
+(* ClientHello in the stream excused any bytes sent: item 1.1 of the second  *)
+(* review.)                                                                  *)
 
 let tls_x0 = new_definition
  `tls_x0 P cfg (R:byte list) (S:byte list) <=>
@@ -207,21 +209,67 @@ let tls_x7 = new_definition
         APPEND (ITLIST APPEND (tls_ev_recv_msgs tr) []) junk /\
       S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
 
-(* X8: the view is that of the records before the change_cipher_spec record: *)
-(* what is left of the bytes read after them (its rest) is that record, a    *)
-(* plaintext one of any version (before the real ServerHello no record is    *)
-(* protected: tls_ri_epochs) with the single byte 1, and anything after it.  *)
-(* The record is not an event of the trace (the library drops the fragment   *)
-(* before it), so it is not a place that the view allows (item 2.1 of the    *)
+(* X8: the view is that of the records before a change_cipher_spec record,   *)
+(* in a state in which the server waits for the client (tls_srv_waits:       *)
+(* before a ClientHello, after a HelloRetryRequest or before the client      *)
+(* Finished), with an incomplete message among the handshake bytes of those  *)
+(* records (they are not exactly the messages of the trace). What is left of *)
+(* the bytes read after them (its rest) begins with the change_cipher_spec   *)
+(* record (tls_ccs_rec), and anything may follow it: a plaintext record of   *)
+(* any version whose single byte is ANY value, not only 1, or a protected    *)
+(* one that opens, under the client's handshake traffic key and the sequence *)
+(* number that follows the protected records of the view (tls_n_prot), to    *)
+(* the inner type 20 and a fragment of one byte. The library accepts such a  *)
+(* record after an incomplete handshake tail that begins with the byte 1:    *)
+(* its handler for the record looks at that byte of handshake.io and at      *)
+(* nothing else, not at the byte of the record or at its protection, and the *)
+(* type of a message is checked only when its four header bytes are there.   *)
+(* It drops the fragment, advances the message number and returns 0, so the  *)
+(* memory is not that of the view. The class asks of the tail only that it   *)
+(* is not empty, and also holds where the library then fails: nothing is     *)
+(* claimed after an exit, so that costs nothing. The record is not an event  *)
+(* of the trace, so it is not a place that the view allows (item 2.1 of the  *)
 (* third review: the positions of the records read are tied to the events,   *)
-(* tls_in_ccs_off).                                                          *)
+(* tls_in_ccs_off). The first version of the class was for the second        *)
+(* ClientHello after a HelloRetryRequest only (the state S_START and a       *)
+(* HelloRetryRequest in the trace) and for a plaintext record with the byte  *)
+(* 1.                                                                        *)
+
+(* The number of protected records of a list: the sequence number of the     *)
+(* next protected record (tls_wire_in numbers them from 0).                  *)
+
+let tls_n_prot = define
+ `tls_n_prot ([]:tls_rec list) = 0 /\
+  tls_n_prot (CONS (TlsRec t d prot) rs) =
+    (if prot then 1 else 0) + tls_n_prot rs`;;
+
+(* The record of a change_cipher_spec that the library accepts after an      *)
+(* incomplete handshake tail (class X8): a plaintext record of the type 20   *)
+(* of any version with ONE byte u, of any value, or a protected record that  *)
+(* opens to the inner type 20 and the fragment [u], under the client's       *)
+(* handshake traffic key of the trace and the sequence number tls_n_prot ri  *)
+(* that follows the protected records ri of the view. No condition on the    *)
+(* ServerHello is asked: the protected form needs keys that exist only after *)
+(* it, so the cases before it, which the class adds, cannot occur in a run   *)
+(* of the image; a larger class only claims less after an exit.              *)
+
+let tls_ccs_rec = new_definition
+ `tls_ccs_rec P ss (tr:tls_ev list) (ri:tls_rec list) (r:byte list) <=>
+    ?u. (?v. r = tls_record (word 20,v,[u])) \/
+        tls_unprotect (tls_p_OPEN P)
+          (tls_suite_aead (tls_ms_suite (tls_ev_msgs tr)))
+          (tls_c_hs_key P (tls_ms_suite (tls_ev_msgs tr)) ss
+             (tls_sh_prefix (tls_ev_msgs tr)))
+          (tls_c_hs_iv P (tls_ms_suite (tls_ev_msgs tr)) ss
+             (tls_sh_prefix (tls_ev_msgs tr)))
+          (tls_n_prot ri) r (word 20) [u]`;;
 
 let tls_x8 = new_definition
  `tls_x8 P cfg (R:byte list) (S:byte list) <=>
-    ?ss tr ri' ro v rest S0.
-      tls_srv_view P cfg ss tr ri' ro R
-        (APPEND (tls_record (word 20,v,[word 1])) rest) S0 [] S_START F /\
-      tls_has_hrr (tls_ev_msgs tr) /\
+    ?ss tr ri' ro r rest st S0.
+      tls_srv_view P cfg ss tr ri' ro R (APPEND r rest) S0 [] st F /\
+      tls_ccs_rec P ss tr ri' r /\
+      tls_srv_waits st /\
       ~(tls_in_hs ri' = ITLIST APPEND (tls_ev_recv_msgs tr) []) /\
       S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
 
@@ -324,10 +372,51 @@ let tls_x11 = new_definition
       tls_srv_waits st /\
       S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
 
+(* ------------------------------------------------------------------------- *)
+(* X13: a close_notify. What follows the records of the view begins with an  *)
+(* alert record of two bytes whose description is 0 (close_notify) at any    *)
+(* level (tls_close_notify_rec): a plaintext record of any version, or a     *)
+(* protected one (it opens, under the client's handshake traffic key and the *)
+(* sequence number that follows the protected records of the view, to the    *)
+(* content [level; 0] of type 21). No condition on the ServerHello is asked: *)
+(* the protected form needs keys that exist only after it, so the cases      *)
+(* before it, which the class adds, cannot occur in a run of the image; a    *)
+(* larger class only claims less after an exit. The library handles such a   *)
+(* fragment before any test of the protocol version or of the level of the   *)
+(* alert: it marks the connection as closed for reading, wipes the record    *)
+(* and returns 0, whereas the wire of the model has only the alerts with the *)
+(* description 90 (user_canceled: tls_wire_in), so that no state of the      *)
+(* invariant has the record. RFC 8446, 6.1 lets a client close its side      *)
+(* during the handshake, so the class is a scope limit, not a failure. As X0 *)
+(* it is decided on the bytes read as soon as the record has been read, in a *)
+(* state in which the server waits for the client, and is monotone in them.  *)
+(* ------------------------------------------------------------------------- *)
+
+let tls_close_notify_rec = new_definition
+ `tls_close_notify_rec P ss (tr:tls_ev list) (ri:tls_rec list)
+                       (r:byte list) <=>
+    ?lv. (?v. r = tls_record (word 21,v,[lv; word 0])) \/
+         tls_unprotect (tls_p_OPEN P)
+           (tls_suite_aead (tls_ms_suite (tls_ev_msgs tr)))
+           (tls_c_hs_key P (tls_ms_suite (tls_ev_msgs tr)) ss
+              (tls_sh_prefix (tls_ev_msgs tr)))
+           (tls_c_hs_iv P (tls_ms_suite (tls_ev_msgs tr)) ss
+              (tls_sh_prefix (tls_ev_msgs tr)))
+           (tls_n_prot ri) r (word 21) [lv; word 0]`;;
+
+let tls_x13 = new_definition
+ `tls_x13 P cfg (R:byte list) (S:byte list) <=>
+    ?ss tr ri ro r rest st S0.
+      tls_srv_view P cfg ss tr ri ro R (APPEND r rest) S0 [] st F /\
+      tls_close_notify_rec P ss tr ri r /\
+      tls_srv_waits st /\
+      S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S`;;
+
 let tls_srv_exit = new_definition
  `tls_srv_exit P cfg (R:byte list) (S:byte list) <=>
     tls_x0 P cfg R S \/ tls_x7 P cfg R S \/ tls_x8 P cfg R S \/
     tls_x9 P cfg R S \/ tls_x10 P cfg R S \/ tls_x11 P cfg R S \/
+    tls_x13 P cfg R S \/
     ?ss tr ri ro rest pend st S0.
       tls_srv_view P cfg ss tr ri ro R rest S0 pend st F /\
       ~(pend = []) /\ tls_exit_msg P cfg (tls_ev_msgs tr) pend /\
@@ -416,14 +505,17 @@ let TLS_X8_MONO = prove
   REPEAT GEN_TAC THEN REWRITE_TAC[tls_x8] THEN
   DISCH_THEN(X_CHOOSE_THEN `ss:byte list` (X_CHOOSE_THEN `tr:tls_ev list`
     (X_CHOOSE_THEN `ri':tls_rec list` (X_CHOOSE_THEN `ro:tls_rec list`
-    (X_CHOOSE_THEN `v:int16` (X_CHOOSE_THEN `rest:byte list`
-    (X_CHOOSE_THEN `S0:byte list` STRIP_ASSUME_TAC))))))) THEN
+    (X_CHOOSE_THEN `r:byte list` (X_CHOOSE_THEN `rest:byte list`
+    (X_CHOOSE_THEN `st:tls_server_state` (X_CHOOSE_THEN `S0:byte list`
+    STRIP_ASSUME_TAC)))))))) THEN
   MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`;
-    `ri':tls_rec list`; `ro:tls_rec list`; `v:int16`;
-    `APPEND (rest:byte list) more`; `S0:byte list`] THEN
+    `ri':tls_rec list`; `ro:tls_rec list`; `r:byte list`;
+    `APPEND (rest:byte list) more`; `st:tls_server_state`;
+    `S0:byte list`] THEN
   REPEAT CONJ_TAC THENL
    [FIRST_X_ASSUM(MP_TAC o SPEC `more:byte list` o MATCH_MP TLS_VIEW_MORE) THEN
     REWRITE_TAC[APPEND_ASSOC];
+    ASM_REWRITE_TAC[];
     ASM_REWRITE_TAC[];
     ASM_REWRITE_TAC[];
     ASM_REWRITE_TAC[];
@@ -504,6 +596,28 @@ let TLS_X11_MONO = prove
     ASM_REWRITE_TAC[];
     MATCH_MP_TAC TLS_IS_PREFIX_APPEND_R THEN ASM_REWRITE_TAC[]]);;
 
+let TLS_X13_MONO = prove
+ (`!P cfg R S (more:byte list) (more':byte list).
+     tls_x13 P cfg R S
+     ==> tls_x13 P cfg (APPEND R more) (APPEND S more')`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_x13] THEN
+  DISCH_THEN(X_CHOOSE_THEN `ss:byte list` (X_CHOOSE_THEN `tr:tls_ev list`
+    (X_CHOOSE_THEN `ri:tls_rec list` (X_CHOOSE_THEN `ro:tls_rec list`
+    (X_CHOOSE_THEN `r:byte list` (X_CHOOSE_THEN `rest:byte list`
+    (X_CHOOSE_THEN `st:tls_server_state` (X_CHOOSE_THEN `S0:byte list`
+    STRIP_ASSUME_TAC)))))))) THEN
+  MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`;
+    `ri:tls_rec list`; `ro:tls_rec list`; `r:byte list`;
+    `APPEND (rest:byte list) more`; `st:tls_server_state`;
+    `S0:byte list`] THEN
+  REPEAT CONJ_TAC THENL
+   [FIRST_X_ASSUM(MP_TAC o SPEC `more:byte list` o MATCH_MP TLS_VIEW_MORE) THEN
+    REWRITE_TAC[APPEND_ASSOC];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[];
+    MATCH_MP_TAC TLS_IS_PREFIX_APPEND_R THEN ASM_REWRITE_TAC[]]);;
+
 let TLS_SRV_EXIT_MONO = prove
  (`!P cfg R S (more:byte list) (more':byte list).
      tls_srv_exit P cfg R S
@@ -516,8 +630,9 @@ let TLS_SRV_EXIT_MONO = prove
     ASM_MESON_TAC[TLS_X9_MONO];
     ASM_MESON_TAC[TLS_X10_MONO];
     ASM_MESON_TAC[TLS_X11_MONO];
+    ASM_MESON_TAC[TLS_X13_MONO];
     DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN
-    DISJ2_TAC THEN
+    DISJ2_TAC THEN DISJ2_TAC THEN
     FIRST_X_ASSUM(X_CHOOSE_THEN `ss:byte list` (X_CHOOSE_THEN `tr:tls_ev list`
       (X_CHOOSE_THEN `ri:tls_rec list` (X_CHOOSE_THEN `ro:tls_rec list`
       (X_CHOOSE_THEN `rest:byte list` (X_CHOOSE_THEN `pend:byte list`
@@ -543,6 +658,86 @@ let TLS_SRV_EXIT_MONO_PREFIX = prove
     (X_CHOOSE_THEN `more:byte list` (SUBST_ALL_TAC o SYM))
     (X_CHOOSE_THEN `more':byte list` (SUBST_ALL_TAC o SYM)))) THEN
   MATCH_MP_TAC TLS_SRV_EXIT_MONO THEN ASM_REWRITE_TAC[]);;
+
+(* The class X13 from a view of the records before the record of the         *)
+(* close_notify (the record and what follows it are the rest of the view),   *)
+(* and the two forms of that record: a plaintext alert [level; 0], or an     *)
+(* alert that the client's handshake traffic key opens to [level; 0] after   *)
+(* the ServerHello, at the sequence number that follows the protected        *)
+(* records of the view.                                                      *)
+
+let TLS_X13_OF_VIEW = prove
+ (`!P cfg ss tr ri ro R r rest S0 S st.
+     tls_srv_view P cfg ss tr ri ro R (APPEND r rest) S0 [] st F /\
+     tls_close_notify_rec P ss tr ri r /\ tls_srv_waits st /\
+     S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S
+     ==> tls_srv_exit P cfg R S`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[tls_srv_exit] THEN
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN
+  DISJ2_TAC THEN DISJ1_TAC THEN REWRITE_TAC[tls_x13] THEN
+  MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`; `ri:tls_rec list`;
+    `ro:tls_rec list`; `r:byte list`; `rest:byte list`;
+    `st:tls_server_state`; `S0:byte list`] THEN
+  ASM_REWRITE_TAC[]);;
+
+let TLS_CLOSE_NOTIFY_PLAIN = prove
+ (`!P ss tr ri (v:int16) (lv:byte).
+     tls_close_notify_rec P ss tr ri (tls_record (word 21,v,[lv; word 0]))`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_close_notify_rec] THEN
+  EXISTS_TAC `lv:byte` THEN DISJ1_TAC THEN EXISTS_TAC `v:int16` THEN
+  REFL_TAC);;
+
+let TLS_CLOSE_NOTIFY_PROT = prove
+ (`!P ss tr ri r (lv:byte).
+     tls_unprotect (tls_p_OPEN P)
+       (tls_suite_aead (tls_ms_suite (tls_ev_msgs tr)))
+       (tls_c_hs_key P (tls_ms_suite (tls_ev_msgs tr)) ss
+          (tls_sh_prefix (tls_ev_msgs tr)))
+       (tls_c_hs_iv P (tls_ms_suite (tls_ev_msgs tr)) ss
+          (tls_sh_prefix (tls_ev_msgs tr)))
+       (tls_n_prot ri) r (word 21) [lv; word 0]
+     ==> tls_close_notify_rec P ss tr ri r`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[tls_close_notify_rec] THEN
+  EXISTS_TAC `lv:byte` THEN DISJ2_TAC THEN ASM_REWRITE_TAC[]);;
+
+(* The class X8 from a view of the records before the change_cipher_spec     *)
+(* record r (and what follows it), and the two forms of that record: a       *)
+(* plaintext record with any byte u, or a protected record that opens to     *)
+(* the inner type 20 and the fragment [u].                                   *)
+
+let TLS_X8_OF_VIEW = prove
+ (`!P cfg ss tr ri' ro R r rest S0 S st.
+     tls_srv_view P cfg ss tr ri' ro R (APPEND r rest) S0 [] st F /\
+     tls_ccs_rec P ss tr ri' r /\ tls_srv_waits st /\
+     ~(tls_in_hs ri' = ITLIST APPEND (tls_ev_recv_msgs tr) []) /\
+     S0 = tls_srv_wire P tr ss ro /\ tls_is_prefix S0 S
+     ==> tls_srv_exit P cfg R S`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[tls_srv_exit] THEN
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ1_TAC THEN REWRITE_TAC[tls_x8] THEN
+  MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`;
+    `ri':tls_rec list`; `ro:tls_rec list`; `r:byte list`; `rest:byte list`;
+    `st:tls_server_state`; `S0:byte list`] THEN
+  ASM_REWRITE_TAC[]);;
+
+let TLS_CCS_REC_PLAIN = prove
+ (`!P ss tr ri (v:int16) (u:byte).
+     tls_ccs_rec P ss tr ri (tls_record (word 20,v,[u]))`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[tls_ccs_rec] THEN
+  EXISTS_TAC `u:byte` THEN DISJ1_TAC THEN EXISTS_TAC `v:int16` THEN
+  REFL_TAC);;
+
+let TLS_CCS_REC_PROT = prove
+ (`!P ss tr ri r (u:byte).
+     tls_unprotect (tls_p_OPEN P)
+       (tls_suite_aead (tls_ms_suite (tls_ev_msgs tr)))
+       (tls_c_hs_key P (tls_ms_suite (tls_ev_msgs tr)) ss
+          (tls_sh_prefix (tls_ev_msgs tr)))
+       (tls_c_hs_iv P (tls_ms_suite (tls_ev_msgs tr)) ss
+          (tls_sh_prefix (tls_ev_msgs tr)))
+       (tls_n_prot ri) r (word 20) [u]
+     ==> tls_ccs_rec P ss tr ri r`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[tls_ccs_rec] THEN
+  EXISTS_TAC `u:byte` THEN DISJ2_TAC THEN ASM_REWRITE_TAC[]);;
 
 
 (* ------------------------------------------------------------------------- *)
@@ -848,7 +1043,7 @@ let TLS_EXIT_MSG_OF_MID = prove
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   REWRITE_TAC[tls_srv_exit] THEN
   DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN
-  DISJ2_TAC THEN
+  DISJ2_TAC THEN DISJ2_TAC THEN
   MAP_EVERY EXISTS_TAC [`ss:byte list`; `tr:tls_ev list`;
     `ri:tls_rec list`; `ro:tls_rec list`; `rest:byte list`; `u:byte list`;
     `st:tls_server_state`; `S:byte list`] THEN
