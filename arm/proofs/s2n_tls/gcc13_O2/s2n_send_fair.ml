@@ -29,18 +29,28 @@
 (*    environment of the drivers has the contract for cbw bytes (cbw at most *)
 (*    120000), and the contract for cbw does not imply the one for 256.      *)
 (*                                                                           *)
+(* The window n of the callback is a parameter of the fair statements, with  *)
+(* the hypothesis 48 <= n as the first conjunct of the antecedent: the other *)
+(* callee of s2n_connection_send_stuffer, s2n_stuffer_skip_read, writes the  *)
+(* 48 bytes below the frame of that function (its own frame of 32 bytes and  *)
+(* the 16 of s2n_blob_validate), which the stack region of the statement     *)
+(* (the frame and n more bytes) must cover: for n < 48 the statements would  *)
+(* be false (the stores lie outside the region). The environment of the      *)
+(* drivers has cbw >= 256.                                                   *)
+(*                                                                           *)
 (* s2n_sfv_variant stmt is the statement with three more variables, in this  *)
 (* order, the last: inp:num->byte list, fair:bool and n:num (the window of   *)
-(* the callback), the hypothesis that the committed contract holds           *)
-(* replaced by s2n_send_contract_of1 fair f n .. inp outp intr (the weak     *)
-(* contract of s2n_io_fair.ml if fair is false, the fair one, a single       *)
-(* ensures, if it is true), the stack window of the statement (its frame of  *)
-(* fr bytes and the 256 of the callback: ow = fr + 256 bytes) as fr + n, in  *)
-(* the preconditions and in the frame, and two more things in the            *)
-(* postcondition: the conjunct that the call leaves inp of the region as it  *)
-(* was (inp(read (memory :> bytes(io,iol)) s) = inp st, on every path), and  *)
-(* what export adds to the outcome of a failed callback (export fair inp qb: *)
-(* a function of the new variables and of the body qb of the postcondition). *)
+(* the callback), the hypothesis that the committed contract holds replaced  *)
+(* by s2n_send_contract_of1 fair f n .. inp outp intr (the weak contract of  *)
+(* s2n_io_fair.ml if fair is false, the fair one, a single ensures, if it is *)
+(* true), the stack window of the statement (its frame of fr bytes and the   *)
+(* 256 of the callback: ow = fr + 256 bytes) as fr + n, in the preconditions *)
+(* and in the frame, the hypothesis 48 <= n first in the antecedent, and two *)
+(* more things in the postcondition: the conjunct that the call leaves inp   *)
+(* of the region as it was (inp(read (memory :> bytes(io,iol)) s) = inp st,  *)
+(* on every path), and what export adds to the outcome of a failed callback  *)
+(* (export fair inp qb: a function of the new variables and of the body qb   *)
+(* of the postcondition).                                                    *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_io_fair.ml";;
@@ -106,7 +116,8 @@ let s2n_sfv_variant (fr:int) (export:term->term->term->term) (stmt:term)
    `(inp:num->byte list)(read (memory :> bytes(io:int64,iol:num)) s) =
     inp(st:num)` in
   list_mk_forall(vs @ [inp; fair; n],
-    mk_imp(win (s2n_sfv_hyp fair inp n hyp),
+    mk_imp(mk_conj(mk_comb(mk_comb(`(<=):num->num->bool`,`48`),n),
+                   win (s2n_sfv_hyp fair inp n hyp)),
            list_mk_comb(c,[win (el 0 args); win (el 1 args);
                            mk_abs(sq,mk_conj(win (export fair inp qb),kept));
                            win (el 3 args)])));;
