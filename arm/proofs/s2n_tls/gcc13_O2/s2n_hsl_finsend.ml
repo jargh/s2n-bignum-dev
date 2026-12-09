@@ -25,10 +25,13 @@
 (* state by the blindness of the footprint; with another version the         *)
 (* handler fails.                                                            *)
 (*                                                                           *)
-(* The contract keeps the output stuffer out (s2n_hsl_keepo conn s = kepto): *)
-(* after the handler each of its eight fields is the same read, as out is    *)
+(* The contract keeps the output stuffer out and the words of the handshake  *)
+(* state and of the input side (s2n_hsl_keepo conn s = kepto, nineteen       *)
+(* fields): after the handler each of them is the same read, as they are     *)
 (* outside the footprint of the theorem (HSL_KEEPO_TAC with                  *)
-(* HSL_FIN_KEEP_PROOF, in the success branch).                               *)
+(* HSL_FIN_KEEP_PROOF, in the success branch). The last conjunct of the      *)
+(* success part, the event of the message in flight (D1b-vi), is that of the *)
+(* sender: the message decodes (HSL_FIN_EV_TAC).                             *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ccs.ml";;
@@ -908,6 +911,22 @@ let HSL_FIN_STUFFER_TAC =
         [ACCEPT_TAC hle; ACCEPT_TAC sz];
        ACCEPT_TAC old]);;
 
+(* the last conjunct of the success part of the contract (D1b-vi): the       *)
+(* event of the message in flight is the event of the sender (the body has   *)
+(* the length of a digest, at most 48 bytes, so that the message decodes)    *)
+
+let HSL_FIN_EV_TAC =
+  REWRITE_TAC[S2N_HSL_SEND_EV_FIN] THEN
+  MP_TAC(SPEC `body:byte list` TLS_EV_EVENT_FINISHED) THEN
+  REWRITE_TAC[tls_msg_finished] THEN
+  DISCH_THEN MATCH_MP_TAC THEN
+  hsl_with_asms
+   [`LENGTH(body:byte list) = tls_suite_hl (s2n_conn_suite conn s)`;
+    `tls_suite_hl (s2n_conn_suite conn s) <= 48`]
+   (fun [a; b] ->
+     REWRITE_TAC[a] THEN MP_TAC b THEN CONV_TAC NUM_REDUCE_CONV THEN
+     ARITH_TAC);;
+
 let HSL_FIN_SUCC_TAC =
   HSL_FIN_KEEP_TAC hsl_wlistB THEN HSL_FIN_HEAP_TAC THEN
   HSL_FIN_BODY_TAC THEN HSL_FIN_SIZES_TAC THEN HSL_FIN_KEEPS_TAC THEN
@@ -915,12 +934,14 @@ let HSL_FIN_SUCC_TAC =
   HSL_FIN_WC4_TAC THEN HSL_FIN_Q_INTRO_TAC THEN
   CONJ_TAC THENL
    [HSL_FIN_HMSG_TAC;
-    REWRITE_TAC[S2N_HSL_INV_SPLIT] THEN
     CONJ_TAC THENL
-     [HSL_FIN_ABS_TAC;
+     [REWRITE_TAC[S2N_HSL_INV_SPLIT] THEN
       CONJ_TAC THENL
-       [HSL_FIN_REST_TAC;
-        CONJ_TAC THENL [HSL_FIN_STUFFER_TAC; HSL_HIO_KEEP_TAC]]]];;
+       [HSL_FIN_ABS_TAC;
+        CONJ_TAC THENL
+         [HSL_FIN_REST_TAC;
+          CONJ_TAC THENL [HSL_FIN_STUFFER_TAC; HSL_HIO_KEEP_TAC]]];
+      HSL_FIN_EV_TAC]];;
 
 let HSL_FIN_AFTER_TAC =
   HSL_FIN_AFTER_INTRO_TAC THENL
