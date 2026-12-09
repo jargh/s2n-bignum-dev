@@ -33,7 +33,9 @@
 (*    code compacts the unread bytes (s2n_stuffer_shift) and the room that   *)
 (*    remains is that of the whole buffer. A record longer than the buffer   *)
 (*    (len > bsize, which needs a growth of the buffer) is not covered: it   *)
-(*    is an exit class of the model of the peer.                             *)
+(*    is an exit class of the model of the peer. The block that the first    *)
+(*    receive allocates in shape A, pb (alloc h 16384 = (pb,h1)), does not   *)
+(*    end at 2^64: pb + 16384 < 2^64, as bdata + bsize < 2^64 in shape B.    *)
 (*  - the stuffer in is not alloced (bit 0 of its flags ifl clear), or it is *)
 (*    alloced and empty (idata = 0, isize = 0 and its allocated size iall =  *)
 (*    0). Its cursors are ir (read) and iw (write), with ir <= iw <= ihwm.   *)
@@ -79,6 +81,11 @@
 (* buffer_in), and, when buffer_in was an owned block (shape B), the fields  *)
 (* of its blob (data, size, allocated size and growable byte) are as they    *)
 (* were after every outcome that does not fail to allocate.                  *)
+(*                                                                           *)
+(* In the outcome of the header incomplete the cursors of buffer_in are both *)
+(* bwc + m (the read cursor of buffer_in is brc = hwc, so that the bytes     *)
+(* that the header lacks fit after it and nothing is compacted; the bytes    *)
+(* of buffer_in are all copied to header_in).                                *)
 (*                                                                           *)
 (* A failure after a receive (the header incomplete, or the fragment         *)
 (* incomplete) keeps the rest of the connection: the client and server       *)
@@ -288,6 +295,7 @@ let rfh_c1_tm =
          read (memory :> bytes32(word_add conn
                 (word s2n_connection__buffer_in__high_water_mark))) s =
          word hq) /\
+   w = val(bwc:int32) + m /\
    read (memory :> bytes8(word_add conn
           (word s2n_connection__buffer_in__alloced))) s = bfl /\
    read (memory :> bytes64(word_add conn
@@ -588,6 +596,7 @@ let S2N_READ_FULL_RECORD_HEAP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
     `free_contract ff ea el ev skh regions (heap_repr:H->armstate->bool)
        live free`;
     `alloc (h:H) 16384 = (pb:int64,h1:H)`;
+    `val(pb:int64) + 16384 < 2 EXP 64`;
     `val(ir:int32) <= val(iw:int32) /\ val iw <= val(ihwm:int32)`;
     `val(iw:int32) - val(ir:int32) <= val(brc:int32)`;
     `val(iw:int32) - val(ir:int32) = 0 \/
