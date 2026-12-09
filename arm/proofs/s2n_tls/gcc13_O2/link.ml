@@ -613,6 +613,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ikc_zone.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_kblind_ccs_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_wh_blind_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_blind_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_rt_lib.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_tx_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_mp_sendblind_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_pol.ml";;
