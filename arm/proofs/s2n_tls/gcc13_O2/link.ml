@@ -712,6 +712,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_kt_inst_rs2_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_kt_inst_vers_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_cbl_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_hsee.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_hssh.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsee_ee_flags_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsee_ee_callbacks_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsee_ee_sx_proof.ml";;
