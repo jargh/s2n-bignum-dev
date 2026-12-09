@@ -12,9 +12,10 @@
 (* ClientHello yet (bit 0 of fl56 clear), assumes about the call of          *)
 (* s2n_client_hello_recv, with the predicates W (on the stack pointer of the *)
 (* callee), P (on the state at the call), Q (on the result r and the state   *)
-(* after the call), QC (on r and the number cc, the contents of the          *)
-(* connection after the call) and QK (on r and the state: what the three     *)
-(* calls after it keep):                                                     *)
+(* after the call), QC (on r, the number cc, the contents of the connection  *)
+(* after the call, and the number m1, the contents of AWS-LC's region        *)
+(* (ka,kl) after the call) and QK (on r and the state: what the three calls  *)
+(* after it keep):                                                           *)
 (*  1. the contract S2N_CHV2_ES_CHR_CONTRACT for W, P and Q;                 *)
 (*  2. s2n_es_kept for P and for Q r: the changes that s2n_establish_session *)
 (*  makes around the call (the registers and the 32 bytes of its frame) keep *)
@@ -22,10 +23,10 @@
 (*  3. W holds at the stack pointer of the call, the stack pointer of the    *)
 (*  function minus 32;                                                       *)
 (*  4. QK r is kept by the three calls after the call (S2N_CHV2_ES_KEPT);    *)
-(*  5. Q r s and ~bit 31 r give QC r (the contents of the connection), QK r  *)
-(*  s and the atoms S2N_CHV2_ES_ATOMS (the fields of the connection that the *)
-(*  callees of s2n_establish_session read, with the values that the call     *)
-(*  writes).                                                                 *)
+(*  5. Q r s and ~bit 31 r give QC r (the contents of the connection) (the   *)
+(*  contents of (ka,kl)), QK r s and the atoms S2N_CHV2_ES_ATOMS (the fields *)
+(*  of the connection that the callees of s2n_establish_session read, with   *)
+(*  the values that the call writes).                                        *)
 (*                                                                           *)
 (* This file defines W, P, Q, QC and QK from the statement of                *)
 (* s2n_client_hello_recv_gen_spec.ml and proves S2N_CHV2_ES_CHR_DISCHARGE:   *)
@@ -48,10 +49,11 @@
 (* facts of the precondition after the registers. QS s is the postcondition  *)
 (* for the result 0 (the registers are dropped, the error disjuncts are      *)
 (* false); QKS s has its facts that do not read the connection (the heap,    *)
-(* the blocks, AWS-LC's region), QCS cc those that do, with the reads of the *)
-(* connection as fields of the number cc. Q r s is AP, J (the configuration  *)
-(* block and the data segment are kept), the facts that every outcome has    *)
-(* and (bit 31 r or QS s); QC r cc is bit 31 r or QCS cc; QK r s is the      *)
+(* the blocks, AWS-LC's region), QCS cc km those that do, with the reads of  *)
+(* the connection as fields of the number cc, and the read of AWS-LC's       *)
+(* region (ka,kl) as the number km. Q r s is AP, J (the configuration block  *)
+(* and the data segment are kept), the facts that every outcome has and      *)
+(* (bit 31 r or QS s); QC r cc km is bit 31 r or QCS cc km; QK r s is the    *)
 (* allocator model with the heap and the live blocks after the call, and bit *)
 (* 31 r or QKS s.                                                            *)
 (*                                                                           *)
@@ -438,7 +440,17 @@ let s2n_esgd_qks = s2n_esgd_map_gen s2n_esgd_leaf_k (fun t -> t)
   s2n_esgd_qs_u;;
 
 (* the connection part: the facts about the connection as a number cn *)
+(* the read of AWS-LC's region (ka,kl) is the number km, the contents of the
+   region after the call, in QCS: the facts about the key-value state of
+   AWS-LC that QCS has (they name the connection) are then tied to the
+   region that the postcondition of the statement of s2n_establish_session
+   reads, as the facts of QKS are *)
+let s2n_esgd_km = `km:num`;;
+
+let s2n_esgd_ka_read = `read (memory :> bytes(ka:int64,kl:num)) (s:armstate)`;;
+
 let s2n_esgd_leaf_c t =
+  let t = subst [s2n_esgd_km, s2n_esgd_ka_read] t in
   if not(free_in s2n_esgd_sv t) then t
   else if not(s2n_esgd_has_conn_read t) then s2n_esgd_T
   else
@@ -510,7 +522,7 @@ let s2n_esgd_qks_params = s2n_esgd_params s2n_esgd_qks;;
 let s2n_esgd_c_qks = s2n_esgd_const_of S2N_ESGD_QKS;;
 
 let S2N_ESGD_QCS = s2n_esgd_def "S2N_ESGD_QCS" (s2n_esgd_params s2n_esgd_qcs @
-  [s2n_esgd_cc])
+  [s2n_esgd_cc; s2n_esgd_km])
                               s2n_esgd_qcs;;
 
 let s2n_esgd_qcs_params = s2n_esgd_params s2n_esgd_qcs;;
@@ -563,7 +575,7 @@ let s2n_esgd_qks_tm = list_mk_comb(s2n_esgd_c_qks, s2n_esgd_qks_params @
   [s2n_esgd_sv]);;
 
 let s2n_esgd_qcs_tm = list_mk_comb(s2n_esgd_c_qcs, s2n_esgd_qcs_params @
-  [s2n_esgd_cc]);;
+  [s2n_esgd_cc; s2n_esgd_km]);;
 
 let s2n_esgd_qbody =
   list_mk_conj ([s2n_esgd_ap_tm; s2n_esgd_j] @ s2n_esgd_kp_conjs @
@@ -611,7 +623,7 @@ let s2n_esgd_qcbody = mk_disj(s2n_esgd_bit31, s2n_esgd_qcs_tm);;
 let s2n_esgd_qcparams = s2n_esgd_params s2n_esgd_qcbody;;
 
 let S2N_ESGD_QC = s2n_esgd_def "S2N_ESGD_QC" (s2n_esgd_qcparams @ [s2n_esgd_rv;
-  s2n_esgd_cc])
+  s2n_esgd_cc; s2n_esgd_km])
                              s2n_esgd_qcbody;;
 
 let s2n_esgd_c_qc = s2n_esgd_const_of S2N_ESGD_QC;;
@@ -659,7 +671,7 @@ let s2n_esgd_subst_es =
   vsubst [s2n_esgd_w_tm, `W:int64->bool`;
           s2n_esgd_p_tm, `P:armstate->bool`;
           s2n_esgd_q_tm, `Q:int32->armstate->bool`;
-          s2n_esgd_qc_tm, `QC:int32->num->bool`;
+          s2n_esgd_qc_tm, `QC:int32->num->num->bool`;
           s2n_esgd_qk_tm, `QK:int32->armstate->bool`;
           `65856`, `N:num`;
           s2n_esgd_esp, `stackpointer:int64`;

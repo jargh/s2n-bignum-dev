@@ -28,25 +28,29 @@
 (* pointer, the precondition P and the postcondition Q of the call, the      *)
 (* frame with the regions of the allocator): the lift obtains it from the    *)
 (* statement of s2n_client_hello_recv_gen_spec.ml. What is passed on is      *)
-(* stated by the decoders of Q: QC r cc, the contents of the connection      *)
-(* after the call as a number (the fields that the calls after it read are   *)
-(* those of cc: S2N_CHV2_ES_ATOMS), and QK r s, the state that the three     *)
-(* later calls keep (the heap, the blocks, AWS-LC's region:                  *)
-(* S2N_CHV2_ES_KEPT). The postcondition says that the connection after the   *)
-(* function is that after the call of the contract but for the 9 bytes of    *)
-(* required_hash_algs, the handshake type, the 8 bytes of the async state of *)
-(* early data (s2n_early_data_accept_or_reject stores the connection there   *)
-(* when early data was requested; kept otherwise), the byte 2056 (bit 0      *)
-(* added: the other bits are kept), the state machine and the early data     *)
-(* state (S2N_CHV2_ES_PIECES), and gives the new values (the handshake type  *)
-(* s2n_conn_tls13_handshake_type_gcc13_O2 of the atoms, the state machine 2, *)
-(* the early data state s2n_early_data_aor_state_gcc13_O2, the one-hot       *)
+(* stated by the decoders of Q: QC r cc m1, the contents cc of the           *)
+(* connection after the call as a number (the fields that the calls after    *)
+(* it read are those of cc: S2N_CHV2_ES_ATOMS) and the contents m1 of        *)
+(* AWS-LC's region (ka,kl) after the call (the postcondition says that       *)
+(* read (ka,kl) s = m1: the key-value state of AWS-LC that QC names, with    *)
+(* the connection cc, is the state of the final memory, and QK names the     *)
+(* same), and QK r s, the state that the three later calls keep (the heap,   *)
+(* the blocks, AWS-LC's region: S2N_CHV2_ES_KEPT). The postcondition says    *)
+(* that the connection after the function is that after the call of the      *)
+(* contract but for the 9 bytes of required_hash_algs, the handshake type,   *)
+(* the 8 bytes of the async state of early data                              *)
+(* (s2n_early_data_accept_or_reject stores the connection there when early   *)
+(* data was requested; kept otherwise), the byte 2056 (bit 0 added: the      *)
+(* other bits are kept), the state machine and the early data state          *)
+(* (S2N_CHV2_ES_PIECES), and gives the new values (the handshake type        *)
+(* s2n_conn_tls13_handshake_type_gcc13_O2 of the atoms, the state machine    *)
+(* 2, the early data state s2n_early_data_aor_state_gcc13_O2, the one-hot    *)
 (* required hash algorithms of the PRF of the suite or the error             *)
-(* S2N_ERR_HMAC_INVALID_ALGORITHM). (B5) The TLS 1.2 branch is not covered:  *)
-(* the ClientHello of the call is in scope (~tls_exit_msg is an antecedent   *)
-(* of the handler contract), so the version after the call is TLS 1.3. The   *)
-(* frame has the window of NES bytes, the connection, the crypto parameters, *)
-(* the TLS block and the regions.                                            *)
+(* S2N_ERR_HMAC_INVALID_ALGORITHM). (B5) The TLS 1.2 branch is not           *)
+(* covered: the ClientHello of the call is in scope (~tls_exit_msg is an     *)
+(* antecedent of the handler contract), so the version after the call is     *)
+(* TLS 1.3. The frame has the window of NES bytes, the connection, the       *)
+(* crypto parameters, the TLS block and the regions.                         *)
 (*                                                                           *)
 (* WHERE THE INVARIANT GIVES EACH GROUP OF THE ANTECEDENT                    *)
 (* (s2n_srv_inv_pend_in, s2n_srv_env_hyp and the contract                    *)
@@ -271,10 +275,10 @@ let S2N_CHV2_ES_PIECES = new_definition
 let S2N_ESTABLISH_SESSION_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
  `!(conn:int64) (fl56:byte) (secure:int64) (cfg:int64) (cb:int64) (hs12:num)
     (W:int64->bool) (P:armstate->bool) (Q:int32->armstate->bool)
-    (QC:int32->num->bool) (QK:int32->armstate->bool) (N:num) (NES:num) (pc:num)
-    (returnaddress:int64) (stackpointer:int64) (tga:int64) (slf:int64)
-    (tlsb:int64) (ea:int64) (el:num) (ev:num) (ka:int64) (kl:num)
-    (regions:(int64#num)list) (x19_init:int64) (x20_init:int64)
+    (QC:int32->num->num->bool) (QK:int32->armstate->bool) (N:num) (NES:num)
+    (pc:num) (returnaddress:int64) (stackpointer:int64) (tga:int64)
+    (slf:int64) (tlsb:int64) (ea:int64) (el:num) (ev:num) (ka:int64)
+    (kl:num) (regions:(int64#num)list) (x19_init:int64) (x20_init:int64)
     (x29_init:int64).
      aligned 4096 (word pc:int64) /\
      pc + libs2n_size <= 2 EXP 64 /\
@@ -293,7 +297,8 @@ let S2N_ESTABLISH_SESSION_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      32))) /\
      (!r. S2N_CHV2_ES_KEPT stackpointer conn tlsb (QK r)) /\
      (!r s. Q r s /\ ~bit 31 r ==> QC r (read (memory :> bytes(conn,
-     s2n_connection_size)) s) /\ QK r s /\ (exists (eds:int32) (async:int64)
+     s2n_connection_size)) s) (read (memory :> bytes(ka, kl)) s) /\ QK r s /\
+     (exists (eds:int32) (async:int64)
      (psk:int64) (widx:int16) (mode:int32) (cv:byte) (sv:byte) (ap:num)
      (scs:int64) (maxed:int32) (pv:byte) (cs:int64) (pdata:int64) (psz:int32)
      (pal:(byte)list) (fl:int32) (sm:int32) (htype:int32) (cov:byte)
@@ -354,8 +359,9 @@ let S2N_ESTABLISH_SESSION_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
           (\s. read PC s = returnaddress /\ read SP s = stackpointer /\ read
           X30 s = returnaddress /\ read X19 s = x19_init /\ read X20 s =
           x20_init /\ read X29 s = x29_init /\ ((~bit 0 fl56 /\ (exists r. bit
-          31 r /\ Q r s /\ read X0 s = word 0xffffffff)) \/ (exists r cc. ~bit
-          31 r /\ QC r cc /\ QK r s /\ (bit 0 fl56 ==> r = word 0) /\
+          31 r /\ Q r s /\ read X0 s = word 0xffffffff)) \/ (exists r cc m1.
+          ~bit 31 r /\ read (memory :> bytes(ka, kl)) s = m1 /\ QC r cc m1 /\
+          QK r s /\ (bit 0 fl56 ==> r = word 0) /\
           S2N_CHV2_ES_PIECES conn cc s /\ read (memory :> bytes8(word_add conn
           (word s2n_connection__handshake__client_hello_received))) s = word_or
           (word(s2n_elp_bytes_gcc13_O2 cc

@@ -9,11 +9,12 @@
 (* s2n_client_hello_recv is the contract S2N_CHV2_ES_CHR_CONTRACT (a         *)
 (* hypothesis of the statement, with a frame that has the regions of the     *)
 (* allocator), and what the three calls after it read is given by the        *)
-(* decoder QC of its postcondition, the bytes cc of the connection, and the  *)
-(* atoms S2N_CHV2_ES_ATOMS. The function is that of the proof of             *)
-(* s2n_establish_session_proof.ml (the prologue, the test of the flag at     *)
-(* conn + 2056, the call of the contract, the exit with -1 for a negative    *)
-(* result, the update of the flag, and from the label 0x6521c the calls of   *)
+(* decoder QC of its postcondition (the bytes cc of the connection and the   *)
+(* contents km of AWS-LC's region) and the atoms S2N_CHV2_ES_ATOMS. The      *)
+(* function is that of the proof of s2n_establish_session_proof.ml (the      *)
+(* prologue, the test of the flag at conn + 2056, the call of the            *)
+(* contract, the exit with -1 for a negative result, the update of the       *)
+(* flag, and from the label 0x6521c the calls of                             *)
 (* s2n_early_data_accept_or_reject, s2n_conn_set_handshake_type and          *)
 (* s2n_conn_update_required_handshake_hashes with their tests); the proof    *)
 (* is that proof with these changes and additions:                           *)
@@ -42,6 +43,11 @@
 (*  - QK of the postcondition from the frame of the function and its         *)
 (*    callees (S2N_CHV2_ES_KEPT), by the frame between the state after the   *)
 (*    contract and the final state.                                          *)
+(*  - the contents km of AWS-LC's region (ka,kl) that QC names: the read at  *)
+(*    the state after the contract (the entry state if the flag is set) is   *)
+(*    named km, the simulation of the three calls carries the fact           *)
+(*    read (ka,kl) s = km to the final state (the region is apart from what  *)
+(*    the callees write), and km is the witness of the postcondition.        *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_process_spec.ml";;
@@ -1522,6 +1528,15 @@ let S2N_ESGEN_CC_TAC st =
       RULE_ASSUM_TAC(REWRITE_RULE[th]) THEN ASSUME_TAC th)) THENL
    [EXISTS_TAC rd THEN REFL_TAC; ALL_TAC];;
 
+(* the contents of AWS-LC's region at the state st, named km *)
+let S2N_ESGEN_KM_TAC st =
+  let rd = mk_comb(`read (memory :> bytes(ka:int64,kl:num)):armstate->num`,st)
+    in
+  SUBGOAL_THEN (mk_exists(`km:num`,mk_eq(rd,`km:num`)))
+   (X_CHOOSE_THEN `km:num` (fun th ->
+      RULE_ASSUM_TAC(REWRITE_RULE[th]) THEN ASSUME_TAC th)) THENL
+   [EXISTS_TAC rd THEN REFL_TAC; ALL_TAC];;
+
 let s2n_esgen_has_read t =
   can (find_term (fun u -> match u with
         Const("read",_) -> true | _ -> false)) t;;
@@ -1799,7 +1814,8 @@ let S2N_ESGEN_POST_TAC rt pskt =
     if not(is_exists w || is_disj w) then ASM_REWRITE_TAC[] THEN NO_TAC
     else
       (if is_disj w then DISJ2_TAC else ALL_TAC) THEN
-      EXISTS_TAC rt THEN EXISTS_TAC `cc:num` THEN REPEAT CONJ_TAC THEN
+      EXISTS_TAC rt THEN EXISTS_TAC `cc:num` THEN EXISTS_TAC `km:num` THEN
+      REPEAT CONJ_TAC THEN
       W(fun (asl,w) ->
         if is_exists w then S2N_ESGEN_ATOMS_POST_TAC pskt
         else
@@ -1832,7 +1848,8 @@ let S2N_ESGEN_EXIT_POST_TAC =
 let S2N_ESGEN_PATH_A =
   S2N_ESGEN_CASE_A THEN S2N_ESGEN_CONTRACTS THEN ENSURES_INIT_TAC "s0" THEN
   S2N_ESGEN_Q_TAC `word 0:int32` `s0:armstate` THEN
-  S2N_ESGEN_CC_TAC `s0:armstate` THEN S2N_ESGEN_ATOMS_TAC THEN
+  S2N_ESGEN_CC_TAC `s0:armstate` THEN S2N_ESGEN_KM_TAC `s0:armstate` THEN
+  S2N_ESGEN_ATOMS_TAC THEN
   S2N_ESGEN_FL56_TAC THEN
   S2N_ESGEN_PSK_SPLIT (fun pskt ->
     S2N_PCREL_MEMORY_TAC THEN S2N_ESGEN_WINDOWS THEN
@@ -1863,7 +1880,8 @@ let S2N_ESGEN_PATH_B =
     S2N_ESGEN_LEFTOVER THEN
     S2N_ESGEN_FINAL_TAC `s3:armstate` THEN S2N_ESGEN_EXIT_POST_TAC;
     S2N_ESGEN_Q_TAC `word_zx (x0:int64):int32` `s2:armstate` THEN
-    S2N_ESGEN_CC_TAC `s2:armstate` THEN S2N_ESGEN_ATOMS_TAC THEN
+    S2N_ESGEN_CC_TAC `s2:armstate` THEN S2N_ESGEN_KM_TAC `s2:armstate` THEN
+    S2N_ESGEN_ATOMS_TAC THEN
     S2N_ESGEN_PSK_SPLIT (fun pskt ->
       S2N_ESGEN_WINDOWS THEN
       ARM_STEPS_TAC S2N_ESGEN_EX (3--6) THEN S2N_ESGEN_FLAG_BIT_TAC THEN

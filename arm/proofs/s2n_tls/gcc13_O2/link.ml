@@ -307,6 +307,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_send_stuffer_fair_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_flush_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_message_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_message_send_alloc_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_writev_alloc_aead_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_message_send_alloc_hwm_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_alloc_wide.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_write_hwm_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_message_send_ccs_proof.ml";;
