@@ -32,8 +32,9 @@
 (* callback failed, or the allocation of the input buffer failed, and the    *)
 (* outcome is the failed or the blocked outcome of s2n_rio_rdf, with the     *)
 (* bytes read added to the ghost state (s2n_rio_gf). The statement is        *)
-(* assumed here: it is a hypothesis of the theorem of the piece until its    *)
-(* proof is delivered.                                                       *)
+(* assumed here, as the piece uses it; it is proved in s2n_rrs_call_proof.ml *)
+(* from the statement of the callee and three statements about its instance  *)
+(* (s2n_rrs_call_stmts_spec.ml).                                             *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_stmts_spec.ml";;
