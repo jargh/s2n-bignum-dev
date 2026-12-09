@@ -834,6 +834,11 @@ let s2n_int_kex = new_definition
 (* is 34 in every state (set_config gives it from the policy, which has a   *)
 (* TLS 1.3 suite); after a hello the flags asynchronous callback blocked     *)
 (* (bit 2) and SSLv2 (5) of the stored hello are clear. Before the first     *)
+(* hello the 832 bytes of the stored hello that come before its version      *)
+(* field (the blobs of the raw message, the cipher suites, the session id    *)
+(* and the compression methods, the random, the extensions and their parsed  *)
+(* table) are 0: nothing is stored before a hello is processed, and the      *)
+(* representation of the stored hello has empty blobs. Before the first      *)
 (* hello and after the HelloRetryRequest the flag client_hello_received (the *)
 (* byte at 2056) is clear; after the HelloRetryRequest and before the second *)
 (* hello the flag parsed (4) is clear again and the bitmap of the extensions *)
@@ -894,7 +899,9 @@ let s2n_int_fresh = new_definition
               s2n_connection__kex_params__mutually_supported_curves + 24;
               s2n_connection__kex_params__client_ecc_evp_params;
               s2n_connection__kex_params__client_ecc_evp_params +
-              s2n_ecc_evp_params__evp_pkey]) /\
+              s2n_ecc_evp_params__evp_pkey] /\
+         read (memory :> bytes
+           (word_add conn (word s2n_connection__client_hello),832)) s = 0) /\
     (~(chs = []) ==> ~bit 2 fl /\ ~bit 5 fl) /\
     (tls_has_hrr ms /\ LENGTH chs = 1
      ==> ~bit 4 fl /\

@@ -257,19 +257,15 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__managed_recv_io"; "s2n_connection__managed_recv_io_bit";
    "S2N_ERR_IO_BLOCKED"];;
 
-(* the slots of the key objects (evp_pkey) of the curves of the KEM groups  *)
-(* of the connection, under shorter names                                    *)
+(* the slot of the key object (evp_pkey) of the curve of the server's KEM   *)
+(* group of the connection, under a shorter name                             *)
 
 install_layout
  ["s2n_kem_srv_pkey",
   layout ("s2n_connection__kex_params__server_kem_group_params__" ^
-          "ecc_params__evp_pkey");
-  "s2n_kem_cli_pkey",
-  layout ("s2n_connection__kex_params__client_kem_group_params__" ^
           "ecc_params__evp_pkey")];;
 
-let () = assert (layout "s2n_kem_srv_pkey" = 760 &&
-                 layout "s2n_kem_cli_pkey" = 864);;
+let () = assert (layout "s2n_kem_srv_pkey" = 760);;
 
 (* ------------------------------------------------------------------------- *)
 (* The configuration of the connection, read from memory: two bytes (big     *)
@@ -813,9 +809,9 @@ let s2n_pol_tls13 = new_definition
 (* certificate of type 3 (ML-DSA) is NULL, the flag verify_after_sign is     *)
 (* off, no asynchronous operation is in progress (async_state 0), the        *)
 (* parameters of the KEM groups of the server and of the client, and the key *)
-(* objects of their curves (the slots evp_pkey at 760 and 864, which the     *)
-(* handler of the key shares leaves alone), are NULL (the policy has no KEM  *)
-(* group), the maximum fragment length is not                                *)
+(* object of the curve of the server's group (the slot evp_pkey at 760,      *)
+(* which the handler of the key shares leaves alone), are NULL (the policy   *)
+(* has no KEM group), the maximum fragment length is not                     *)
 (* accepted (accept_mfl off), the send buffer has no size override, the     *)
 (* connection does not send several records at once (multirecord_send) or   *)
 (* through the kernel (kTLS), has no warning alert to send (reader_warning_  *)
@@ -959,7 +955,7 @@ let s2n_cfg_ok = new_definition
          s2n_connection__kex_params__client_kem_group_params;
          s2n_connection__kex_params__client_kem_group_params__kem_params;
          s2n_connection__kex_params__client_kem_group_params__ecc_params;
-         s2n_kem_srv_pkey; s2n_kem_cli_pkey] /\
+         s2n_kem_srv_pkey] /\
     ~bit s2n_config__accept_mfl_bit
        (read (memory :> bytes8
          (word_add config (word s2n_config__accept_mfl))) s) /\

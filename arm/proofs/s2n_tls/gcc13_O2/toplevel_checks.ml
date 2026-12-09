@@ -22,6 +22,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_stmt.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_handlers.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_drivers.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_finish_read_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_keep.ml";;
 
 t128_check "2.1"
   "s2n_runs and s2n_neg_post carry the callbacks and their contexts"
@@ -209,6 +210,15 @@ t146_check "1.5"
 let t159_check id desc got expect =
   Printf.printf "T159 %-6s %s %s (got %s, expected %s)\n%!" id
     (if got = expect then "PASS" else "FAIL") desc got expect;;
+
+(* the number of occurrences of a term inside a term (find_terms keeps one   *)
+(* copy of equal subterms)                                                   *)
+let rec t159_count sub tm =
+  (if aconv tm sub then 1 else 0) +
+  (match tm with
+     Comb(f,x) -> t159_count sub f + t159_count sub x
+   | Abs(_,b) -> t159_count sub b
+   | _ -> 0);;
 
 (* an equation f m1 = f m2 of the decoder named f, inside a term *)
 let t159_has_tie tm f =
@@ -1004,10 +1014,9 @@ t159_check "3.28"
   "true";;
 
 t159_check "3.29"
-  "the slots of the key objects of the curves of the KEM groups of the \
-   connection (the server's at 760, the client's at 864) are in the list of \
-   the slots that s2n_cfg_ok pins to NULL, with the six slots of the \
-   parameters of the KEM groups"
+  "the slot of the key object of the curve of the server's KEM group of the \
+   connection (760) is in the list of the slots that s2n_cfg_ok pins to \
+   NULL, with the six slots of the parameters of the KEM groups"
   (string_of_bool(
      has_sub (def_rhs s2n_cfg_ok)
        `ALL (\off. read (memory :> bytes64
@@ -1018,8 +1027,8 @@ t159_check "3.29"
              s2n_connection__kex_params__client_kem_group_params;
              s2n_connection__kex_params__client_kem_group_params__kem_params;
              s2n_connection__kex_params__client_kem_group_params__ecc_params;
-             s2n_kem_srv_pkey; s2n_kem_cli_pkey]` &&
-     layout "s2n_kem_srv_pkey" = 760 && layout "s2n_kem_cli_pkey" = 864))
+             s2n_kem_srv_pkey]` &&
+     layout "s2n_kem_srv_pkey" = 760))
   "true";;
 
 t159_check "3.30"
@@ -1028,9 +1037,8 @@ t159_check "3.30"
   (string_of_bool(
      has_sub (def_rhs s2n_hs_finish_read_contract)
        `s2n_srv_pos_ok (conn:int64) (s:armstate)` &&
-     length(find_terms (fun t -> aconv t
-       `s2n_srv_pos_ok (conn:int64) (s:armstate)`)
-         (def_rhs s2n_hs_finish_read_contract)) = 1))
+     t159_count `s2n_srv_pos_ok (conn:int64) (s:armstate)`
+       (def_rhs s2n_hs_finish_read_contract) = 1))
   "true";;
 
 t159_check "3.31"
@@ -1043,6 +1051,86 @@ t159_check "3.31"
      has_sub (def_rhs s2n_drv_ufail_sites)
        `s2n_handshake_read_io + 1104` &&
      length(dest_list(def_rhs s2n_drv_ufail_sites)) = 7))
+  "true";;
+
+t159_check "3.32"
+  "before the first hello the 832 bytes of the stored hello that come before \
+   its version field are 0: a conjunct of the case chs = [] of s2n_int_fresh"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_fresh)
+       `read (memory :> bytes
+          (word_add (conn:int64) (word s2n_connection__client_hello),832))
+          (s:armstate) = 0` &&
+     hyp s2n_int_fresh = [] && frees(concl s2n_int_fresh) = []))
+  "true";;
+
+t159_check "3.33"
+  "the blocks that the connection owns are apart from the configuration \
+   block: the last conjunct of s2n_int_heap"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_heap)
+       `ALL (\r. SND r = 0 \/ nonoverlapping r (config:int64,s2n_config_size))
+            (s2n_owned (conn:int64) (s:armstate))` &&
+     hyp s2n_int_heap = [] && frees(concl s2n_int_heap) = []))
+  "true";;
+
+t159_check "3.34"
+  "the list s2n_hsl_keepo has sixteen elements: the eight fields of out (the \
+   read and write cursors stay the elements 4 and 5), the three words of the \
+   handshake state at conn + 2028, 2032 and 2060 (the handshake type, the \
+   message number and the state machine: D9), then the five words that \
+   s2n_srv_in_rel reads (the write cursor of header_in at conn + 1660, the \
+   data pointer of the stuffer in at 1712, its read and write cursors at \
+   1736 and 1740, the read cursor of buffer_in at 1696: D10); both send \
+   contracts \
+   have the equation with the ghost kepto twice (precondition and success \
+   part), the receive contracts do not mention the list"
+  (string_of_bool(
+     let l = dest_list(def_rhs s2n_hsl_keepo) in
+     let uses_keepo tm =
+       can (find_term (fun t -> is_const t &&
+                                fst(dest_const t) = "s2n_hsl_keepo")) tm in
+     let eqn = `s2n_hsl_keepo (conn:int64) (s:armstate) = (kepto:num list)` in
+     length l = 16 &&
+     aconv (el 4 l)
+       `val(read (memory :> bytes32 (word_add (conn:int64)
+          (word s2n_connection__out__read_cursor))) (s:armstate))` &&
+     aconv (el 5 l)
+       `val(read (memory :> bytes32 (word_add (conn:int64)
+          (word s2n_connection__out__write_cursor))) (s:armstate))` &&
+     aconv (el 8 l)
+       `val(read (memory :> bytes32 (word_add (conn:int64)
+          (word s2n_connection__handshake__handshake_type))) (s:armstate))` &&
+     aconv (el 9 l)
+       `val(read (memory :> bytes32 (word_add (conn:int64)
+          (word s2n_connection__handshake__message_number))) (s:armstate))` &&
+     aconv (el 10 l)
+       `val(read (memory :> bytes32 (word_add (conn:int64)
+          (word s2n_connection__handshake__state_machine))) (s:armstate))` &&
+     aconv (el 11 l)
+       `val(read (memory :> bytes32 (word_add (conn:int64)
+          (word s2n_connection__header_in__write_cursor))) (s:armstate))` &&
+     aconv (el 12 l)
+       `val(read (memory :> bytes64 (word_add (conn:int64)
+          (word s2n_connection__in__blob__data))) (s:armstate))` &&
+     aconv (el 13 l)
+       `val(read (memory :> bytes32 (word_add (conn:int64)
+          (word s2n_connection__in__read_cursor))) (s:armstate))` &&
+     aconv (el 14 l)
+       `val(read (memory :> bytes32 (word_add (conn:int64)
+          (word s2n_connection__in__write_cursor))) (s:armstate))` &&
+     aconv (el 15 l)
+       `val(read (memory :> bytes32 (word_add (conn:int64)
+          (word s2n_connection__buffer_in__read_cursor))) (s:armstate))` &&
+     t159_count eqn (def_rhs s2n_hs_send_contract_rep) = 2 &&
+     t159_count eqn (def_rhs s2n_hs_ccs_send_contract_rep) = 2 &&
+     not(uses_keepo(def_rhs s2n_hs_recv_contract_rep)) &&
+     not(uses_keepo(def_rhs s2n_hs_ccs_recv_contract_rep)) &&
+     hyp s2n_hsl_keepo = [] && frees(concl s2n_hsl_keepo) = [] &&
+     forall (fun th -> hyp th = [] && frees(concl th) = [])
+       [S2N_HSL_KEEPO_WORDS; S2N_HSL_KEEPO_INPUT; S2N_HSL_KEEPO_IN_REL;
+        S2N_HSL_KEEPO_POS_OK; S2N_HSL_PENDING_IN_LENGTH;
+        S2N_HSL_KEEPO_PENDING_IN]))
   "true";;
 
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;

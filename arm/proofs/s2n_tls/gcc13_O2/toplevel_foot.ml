@@ -552,6 +552,10 @@ let s2n_int_blobs = new_definition
 (* are the messages that the stored choices are about (those of the trace    *)
 (* and of the event in flight, as in s2n_int_choice).                        *)
 (*                                                                           *)
+(* The blocks that the connection owns are apart from the configuration     *)
+(* block too (the last conjunct: the stored hello, the buffers and the       *)
+(* hashes are other blocks of the allocator than the configuration).         *)
+(*                                                                           *)
 (* The regions behind the configuration (the chain-and-key structs of the    *)
 (* default certificates with their chains and keys, the domain-name map, its *)
 (* table and the pieces of its entries) are apart from the configuration     *)
@@ -596,4 +600,8 @@ let s2n_int_heap = new_definition
                                word(pc + libs2n_data),libs2n_data_size] \/
              (EX (contained r) (live h) /\
               ALL (nonoverlapping r) (s2n_owned conn s)))
-        (s2n_fp_foreign cfg conn ms s)`;;
+        (s2n_fp_foreign cfg conn ms s) /\
+    (let config = read (memory :> bytes64
+                    (word_add conn (word s2n_connection__config))) s in
+     ALL (\r. SND r = 0 \/ nonoverlapping r (config,s2n_config_size))
+         (s2n_owned conn s))`;;

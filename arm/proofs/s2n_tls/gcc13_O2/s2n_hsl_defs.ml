@@ -400,11 +400,45 @@ let s2n_hsl_blind = new_definition
 (* could not be carried across the handler. s2n_hsl_keepo conn s is the      *)
 (* list of the fields of out as numbers: the data pointer, the size, the     *)
 (* allocated size, the growable byte, the read and write cursors, the high   *)
-(* water mark and the flags byte. The contract has a ghost kepto, the value  *)
-(* at the entry (a conjunct of the precondition), and says that it is the    *)
-(* value at the return when the handler succeeds (the handlers do not write  *)
-(* out: it is outside their footprints). The lemmas of s2n_hsl_keep.ml give  *)
-(* the field equalities.                                                     *)
+(* water mark and the flags byte, then the three words of the handshake      *)
+(* state (D9): the handshake type (conn + 2028), the message number (conn +  *)
+(* 2032) and the state machine (conn + 2060), then the five words of the     *)
+(* input side that s2n_srv_in_rel reads (D10): the write cursor of header_in *)
+(* (conn + 1660), the data pointer of `in` (conn + 1712), its read and write *)
+(* cursors (conn + 1736, 1740) and the read cursor of buffer_in (conn +      *)
+(* 1696), each as a number (a 32-bit value, the pointer 64-bit). The         *)
+(* contract has a ghost kepto, the value at the entry (a conjunct of the     *)
+(* precondition), and says that it is the value at the return when the       *)
+(* handler succeeds (the handlers write neither out nor the other eight      *)
+(* words: they are outside their footprints). The lemmas of s2n_hsl_keep.ml  *)
+(* give the field equalities and what the driver needs from them.            *)
+(*                                                                           *)
+(* WHY THE THREE WORDS (D9, found by the proof of the write pass). The code  *)
+(* after a send handler reads them: the entry of the table of the state      *)
+(* machine of the event of the message, the header of the message, the test  *)
+(* of the loop and the advance of the message number. The postcondition of   *)
+(* the contract (s2n_srv_inv_send_in) only relates them to the trace         *)
+(* (s2n_rel_progress: the trace of a ClientHello alone is related to the     *)
+(* type 35 and to the type 51 alike), so the values that the driver read     *)
+(* before the call could not be carried across it. The receive contracts     *)
+(* do not have this: the handler of the ClientHello writes the three words   *)
+(* (they use s2n_hsl_keepv, which does not read them).                       *)
+(*                                                                           *)
+(* WHY THE FIVE WORDS OF THE INPUT SIDE (D10, found by the proof of the      *)
+(* write pass). The invariant of the driver (s2n_drv_inv) has, besides what  *)
+(* s2n_srv_inv_send_in has, the pending input equal to the bytes of the      *)
+(* ghost (s2n_srv_pending_in conn s = tls_g_rest g), the relation of the     *)
+(* cursors of header_in, `in` and buffer_in (s2n_srv_in_rel) and the         *)
+(* position of a head state (s2n_srv_pos_ok, a function of the state         *)
+(* machine and the message number): the postcondition of a send handler says *)
+(* of the input side only that the pending input is the bytes of the ghost   *)
+(* or that a record has been consumed (s2n_srv_pending_in_h), because the    *)
+(* frame has the connection in it. A handler does not touch the input side;  *)
+(* the equality of the lists at the entry and at the return gives            *)
+(* S2N_HSL_KEEPO_IN_REL, S2N_HSL_KEEPO_POS_OK and, with the pending input at *)
+(* the entry, S2N_HSL_KEEPO_PENDING_IN (the header_in write cursor is the    *)
+(* same, so the case of a consumed record, which needs the cursor 5, is      *)
+(* excluded when the pending input at the entry is empty).                   *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_hsl_keepo = new_definition
@@ -424,7 +458,23 @@ let s2n_hsl_keepo = new_definition
      val(read (memory :> bytes32
        (word_add conn (word s2n_connection__out__high_water_mark))) s);
      val(read (memory :> bytes8
-       (word_add conn (word s2n_connection__out__alloced))) s)]`;;
+       (word_add conn (word s2n_connection__out__alloced))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__handshake__handshake_type))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__handshake__message_number))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__handshake__state_machine))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__header_in__write_cursor))) s);
+     val(read (memory :> bytes64
+       (word_add conn (word s2n_connection__in__blob__data))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__in__read_cursor))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__in__write_cursor))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__buffer_in__read_cursor))) s)]`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The repaired contracts.                                                   *)

@@ -139,6 +139,125 @@ let S2N_HSL_KEEPO_FIELDS = prove
   REWRITE_TAC[s2n_hsl_keepo; CONS_11; VAL_EQ] THEN
   DISCH_TAC THEN ASM_REWRITE_TAC[]);;
 
+(* the three words of the handshake state (the last three elements of the   *)
+(* list): a send handler keeps the handshake type, the message number and    *)
+(* the state machine, which the driver reads after it (D9)                   *)
+
+let S2N_HSL_KEEPO_WORDS = prove
+ (`!(conn:int64) (s:armstate) (s':armstate).
+     s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s
+     ==> read (memory :> bytes32 (word_add conn
+           (word s2n_connection__handshake__handshake_type))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__handshake__handshake_type))) s /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__handshake__message_number))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__handshake__message_number))) s /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__handshake__state_machine))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__handshake__state_machine))) s`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_hsl_keepo; CONS_11; VAL_EQ] THEN
+  DISCH_TAC THEN ASM_REWRITE_TAC[]);;
+
+(* the five words of the input side (the last five elements of the list):   *)
+(* the write cursor of header_in, the data pointer and the two cursors of    *)
+(* `in`, the read cursor of buffer_in; what s2n_srv_in_rel reads (D10)       *)
+
+let S2N_HSL_KEEPO_INPUT = prove
+ (`!(conn:int64) (s:armstate) (s':armstate).
+     s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s
+     ==> read (memory :> bytes32 (word_add conn
+           (word s2n_connection__header_in__write_cursor))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__header_in__write_cursor))) s /\
+         read (memory :> bytes64 (word_add conn
+           (word s2n_connection__in__blob__data))) s' =
+         read (memory :> bytes64 (word_add conn
+           (word s2n_connection__in__blob__data))) s /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__in__read_cursor))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__in__read_cursor))) s /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__in__write_cursor))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__in__write_cursor))) s /\
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__buffer_in__read_cursor))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__buffer_in__read_cursor))) s`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_hsl_keepo; CONS_11; VAL_EQ] THEN
+  DISCH_TAC THEN ASM_REWRITE_TAC[]);;
+
+(* what the driver needs of the input side after a send handler: the cursors *)
+(* are in the relation, the position is that of a head state, and the        *)
+(* pending input is the bytes of the ghost (the pending input at the entry   *)
+(* is those bytes; the postcondition has them or a consumed record, which    *)
+(* needs the write cursor of header_in to be 5: it is 0 when the bytes at    *)
+(* the entry are empty, and it is kept)                                      *)
+
+let S2N_HSL_KEEPO_IN_REL = prove
+ (`!(conn:int64) (s:armstate) (s':armstate).
+     s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s
+     ==> (s2n_srv_in_rel conn s' <=> s2n_srv_in_rel conn s)`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`conn:int64`; `s:armstate`; `s':armstate`]
+                S2N_HSL_KEEPO_INPUT) THEN
+  ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+  REWRITE_TAC[s2n_srv_in_rel; LET_DEF; LET_END_DEF] THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_HSL_KEEPO_POS_OK = prove
+ (`!(conn:int64) (s:armstate) (s':armstate).
+     s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s
+     ==> (s2n_srv_pos_ok conn s' <=> s2n_srv_pos_ok conn s)`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`conn:int64`; `s:armstate`; `s':armstate`]
+                S2N_HSL_KEEPO_WORDS) THEN
+  ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+  REWRITE_TAC[s2n_srv_pos_ok; LET_DEF; LET_END_DEF] THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_HSL_PENDING_IN_LENGTH = prove
+ (`!(conn:int64) (s:armstate).
+     val(read (memory :> bytes32 (word_add conn
+       (word s2n_connection__header_in__write_cursor))) s)
+     <= LENGTH (s2n_srv_pending_in conn s)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_srv_pending_in; LET_DEF; LET_END_DEF; LENGTH_APPEND;
+              S2N_HSL_LENGTH_BYTELIST] THEN
+  ARITH_TAC);;
+
+let S2N_HSL_KEEPO_PENDING_IN = prove
+ (`!(conn:int64) (ri:tls_rec list) (rest:byte list) (s:armstate)
+    (s':armstate).
+     s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s /\
+     s2n_srv_pending_in conn s = rest /\
+     s2n_srv_pending_in_h conn ri rest s'
+     ==> s2n_srv_pending_in conn s' = rest`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  UNDISCH_TAC `s2n_srv_pending_in_h conn (ri:tls_rec list) (rest:byte list)
+                 (s':armstate)` THEN
+  REWRITE_TAC[s2n_srv_pending_in_h; s2n_srv_record_consumed] THEN
+  STRIP_TAC THEN
+  SUBGOAL_THEN
+   `val(read (memory :> bytes32 (word_add (conn:int64)
+      (word s2n_connection__header_in__write_cursor))) (s:armstate)) = 5`
+   ASSUME_TAC THENL
+   [MP_TAC(SPECL [`conn:int64`; `s:armstate`; `s':armstate`]
+                 S2N_HSL_KEEPO_INPUT) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    DISCH_THEN(fun th -> REWRITE_TAC[SYM(CONJUNCT1 th)]) THEN
+    FIRST_ASSUM ACCEPT_TAC;
+    ALL_TAC] THEN
+  MP_TAC(SPECL [`conn:int64`; `s:armstate`] S2N_HSL_PENDING_IN_LENGTH) THEN
+  ASM_REWRITE_TAC[LENGTH] THEN
+  MESON_TAC[ARITH_RULE `~(5 <= 0)`]);;
+
 (* out was empty (drained by the flush) and still is *)
 
 let S2N_HSL_KEEPO_DRAINED = prove

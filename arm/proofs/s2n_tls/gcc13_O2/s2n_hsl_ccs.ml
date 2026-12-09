@@ -240,11 +240,13 @@ let hsl_norm_stuffer_rule th =
    (REWRITE_RULE[s2n_int_stuffer; LET_DEF; LET_END_DEF;
                  GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] th);;
 
-(* What a send handler keeps of the output stuffer out: the lists of         *)
-(* s2n_hsl_keepo (the eight fields of out) are equal at s and s' when each   *)
-(* field is the same read (the fields are outside the footprints of the      *)
-(* handlers, which write the stack, the thread-local block, handshake.io     *)
-(* and the hashes, never out).                                               *)
+(* What a send handler keeps of the output stuffer out, of the handshake    *)
+(* state and of the input side: the lists of s2n_hsl_keepo (the eight fields *)
+(* of out, the three words of the handshake state (type, message number and  *)
+(* state machine) and the five words that s2n_srv_in_rel reads) are equal at *)
+(* s and s' when each field is the same read (the fields are outside the     *)
+(* footprints of the handlers, which write the stack, the thread-local       *)
+(* block, handshake.io and the hashes, never out nor the other words).       *)
 
 let S2N_HSL_LIFT_KEEPO = prove
  (`!(conn:int64) (s:armstate) (s':armstate).
@@ -279,7 +281,39 @@ let S2N_HSL_LIFT_KEEPO = prove
      read (memory :> bytes8 (word_add conn
        (word s2n_connection__out__alloced))) s' =
      read (memory :> bytes8 (word_add conn
-       (word s2n_connection__out__alloced))) s
+       (word s2n_connection__out__alloced))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__handshake_type))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__handshake_type))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__message_number))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__message_number))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__state_machine))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__handshake__state_machine))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__header_in__write_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__header_in__write_cursor))) s /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__in__blob__data))) s' =
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__in__blob__data))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__in__read_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__in__read_cursor))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__in__write_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__in__write_cursor))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__buffer_in__read_cursor))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__buffer_in__read_cursor))) s
      ==> s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s`,
   REPEAT GEN_TAC THEN REWRITE_TAC[s2n_hsl_keepo] THEN
   STRIP_TAC THEN ASM_REWRITE_TAC[]);;
@@ -299,7 +333,8 @@ let hsl_field_kth w =
 let HSL_KEEP_FIELD_TAC keep_proof (asl,w) =
   let kth,a = hsl_field_kth w in keep_proof kth a (asl,w);;
 
-(* the eight fields of out are kept, as the equality of the lists            *)
+(* the sixteen fields (of out, the handshake state and the input side) are  *)
+(* kept, as the equality of the lists                                        *)
 
 let HSL_KEEPO_TAC keep_proof =
   SUBGOAL_THEN `s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s` ASSUME_TAC THENL
