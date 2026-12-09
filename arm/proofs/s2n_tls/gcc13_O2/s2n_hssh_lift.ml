@@ -1345,7 +1345,10 @@ let S2N_HSSH_CORE_HRR = prove
      ~bit 0 (read (memory :> bytes8 (word_add conn
        (word s2n_connection__handshake__client_hello_received))) s) /\
      read (memory :> bytes (word_add conn
-       (word s2n_connection__extension_requests_received),3)) s = 0
+       (word s2n_connection__extension_requests_received),3)) s = 0 /\
+     ~bit s2n_connection__handshake__renegotiation_bit
+       (read (memory :> bytes8 (word_add conn
+         (word s2n_connection__handshake__renegotiation))) s)
      ==> s2n_hssh_core_nh pc ka kl blkv aeadv cipv kv P cfg conn live h
           (TlsGhost ss [EvMsg T m1] [EvMsg F hrr] ri ro R rest S inp) s`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
@@ -2062,6 +2065,32 @@ let hssh_hash_f7 =
     (s:armstate) = word 0)
    <=> 7 = tls_suite_prf (c:int16))`;;
 
+(* the pointers to the contexts of the handshake hashes at the state of a    *)
+(* representation are those of the representation                            *)
+let S2N_HSSH_CTXS_EQ = prove
+ (`!pc mds mdr m (hs:int64) ctx bss wa wr (s:armstate).
+     s2n_handshake_hashes_gcc13_O2 pc mds mdr m hs ctx bss wa wr s
+     ==> s2n_handshake_hashes_ctxs_gcc13_O2
+           (\a. read (memory :> bytes64 (word_add hs (word
+                 (if a = 0 then 440 + 32 else 56 * (a - 1) + 32)))) s) =
+         s2n_handshake_hashes_ctxs_gcc13_O2 ctx`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  MP_TAC(SPEC_ALL S2N_HSSH_HASHES_FACTS) THEN
+  ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 (K ALL_TAC)
+    (CONJUNCTS_THEN2 (K ALL_TAC) (LABEL_TAC "E3"))) THEN
+  REWRITE_TAC[s2n_handshake_hashes_ctxs_gcc13_O2] THEN
+  CONV_TAC(DEPTH_CONV BETA_CONV) THEN
+  MAP_EVERY (fun k ->
+    USE_THEN "E3" (fun th ->
+      let kt = mk_small_numeral k in
+      let h = MP (SPEC kt th) (EQT_ELIM(NUM_REDUCE_CONV
+        (mk_binop `(<=):num->num->bool` kt `7`))) in
+      ASSUME_TAC(CONV_RULE(DEPTH_CONV NUM_RED_CONV THENC
+                           REWRITE_CONV[COND_CLAUSES]) h)))
+    [0;1;2;3;4;5;6;7] THEN
+  CONV_TAC(DEPTH_CONV NUM_RED_CONV) THEN
+  REWRITE_TAC[COND_CLAUSES] THEN ASM_REWRITE_TAC[]);;
 let S2N_HSSH_INT_HASHES_HRR = prove(S2N_HSSH_INT_HASHES_HRR_STMT,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   FIRST_X_ASSUM(MP_TAC o check (fun th -> hsl_is_app "s2n_int_hashes" th)) THEN
@@ -2110,17 +2139,7 @@ let S2N_HSSH_INT_HASHES_HRR = prove(S2N_HSSH_INT_HASHES_HRR_STMT,
     MAP_EVERY EXISTS_TAC [`ictx:int64`; `ikctx:int64`; `octx:int64`;
                           `okctx:int64`; `mkey:byte list`] THEN
     ASM_REWRITE_TAC[] THEN
-    MP_TAC(SPECL [`pc:num`; `mds:num->int64`;
-                  `mdr:num->int64->num->byte list->bool`;
-                  `H:num->byte list->byte list`; `m:num`; `m':num`;
-                  `word_add ini (word 40):int64`; `ictx:int64`;
-                  `ikctx:int64`; `octx:int64`; `okctx:int64`;
-                  `mkey:byte list`; `s:armstate`; `s':armstate`;
-                  `CONS (word 0:int64)
-                     (s2n_handshake_hashes_ctxs_gcc13_O2 ctx)`]
-                 S2N_HSSH_KEYED_PRES) THEN
-    ANTS_TAC THENL
-     [(let kd = FIRST_ASSUM(fun th ->
+    (let kd = FIRST_ASSUM(fun th ->
          if hsl_is_app "s2n_hmac_keyed_gcc13_O2" th &&
             not(is_forall(concl th)) then
            FIRST_ASSUM(fun n2 ->
@@ -2128,13 +2147,39 @@ let S2N_HSSH_INT_HASHES_HRR = prove(S2N_HSSH_INT_HASHES_HRR_STMT,
                   (word 168))) (s:armstate) = (ini:int64)`
              then ACCEPT_TAC(REWRITE_RULE[n2] th) else NO_TAC)
          else NO_TAC) in
-       REPEAT CONJ_TAC THENL
-        [kd; FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
-         FIRST_ASSUM(MATCH_MP_TAC o check (fun th ->
+     let n5 = FIRST_ASSUM(MATCH_MP_TAC o check (fun th ->
            is_forall(concl th) && has_const_named "ALL" (concl th) &&
            has_const_named "s2n_hmac_keyed_gcc13_O2" (concl th))) THEN
-         EXISTS_TAC `mkey:byte list` THEN kd]);
-      DISCH_THEN ACCEPT_TAC]]);;
+         EXISTS_TAC `mkey:byte list` THEN kd in
+     CONJ_TAC THENL
+      [MP_TAC(SPECL [`pc:num`; `mds:num->int64`;
+                     `mdr:num->int64->num->byte list->bool`;
+                     `H:num->byte list->byte list`; `m:num`; `m':num`;
+                     `word_add ini (word 40):int64`; `ictx:int64`;
+                     `ikctx:int64`; `octx:int64`; `okctx:int64`;
+                     `mkey:byte list`; `s:armstate`; `s':armstate`;
+                     `CONS (word 0:int64)
+                        (s2n_handshake_hashes_ctxs_gcc13_O2 ctx)`]
+                    S2N_HSSH_KEYED_PRES) THEN
+       ANTS_TAC THENL
+        [REPEAT CONJ_TAC THENL
+          [kd; FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC; n5];
+         DISCH_THEN ACCEPT_TAC];
+       (* D1b-xiv: the four contexts are not among the eight contexts of the *)
+       (* handshake hashes at the state after the handler (the pointers to   *)
+       (* them are those of the callee's representation)                     *)
+       SUBGOAL_THEN `ALL (\q. ~(MEM q (CONS (word 0:int64)
+                       (s2n_handshake_hashes_ctxs_gcc13_O2 ctx))))
+                       [ictx:int64; ikctx; octx; okctx]` ASSUME_TAC THENL
+        [n5; ALL_TAC] THEN
+       FIRST_ASSUM(fun hh -> if has_const_named "s2n_shrrt_bss_gcc13_O2"
+           (concl hh) then
+         REWRITE_TAC[MATCH_MP S2N_HSSH_CTXS_EQ hh] else NO_TAC) THEN
+       UNDISCH_TAC `ALL (\q. ~(MEM q (CONS (word 0:int64)
+                       (s2n_handshake_hashes_ctxs_gcc13_O2 ctx))))
+                       [ictx:int64; ikctx; octx; okctx]` THEN
+       REWRITE_TAC[ALL; MEM] THEN CONV_TAC(DEPTH_CONV BETA_CONV) THEN
+       MESON_TAC[]])]);;
 
 (* a slot of 8 bytes inside a region that agrees *)
 let S2N_HSSH_SLOT64 = prove
@@ -3114,6 +3159,14 @@ let HSSH_HRR_AF_CORE_TAC =
     let a2' = REWRITE_RULE[s2n_hssh_rest_nc; tls_g_inp; tls_g_S; tls_g_tr;
                            tls_g_ri; tls_g_rest] a2 in
     let [c1;c2;c3;core_old;c5;ch_old] = CONJUNCTS a2' in
+    (* D1b-xiv: the renegotiation flag is clear (cfg_ok of the blind part) *)
+    let reneg = find (fun th -> concl th =
+      `~bit s2n_connection__handshake__renegotiation_bit
+        (read (memory :> bytes8 (word_add (conn:int64)
+          (word s2n_connection__handshake__renegotiation))) s')`)
+      (CONJUNCTS (REWRITE_RULE[s2n_cfg_ok; LET_DEF; LET_END_DEF]
+        (find (fun th -> hsl_is_app "s2n_cfg_ok" th)
+          (CONJUNCTS (REWRITE_RULE[s2n_srv_mem_in] c3))))) in
     let hmsg = hssh_find_exact asl hssh_hrr_msg_eq in
     let ch_new = REWRITE_RULE[tls_ev_msgs; APPEND; hmsg] ch_old in
     let abs = hssh_find_exact asl `tls_inv_abs P cfg (TlsGhost ss [EvMsg T m1]
@@ -3147,7 +3200,8 @@ let HSSH_HRR_AF_CORE_TAC =
           FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
           FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
           FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
-          FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC];
+          FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
+          ACCEPT_TAC reneg];
         DISCH_THEN ACCEPT_TAC];
       ALL_TAC] THEN
     W(fun (asl',_) ->

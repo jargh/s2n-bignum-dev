@@ -648,6 +648,9 @@ let S2N_HSSH_FRESH_HRR = prove
      read (memory :> bytes64 (word_add conn
        (word (s2n_connection__kex_params__client_ecc_evp_params +
               s2n_ecc_evp_params__evp_pkey)))) s = word 0 /\
+     ~bit s2n_connection__handshake__renegotiation_bit
+       (read (memory :> bytes8 (word_add conn
+         (word s2n_connection__handshake__renegotiation))) s) /\
      s2n_int_fresh conn [m1] s
      ==> s2n_int_fresh conn [m1;hrr] s`,
   REPEAT STRIP_TAC THEN
