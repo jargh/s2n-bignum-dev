@@ -46,11 +46,6 @@ let S2N_RRS_NOT_E0 = prove
   ASM_REWRITE_TAC[LENGTH] THEN
   TRY ARITH_TAC THEN MESON_TAC[NOT_LE]);;
 
-let rec s2n_rrs_flat th =
-  if is_conj(concl th) then
-    s2n_rrs_flat(CONJUNCT1 th) @ s2n_rrs_flat(CONJUNCT2 th)
-  else [th];;
-
 let S2N_RRS_SPLIT_TAC =
   DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (s2n_rrs_flat th));;
 

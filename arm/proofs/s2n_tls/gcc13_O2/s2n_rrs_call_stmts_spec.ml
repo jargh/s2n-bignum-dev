@@ -129,8 +129,9 @@ let rrs_pre_s =
 
 (* the carved blocks are valid (not empty, not wrapping around), the         *)
 (* connection and the crypto parameters are inside regions of the allocator, *)
-(* and the sequence number and the MAC state of the record parse are inside  *)
-(* the crypto parameters                                                     *)
+(* the sequence number and the MAC state of the record parse are inside the  *)
+(* crypto parameters, and the connection, the configuration and the crypto   *)
+(* parameters are live blocks                                                *)
 
 let rrs_side_tm = rrs_parse
   "s2n_hsee_carves_ok [conn,s2n_connection_size; cfgp,s2n_config_size; \
@@ -138,7 +139,10 @@ let rrs_side_tm = rrs_parse
    EX (contained (conn,s2n_connection_size)) regions /\\ \
    EX (contained (p,s2n_crypto_parameters_size)) regions /\\ \
    contained (seqp,8) (p,s2n_crypto_parameters_size) /\\ \
-   contained (mac,432) (p,s2n_crypto_parameters_size)";;
+   contained (mac,432) (p,s2n_crypto_parameters_size) /\\ \
+   MEM (conn,s2n_connection_size) (live h) /\\ \
+   MEM (cfgp,s2n_config_size) (live h) /\\ \
+   MEM (p,s2n_crypto_parameters_size) (live h)";;
 
 (* ------------------------------------------------------------------------- *)
 (* The three statements.                                                     *)

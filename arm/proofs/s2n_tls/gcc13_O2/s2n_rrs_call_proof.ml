@@ -21,6 +21,7 @@
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_call_stmts_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_call_lemmas.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_pure.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_lift.ml";;
 
 (* ------------------------------------------------------------------------- *)
@@ -214,7 +215,10 @@ let rrs_frame_th = rrs_prove [] S2N_RRS_FRAME_STMT
      let envf = s2n_rrs_flat (MATCH_MP S2N_RRS_ENVF (CONJUNCT1 hy)) in
      let sk_le = el 2 envf in
      let zero = MATCH_MP S2N_RRS_ZERO_APART (el 1 envf) in
-     let cbw_le = el 2 (s2n_rrs_flat hy) in
+     let cbw_le =
+       (fun l -> CONJ (find (fun th -> concl th = `256 <= cbw`) l)
+                         (find (fun th -> concl th = `cbw <= 120000`) l))
+         (s2n_rrs_flat hy) in
      let isv0 =
        MP (MP (SPECL (s2n_rio_vars @ [`s:armstate`]) S2N_RRS_ISV0) hy) mid in
      let isv_is0 = TRANS (rrs_def_of defs "isv") isv0 in
@@ -223,7 +227,8 @@ let rrs_frame_th = rrs_prove [] S2N_RRS_FRAME_STMT
      let fr' = REWRITE_RULE [n1; rrs_def_of defs "regions2";
                              rrs_def_of defs "sp2"; rrs_def_of defs "skh";
                              rrs_def_of defs "ssl2"] fr in
-     let [ok; exconn; exp; seqp_c; mac_c] = side in
+     let ok = el 0 side and exconn = el 1 side and exp = el 2 side
+     and seqp_c = el 3 side and mac_c = el 4 side in
      let bl = rand(concl ok) in
      let inside = REWRITE_RULE [MAP] (
        MP (SPECL [`sk:num`; `cbw:num`; `stackpointer:int64`; `tlsb:int64`;

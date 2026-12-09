@@ -225,7 +225,7 @@ let S2N_RRS_AFTER_STMT =
     s2n_srv_apart_stack pc sk 130832 stackpointer tlsb ea el ka kl blocked
       io iol eloc regions /\
     s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions /\
-    sk + 130832 <= val stackpointer /\ cbw <= 120000 /\
+    sk + 130832 <= val stackpointer /\ (256 <= cbw /\ cbw <= 120000) /\
     EX (contained (conn,4280)) regions /\ EX (contained (p,952)) regions /\
     contained (seqp,8) (p,952) /\ contained (mac,432) (p,952) /\
     s2n_hsee_carves_ok bl
@@ -461,7 +461,7 @@ let S2N_RRS_FRAME_INSIDE_STMT =
  `!sk cbw (stackpointer:int64) (tlsb:int64) (ka:int64) kl (io:int64) iol
    (eloc:int64) (regions:(int64#num)list) (bl:(int64#num)list)
    (conn:int64) (p:int64) (seqp:int64) (mac:int64).
-    sk + 130832 <= val stackpointer /\ cbw <= 120000 /\
+    sk + 130832 <= val stackpointer /\ (256 <= cbw /\ cbw <= 120000) /\
     ALL (nonoverlapping (word 0:int64,1)) regions /\
     EX (contained (conn,4280)) regions /\ EX (contained (p,952)) regions /\
     contained (seqp,8) (p,952) /\ contained (mac,432) (p,952) /\

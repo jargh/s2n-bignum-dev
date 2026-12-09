@@ -358,6 +358,13 @@ let S2N_RRS_ESCAPE0 = prove
     ANTS_TAC THENL [ASM_REWRITE_TAC[LE_0; ADD_0]; ALL_TAC] THEN
     REWRITE_TAC[SUB_LIST_CLAUSES; APPEND_NIL] THEN ASM_REWRITE_TAC[]]);;
 
+(* the conjuncts of a theorem, as a list *)
+
+let rec s2n_rrs_flat th =
+  if is_conj(concl th) then
+    s2n_rrs_flat(CONJUNCT1 th) @ s2n_rrs_flat(CONJUNCT2 th)
+  else [th];;
+
 (* ------------------------------------------------------------------------- *)
 (* The facts of the head invariant that the pieces use: the ghost state has  *)
 (* nothing in flight, its abstract invariant and the bytes of the region of  *)
