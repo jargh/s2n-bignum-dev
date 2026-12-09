@@ -21,27 +21,66 @@
 (* message processing) and S2N_RT20_KBLIND (s2n_rio_t20_spec.ml, for the     *)
 (* change_cipher_spec tail) for this list: the part K holds at every state   *)
 (* that agrees with the state of the label outside the regions, and has the  *)
-(* bits of the flags bytes (s2n_mp_bits). K does not read the alert fields   *)
+(* bits of the flags bytes (s2n_rt21_bits: bit 0 of the flags bytes of       *)
+(* header_in, buffer_in and in, which are those of s2n_mp_bits, and of       *)
+(* alert_in). K reads the stuffer alert_in only through the blocks that the  *)
+(* connection owns (s2n_owned has the blob of every stuffer whose flags byte *)
+(* has bit 0 set, five stuffers), and the region of the cursors of alert_in  *)
+(* in s2n_rio_ah_w contains its flags byte: without the bit of alert_in the  *)
+(* lemma is false (a state that agrees outside the regions with the bit set  *)
+(* owns the inline buffer of the alert, inside the connection block; found   *)
+(* by the prover of the lemma). Otherwise K does not read the alert fields   *)
 (* (the stuffer alert_in is described by the stuffer part of the head        *)
 (* invariant: s2n_int_bufs, s2n_int_shape, s2n_int_blobs), nor read_closed,  *)
 (* write_closed and error_alert_received. The invariant owner proves it from *)
-(* the footprints of the conjuncts of s2n_mp_K, as the other two.            *)
+(* the footprints of the conjuncts of s2n_mp_K, as the other two. The last   *)
+(* two regions of s2n_rio_ah_w are read through pointers of the state (the   *)
+(* data and the high water mark of header_in and of `in`): the antecedent    *)
+(* has the stuffer part of the head invariant that fixes them (s2n_int_bufs, *)
+(* s2n_int_shape, s2n_int_blobs: header_in is the inline buffer of the       *)
+(* connection and `in` a view inside the live block of buffer_in), so that   *)
+(* the regions are apart from what K reads (second defect, found by the      *)
+(* prover of the lemma). The proof of S2N_RIO_ALERT_HEAD                     *)
+(* (s2n_rio_t21_head_proof.ml) shows the bits from the values that the       *)
+(* callees leave (the wipes keep bit 0 of the flags bytes).                  *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_t21_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_mp_kblind_spec.ml";;
+
+(* bit 0 of the flags bytes of header_in, buffer_in, in and alert_in is the  *)
+(* same at s' as at s                                                        *)
+
+let s2n_rt21_bits = new_definition
+ `s2n_rt21_bits (conn:int64) (s:armstate) (s':armstate) <=>
+    s2n_mp_bits conn s s' /\
+    (bit 0 (read (memory :> bytes8
+       (word_add conn (word s2n_connection__alert_in__alloced))) s') <=>
+     bit 0 (read (memory :> bytes8
+       (word_add conn (word s2n_connection__alert_in__alloced))) s))`;;
 
 let S2N_RT21_KBLIND_STMT =
   let (vs,body) = strip_forall S2N_MP_KBLIND_STMT in
   let (ant,con) = dest_imp body in
   let (c,args) = strip_comb con in
   let wsub = `s2n_rio_ah_w conn stackpointer sk tlsb s` in
-  let con' = list_mk_comb(c,[el 0 args; wsub; el 2 args]) in
-  let ant' = vsubst [`130832`,`w:num`] ant in
+  let (sv,lb) = dest_abs (el 0 args) in
+  let lam = mk_abs(sv,
+    subst [`s2n_rt21_bits conn s s'`,`s2n_mp_bits conn s s'`] lb) in
+  let con' = list_mk_comb(c,[lam; wsub; el 2 args]) in
+  let stuf = `s2n_int_bufs (conn:int64) (live:H->(int64#num)list) (h:H)
+                (s:armstate) /\
+              s2n_int_shape conn s /\ s2n_int_blobs conn live h s` in
+  let ant' = list_mk_conj(conjuncts (vsubst [`130832`,`w:num`] ant) @
+                          conjuncts stuf) in
   list_mk_forall(subtract vs [`w:num`],mk_imp(ant',con'));;
 
 let () = if frees S2N_RT21_KBLIND_STMT <> [] then
   failwith ("S2N_RT21_KBLIND_STMT has frees: " ^ String.concat " "
     (map (fun v -> fst(dest_var v)) (frees S2N_RT21_KBLIND_STMT)));;
+
+let () = if not (has_const_named "s2n_rt21_bits" S2N_RT21_KBLIND_STMT) ||
+            has_const_named "s2n_mp_bits" S2N_RT21_KBLIND_STMT then
+  failwith "S2N_RT21_KBLIND_STMT: the bits of the lambda were not replaced";;
 
 let S2N_RT21_KBLIND = assume_spec S2N_RT21_KBLIND_STMT;;

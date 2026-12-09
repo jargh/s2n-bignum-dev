@@ -10,15 +10,17 @@
 (* The head invariant at the ghost state g1 of the record read, at the state *)
 (* s' after the alert fragment and the wipe, from the state s of the label   *)
 (* (the invariant inside the call, s2n_rio_rdok) and the values that the     *)
-(* callees leave in the regions that they write (s2n_rio_ah_after). By the  *)
+(* callees leave in the regions that they write (s2n_rio_ah_after). By the   *)
 (* split of the head invariant (S2N_MP_HEAD_SPLIT): the abstract conjuncts   *)
 (* are those of g1 (the premises, the record is no handshake record:         *)
 (* TLS_IN_HS_APPEND); the memory part K is that of the label                 *)
 (* (S2N_RT21H_K_OF_REC, from the invariant inside the call) and holds at s'  *)
 (* by the blindness lemma S2N_RT21_KBLIND (s2n_rio_t21_kblind_spec.ml,       *)
-(* assumed: the regions are those of the frame); the stuffer part is         *)
-(* re-proved from the new values: the fields of the stuffers that are not   *)
-(* written have those of s (the frame keeps the bytes outside its regions:   *)
+(* assumed: the regions are those of the frame; its antecedent is K and the  *)
+(* stuffer part at the label, and bit 0 of the four flags bytes at s', which *)
+(* the values that the callees leave keep); the stuffer part is re-proved    *)
+(* from the new values: the fields of the stuffers that are not written have *)
+(* those of s (the frame keeps the bytes outside its regions:                *)
 (* S2N_RT21P_FRAME_BYTES, the apartness by S2N_RT21P_NOV3_TAC), and the      *)
 (* written ones have the values of s2n_rio_ah_after (the cursors of the      *)
 (* three stuffers are 0, `in` is empty, the flags bytes keep their bit 0).   *)
@@ -434,7 +436,7 @@ let s2n_rt21h_k_step_tac : tactic =
   BETA_TAC THEN
   DISCH_THEN(fun th -> MP_TAC th) THEN
   FIRST_ASSUM(fun th ->
-    if concl th = `s2n_mp_bits conn s s'`
+    if concl th = `s2n_rt21_bits conn s s'`
     then DISCH_THEN(fun imp -> ACCEPT_TAC(MP imp th)) else NO_TAC);;
 
 let s2n_rt21h_k_tac : tactic =
@@ -448,14 +450,22 @@ let s2n_rt21h_k_tac : tactic =
       s2n_rt21h_asm `s2n_rio_acc g (ty:byte) (d:byte list)` asl in
     let recc_th = CONJUNCT2 (MP rdk_imp acc_asm) in
     let kg1s = MATCH_MP S2N_RT21H_K_OF_REC (CONJ recm_th recc_th) in
+    (* the shape and the blobs of the stuffers at s, from the heap part *)
+    let ihl = CONJUNCTS (REWRITE_RULE[S2N_MP_INT_HEAP_SPLIT]
+                (s2n_rt21h_asm_head "s2n_int_heap" asl)) in
+    let shape = find (fun th -> has_const_named "s2n_int_shape" (concl th))
+                     ihl
+    and blobs = find (fun th -> has_const_named "s2n_int_blobs" (concl th))
+                     ihl in
     MAP_EVERY ASSUME_TAC (s2n_rt21h_aftl asl) THEN
-    ASSUME_TAC kg1s THEN
-    s2n_rt21h_hv `s2n_mp_bits conn s s'`
-     (REWRITE_TAC[s2n_mp_bits] THEN REPEAT CONJ_TAC THENL
+    ASSUME_TAC kg1s THEN ASSUME_TAC shape THEN ASSUME_TAC blobs THEN
+    s2n_rt21h_hv `s2n_rt21_bits conn s s'`
+     (REWRITE_TAC[s2n_rt21_bits; s2n_mp_bits] THEN REPEAT CONJ_TAC THENL
        [ASM_REWRITE_TAC[S2N_RT21H_BIT0];
         ASM_REWRITE_TAC[S2N_RT21H_BIT0];
         ASM_REWRITE_TAC[] THEN CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN
-        REWRITE_TAC[]]) THEN
+        REWRITE_TAC[];
+        ASM_REWRITE_TAC[S2N_RT21H_BIT0]]) THEN
     s2n_rt21h_k_step_tac);;
 
 (* the data pending in `in` (the bytes after the read cursor) *)
