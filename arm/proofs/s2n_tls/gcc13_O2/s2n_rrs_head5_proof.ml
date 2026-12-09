@@ -221,7 +221,7 @@ let rrs_h5_proof (th:thm) : thm =
   let kx5_inst = SPECL (s2n_rio_vars @ [gk; `h':H`; `s:armstate`;
                          `s':armstate`; `nd:int64`]) S2N_RRS_KX5 in
   let kx5 = MP kx5_inst
-    (rrs_h5_pc (kept3 :: case_kx :: f1708 :: facts)
+    (rrs_h5_pc (kept3 :: case_kx :: f1708 :: fl_nil :: iost :: facts)
                (fst(dest_imp(concl kx5_inst)))) in
   let int_ch' = el 0 (rrs_kbf_flatc kx5) and heapk' = el 1 (rrs_kbf_flatc kx5)
   and iost' = el 2 (rrs_kbf_flatc kx5) in
