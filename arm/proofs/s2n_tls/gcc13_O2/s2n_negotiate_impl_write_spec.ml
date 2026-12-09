@@ -1056,6 +1056,7 @@ let S2N_IMW_L1320_STMT =
            ft_ch ft_cfin ft_hrr ft_sh ft_ee ft_cert ft_cv ft_fin /\
      s2n_imw_rel g gF /\
      tls_g_fl gF = [] /\
+     tls_g_hb gF = [] /\
      t0 < 4294967296 /\ m0 < 4294967296 /\
      ~(tls_nfin (tls_ev_msgs (tls_g_tr gF)) = 2) /\
      i = EL m0 (tls13_handshake_row_gcc13_O2 t0) /\
