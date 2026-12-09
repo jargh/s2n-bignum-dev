@@ -54,6 +54,17 @@
 (*      the keys that the function makes available differ) and the place of  *)
 (*      the entry in its row (the message number advances by one);           *)
 (*                                                                           *)
+(*  (e) the abstract position of the message: tls_srv_next_event of the      *)
+(*      trace before m and the event of the message type of m, the fact that *)
+(*      the contract of the receive handler has in its antecedent (the call  *)
+(*      of the handler through the entry has it). The secrets, the record    *)
+(*      layer and the keys of the post depend on the messages of the trace   *)
+(*      BEFORE m (a ClientHello: no ServerHello sent and no Finished, the    *)
+(*      client's Finished: the server's Finished sent), which the machine of *)
+(*      RFC 8446, A.2 gives with the next event (TLS_NEXT_RECVFIN_FACTS,     *)
+(*      S2N_HCP_SHAPE_FIELDS of the lift of the hello) and the invariant     *)
+(*      does not give without a run analysis of the trace;                   *)
+(*                                                                           *)
 (* The other conjuncts of the precondition are those of the first version:   *)
 (*  - the message m is in handshake.io (s2n_srv_io_sending), the record is   *)
 (*    consumed (s2n_drv_in_rec with no bytes left, s2n_drv_buf_in), nothing  *)
@@ -92,6 +103,7 @@
 
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_drivers.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_defs.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_finish_read"; "s2n_connection_size"; "libs2n_tls_size";
@@ -132,7 +144,8 @@ let s2n_hs_finish_read_contract2 = new_definition
      tls_g_fl g = [EvMsg T m] /\ tls_g_rest g = [] /\
      (?st. tls_view_mid P cfg (tls_g_ss g) (tls_g_tr g) (tls_g_ri g)
              (tls_g_ro g) (tls_g_R g) (tls_g_rest g) (tls_g_S g) m st F) /\
-     ~(tls_nfin (tls_ev_msgs (tls_g_tr g)) = 2)
+     ~(tls_nfin (tls_ev_msgs (tls_g_tr g)) = 2) /\
+     tls_srv_next_event (tls_g_tr g) (s2n_hsl_recv_ev (HD m))
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
                read PC s = word(pc + s2n_finish_read) /\

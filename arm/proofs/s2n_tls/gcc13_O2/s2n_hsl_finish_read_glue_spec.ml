@@ -54,6 +54,17 @@
 (* contract with them, and the final state has the representation through Q  *)
 (* 0. What the lift needs about the hashes is that and the message in the    *)
 (* hashes (s2n_hfr_bss1 with the bytes of the message).                      *)
+(*                                                                           *)
+(* THE PREDICATE PA of the region of AWS-LC at the entry of the key          *)
+(* schedule is closed under the frames of the two steps before it: the       *)
+(* digest frame of the transcript update (the contexts of the hash states    *)
+(* are the only ones that change) and that of the secrets update (the        *)
+(* workspace context), as the postconditions of those callees give them. It  *)
+(* was a function of the observation ko (PA m1 iff PA m2 if ko m1 = ko m2);  *)
+(* the lift needs it to say also that the digest relations of the other      *)
+(* contexts (those of the record MACs of the crypto parameters) hold at the  *)
+(* entry of the key schedule as they did before the call, which are kept by  *)
+(* the frames but not a function of ko.                                      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_finish_read_spec.ml";;
@@ -346,7 +357,11 @@ let S2N_HFR_GLUE_STMT =
          s
          s'
          ==> Ik s') /\
-    (! m1 m2. ko m1 = ko m2 ==> (PA m1 <=> PA m2)) /\
+    (! m1 m2. s2n_handshake_hashes_frame_gcc13_O2 mdr ko m1
+                (s2n_handshake_hashes_ctxs_gcc13_O2 ctx) m2
+              ==> PA m1 ==> PA m2) /\
+    (! m1 m2. s2n_handshake_hashes_frame_gcc13_O2 mdr ko m1 [ctx 0; word 0] m2
+              ==> PA m1 ==> PA m2) /\
     (! r s s'. Q r s /\ (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
       MAYCHANGE [X18; X19; X20; X29; X30; SP] ,,
       MAYCHANGE (MAP (\r. memory :> bytes r) [word_sub stackpointer (word (sk
