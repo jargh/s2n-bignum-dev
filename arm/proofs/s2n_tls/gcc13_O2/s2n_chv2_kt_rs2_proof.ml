@@ -728,6 +728,7 @@ let S2N_KT_KEMB_DISJ = prove
            S2N_KT_DISJ (864,8) (S2N_KT_W j) /\
            S2N_KT_DISJ (784,72) (S2N_KT_WM j) /\
            S2N_KT_DISJ (864,8) (S2N_KT_WM j)`,
+  REWRITE_TAC[ARITH_RULE `j <= 1 <=> j < 2`] THEN
   CONV_TAC EXPAND_CASES_CONV THEN
   S2N_KT_EVAL_TAC [S2N_KT_DISJ; S2N_KT_W; S2N_KT_WM]);;
 
