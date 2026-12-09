@@ -2462,4 +2462,3 @@ let S2N_HCK_CFG_OK = prove(S2N_HCK_CFG_OK_STMT,
         (filter (fun t -> t <> `pc:num`) hck_ent_ex) THEN
       ASM_REWRITE_TAC[];
       ASM_REWRITE_TAC[]]]);;
-

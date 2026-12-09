@@ -518,4 +518,3 @@ let S2N_HCK_INT_HIO = assume_spec S2N_HCK_INT_HIO_STMT;;
 let S2N_HCK_KEEPV = assume_spec S2N_HCK_KEEPV_STMT;;
 
 let S2N_HCK_FOREIGN_SAME = assume_spec S2N_HCK_FOREIGN_SAME_STMT;;
-
