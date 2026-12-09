@@ -283,6 +283,19 @@ let negw_agree_narrow_tac s s' =
     let ag' = REWRITE_RULE[MAP] ag in
     ASSUME_TAC(MP ag' cth));;
 
+(* the clause of the bytes sent in the postconditions (D1 of D1b-xi: when
+   nothing is in flight the bytes sent are the wire) is an implication among
+   the assumptions once the outcome is known: as a conditional rewrite it
+   would only rewrite its conclusion, so it is also added as a rewrite of
+   itself to T (for the goals that have the same implication) *)
+let negw_clause_tac : tactic =
+  fun (asl,w) ->
+    let cl = filter (fun (_,th) ->
+      can (term_match []
+        `tls_g_fl (g:tls_ghost) = [] ==>
+         tls_g_S g = tls_g_wire (P:tls_prims) g`) (concl th)) asl in
+    MAP_EVERY (fun (_,th) -> ASSUME_TAC(EQT_INTRO th)) cl (asl,w);;
+
 (* the outcome of the driver is the constructor in the assumption about the
    state after the call (the postcondition and the tail of the driver have
    it as the last argument but one) *)
@@ -309,7 +322,8 @@ let negw_dpost_facts_tac =
   FIRST_ASSUM(fun th ->
     if negw_has_head "s2n_negw_dpost" th then
       STRIP_ASSUME_TAC(REWRITE_RULE[s2n_negw_dpost; TLS_OC_DISTINCT] th)
-    else NO_TAC);;
+    else NO_TAC) THEN
+  negw_clause_tac;;
 
 (* bit 15 and the flag from the memory part of the driver *)
 let negw_dmem_facts_tac =
@@ -504,7 +518,8 @@ let negw_tail_facts_tac =
   FIRST_ASSUM(fun th ->
     if negw_has_head "s2n_negw_tail" th then
       STRIP_ASSUME_TAC(REWRITE_RULE[s2n_negw_tail; TLS_OC_DISTINCT] th)
-    else NO_TAC);;
+    else NO_TAC) THEN
+  negw_clause_tac;;
 
 let negw_stage4_prem2 =
   X_GEN_TAC `s:armstate` THEN BETA_TAC THEN

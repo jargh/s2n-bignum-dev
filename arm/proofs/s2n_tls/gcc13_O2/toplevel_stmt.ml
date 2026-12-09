@@ -47,6 +47,15 @@ needs "common/tls13_server_iter.ml";;
 (* which it sends those bytes (handshake.io is not empty: the loop resumes   *)
 (* a message); every reachable state has it (the first draft left it out and *)
 (* the statements of the drivers were false of those states).                *)
+(* The last conjunct (D1 of the proof of the read and tail passes): when     *)
+(* nothing is in flight the bytes sent are all the bytes written (the wire): *)
+(* tls_srv_view says only that the bytes sent are a prefix of the wire (a    *)
+(* record may be partly sent), and s2n_srv_out ties the unsent bytes of out  *)
+(* to the wire after them; a write that blocks keeps its message in flight,  *)
+(* so that the states with nothing in flight (the heads of the loops) have   *)
+(* no unsent bytes (on the dumps of the image: 0 violations in the 1359      *)
+(* in-scope boundary states). The same conjunct is the last one of           *)
+(* s2n_drv_core.                                                             *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_srv_inv = new_definition
@@ -66,7 +75,8 @@ let s2n_srv_inv = new_definition
     s2n_srv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg
       (tls_g_tr g) (tls_g_rest g) s /\
     s2n_srv_int2 pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g s /\
-    s2n_srv_heap conn live h s`;;
+    s2n_srv_heap conn live h s /\
+    (tls_g_fl g = [] ==> tls_g_S g = tls_g_wire P g)`;;
 
 (* THE POSTCONDITION of one call of s2n_negotiate, relative to the ghost     *)
 (* state g before it, with the allocator state h' after it: the abstract     *)
@@ -83,12 +93,13 @@ let s2n_srv_inv = new_definition
 (* driver left, IO_BLOCKED after a blocked call (the outcome is a failure:   *)
 (* the next call fails with S2N_ERR_REENTRANCY). The outcomes done, blocked  *)
 (* on read and blocked on write have the new ghost state in tls_head_ok (the *)
-(* part of the invariant that is about the ghost state alone). The libc      *)
-(* errno (eloc) is not claimed by the blocked outcomes: s2n_negotiate reads  *)
-(* the clock again after the driver, and the contract of the clock says      *)
-(* nothing of errno on success (the application reads s2n_errno);            *)
-(* s2n_drv_post, the postcondition of the driver, which does not call the    *)
-(* clock, keeps the clause (errno 11).                                       *)
+(* part of the invariant that is about the ghost state alone) and, with      *)
+(* nothing in flight, the bytes sent are the wire (the last conjunct of the  *)
+(* invariants). The libc errno (eloc) is not claimed by the blocked          *)
+(* outcomes: s2n_negotiate reads the clock again after the driver, and the   *)
+(* contract of the clock says nothing of errno on success (the application   *)
+(* reads s2n_errno); s2n_drv_post, the postcondition of the driver, which    *)
+(* does not call the clock, keeps the clause (errno 11).                     *)
 
 let s2n_neg_post = new_definition
  `s2n_neg_post (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
@@ -107,7 +118,8 @@ let s2n_neg_post = new_definition
     inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g' /\
     outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g' /\
     ((oc = OcDone \/ oc = OcBlockedRead \/ oc = OcBlockedWrite)
-     ==> tls_head_ok P cfg g') /\
+     ==> tls_head_ok P cfg g' /\
+         (tls_g_fl g' = [] ==> tls_g_S g' = tls_g_wire P g')) /\
     (oc = OcDone
      ==> read X0 s = word 0 /\ read (memory :> bytes32 blocked) s = word 0 /\
          s2n_srv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg

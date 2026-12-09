@@ -661,19 +661,20 @@ let s2n_int_aead = new_definition
 (* The counters and the pointers of the connection: the number of bytes read *)
 (* and written (wire_bytes_in and wire_bytes_out) are the lengths of all the *)
 (* bytes that the receive callback has delivered (the last of which may not  *)
-(* be a record yet) and of those given to the send callback; the state of    *)
-(* early data is 0 (unknown) until the first ClientHello is processed and 2  *)
-(* (not requested: the handler of the missing early_data extension stores it *)
-(* while the hello is processed, so a received message in flight counts      *)
-(* too) from then on, whatever else the hello offers: a pre_shared_key offer *)
-(* (the image ignores it), a TLS 1.2 hello and a HelloRetryRequest leave it  *)
-(* at 2, a partly read hello at 0. An early_data offer is an exit class      *)
-(* (outside the claim: with a PSK the field is 4 and the flight is served,   *)
-(* without one the call fails with the field 1); the early traffic secret is *)
-(* never derived. The pointers server and client are the crypto parameters   *)
-(* that the record layer uses to write and to read: the initial ones until   *)
-(* the ServerHello (the server's) and the server's Finished (the client's),  *)
-(* then the secure ones.                                                     *)
+(* be a record yet) and of those given to the send callback, modulo 2^64     *)
+(* (the counters are 64-bit: nothing bounds the length of a trace); the      *)
+(* state of early data is 0 (unknown) until the first ClientHello is         *)
+(* processed and 2 (not requested: the handler of the missing early_data     *)
+(* extension stores it while the hello is processed, so a received message   *)
+(* in flight counts too) from then on, whatever else the hello offers: a     *)
+(* pre_shared_key offer (the image ignores it), a TLS 1.2 hello and a        *)
+(* HelloRetryRequest leave it at 2, a partly read hello at 0. An early_data  *)
+(* offer is an exit class (outside the claim: with a PSK the field is 4 and  *)
+(* the flight is served, without one the call fails with the field 1); the   *)
+(* early traffic secret is never derived. The pointers server and client are *)
+(* the crypto parameters that the record layer uses to write and to read:    *)
+(* the initial ones until the ServerHello (the server's) and the server's    *)
+(* Finished (the client's), then the secure ones.                            *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_int_misc = new_definition
@@ -689,10 +690,10 @@ let s2n_int_misc = new_definition
     (if mp = [] then 0 else 2) /\
     val(read (memory :> bytes64
           (word_add conn (word s2n_connection__wire_bytes_in))) s) =
-    LENGTH (tls_g_R g) /\
+    LENGTH (tls_g_R g) MOD 2 EXP 64 /\
     val(read (memory :> bytes64
           (word_add conn (word s2n_connection__wire_bytes_out))) s) =
-    LENGTH (tls_g_S g) /\
+    LENGTH (tls_g_S g) MOD 2 EXP 64 /\
     read (memory :> bytes64
       (word_add conn (word s2n_connection__server))) s =
     (if tls_sent_sh ms then sec else ini) /\

@@ -240,13 +240,14 @@ let hsl_norm_stuffer_rule th =
    (REWRITE_RULE[s2n_int_stuffer; LET_DEF; LET_END_DEF;
                  GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] th);;
 
-(* What a send handler keeps of the output stuffer out, of the handshake    *)
-(* state and of the input side: the lists of s2n_hsl_keepo (the eight fields *)
-(* of out, the three words of the handshake state (type, message number and  *)
-(* state machine) and the five words that s2n_srv_in_rel reads) are equal at *)
-(* s and s' when each field is the same read (the fields are outside the     *)
-(* footprints of the handlers, which write the stack, the thread-local       *)
-(* block, handshake.io and the hashes, never out nor the other words).       *)
+(* What a send handler keeps of the output stuffer out, of the handshake     *)
+(* state, of the input side and of the status of the record: the lists of    *)
+(* s2n_hsl_keepo (the eight fields of out, the three words of the handshake  *)
+(* state (type, message number and state machine), the five words that       *)
+(* s2n_srv_in_rel reads and the status in_status) are equal at s and s' when *)
+(* each field is the same read (the fields are outside the footprints of the *)
+(* handlers, which write the stack, the thread-local block, handshake.io and *)
+(* the hashes, never out nor the other words).                               *)
 
 let S2N_HSL_LIFT_KEEPO = prove
  (`!(conn:int64) (s:armstate) (s':armstate).
@@ -313,7 +314,11 @@ let S2N_HSL_LIFT_KEEPO = prove
      read (memory :> bytes32 (word_add conn
        (word s2n_connection__buffer_in__read_cursor))) s' =
      read (memory :> bytes32 (word_add conn
-       (word s2n_connection__buffer_in__read_cursor))) s
+       (word s2n_connection__buffer_in__read_cursor))) s /\
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__in_status))) s' =
+     read (memory :> bytes32 (word_add conn
+       (word s2n_connection__in_status))) s
      ==> s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s`,
   REPEAT GEN_TAC THEN REWRITE_TAC[s2n_hsl_keepo] THEN
   STRIP_TAC THEN ASM_REWRITE_TAC[]);;
@@ -333,8 +338,8 @@ let hsl_field_kth w =
 let HSL_KEEP_FIELD_TAC keep_proof (asl,w) =
   let kth,a = hsl_field_kth w in keep_proof kth a (asl,w);;
 
-(* the sixteen fields (of out, the handshake state and the input side) are  *)
-(* kept, as the equality of the lists                                        *)
+(* the seventeen fields (of out, the handshake state, the input side and the *)
+(* status of the record) are kept, as the equality of the lists              *)
 
 let HSL_KEEPO_TAC keep_proof =
   SUBGOAL_THEN `s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s` ASSUME_TAC THENL

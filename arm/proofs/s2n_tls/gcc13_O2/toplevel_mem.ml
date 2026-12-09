@@ -127,7 +127,7 @@ let () = List.iter (fun n -> ignore(layout n))
   ["s2n_connection__config"; "s2n_connection__security_policy_override";
    "s2n_config__security_policy"; "s2n_config__default_certs_by_type";
    "s2n_security_policy__cipher_preferences";
-   "s2n_security_policy__ecc_preferences";
+   "s2n_security_policy__ecc_preferences"; "s2n_connection__in_status";
    "s2n_security_policy__signature_preferences";
    "s2n_cipher_preferences__suites"; "s2n_cipher_suite__iana_value";
    "s2n_ecc_preferences__ecc_curves";
@@ -1158,6 +1158,22 @@ let s2n_srv_pos_ok = new_definition
                   (word s2n_connection__handshake__message_number))) s) in
      sm = 2 ==> 1 <= mn)`;;
 
+(* THE STATUS OF THE RECORD AT A HEAD STATE.  The word in_status of the      *)
+(* connection (conn + 1792) is 0 (S2N_NOT_IN_PROGRESS: no record is being    *)
+(* read) at every state between two handlers, where the stuffer `in` has no  *)
+(* record in it; it is 1 (a record in `in`) while the handler of a message   *)
+(* is called, which the invariants inside a call (s2n_srv_mem_in,            *)
+(* s2n_drv_mem_mid) do not say, and s2n_record_wipe clears it when the       *)
+(* record is consumed.  The read of the next record (s2n_read_full_record)   *)
+(* has a different outcome for the status 1 (a record that is partly read),  *)
+(* so that the head states need the fact.  It is the last conjunct of        *)
+(* s2n_srv_mem and of s2n_drv_mem, after s2n_srv_pos_ok.                     *)
+
+let s2n_srv_in_status = new_definition
+ `s2n_srv_in_status (conn:int64) (s:armstate) <=>
+    read (memory :> bytes32
+           (word_add conn (word s2n_connection__in_status))) s = word 0`;;
+
 (* The callbacks of the connection: the receive and send functions and their *)
 (* contexts, which the application sets and the call may not change (item    *)
 (* 2.1 of the second review: they were only in the precondition of the step *)
@@ -1936,4 +1952,5 @@ let s2n_srv_mem = new_definition
     s2n_srv_cb conn recvf sendf rctx sctx s /\
     s2n_cfg_rel pkv ka kl conn cfg s /\
     s2n_cfg_ok pc conn s /\
-    s2n_srv_pos_ok conn s`;;
+    s2n_srv_pos_ok conn s /\
+    s2n_srv_in_status conn s`;;

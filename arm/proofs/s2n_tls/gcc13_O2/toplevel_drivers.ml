@@ -90,6 +90,7 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_server_cert_send"; "s2n_tls13_cert_verify_send";
    "s2n_tls13_server_finished_send"; "s2n_tls13_client_finished_recv";
    "s2n_connection__handshake__message_number"; "S2N_ERR_IO_BLOCKED";
+   "S2N_ERR_EARLY_DATA_TRIAL_DECRYPT";
    "data_tls13_handshakes"; "data_tls13_state_machine";
    "s2n_connection__handshake__state_machine";
    "s2n_connection__handshake__handshake_type";
@@ -134,7 +135,8 @@ let s2n_drv_mem = new_definition
     s2n_srv_cb conn recvf sendf rctx sctx s /\
     s2n_cfg_rel pkv ka kl conn cfg s /\
     s2n_cfg_ok pc conn s /\
-    s2n_srv_pos_ok conn s`;;
+    s2n_srv_pos_ok conn s /\
+    s2n_srv_in_status conn s`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The secrets inside the driver. Once the client's Finished is in the trace *)
@@ -245,7 +247,9 @@ let S2N_INT_HIO_CAP = prove
   STRIP_TAC THEN ASM_MESON_TAC[]);;
 
 (* the invariant without the state of handshake.io (which differs from that  *)
-(* of a boundary while a message is being written: the header, the body)     *)
+(* of a boundary while a message is being written: the header, the body);    *)
+(* its last conjunct is the one of s2n_srv_inv: with nothing in flight the   *)
+(* bytes sent are the wire                                                   *)
 
 let s2n_drv_core = new_definition
  `s2n_drv_core (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
@@ -264,7 +268,8 @@ let s2n_drv_core = new_definition
       (tls_g_tr g) (tls_g_rest g) s /\
     s2n_drv_int_core pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g
       s /\
-    s2n_srv_heap conn live h s`;;
+    s2n_srv_heap conn live h s /\
+    (tls_g_fl g = [] ==> tls_g_S g = tls_g_wire P g)`;;
 
 let s2n_drv_inv = new_definition
  `s2n_drv_inv (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
@@ -577,13 +582,13 @@ let S2N_DRV_WFAIL2_NOT_AT_ENTRY = prove
 (*                                                                           *)
 (* s2n_drv_ufail_sites lists the offsets from pc of those instructions. Each *)
 (* is the instruction after a bl or blr of a driver (it tests the result of  *)
-(* the callee, which has bit 31 set when the callee failed with -1). The     *)
-(* list is part of this definition and not of the statements, so that the    *)
-(* proof of a statement can add a site without changing any statement (the   *)
-(* callee and the site are told to the main session; the lemmas below are    *)
-(* then proved again: S2N_DRV_UFAIL_SITES_SMALL and                          *)
-(* S2N_DRV_UFAIL_SITES_NOT_ENTRIES say what a site must satisfy). The sites  *)
-(* now:                                                                      *)
+(* the callee, which has bit 31 set when the callee failed with -1), except  *)
+(* the site 564 of the read (below). The list is part of this definition and *)
+(* not of the statements, so that the proof of a statement can add a site    *)
+(* without changing any statement (the callee and the site are told to the   *)
+(* main session; the lemmas below are then proved again:                     *)
+(* S2N_DRV_UFAIL_SITES_SMALL and S2N_DRV_UFAIL_SITES_NOT_ENTRIES say what a  *)
+(* site must satisfy). The sites now:                                        *)
 (*  - 584 of s2n_handshake_message_process: after the call of the handler   *)
 (*    of the message through the relocated pointer of the table (the blr at *)
 (*    580);                                                                 *)
@@ -597,6 +602,15 @@ let S2N_DRV_WFAIL2_NOT_AT_ENTRY = prove
 (*    of the first (the failures of the records before the flush, F1 and    *)
 (*    F3) and of the other two give no error code (found by the first proof *)
 (*    of that pass);                                                        *)
+(*  - 564 of s2n_handshake_read_io: the first instruction that only the     *)
+(*    trial decryption of early data executes, after the test of s2n_errno  *)
+(*    against S2N_ERR_EARLY_DATA_TRIAL_DECRYPT (0x1400004f, the b.ne at     *)
+(*    560): the failed header or record parse of s2n_read_full_record that  *)
+(*    sets that error makes the function skip the record (s2n_stuffer_      *)
+(*    reread, s2n_early_data_record_bytes, s2n_record_wipe) and return as   *)
+(*    if it had been read: a path that no statement describes. The result  *)
+(*    X0 of the callee at this site is the error code (it has no bit 31),   *)
+(*    which is why s2n_drv_ufail has the second form of X0;                 *)
 (*  - 1104 of s2n_handshake_read_io: after the call of the handler of the   *)
 (*    change_cipher_spec record through the relocated pointer of the table  *)
 (*    (entry 11, the blr at 1100): the function tests the result and        *)
@@ -604,8 +618,9 @@ let S2N_DRV_WFAIL2_NOT_AT_ENTRY = prove
 (*    (s2n_hs_ccs_recv_contract_rep) says nothing of the code.              *)
 (*                                                                           *)
 (* s2n_drv_ufail pc P cfg fair_r fair_w io iol inpf outpf g s: s is at a     *)
-(* site, the result X0 of the callee is negative (bit 31 set), and the bytes *)
-(* read and sent so far (the contents of the callbacks' region, as in        *)
+(* site, the result X0 of the callee is negative (bit 31 set) or the code of *)
+(* the trial decryption of early data (the site 564 of the read), and the    *)
+(* bytes read and sent so far (the contents of the callbacks' region, as in  *)
 (* s2n_drv_escape) are those of a ghost state g' that the entry ghost state  *)
 (* g reaches by a step with the outcome failed: the messages accepted are    *)
 (* legal, what has been sent conforms to them and the ties of the region     *)
@@ -624,6 +639,7 @@ let s2n_drv_ufail_sites = new_definition
      s2n_negotiate_impl + 944;
      s2n_negotiate_impl + 1012;
      s2n_negotiate_impl + 1024;
+     s2n_handshake_read_io + 564;
      s2n_handshake_read_io + 1104]`;;
 
 let s2n_drv_ufail = new_definition
@@ -632,7 +648,8 @@ let s2n_drv_ufail = new_definition
     (inpf:num->byte list) (outpf:num->byte list) (g:tls_ghost)
     (s:armstate) <=>
     (?e. MEM e s2n_drv_ufail_sites /\ read PC s = word(pc + e)) /\
-    bit 31 (read X0 s) /\
+    (bit 31 (read X0 s) \/
+     read X0 s = word S2N_ERR_EARLY_DATA_TRIAL_DECRYPT) /\
     ?g'. tls_step P cfg fair_r fair_w g g' OcFailed /\
          inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g' /\
          outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g'`;;
@@ -710,7 +727,8 @@ let s2n_drv_post = new_definition
     inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g' /\
     outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g' /\
     ((oc = OcDone \/ oc = OcBlockedRead \/ oc = OcBlockedWrite)
-     ==> tls_head_ok P cfg g') /\
+     ==> tls_head_ok P cfg g' /\
+         (tls_g_fl g' = [] ==> tls_g_S g' = tls_g_wire P g')) /\
     (oc = OcDone
      ==> read X0 s = word 0 /\ read (memory :> bytes32 blocked) s = word 0 /\
          s2n_drv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg

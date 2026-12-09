@@ -810,6 +810,21 @@ let S2N_AGREE_POS_OK = prove
      ==> (s2n_srv_pos_ok conn s' <=> s2n_srv_pos_ok conn s)`,
   S2N_AGREE_LEAF_TAC [s2n_fpl_pos] [s2n_srv_pos_ok] []);;
 
+(* ----------------------------------------------------------------------- *)
+(* The status of the record at a head state (s2n_srv_in_status): one       *)
+(* word of the connection.                                                 *)
+(* ----------------------------------------------------------------------- *)
+
+let s2n_fpl_in_status = new_definition
+ `s2n_fpl_in_status (conn:int64) : (int64#num)list =
+    [word_add conn (word s2n_connection__in_status),4]`;;
+
+let S2N_AGREE_IN_STATUS = prove
+ (`!(conn:int64) (s:armstate) (s':armstate).
+     s2n_agree (s2n_fpl_in_status conn) s s'
+     ==> (s2n_srv_in_status conn s' <=> s2n_srv_in_status conn s)`,
+  S2N_AGREE_LEAF_TAC [s2n_fpl_in_status] [s2n_srv_in_status] []);;
+
 (* the fields of a stuffer that the shape, the blobs and the list of the    *)
 (* blocks read, in the two forms in which the definitions address them:    *)
 (* from the stuffer (word_add st (word 8)) and from the connection         *)

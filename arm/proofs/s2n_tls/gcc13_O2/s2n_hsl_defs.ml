@@ -406,10 +406,11 @@ let s2n_hsl_blind = new_definition
 (* input side that s2n_srv_in_rel reads (D10): the write cursor of header_in *)
 (* (conn + 1660), the data pointer of `in` (conn + 1712), its read and write *)
 (* cursors (conn + 1736, 1740) and the read cursor of buffer_in (conn +      *)
-(* 1696), each as a number (a 32-bit value, the pointer 64-bit). The         *)
+(* 1696), then the status of the record (D6 of D1b-xi: in_status, conn +     *)
+(* 1792), each as a number (a 32-bit value, the pointer 64-bit). The         *)
 (* contract has a ghost kepto, the value at the entry (a conjunct of the     *)
 (* precondition), and says that it is the value at the return when the       *)
-(* handler succeeds (the handlers write neither out nor the other eight      *)
+(* handler succeeds (the handlers write neither out nor the other nine       *)
 (* words: they are outside their footprints). The lemmas of s2n_hsl_keep.ml  *)
 (* give the field equalities and what the driver needs from them.            *)
 (*                                                                           *)
@@ -439,6 +440,17 @@ let s2n_hsl_blind = new_definition
 (* the entry, S2N_HSL_KEEPO_PENDING_IN (the header_in write cursor is the    *)
 (* same, so the case of a consumed record, which needs the cursor 5, is      *)
 (* excluded when the pending input at the entry is empty).                   *)
+(*                                                                           *)
+(* WHY THE STATUS OF THE RECORD (D6 of D1b-xi, found by the proof of the     *)
+(* write pass). The head form of the invariant (s2n_srv_mem, s2n_drv_mem)    *)
+(* says that no record is in progress (s2n_srv_in_status: in_status is 0).   *)
+(* The invariant inside a call (s2n_srv_mem_in) does not say it: it is       *)
+(* shared with the receive handlers, which are called with the status 1 (the *)
+(* record is in `in`). A send handler neither reads nor writes the status    *)
+(* (none of the 110 functions that the senders reach by direct calls         *)
+(* accesses conn + 1792; on the dumps of the handlers it is 0 at the entry   *)
+(* and at the return of every send), so that the driver has the head form    *)
+(* again after the call from the one before it: S2N_HSL_KEEPO_IN_STATUS.     *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_hsl_keepo = new_definition
@@ -474,7 +486,9 @@ let s2n_hsl_keepo = new_definition
      val(read (memory :> bytes32
        (word_add conn (word s2n_connection__in__write_cursor))) s);
      val(read (memory :> bytes32
-       (word_add conn (word s2n_connection__buffer_in__read_cursor))) s)]`;;
+       (word_add conn (word s2n_connection__buffer_in__read_cursor))) s);
+     val(read (memory :> bytes32
+       (word_add conn (word s2n_connection__in_status))) s)]`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The repaired contracts.                                                   *)

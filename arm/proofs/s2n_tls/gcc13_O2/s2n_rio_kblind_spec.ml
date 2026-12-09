@@ -80,7 +80,7 @@ let s2n_rio_misc_wb = new_definition
  `s2n_rio_misc_wb (conn:int64) (g:tls_ghost) (s:armstate) <=>
     val(read (memory :> bytes64
           (word_add conn (word s2n_connection__wire_bytes_in))) s) =
-    LENGTH (tls_g_R g)`;;
+    LENGTH (tls_g_R g) MOD 2 EXP 64`;;
 
 let s2n_rio_misc_rest = new_definition
  `s2n_rio_misc_rest (conn:int64) (g:tls_ghost) (s:armstate) <=>
@@ -95,7 +95,7 @@ let s2n_rio_misc_rest = new_definition
     (if mp = [] then 0 else 2) /\
     val(read (memory :> bytes64
           (word_add conn (word s2n_connection__wire_bytes_out))) s) =
-    LENGTH (tls_g_S g) /\
+    LENGTH (tls_g_S g) MOD 2 EXP 64 /\
     read (memory :> bytes64
       (word_add conn (word s2n_connection__server))) s =
     (if tls_sent_sh ms then sec else ini) /\

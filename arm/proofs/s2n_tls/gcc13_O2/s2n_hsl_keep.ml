@@ -222,6 +222,22 @@ let S2N_HSL_KEEPO_POS_OK = prove
   REWRITE_TAC[s2n_srv_pos_ok; LET_DEF; LET_END_DEF] THEN
   ASM_REWRITE_TAC[]);;
 
+(* the status of the record (the last element of the list): a send handler   *)
+(* keeps it, so the head form of the invariant, which says that no record is *)
+(* in progress (s2n_srv_in_status), is kept (D6 of D1b-xi)                   *)
+
+let S2N_HSL_KEEPO_IN_STATUS = prove
+ (`!(conn:int64) (s:armstate) (s':armstate).
+     s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s
+     ==> read (memory :> bytes32 (word_add conn
+           (word s2n_connection__in_status))) s' =
+         read (memory :> bytes32 (word_add conn
+           (word s2n_connection__in_status))) s /\
+         (s2n_srv_in_status conn s' <=> s2n_srv_in_status conn s)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_hsl_keepo; s2n_srv_in_status; CONS_11; VAL_EQ] THEN
+  DISCH_TAC THEN ASM_REWRITE_TAC[]);;
+
 let S2N_HSL_PENDING_IN_LENGTH = prove
  (`!(conn:int64) (s:armstate).
      val(read (memory :> bytes32 (word_add conn

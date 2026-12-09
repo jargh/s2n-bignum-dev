@@ -231,7 +231,8 @@ let s2n_negw_dpost = new_definition
     inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g' /\
     outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g' /\
     ((oc = OcDone \/ oc = OcBlockedRead \/ oc = OcBlockedWrite)
-     ==> tls_head_ok P cfg g') /\
+     ==> tls_head_ok P cfg g' /\
+         (tls_g_fl g' = [] ==> tls_g_S g' = tls_g_wire P g')) /\
     (oc = OcDone
      ==> read (memory :> bytes32 blocked) s = word 0 /\
          s2n_drv_mem pc imp hs12 sm12 pkv ka kl conn recvf sendf rctx sctx cfg

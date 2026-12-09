@@ -1046,11 +1046,14 @@ t159_check "3.31"
    seven instructions after the calls of the handlers of the messages, of \
    s2n_finish_read, of the send handlers and of three callees of the write \
    pass, and the one after the call of the change_cipher_spec receive \
-   handler in s2n_handshake_read_io (the blr at 1100)"
+   handler in s2n_handshake_read_io (the blr at 1100), and the instruction \
+   564 of the read that only the trial decryption of early data executes"
   (string_of_bool(
      has_sub (def_rhs s2n_drv_ufail_sites)
        `s2n_handshake_read_io + 1104` &&
-     length(dest_list(def_rhs s2n_drv_ufail_sites)) = 7))
+     has_sub (def_rhs s2n_drv_ufail_sites)
+       `s2n_handshake_read_io + 564` &&
+     length(dest_list(def_rhs s2n_drv_ufail_sites)) = 8))
   "true";;
 
 t159_check "3.32"
@@ -1075,23 +1078,24 @@ t159_check "3.33"
   "true";;
 
 t159_check "3.34"
-  "the list s2n_hsl_keepo has sixteen elements: the eight fields of out (the \
-   read and write cursors stay the elements 4 and 5), the three words of the \
-   handshake state at conn + 2028, 2032 and 2060 (the handshake type, the \
-   message number and the state machine: D9), then the five words that \
-   s2n_srv_in_rel reads (the write cursor of header_in at conn + 1660, the \
-   data pointer of the stuffer in at 1712, its read and write cursors at \
-   1736 and 1740, the read cursor of buffer_in at 1696: D10); both send \
-   contracts \
-   have the equation with the ghost kepto twice (precondition and success \
-   part), the receive contracts do not mention the list"
+  "the list s2n_hsl_keepo has seventeen elements: the eight fields of out \
+   (the read and write cursors stay the elements 4 and 5), the three words \
+   of the handshake state at conn + 2028, 2032 and 2060 (the handshake \
+   type, the message number and the state machine: D9), then the five words \
+   that s2n_srv_in_rel reads (the write cursor of header_in at conn + 1660, \
+   the data pointer of the stuffer in at 1712, its read and write cursors \
+   at 1736 and 1740, the read cursor of buffer_in at 1696: D10), then the \
+   status of the record at conn + 1792 (in_status: D6 of D1b-xi); both \
+   send contracts have the equation with the ghost kepto twice \
+   (precondition and success part), the receive contracts do not mention \
+   the list"
   (string_of_bool(
      let l = dest_list(def_rhs s2n_hsl_keepo) in
      let uses_keepo tm =
        can (find_term (fun t -> is_const t &&
                                 fst(dest_const t) = "s2n_hsl_keepo")) tm in
      let eqn = `s2n_hsl_keepo (conn:int64) (s:armstate) = (kepto:num list)` in
-     length l = 16 &&
+     length l = 17 &&
      aconv (el 4 l)
        `val(read (memory :> bytes32 (word_add (conn:int64)
           (word s2n_connection__out__read_cursor))) (s:armstate))` &&
@@ -1122,6 +1126,9 @@ t159_check "3.34"
      aconv (el 15 l)
        `val(read (memory :> bytes32 (word_add (conn:int64)
           (word s2n_connection__buffer_in__read_cursor))) (s:armstate))` &&
+     aconv (el 16 l)
+       `val(read (memory :> bytes32 (word_add (conn:int64)
+          (word s2n_connection__in_status))) (s:armstate))` &&
      t159_count eqn (def_rhs s2n_hs_send_contract_rep) = 2 &&
      t159_count eqn (def_rhs s2n_hs_ccs_send_contract_rep) = 2 &&
      not(uses_keepo(def_rhs s2n_hs_recv_contract_rep)) &&
@@ -1129,8 +1136,8 @@ t159_check "3.34"
      hyp s2n_hsl_keepo = [] && frees(concl s2n_hsl_keepo) = [] &&
      forall (fun th -> hyp th = [] && frees(concl th) = [])
        [S2N_HSL_KEEPO_WORDS; S2N_HSL_KEEPO_INPUT; S2N_HSL_KEEPO_IN_REL;
-        S2N_HSL_KEEPO_POS_OK; S2N_HSL_PENDING_IN_LENGTH;
-        S2N_HSL_KEEPO_PENDING_IN]))
+        S2N_HSL_KEEPO_POS_OK; S2N_HSL_KEEPO_IN_STATUS;
+        S2N_HSL_PENDING_IN_LENGTH; S2N_HSL_KEEPO_PENDING_IN]))
   "true";;
 
 (* the body of a definition under its lets *)
@@ -1169,6 +1176,72 @@ t159_check "3.36"
        `read (memory :> bytes8 (word_add (conn:int64)
           (word(s2n_connection__server_name + 255)))) (s:armstate) = word 0` &&
      hyp s2n_int_fresh = [] && frees(concl s2n_int_fresh) = []))
+  "true";;
+
+t159_check "3.37"
+  "the status of the record is 0 at a head state: s2n_srv_in_status is the \
+   last conjunct of s2n_srv_mem and of s2n_drv_mem, after s2n_srv_pos_ok, \
+   and not a part of the forms inside a call (s2n_srv_mem_in, \
+   s2n_drv_mem_mid), where the record is in the stuffer in"
+  (string_of_bool(
+     let uses_const c tm =
+       can (find_term (fun t -> is_const t && fst(dest_const t) = c)) tm in
+     let tok = `s2n_srv_in_status (conn:int64) (s:armstate)` in
+     let pok = `s2n_srv_pos_ok (conn:int64) (s:armstate)` in
+     let tail2 tm = let l = conjuncts tm in
+                    aconv (el (length l - 2) l) pok && aconv (last l) tok in
+     tail2 (def_rhs s2n_srv_mem) && tail2 (def_rhs s2n_drv_mem) &&
+     not(uses_const "s2n_srv_in_status" (def_rhs s2n_srv_mem_in)) &&
+     not(uses_const "s2n_srv_in_status" (def_rhs s2n_drv_mem_mid)) &&
+     aconv (def_rhs s2n_srv_in_status)
+       `read (memory :> bytes32
+           (word_add (conn:int64) (word s2n_connection__in_status)))
+           (s:armstate) = word 0` &&
+     hyp s2n_srv_in_status = [] && frees(concl s2n_srv_in_status) = []))
+  "true";;
+
+t159_check "3.38"
+  "when nothing is in flight the bytes sent are the wire: the last conjunct \
+   of s2n_srv_inv and of s2n_drv_core is tls_g_fl g = [] ==> tls_g_S g = \
+   tls_g_wire P g"
+  (string_of_bool(
+     let c = `tls_g_fl (g:tls_ghost) = []
+              ==> tls_g_S g = tls_g_wire (P:tls_prims) g` in
+     aconv (last(conjuncts(def_rhs s2n_srv_inv))) c &&
+     aconv (last(conjuncts(def_rhs s2n_drv_core))) c))
+  "true";;
+
+t159_check "3.39"
+  "the unclaimed continuation allows the result of the trial decryption of \
+   early data: the second conjunct of s2n_drv_ufail is bit 31 of X0 or X0 = \
+   S2N_ERR_EARLY_DATA_TRIAL_DECRYPT"
+  (string_of_bool(
+     has_sub (def_rhs s2n_drv_ufail)
+       `bit 31 (read X0 (s:armstate)) \/
+        read X0 s = word S2N_ERR_EARLY_DATA_TRIAL_DECRYPT` &&
+     layout "S2N_ERR_EARLY_DATA_TRIAL_DECRYPT" = 335544399))
+  "true";;
+
+t159_check "3.40"
+  "the counters of the bytes delivered and sent are the lengths of the bytes \
+   read and sent modulo 2^64 (the counters are 64-bit words: nothing \
+   bounds the length of a trace): s2n_int_misc, and the posts of the \
+   wrapper and of the driver carry the clause of the bytes sent"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_misc)
+       `val(read (memory :> bytes64 (word_add (conn:int64)
+          (word s2n_connection__wire_bytes_in))) (s:armstate)) =
+        LENGTH (tls_g_R g) MOD 2 EXP 64` &&
+     has_sub (def_rhs s2n_int_misc)
+       `val(read (memory :> bytes64 (word_add (conn:int64)
+          (word s2n_connection__wire_bytes_out))) (s:armstate)) =
+        LENGTH (tls_g_S g) MOD 2 EXP 64` &&
+     has_sub (def_rhs s2n_neg_post)
+       `tls_head_ok P cfg g' /\
+        (tls_g_fl g' = [] ==> tls_g_S g' = tls_g_wire P g')` &&
+     has_sub (def_rhs s2n_drv_post)
+       `tls_head_ok P cfg g' /\
+        (tls_g_fl g' = [] ==> tls_g_S g' = tls_g_wire P g')`))
   "true";;
 
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;

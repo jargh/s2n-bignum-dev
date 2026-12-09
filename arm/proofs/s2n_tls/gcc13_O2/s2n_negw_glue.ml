@@ -344,6 +344,7 @@ let s2n_negw_tail = negw_def "s2n_negw_tail"
     inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g' /\
     outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g' /\
     tls_head_ok P cfg g' /\
+    (tls_g_fl g' = [] ==> tls_g_S g' = tls_g_wire P g') /\
     (oc = OcDone ==> read (memory :> bytes32 blocked) s = word 0) /\
     (oc = OcBlockedRead
      ==> read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s =
