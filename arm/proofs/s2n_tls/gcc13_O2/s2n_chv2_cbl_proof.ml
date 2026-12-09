@@ -1959,16 +1959,11 @@ let S2N_CHV2_M_KPCNT = prove(S2N_CHV2_M_KPCNT_STMT,
                   s2n_cfg_ok; LET_DEF; LET_END_DEF] THEN
   DISCH_TAC THEN
   FIRST_ASSUM(fun th ->
-    if is_disj(concl th) &&
-       lhand(concl th) = `read (memory :> bytes64 (word_add (if override:int64
-         = word 0 then cpolicy:int64 else override) (word 16))) (s:armstate) =
-         word 0`
-    then DISJ_CASES_THEN2
-           (fun a -> CONTR_TAC(MP (NOT_ELIM(ASSUME `~(read (memory :> bytes64
-             (word_add (if override:int64 = word 0 then cpolicy:int64 else
-             override) (word 16))) (s:armstate) = word 0)`)) a))
-           ACCEPT_TAC th
-    else NO_TAC));;
+    if concl th = `read (memory :> bytes8 (word_add (read (memory :> bytes64
+         (word_add (if override:int64 = word 0 then cpolicy:int64
+                    else override) (word 16))) (s:armstate)) (word 16)))
+         s = word 0`
+    then ACCEPT_TAC th else NO_TAC));;
 
 let S2N_CHV2_M_X25519_STMT =
   s2n_hsl_ch_mk_lemma []
