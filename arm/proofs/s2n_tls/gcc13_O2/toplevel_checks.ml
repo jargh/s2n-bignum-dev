@@ -1564,4 +1564,61 @@ t159_check "3.51"
      frees(concl s2n_lib_static) = [] && frees(concl s2n_lib_init) = []))
   "true";;
 
+t159_check "3.52"
+  "the records written carry the trace and the first rc bytes of the \
+   message in flight, and the record of a change_cipher_spec in flight \
+   exactly when rc is not 0 (D13, a207): s2n_srv_io_ro is the last \
+   conjunct of s2n_srv_int2 (the boundary) and of s2n_drv_inv (the driver), \
+   and not a part of the invariants inside a handler (s2n_srv_inv_send_in, \
+   s2n_srv_inv_pend_in); its text, no hypotheses and no free variables"
+  (string_of_bool(
+     let uses_const c tm =
+       can (find_term (fun t -> is_const t && fst(dest_const t) = c)) tm in
+     let tok = `s2n_srv_io_ro (conn:int64) (g:tls_ghost) (s:armstate)` in
+     aconv (last(conjuncts(def_rhs s2n_srv_int2))) tok &&
+     aconv (last(conjuncts(def_rhs s2n_drv_inv))) tok &&
+     not(uses_const "s2n_srv_io_ro" (def_rhs s2n_srv_inv_send_in)) &&
+     not(uses_const "s2n_srv_io_ro" (def_rhs s2n_srv_inv_pend_in)) &&
+     aconv (t159_let_body(def_rhs s2n_srv_io_ro))
+       `(!m. tls_g_fl (g:tls_ghost) = [EvMsg F m]
+             ==> tls_ro_ok F
+                   (tls_items T []
+                     (APPEND (tls_g_tr g) [EvMsg F (SUB_LIST(0,rc) m)]))
+                   (tls_g_ro g)) /\
+        (tls_g_fl g = [EvCcs F]
+         ==> tls_ro_ok F
+               (tls_items T []
+                 (if rc = 0 then tls_g_tr g
+                  else APPEND (tls_g_tr g) [EvCcs F]))
+               (tls_g_ro g))` &&
+     hyp s2n_srv_io_ro = [] && frees(concl s2n_srv_io_ro) = []))
+  "true";;
+
+t159_check "3.53"
+  "the position after a receive handler (D1b-xiii, main, a180/a205): the \
+   success part of the postcondition of s2n_hs_recv_contract_rep has \
+   s2n_srv_fl_pos of the trace and the message in flight, after the \
+   invariant inside the call"
+  (string_of_bool(
+     has_sub (def_rhs s2n_hs_recv_contract_rep)
+       `s2n_srv_fl_pos (conn:int64) (tls_g_tr (g:tls_ghost))
+          [EvMsg T (tls_handshake (mt:byte,body:byte list))] (s:armstate)` &&
+     t159_count `s2n_srv_fl_pos` (def_rhs s2n_hs_recv_contract_rep) = 1 &&
+     hyp s2n_hs_recv_contract_rep = [] &&
+     frees(concl s2n_hs_recv_contract_rep) = []))
+  "true";;
+
+t159_check "3.54"
+  "the required hashes with the events in flight (D1b-xiii, main, a180/a205): \
+   the clause of required_hash_algs of s2n_int_hashes is under the test of \
+   the messages of the trace and of the flight, not of the trace alone (the \
+   first ClientHello in flight has narrowed it)"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_hashes)
+       `~(APPEND (ms:(byte list)list) (tls_ev_msgs (fl:tls_ev list)) = [])
+        ==> ALL (\a. ~((rq:num->byte) a = word 0) <=> a = (prf:num))
+              [1; 2; 3; 4; 5; 6; 7]` &&
+     hyp s2n_int_hashes = [] && frees(concl s2n_int_hashes) = []))
+  "true";;
+
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;

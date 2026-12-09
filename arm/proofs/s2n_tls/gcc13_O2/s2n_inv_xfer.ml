@@ -223,6 +223,7 @@ let () = List.iter (fun (n,a,z) -> s2n_xf_add n a z)
   "s2n_srv_pos_ok", S2N_AGREE_POS_OK, S2N_ZC_FPL_POS;
   "s2n_srv_in_status", S2N_AGREE_IN_STATUS, S2N_ZC_FPL_IN_STATUS;
   "s2n_srv_fl_pos", S2N_AGREE_FL_POS, S2N_ZC_FPL_POS;
+  "s2n_srv_io_ro", S2N_AGREE_IO_RO, S2N_ZC_FPL_IO_RO;
   "s2n_srv_out", S2N_AGREE_OUT, S2N_ZC_FPL_OUT;
   "s2n_rel_rec", S2N_AGREE_REL_REC, S2N_ZC_FPL_REL_REC;
   "s2n_int_bufs", S2N_AGREE_BUFS, S2N_ZC_FPL_BUFS6;

@@ -831,6 +831,22 @@ let S2N_AGREE_IN_STATUS = prove
      ==> (s2n_srv_in_status conn s' <=> s2n_srv_in_status conn s)`,
   S2N_AGREE_LEAF_TAC [s2n_fpl_in_status] [s2n_srv_in_status] []);;
 
+(* ----------------------------------------------------------------------- *)
+(* The records written against the read cursor of handshake.io             *)
+(* (s2n_srv_io_ro): one word of the connection (the ghost g is not read    *)
+(* from the state).                                                        *)
+(* ----------------------------------------------------------------------- *)
+
+let s2n_fpl_io_ro = new_definition
+ `s2n_fpl_io_ro (conn:int64) : (int64#num)list =
+    [word_add conn (word s2n_connection__handshake__io__read_cursor),4]`;;
+
+let S2N_AGREE_IO_RO = prove
+ (`!(conn:int64) (g:tls_ghost) (s:armstate) (s':armstate).
+     s2n_agree (s2n_fpl_io_ro conn) s s'
+     ==> (s2n_srv_io_ro conn g s' <=> s2n_srv_io_ro conn g s)`,
+  S2N_AGREE_LEAF_TAC [s2n_fpl_io_ro] [s2n_srv_io_ro] []);;
+
 (* the fields of a stuffer that the shape, the blobs and the list of the    *)
 (* blocks read, in the two forms in which the definitions address them:    *)
 (* from the stuffer (word_add st (word 8)) and from the connection         *)

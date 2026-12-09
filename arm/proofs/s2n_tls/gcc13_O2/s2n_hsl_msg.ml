@@ -769,12 +769,13 @@ let S2N_INT_MISC_MSG = prove
 
 let S2N_INT_HASHES_MSG = prove
  (`!pc mds mdr ka kl P conn ms m s.
-     tls_nonhello_msg m
+     tls_nonhello_msg m /\ ~(ms = [])
      ==> (s2n_int_hashes pc mds mdr ka kl P conn ms [EvMsg F m] s <=>
           s2n_int_hashes pc mds mdr ka kl P conn ms [] s)`,
   REPEAT STRIP_TAC THEN
   REWRITE_TAC[s2n_int_hashes; s2n_rel_hash_fl; LET_DEF; LET_END_DEF] THEN
-  ASM_SIMP_TAC[S2N_ABSORBED_SENT; S2N_ABSORBED_NIL]);;
+  ASM_SIMP_TAC[S2N_ABSORBED_SENT; S2N_ABSORBED_NIL; tls_ev_msgs; APPEND_NIL;
+               APPEND_EQ_NIL; NOT_CONS_NIL]);;
 
 let S2N_INT_KEX_MSG = prove
  (`!P ka kl kv conn ms m ss s.

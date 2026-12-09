@@ -617,6 +617,11 @@ let S2N_ZC_FPL_IN_STATUS = prove
      s2n_zc pc ka kl io iol conn live h (s2n_fpl_in_status conn)`,
   REPEAT GEN_TAC THEN S2N_ZC_FIELDS_TAC [s2n_fpl_in_status]);;
 
+let S2N_ZC_FPL_IO_RO = prove
+ (`!pc ka kl io iol (conn:int64) (live:H->(int64#num)list) (h:H).
+     s2n_zc pc ka kl io iol conn live h (s2n_fpl_io_ro conn)`,
+  REPEAT GEN_TAC THEN S2N_ZC_FIELDS_TAC [s2n_fpl_io_ro]);;
+
 (* ======== pointer facts and the classification of pointer fields ======== *)
 
 let S2N_SRV_HEAP_PTRS = prove

@@ -285,7 +285,8 @@ let s2n_drv_inv = new_definition
       conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
     s2n_srv_io_state conn (tls_g_fl g) (tls_g_hb g) s /\
     (tls_g_fl g = [EvCcs F] ==> s2n_srv_io_ccs conn s) /\
-    s2n_srv_fl_pos conn (tls_g_tr g) (tls_g_fl g) s`;;
+    s2n_srv_fl_pos conn (tls_g_tr g) (tls_g_fl g) s /\
+    s2n_srv_io_ro conn g s`;;
 
 let s2n_drv_head = new_definition
  `s2n_drv_head (pc:num) (imp:string->int64) (hs12:num) (sm12:num)

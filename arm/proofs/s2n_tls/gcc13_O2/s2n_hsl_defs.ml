@@ -210,7 +210,7 @@ let S2N_HSL_INT_CORE_NOHIO_CCS = prove
               TLS_EV_MSGS_APPEND_CCS; tls_g_out; tls_g_wire] THEN
   REWRITE_TAC[tls_srv_wire; TLS_EV_MSGS_APPEND_CCS; s2n_int_misc;
               s2n_int_out; s2n_int_hashes; s2n_int_kex; s2n_rel_hash_fl;
-              S2N_ABSORBED_CCS;
+              S2N_ABSORBED_CCS; tls_ev_msgs;
               S2N_ABSORBED_NIL; s2n_fl_msg; tls_g_tr; tls_g_fl; tls_g_ss;
               tls_g_ri; tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp;
               APPEND_NIL]);;
@@ -907,7 +907,9 @@ let s2n_hs_recv_contract_rep = new_definition
                                  [EvMsg T (tls_handshake (mt,body))]
                                  (tls_g_ri g) (tls_g_ro g) (tls_g_R g)
                                  (tls_g_rest g) (tls_g_S g) (tls_g_inp g))
-                       s))
+                       s /\
+                     s2n_srv_fl_pos conn (tls_g_tr g)
+                       [EvMsg T (tls_handshake (mt,body))] s))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk + n)),
                                       sk + n);

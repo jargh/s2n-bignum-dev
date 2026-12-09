@@ -22,6 +22,13 @@
 (*    has its byte 1 in handshake.io, read cursor at most the write cursor 1 *)
 (*    (completes s2n_srv_io_state, which has the cases fl = [] and fl = a    *)
 (*    message);                                                              *)
+(*  - s2n_srv_io_ro: a message in flight (fl = [EvMsg F m]) is in the       *)
+(*    records written ro as far as the read cursor of handshake.io: the      *)
+(*    records carry exactly the data of the messages of the trace and the    *)
+(*    first rc bytes of m (the last item is cut at rc, tls_ro_ok with        *)
+(*    part = F); the unread bytes of m go into the next records; a           *)
+(*    change_cipher_spec in flight (fl = [EvCcs F]) is in ro exactly when    *)
+(*    rc is not 0;                                                           *)
 (*  - s2n_int_bufs: the six stuffers of the connection (header_in,           *)
 (*    buffer_in, in, out, alert_in, handshake.io) have the cursors in order  *)
 (*    (read <= write <= high water mark <= blob size) and, if the stuffer    *)
@@ -64,9 +71,10 @@
 (*  - s2n_int_hashes: the handshake hashes of the connection are the eight   *)
 (*    states of s2n_handshake_hashes_gcc13_O2 (the committed representation, *)
 (*    with the decoder mdr of the digest contexts of AWS-LC and the objects  *)
-(*    mds of the algorithms): once a message is in the trace only the hash   *)
-(*    of the PRF of the chosen suite is required (the byte in               *)
-(*    required_hash_algs) and its state has absorbed the transcript of the   *)
+(*    mds of the algorithms): once a message is in the trace or in flight    *)
+(*    only the hash of the PRF of the chosen suite is required (the byte in *)
+(*    required_hash_algs: the first ClientHello in flight has narrowed it)   *)
+(*    and its state has absorbed the transcript of the                       *)
 (*    trace (s2n_rel_hash_fl: the transcript with the HelloRetryRequest      *)
 (*    rule, which while a HelloRetryRequest is in flight is that of the      *)
 (*    trace and the message, without the message: s2n_absorbed); every other *)
@@ -156,6 +164,7 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__handshake__io__blob__allocated";
    "s2n_connection__handshake__io__blob__growable";
    "s2n_connection__handshake__io__alloced"; "data_s2n_evp_mds";
+   "s2n_connection__handshake__io__read_cursor";
    "s2n_connection__client_hello__raw_message__allocated";
    "s2n_connection__client_hello__raw_message__growable";
    "s2n_connection__client_hello__extensions__raw";
@@ -198,6 +207,36 @@ let () = List.iter (fun n -> ignore(layout n))
 let s2n_srv_io_ccs = new_definition
  `s2n_srv_io_ccs (conn:int64) (s:armstate) <=>
     s2n_srv_io_sending conn [word 1] s`;;
+
+(* ------------------------------------------------------------------------- *)
+(* A message in flight is in the records written as far as the read cursor   *)
+(* rc of handshake.io: the records ro carry exactly the data of the server   *)
+(* messages of the trace followed by the first rc bytes of the message m.    *)
+(* (s2n_srv_io_sending only has rc at most the write cursor; the record      *)
+(* layer sends the bytes from rc on, so the records produced from there must *)
+(* continue those of ro exactly. With part = T the records could carry any   *)
+(* prefix of the last item.) A change_cipher_spec in flight has the byte 1   *)
+(* in handshake.io (write cursor 1): its record is in ro exactly when the    *)
+(* read cursor is not 0 (the handler that makes it leaves rc = 0, the write  *)
+(* of the record moves rc to 1).                                             *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_srv_io_ro = new_definition
+ `s2n_srv_io_ro (conn:int64) (g:tls_ghost) (s:armstate) <=>
+    let rc = val(read (memory :> bytes32
+               (word_add conn
+                 (word s2n_connection__handshake__io__read_cursor))) s) in
+    (!m. tls_g_fl g = [EvMsg F m]
+         ==> tls_ro_ok F
+               (tls_items T []
+                 (APPEND (tls_g_tr g) [EvMsg F (SUB_LIST(0,rc) m)]))
+               (tls_g_ro g)) /\
+    (tls_g_fl g = [EvCcs F]
+     ==> tls_ro_ok F
+           (tls_items T []
+             (if rc = 0 then tls_g_tr g
+              else APPEND (tls_g_tr g) [EvCcs F]))
+           (tls_g_ro g))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The stuffers: cursors in order, and the blob of an owning stuffer is a    *)
@@ -511,7 +550,7 @@ let s2n_int_hashes = new_definition
       (~(read (memory :> bytes8 (word_add hs (word (440 + 12)))) s =
          word 0)) s /\
     s2n_rel_hash_fl P (s2n_conn_suite conn s) ms fl bss /\
-    (~(ms = [])
+    (~(APPEND ms (tls_ev_msgs fl) = [])
      ==> ALL (\a. ~(rq a = word 0) <=> a = prf) [1; 2; 3; 4; 5; 6; 7]) /\
     (let ini = read (memory :> bytes64
                 (word_add conn (word s2n_connection__initial))) s in
@@ -1245,4 +1284,5 @@ let s2n_srv_int2 = new_definition
     (tls_g_fl g = [EvCcs F] ==> s2n_srv_io_ccs conn s) /\
     s2n_srv_fl_pos conn (tls_g_tr g) (tls_g_fl g) s /\
     s2n_srv_int_core pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g
-      s`;;
+      s /\
+    s2n_srv_io_ro conn g s`;;
