@@ -969,6 +969,15 @@ let S2N_IMW_L176_C_CALL_TAC =
     DISCH_THEN(fun th -> ASSUME_TAC th) THEN ASM_REWRITE_TAC[];
     ALL_TAC] THEN
   SUBGOAL_THEN
+   `!s'. s2n_hsl_keepo conn s' = kepto ==> s2n_srv_in_status conn s'`
+   ASSUME_TAC THENL
+   [X_GEN_TAC `s':armstate` THEN DISCH_TAC THEN
+    MP_TAC(SPECL [`conn:int64`; `s67:armstate`; `s':armstate`]
+                 S2N_HSL_KEEPO_IN_STATUS) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    DISCH_THEN(fun th -> ASSUME_TAC th) THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  SUBGOAL_THEN
    `!ri s'. s2n_hsl_keepo conn s' = kepto /\
             s2n_srv_pending_in_h conn ri (tls_g_rest gF) s'
             ==> s2n_srv_pending_in conn s' = tls_g_rest gF` ASSUME_TAC THENL
@@ -1172,6 +1181,8 @@ let S2N_IMW_L176_C_TAIL_TAC =
       c = `!ri s'. s2n_hsl_keepo conn s' = kepto /\
                    s2n_srv_pending_in_h conn ri (tls_g_rest gF) s'
                    ==> s2n_srv_pending_in conn s' = tls_g_rest gF`)
+    and g4 = find (fun c ->
+      c = `!s'. s2n_hsl_keepo conn s' = kepto ==> s2n_srv_in_status conn s'`)
     and sinv = find (fun c -> has_const_named "s2n_srv_inv_send_in" c &&
                               rand c = `s68:armstate`)
     and hbnil = find (fun c -> c = `tls_g_hb gF = []`)
@@ -1182,7 +1193,8 @@ let S2N_IMW_L176_C_TAIL_TAC =
     let pend = MP (SPECL [`tls_g_ri gF`; `s68:armstate`] g3)
                   (CONJ kepost pendh) in
     let inrel = MP (SPEC `s68:armstate` g1) kepost
-    and posok = MP (SPEC `s68:armstate` g2) kepost in
+    and posok = MP (SPEC `s68:armstate` g2) kepost
+    and instat = MP (SPEC `s68:armstate` g4) kepost in
     let head = MP (SPECL [imwP; `cfg:tls_cfg`; `gF:tls_ghost`]
                          S2N_IMW_L176_HEAD_CCS) (CONJ hbnil flnil) in
     MAP_EVERY ASSUME_TAC (CONJUNCTS words) THEN
@@ -1193,7 +1205,8 @@ let S2N_IMW_L176_C_TAIL_TAC =
      [REWRITE_TAC[s2n_imw_drvonly; tls_g_rest] THEN
       REPEAT CONJ_TAC THENL
        [ACCEPT_TAC head; ACCEPT_TAC pend; ACCEPT_TAC inrel;
-        ACCEPT_TAC posok];
+        ACCEPT_TAC posok; ACCEPT_TAC instat;
+        REWRITE_TAC[tls_g_fl; NOT_CONS_NIL]];
       ALL_TAC]) THEN
   SUBGOAL_THEN
    (mk_eq(list_mk_comb(`s2n_drv_measure`,
