@@ -10,7 +10,7 @@
 (* handler of the ClientHello, from the invariant, and the lemmas assembled  *)
 (* from them (S2N_HSL_CH_CHR_ANTPRE, S2N_HSL_CH_ES_ANTPRE, S2N_HSL_CH_ESD).  *)
 (* The group B79P is proved in s2n_hsl_ch_b79p_proof.ml (needed above); the  *)
-(* groups B08 and B79 and the callbacks CB stay assumed in the spec file.    *)
+(* group B79 and the callbacks CB stay assumed in the spec file.             *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_ghosts_spec.ml";;
@@ -790,9 +790,7 @@ let S2N_HSL_CH_B04_TAC =
   MP_TAC S2N_HSL_CH_CARVE_INST THEN
   ANTS_TAC THENL [REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
   STRIP_TAC THEN
-  CONJ_TAC THENL
-   [UNDISCH_TAC(subst [mk_small_numeral s2n_skmax,`skmax:num`]
-                      `sk <= skmax`) THEN ARITH_TAC; ALL_TAC] THEN
+  CONJ_TAC THENL [UNDISCH_TAC `sk <= 2000` THEN ARITH_TAC; ALL_TAC] THEN
   REPEAT CONJ_TAC THEN
   FIRST [FIRST_ASSUM ACCEPT_TAC; REFL_TAC;
          REWRITE_TAC[PAIR] THEN NO_TAC];;
@@ -1369,8 +1367,7 @@ let S2N_HSL_CH_DHX_TBL k : tactic =
   CONV_TAC(DEPTH_CONV NUM_SUB_CONV) THEN ASM_REWRITE_TAC[];;
 let S2N_HSL_CH_DHX_FIN : tactic =
   FIRST
-   [UNDISCH_TAC(subst [mk_small_numeral s2n_skmax,`skmax:num`]
-                      `sk <= skmax`) THEN ARITH_TAC;
+   [UNDISCH_TAC `sk <= 2000` THEN ARITH_TAC;
     ASM_REWRITE_TAC[] THEN NO_TAC;
     S2N_HSL_CH_DHX_TBL 1074704 THEN NO_TAC;
     S2N_HSL_CH_DHX_TBL 1107472 THEN NO_TAC;
@@ -3302,6 +3299,1523 @@ let S2N_HSL_CH_B09_TAC =
     S2N_HSL_CH_B09_C3; S2N_HSL_CH_B09_C4; S2N_HSL_CH_B09_C5];;
 
 (* ------------------------------------------------------------------------- *)
+(* B08: the regions that the chain reads through pointers (S2N_CHV2_READSET: *)
+(* the policy, the cipher suite, the groups, the signature preferences, the  *)
+(* default certificates with their chains, the pieces of the domain-name     *)
+(* map) and the values of the entries of the map that a lookup finds are     *)
+(* foreign (S2N_CHV2_FOREIGN): in the first page, the image or its data, or  *)
+(* in a live block other than the connection, the configuration and the      *)
+(* stored message, and apart from the first word of the secure crypto        *)
+(* parameters (which the chain writes). They come from the foreign          *)
+(* footprint of the invariant (s2n_fp_foreign in s2n_int_heap) by            *)
+(* containment: S2N_HSL_CH_FOREIGN_OF_FP is the general step. CL1: the       *)
+(* policy, the suite and the groups; CL2: the signature preferences; CL3:    *)
+(* the default certificates (s2n_certs_rel of the configuration gives each   *)
+(* certificate and its chain, s2n_fp_certs their regions); CL4: the pieces   *)
+(* of the map (the footprint of the map); the values of the entries (C2).    *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HSL_CH_ALL_LOS = prove
+ (`!(P:A->bool) f n. ALL P (list_of_seq f n) <=> (!i. i < n ==> P (f i))`,
+  GEN_TAC THEN GEN_TAC THEN INDUCT_TAC THEN
+  REWRITE_TAC[list_of_seq; ALL; ALL_APPEND; LT] THEN
+  ASM_REWRITE_TAC[] THEN MESON_TAC[LT]);;
+
+let S2N_HSL_CH_CONT_EMPTY = prove
+ (`!(a:int64) m (b:int64). contained (a,m) (b,0) ==> m = 0`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[CONTAINED] THEN DISCH_TAC THEN
+  ASM_CASES_TAC `m = 0` THEN ASM_REWRITE_TAC[] THEN
+  FIRST_X_ASSUM(MP_TAC o SPEC `0`) THEN
+  ANTS_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[LT]);;
+
+let S2N_HSL_CH_CONT_NOV_F = prove
+ (`!(a:int64) m (b:int64#num).
+     contained (a,m) b /\ nonoverlapping (a,m) b ==> m = 0`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(ISPECL [`(a:int64,m:num)`; `(a:int64,m:num)`; `b:int64#num`]
+                S2N_HSL_CH_NOV_SUB2) THEN
+  ASM_REWRITE_TAC[S2N_HSL_CH_NOV_SAME]);;
+
+let S2N_HSL_CH_NOT_APART = prove
+ (`!(a:int64) m (r0:int64#num) (b:int64#num).
+     contained (a,m) r0 /\ contained r0 b /\ nonoverlapping r0 b ==> m = 0`,
+  REPEAT STRIP_TAC THEN
+  MATCH_MP_TAC S2N_HSL_CH_CONT_NOV_F THEN EXISTS_TAC `a:int64` THEN
+  EXISTS_TAC `b:int64#num` THEN CONJ_TAC THENL
+   [MP_TAC(ISPECL [`a:int64`; `m:num`; `FST(r0:int64#num)`;
+                   `SND(r0:int64#num)`; `FST(b:int64#num)`;
+                   `SND(b:int64#num)`] CONTAINED_TRANS) THEN
+    REWRITE_TAC[PAIR] THEN ASM_REWRITE_TAC[];
+    MATCH_MP_TAC S2N_HSL_CH_NOV_SUB THEN EXISTS_TAC `r0:int64#num` THEN
+    ASM_REWRITE_TAC[]]);;
+
+let S2N_HSL_CH_EX_MEM = prove
+ (`!(P:A->bool) l. EX P l <=> (?x. MEM x l /\ P x)`,
+  GEN_TAC THEN LIST_INDUCT_TAC THEN REWRITE_TAC[EX; MEM] THEN
+  EQ_TAC THEN REPEAT STRIP_TAC THEN ASM_MESON_TAC[]);;
+
+let S2N_HSL_CH_NOV_AT0 = prove
+ (`!n. nonoverlapping (word 0:int64,4096) (word 0,n) ==> n = 0`,
+  GEN_TAC THEN REWRITE_TAC[S2N_HSL_CH_NOV_SAME] THEN ARITH_TAC);;
+
+let S2N_HSL_CH_OWNED_APART = prove
+ (`!(x:int64#num) (conn:int64) (s:armstate).
+     ALL (nonoverlapping x) (s2n_owned conn s)
+     ==> nonoverlapping x (conn,s2n_connection_size) /\
+         nonoverlapping x
+          (read (memory :> bytes64 (word_add conn
+             (word s2n_connection__secure))) s,
+           if read (memory :> bytes64 (word_add conn
+             (word s2n_connection__secure))) s = word 0
+           then 0 else s2n_crypto_parameters_size) /\
+         nonoverlapping x
+          (read (memory :> bytes64 (word_add conn
+             (word s2n_connection__client_hello__raw_message__data))) s,
+           if read (memory :> bytes64 (word_add conn
+             (word s2n_connection__client_hello__raw_message__data))) s =
+              word 0
+           then 0
+           else val(read (memory :> bytes32 (word_add conn
+             (word s2n_connection__client_hello__raw_message__size))) s))`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_owned; LET_DEF; LET_END_DEF; ALL; s2n_fp_blk] THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+
+let S2N_HSL_CH_LIVE_FST_EQ = prove
+ (`!(L:(int64#num)list) x y.
+     PAIRWISE (\x y. ~(FST x = FST y)) L /\ MEM x L /\ MEM y L /\
+     FST x = FST y
+     ==> x = y`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(ISPECL [`L:(int64#num)list`; `x:int64#num`; `y:int64#num`]
+                S2N_HSL_CH_DIST_FST) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  SUBGOAL_THEN `FST(x:int64#num) = FST y /\ SND x = SND y` MP_TAC THENL
+   [ASM_REWRITE_TAC[]; REWRITE_TAC[GSYM PAIR_EQ; PAIR]]);;
+
+let s2n_hsl_ch_cdsz_term =
+  `word s2n_connection__client_hello__raw_message__size:int64`;;
+
+let S2N_HSL_CH_OWNED_LIVE = prove
+ (`!(conn:int64) (live:H->(int64#num)list) (h:H) (s:armstate).
+     ALL (\b. SND b = 0 \/ MEM b (live h)) (s2n_owned conn s)
+     ==> ~(read (memory :> bytes64 (word_add conn
+            (word s2n_connection__client_hello__raw_message__data))) s =
+           word 0) /\
+         ~(val(read (memory :> bytes32 (word_add conn
+            (word s2n_connection__client_hello__raw_message__size))) s) = 0)
+         ==> MEM (read (memory :> bytes64 (word_add conn
+                   (word s2n_connection__client_hello__raw_message__data))) s,
+                  val(read (memory :> bytes32 (word_add conn
+                   (word s2n_connection__client_hello__raw_message__size)))
+                   s))
+                 (live h)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_owned; LET_DEF; LET_END_DEF; ALL; s2n_fp_blk] THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  STRIP_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th ->
+    can (find_term (fun t -> t = s2n_hsl_ch_cdsz_term)) (concl th) &&
+    is_disj(concl th))) THEN
+  ASM_REWRITE_TAC[SND]);;
+
+let S2N_HSL_CH_CONT_EMPTY2 = prove
+ (`!(a:int64) m (b:int64#num). contained (a,m) b /\ SND b = 0 ==> m = 0`,
+  REPEAT GEN_TAC THEN
+  STRUCT_CASES_TAC(ISPEC `b:int64#num` PAIR_SURJECTIVE) THEN
+  REWRITE_TAC[SND] THEN STRIP_TAC THEN
+  ASM_MESON_TAC[S2N_HSL_CH_CONT_EMPTY]);;
+
+let S2N_HSL_CH_INT_HEAP_OWNED_LIVE = prove
+ (`!pc (cfg:tls_cfg) (conn:int64) (live:H->(int64#num)list) (h:H) ms
+    (s:armstate).
+     s2n_int_heap pc cfg conn live h ms s
+     ==> ALL (\b. SND b = 0 \/ MEM b (live h)) (s2n_owned conn s)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_int_heap; LET_DEF; LET_END_DEF] THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_NOX_TAC (x:term) : tactic =
+  DISCH_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o SPEC x o check (fun th ->
+    is_forall(concl th) && is_imp(snd(dest_forall(concl th))) &&
+    type_of(fst(dest_forall(concl th))) = `:int64#num`)) THEN
+  ASM_REWRITE_TAC[FST];;
+
+let S2N_HSL_CH_FOREIGN_OF_FP = prove
+ (`!ms pc (cfgr:tls_cfg) (conn:int64) (live0:H->(int64#num)list) (h:H)
+    (s:armstate) (regions0:(int64#num)list) (align:num)
+    (heap_repr0:H->armstate->bool) (alloc:H->num->int64#H)
+    (free:H->int64->H) (tlsb:int64) (ea:int64) (el:num) (ka:int64) (kl:num)
+    (io:int64) (iol:num) (eloc:int64) (config:int64) (cdata:int64)
+    (sec:int64) (a:int64) (m:num) (a0:int64) (m0:num).
+     s2n_int_heap pc cfgr conn live0 h ms s /\
+     allocator_model regions0 align heap_repr0 live0 alloc free /\
+     heap_repr0 h s /\ MEM (conn,s2n_connection_size) (live0 h) /\
+     s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions0 /\
+     s2n_int_ch conn live0 h ms s /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__client_hello__raw_message__data))) s = cdata /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__secure)))
+       s = sec /\
+     MEM (a0,m0) (s2n_fp_foreign cfgr conn ms s) /\
+     contained (a,m) (a0,m0) /\
+     (m0 = 0 \/ nonoverlapping (a0,m0) (config,s2n_config_size))
+     ==> S2N_CHV2_FOREIGN pc
+           (FILTER (\b. ~(FST b = cdata))
+             (s2n_hsee_carves_live live0
+               [conn,s2n_connection_size; config,s2n_config_size] h))
+           sec (a,m)`,
+
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  REWRITE_TAC[S2N_CHV2_FOREIGN] THEN
+  ASM_CASES_TAC `m = 0` THENL
+   [DISJ1_TAC THEN ASM_REWRITE_TAC[EX; CONTAINED_TRIVIAL]; ALL_TAC] THEN
+  SUBGOAL_THEN `~(m0 = 0)` ASSUME_TAC THENL
+   [DISCH_TAC THEN FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      concl th = `contained (a:int64,m:num) (a0:int64,m0:num)`)) THEN
+    ASM_REWRITE_TAC[] THEN DISCH_THEN(MP_TAC o MATCH_MP
+      S2N_HSL_CH_CONT_EMPTY) THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `nonoverlapping (a0:int64,m0:num) (config:int64,
+                  (s2n_config_size:num))` ASSUME_TAC THENL
+   [FIRST_X_ASSUM(MP_TAC o check (fun th -> is_disj(concl th) &&
+      can (find_term (fun t -> t = `m0:num`)) (concl th))) THEN
+    ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  FIRST_ASSUM(MP_TAC o MATCH_MP S2N_HSL_CH_INT_HEAP_FOREIGN o
+    check (fun th -> fst(dest_const(fst(strip_comb(concl th)))) =
+                     "s2n_int_heap")) THEN
+  DISCH_THEN(fun th -> MP_TAC(MATCH_MP S2N_HSL_CH_ALL_MEM_P
+    (CONJ th (ASSUME `MEM (a0:int64,m0:num)
+               (s2n_fp_foreign cfgr conn ms s)`)))) THEN
+  CONV_TAC(DEPTH_CONV BETA_CONV) THEN STRIP_TAC THENL
+   [DISJ1_TAC THEN MATCH_MP_TAC S2N_HSL_CH_EX_MONO THEN
+    EXISTS_TAC `(a0:int64,m0:num)` THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  DISJ2_TAC THEN
+  FIRST_X_ASSUM(X_CHOOSE_THEN `b:int64#num` STRIP_ASSUME_TAC o
+    REWRITE_RULE[S2N_HSL_CH_EX_MEM] o
+    check (fun th -> can (find_term (fun t -> t = `live0:H->(int64#num)list`))
+      (concl th) && is_comb(concl th) &&
+      (match concl th with
+         Comb(Comb(Const("EX",_),_),_) -> true | _ -> false))) THEN
+  FIRST_X_ASSUM(MP_TAC o MATCH_MP S2N_HSL_CH_OWNED_APART o
+    check (fun th -> match concl th with
+      Comb(Comb(Const("ALL",_),_),Comb(Comb(Const("s2n_owned",_),_),_))
+        -> true
+    | _ -> false)) THEN
+  ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+  SUBGOAL_THEN `PAIRWISE (\(x:int64#num) (y:int64#num). ~(FST x = FST y))
+                   ((live0:H->(int64#num)list) (h:H))` ASSUME_TAC THENL
+   [MP_TAC(SPECL [`regions0:(int64#num)list`; `align:num`;
+      `heap_repr0:H->armstate->bool`; `live0:H->(int64#num)list`;
+      `alloc:H->num->int64#H`; `free:H->int64->H`; `h:H`; `s:armstate`]
+      S2N_HSL_CH_LIVE_DIST) THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `contained (a:int64,m:num) b` ASSUME_TAC THENL
+   [MP_TAC(ISPECL [`a:int64`; `m:num`; `a0:int64`; `m0:num`;
+      `FST(b:int64#num)`; `SND(b:int64#num)`] CONTAINED_TRANS) THEN
+    REWRITE_TAC[PAIR] THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `MEM (config:int64,(s2n_config_size:num))
+                    ((live0:H->(int64#num)list) (h:H))` ASSUME_TAC THENL
+   [FIRST_ASSUM(MP_TAC o MATCH_MP S2N_HSL_CH_INT_HEAP_CONFIG o
+      check (fun th -> fst(dest_const(fst(strip_comb(concl th)))) =
+                       "s2n_int_heap")) THEN
+    ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `ALL (nonoverlapping (word 0:int64,4096))
+                    (regions0:(int64#num)list)` ASSUME_TAC THENL
+   [FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      fst(dest_const(fst(strip_comb(concl th)))) = "s2n_srv_apart_fixed")) THEN
+    REWRITE_TAC[s2n_srv_apart_fixed; ALLPAIRS] THEN
+    DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+    FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  MP_TAC(ISPEC `b:int64#num` PAIR_SURJECTIVE) THEN
+  DISCH_THEN(X_CHOOSE_THEN `bb:int64` (X_CHOOSE_THEN `bn:num`
+    SUBST_ALL_TAC)) THEN
+  SUBGOAL_THEN `!X:int64#num. MEM X ((live0:H->(int64#num)list) (h:H)) /\
+                                (bb:int64) = FST X /\
+                                nonoverlapping (a0:int64,m0:num) X ==> F`
+  ASSUME_TAC THENL
+   [GEN_TAC THEN STRIP_TAC THEN
+    MP_TAC(ISPECL [`(live0:H->(int64#num)list) (h:H)`;
+                   `(bb:int64,bn:num)`; `X:int64#num`]
+                  S2N_HSL_CH_LIVE_FST_EQ) THEN
+    ASM_REWRITE_TAC[FST] THEN DISCH_THEN(SUBST_ALL_TAC o SYM) THEN
+    MP_TAC(ISPECL [`a:int64`; `m:num`; `(a0:int64,m0:num)`;
+                   `(bb:int64,bn:num)`] S2N_HSL_CH_NOT_APART) THEN
+    ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  CONJ_TAC THENL
+   [REWRITE_TAC[S2N_HSL_CH_EX_MEM] THEN EXISTS_TAC `(bb:int64,bn:num)` THEN
+    ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[MEM_FILTER; S2N_HSEE_CARVES_LIVE; MAP; MEM; FST;
+                DE_MORGAN_THM] THEN ASM_REWRITE_TAC[] THEN
+    REPEAT CONJ_TAC THENL
+     [DISCH_TAC THEN ASM_CASES_TAC `cdata:int64 = word 0` THENL
+       [SUBGOAL_THEN `bn = 0` ASSUME_TAC THENL
+         [MP_TAC(ISPECL [`regions0:(int64#num)list`; `align:num`;
+            `heap_repr0:H->armstate->bool`; `live0:H->(int64#num)list`;
+            `alloc:H->num->int64#H`; `free:H->int64->H`; `h:H`;
+            `s:armstate`; `bb:int64`; `bn:num`; `(word 0:int64,4096)`]
+            S2N_HSL_CH_LIVE_APART) THEN
+          ASM_REWRITE_TAC[] THEN
+          DISCH_THEN(MP_TAC o MATCH_MP S2N_HSL_CH_NOV_AT0) THEN
+          REWRITE_TAC[];
+          ALL_TAC] THEN
+        FIRST_X_ASSUM(SUBST_ALL_TAC o check (fun th ->
+          concl th = `bn = 0`)) THEN
+        MP_TAC(ISPECL [`a0:int64`; `m0:num`; `bb:int64`]
+                      S2N_HSL_CH_CONT_EMPTY) THEN ASM_REWRITE_TAC[];
+        ALL_TAC] THEN
+      SUBGOAL_THEN `32 <= val(read (memory :> bytes32 (word_add conn
+          (word s2n_connection__client_hello__raw_message__size))) s)`
+      ASSUME_TAC THENL
+       [FIRST_ASSUM(fun th ->
+          match fst(strip_comb(concl th)) with
+            Const("s2n_int_ch",_) ->
+              MP_TAC(MATCH_MP S2N_HSL_CH_INT_CH_CSIZE th)
+          | _ -> NO_TAC) THEN
+        ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+        FIRST_X_ASSUM MATCH_MP_TAC THEN FIRST_ASSUM ACCEPT_TAC;
+        ALL_TAC] THEN
+      SUBGOAL_THEN `~(val(read (memory :> bytes32 (word_add conn
+          (word s2n_connection__client_hello__raw_message__size))) s) = 0)`
+      ASSUME_TAC THENL
+       [UNDISCH_TAC `32 <= val(read (memory :> bytes32 (word_add conn
+          (word s2n_connection__client_hello__raw_message__size))) s)` THEN
+        ARITH_TAC; ALL_TAC] THEN
+      SUBGOAL_THEN `MEM (cdata:int64,
+          val(read (memory :> bytes32 (word_add conn
+            (word s2n_connection__client_hello__raw_message__size))) s))
+          ((live0:H->(int64#num)list) (h:H))` ASSUME_TAC THENL
+       [FIRST_ASSUM(fun th ->
+          match fst(strip_comb(concl th)) with
+            Const("s2n_int_heap",_) ->
+              MP_TAC(MATCH_MP S2N_HSL_CH_OWNED_LIVE
+                       (MATCH_MP S2N_HSL_CH_INT_HEAP_OWNED_LIVE th))
+          | _ -> NO_TAC) THEN
+        ASM_REWRITE_TAC[]; ALL_TAC] THEN
+      FIRST_ASSUM(fun nc ->
+        if concl nc = `~(cdata:int64 = word 0)` then
+          FIRST_ASSUM(fun th ->
+            if (match concl th with
+                  Comb(Comb(Const("nonoverlapping",_),_),
+                       Comb(Comb(Const(",",_),c),_)) -> c = `cdata:int64`
+                | _ -> false)
+            then ASSUME_TAC(REWRITE_RULE[nc] th) else NO_TAC)
+        else NO_TAC) THEN
+      FIRST_X_ASSUM(MP_TAC o SPEC `(cdata:int64,
+          val(read (memory :> bytes32 (word_add conn
+            (word s2n_connection__client_hello__raw_message__size))) s))` o
+        check (fun th -> is_forall(concl th) &&
+          is_imp(snd(dest_forall(concl th))) &&
+          type_of(fst(dest_forall(concl th))) = `:int64#num`)) THEN
+      ASM_REWRITE_TAC[FST];
+      S2N_NOX_TAC `(conn:int64,(s2n_connection_size:num))`;
+      S2N_NOX_TAC `(config:int64,(s2n_config_size:num))`];
+    ASM_CASES_TAC `sec:int64 = word 0` THENL
+     [ASM_REWRITE_TAC[] THEN
+      MATCH_MP_TAC S2N_HSL_CH_NOV_SUB2 THEN
+      EXISTS_TAC `(word 0:int64,4096)` THEN CONJ_TAC THENL
+       [MATCH_MP_TAC S2N_HSL_CH_CONT_PREFIX THEN ARITH_TAC;
+        ONCE_REWRITE_TAC[S2N_HSL_CH_NOV_SYM] THEN
+        MATCH_MP_TAC S2N_HSL_CH_NOV_SUB2 THEN
+        EXISTS_TAC `(bb:int64,bn:num)` THEN ASM_REWRITE_TAC[] THEN
+        MP_TAC(ISPECL [`regions0:(int64#num)list`; `align:num`;
+          `heap_repr0:H->armstate->bool`; `live0:H->(int64#num)list`;
+          `alloc:H->num->int64#H`; `free:H->int64->H`; `h:H`;
+          `s:armstate`; `bb:int64`; `bn:num`; `(word 0:int64,4096)`]
+          S2N_HSL_CH_LIVE_APART) THEN
+        ASM_REWRITE_TAC[]];
+      MATCH_MP_TAC S2N_HSL_CH_NOV_SUB2 THEN
+      EXISTS_TAC `(sec:int64,952)` THEN CONJ_TAC THENL
+       [MATCH_MP_TAC S2N_HSL_CH_CONT_PREFIX THEN ARITH_TAC;
+        MATCH_MP_TAC S2N_HSL_CH_NOV_SUB THEN
+        EXISTS_TAC `(a0:int64,m0:num)` THEN ASM_REWRITE_TAC[] THEN
+        FIRST_X_ASSUM(MP_TAC o check (fun th ->
+          match concl th with
+            Comb(Comb(Const("nonoverlapping",_),_),
+                 Comb(Comb(Const(",",_),sc),_))
+              -> sc = `sec:int64` &&
+                 can (find_term (fun t -> is_cond t)) (concl th)
+          | _ -> false)) THEN
+        ASM_REWRITE_TAC[]]]]);;
+
+let S2N_HSL_CH_MAP_FOREIGN = prove
+ (`!ms pc (cfgr:tls_cfg) (conn:int64) (live0:H->(int64#num)list) (h:H)
+    (s:armstate) (regions0:(int64#num)list) (align:num)
+    (heap_repr0:H->armstate->bool)
+    (alloc:H->num->int64#H) (free:H->int64->H) (tlsb:int64) (ea:int64)
+    (el:num) (ka:int64) (kl:num) (io:int64) (iol:num) (eloc:int64)
+    (config:int64) (map:int64) (cdata:int64) (sec:int64)
+    (H:num->byte list->byte list) (cap:num) (tbl:int64)
+    (keys:num->byte list) (kp:num->int64) (mfound:byte list->bool)
+    (mdata:byte list->int64)
+    (mval:byte list->byte list) (mvr:int64#num->num) (k:byte list).
+     s2n_int_heap pc cfgr conn live0 h ms s /\
+     allocator_model regions0 align heap_repr0 live0 alloc free /\
+     heap_repr0 h s /\ MEM (conn,s2n_connection_size) (live0 h) /\
+     s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions0 /\
+     s2n_int_ch conn live0 h ms s /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config /\
+     read (memory :> bytes64 (word_add config
+       (word s2n_config__domain_name_to_cert_map))) s = map /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__client_hello__raw_message__data))) s = cdata /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__secure)))
+       s = sec /\
+     s2n_map_regs_gcc13_O2 H map cap tbl keys kp mfound mdata mval mvr /\
+     s2n_map_in_gcc13_O2 map cap tbl keys kp mdata mval mvr s /\ mfound k
+     ==> S2N_CHV2_FOREIGN pc
+           (FILTER (\b. ~(FST b = cdata))
+             (s2n_hsee_carves_live live0
+               [conn,s2n_connection_size; config,s2n_config_size] h))
+           sec (mdata k,32)`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  SUBGOAL_THEN `MEM ((mdata:byte list->int64) (k:byte list),32)
+                  (s2n_fp_map_only (tbl:int64) (cap:num) (s:armstate))`
+  ASSUME_TAC THENL
+   [MATCH_MP_TAC S2N_HSL_CH_MAP_VAL_FP THEN
+    MAP_EVERY EXISTS_TAC [`H:num->byte list->byte list`; `map:int64`;
+      `keys:num->byte list`; `kp:num->int64`; `mfound:byte list->bool`;
+      `mval:byte list->byte list`; `mvr:int64#num->num`] THEN
+    ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `read (memory :> bytes64 (word_add map (word s2n_map__table)))
+                  s = tbl /\
+                val(read (memory :> bytes32 (word_add map
+                  (word s2n_map__capacity))) s) = cap` STRIP_ASSUME_TAC THENL
+   [MATCH_MP_TAC S2N_HSL_CH_MAP_HDR THEN
+    MAP_EVERY EXISTS_TAC [`H:num->byte list->byte list`;
+      `keys:num->byte list`; `kp:num->int64`; `mfound:byte list->bool`;
+      `mdata:byte list->int64`; `mval:byte list->byte list`;
+      `mvr:int64#num->num`] THEN
+    ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `~((map:int64) = word 0)` ASSUME_TAC THENL
+   [MATCH_MP_TAC S2N_HSL_CH_REGS_NN THEN
+    MAP_EVERY EXISTS_TAC [`H:num->byte list->byte list`; `cap:num`;
+      `tbl:int64`; `keys:num->byte list`; `kp:num->int64`;
+      `mfound:byte list->bool`; `mdata:byte list->int64`;
+      `mval:byte list->byte list`; `mvr:int64#num->num`] THEN
+    ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `MEM ((mdata:byte list->int64) (k:byte list),32)
+                  (APPEND [map,24; (tbl:int64),48 * cap]
+                          (s2n_fp_map_only tbl cap (s:armstate)))`
+  ASSUME_TAC THENL
+   [MATCH_MP_TAC S2N_HSL_CH_MEM_APP_R THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `MEM ((mdata:byte list->int64) (k:byte list),32)
+                  (s2n_fp_foreign (cfgr:tls_cfg) (conn:int64)
+                     (ms:(byte list)list) (s:armstate))` ASSUME_TAC THENL
+   [MP_TAC(SPECL [`conn:int64`; `s:armstate`; `config:int64`; `map:int64`;
+      `tbl:int64`; `cap:num`] S2N_HSL_CH_CFGOK_MAP) THEN
+    ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(MP_TAC o SPEC `(mdata:byte list->int64) k,32`) THEN
+    ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+    DISCH_THEN(MP_TAC o MATCH_MP S2N_HSL_CH_FOREIGN_CFGOK) THEN
+    DISCH_THEN(MP_TAC o SPECL [`cfgr:tls_cfg`; `ms:(byte list)list`]) THEN
+    REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `nonoverlapping ((mdata:byte list->int64) (k:byte list),32)
+                  (config:int64,(s2n_config_size:num))` ASSUME_TAC THENL
+   [MP_TAC(SPECL [`pc:num`; `cfgr:tls_cfg`; `conn:int64`;
+      `live0:H->(int64#num)list`; `h:H`; `ms:(byte list)list`;
+      `s:armstate`; `config:int64`; `map:int64`; `tbl:int64`; `cap:num`]
+      S2N_HSL_CH_INT_HEAP_MAPAPART) THEN
+    ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(MP_TAC o MATCH_MP S2N_HSL_CH_ALL_MEM_P o
+      (fun th -> CONJ th (ASSUME `MEM ((mdata:byte list->int64)
+         (k:byte list),32) (APPEND [map,24; (tbl:int64),48 * cap]
+           (s2n_fp_map_only tbl cap (s:armstate)))`))) THEN
+    CONV_TAC(DEPTH_CONV BETA_CONV) THEN REWRITE_TAC[SND] THEN
+    CONV_TAC(DEPTH_CONV NUM_EQ_CONV) THEN REWRITE_TAC[];
+    ALL_TAC] THEN
+  MP_TAC(SPECL [`ms:(byte list)list`; `pc:num`; `cfgr:tls_cfg`;
+    `conn:int64`; `live0:H->(int64#num)list`; `h:H`; `s:armstate`;
+    `regions0:(int64#num)list`; `align:num`;
+    `heap_repr0:H->armstate->bool`; `alloc:H->num->int64#H`;
+    `free:H->int64->H`; `tlsb:int64`; `ea:int64`; `el:num`; `ka:int64`;
+    `kl:num`; `io:int64`; `iol:num`; `eloc:int64`; `config:int64`;
+    `cdata:int64`; `sec:int64`; `(mdata:byte list->int64) (k:byte list)`;
+    `32`; `(mdata:byte list->int64) (k:byte list)`; `32`]
+    S2N_HSL_CH_FOREIGN_OF_FP) THEN
+  ANTS_TAC THENL
+   [REPEAT CONJ_TAC THEN
+    FIRST [FIRST_ASSUM ACCEPT_TAC;
+           REWRITE_TAC[CONTAINED_REFL] THEN NO_TAC;
+           DISJ2_TAC THEN FIRST_ASSUM ACCEPT_TAC];
+    DISCH_THEN ACCEPT_TAC]);;
+
+let S2N_HSL_CH_POLREG_FOREIGN = prove
+ (`!pc (conn:int64) (s:armstate) (a:int64) (m:num) (a0:int64) (m0:num)
+    (blocks:(int64#num)list) (sec:int64).
+     s2n_pol_static pc conn s /\ MEM (a0,m0) (s2n_pol_regions conn s) /\
+     contained (a,m) (a0,m0)
+     ==> S2N_CHV2_FOREIGN pc blocks sec (a,m)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_pol_static] THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th ->
+    match concl th with
+      Comb(Comb(Const("ALL",_),_),Comb(Comb(Const("s2n_pol_regions",_),_),_))
+        -> true
+    | _ -> false)) THEN
+  DISCH_THEN(fun th -> MP_TAC(MATCH_MP S2N_HSL_CH_ALL_MEM_P
+    (CONJ th (ASSUME `MEM (a0:int64,m0:num) (s2n_pol_regions conn s)`)))) THEN
+  CONV_TAC(DEPTH_CONV BETA_CONV) THEN REWRITE_TAC[SND; FST] THEN
+  DISCH_THEN(DISJ_CASES_THEN2 ASSUME_TAC STRIP_ASSUME_TAC) THENL
+   [REWRITE_TAC[S2N_CHV2_FOREIGN] THEN DISJ1_TAC THEN
+    SUBGOAL_THEN `m = 0` ASSUME_TAC THENL
+     [MATCH_MP_TAC S2N_HSL_CH_CONT_EMPTY THEN
+      MAP_EVERY EXISTS_TAC [`a:int64`; `a0:int64`] THEN
+      UNDISCH_TAC `contained (a:int64,m:num) (a0:int64,m0:num)` THEN
+      ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    ASM_REWRITE_TAC[EX; CONTAINED_TRIVIAL];
+    REWRITE_TAC[S2N_CHV2_FOREIGN] THEN DISJ1_TAC THEN
+    MATCH_MP_TAC S2N_HSL_CH_EX_MONO THEN
+    EXISTS_TAC `(a0:int64,m0:num)` THEN ASM_REWRITE_TAC[] THEN
+    UNDISCH_TAC `EX (contained (a0:int64,m0:num))
+       [word pc,846976; word (pc + 1016080),205832]` THEN
+    REWRITE_TAC[EX] THEN MESON_TAC[]]);;
+
+let S2N_HSL_CH_ITLIST_MEM = prove
+ (`!(f:int64->(int64#num)list) (l:int64 list) x r.
+     MEM x l /\ MEM r (f x)
+     ==> MEM r (ITLIST (\y acc. APPEND (f y) acc) l [])`,
+  GEN_TAC THEN LIST_INDUCT_TAC THEN REWRITE_TAC[MEM; ITLIST] THEN
+  REPEAT GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[MEM_APPEND] THEN
+  ASM_MESON_TAC[]);;
+
+let S2N_HSL_CH_POLREG_SCHEME = prove
+ (`!(conn:int64) (s:armstate) (sc:int64) (r:int64#num).
+     MEM sc (s2n_pol_scheme_list conn s) /\
+     MEM r (s2n_pol_scheme_regions sc s)
+     ==> MEM r (s2n_pol_regions conn s)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[s2n_pol_regions; LET_DEF; LET_END_DEF; MEM_APPEND] THEN
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ1_TAC THEN
+  MP_TAC(ISPECL [`\y:int64. s2n_pol_scheme_regions y (s:armstate)`;
+                 `s2n_pol_scheme_list (conn:int64) (s:armstate)`;
+                 `sc:int64`; `r:int64#num`] S2N_HSL_CH_ITLIST_MEM) THEN
+  CONV_TAC(DEPTH_CONV BETA_CONV) THEN ASM_REWRITE_TAC[]);;
+
+let S2N_HSL_CH_SCHEME_LIST_EL = prove
+ (`!(conn:int64) (s:armstate) i.
+     ~(s2n_pol_sp conn s = word 0) /\
+     i < val(read (memory :> bytes8 (s2n_pol_sp conn s)) s)
+     ==> MEM (read (memory :> bytes64 (word_add (read (memory :> bytes64
+               (word_add (s2n_pol_sp conn s)
+                 (word s2n_signature_preferences__signature_schemes))) s)
+               (word (8 * i)))) s) (s2n_pol_scheme_list conn s)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[s2n_pol_scheme_list; LET_DEF; LET_END_DEF] THEN
+  ASM_REWRITE_TAC[] THEN
+  MP_TAC(SPECL [`val(read (memory :> bytes8 (s2n_pol_sp (conn:int64)
+                  (s:armstate))) s)`;
+                `read (memory :> bytes64 (word_add (s2n_pol_sp (conn:int64)
+                  (s:armstate))
+                (word s2n_signature_preferences__signature_schemes))) s`;
+                `s:armstate`; `i:num`] S2N_HSL_CH_POL_ARR_EL) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_THEN(SUBST1_TAC o SYM) THEN
+  MATCH_MP_TAC MEM_EL THEN ASM_REWRITE_TAC[S2N_HSL_CH_POL_ARR_LENGTH]);;
+
+let S2N_HSL_CH_POLREG_POL = prove
+ (`!(conn:int64) (s:armstate).
+     MEM (s2n_policy_of conn s,72) (s2n_pol_regions conn s)`,
+  REWRITE_TAC[s2n_pol_regions; LET_DEF; LET_END_DEF; MEM_APPEND; MEM]);;
+
+let S2N_HSL_CH_POLREG_SP = prove
+ (`!(conn:int64) (s:armstate).
+     ~(s2n_pol_sp conn s = word 0)
+     ==> MEM (s2n_pol_sp conn s,16) (s2n_pol_regions conn s) /\
+         MEM (read (memory :> bytes64 (word_add (s2n_pol_sp conn s)
+                (word s2n_signature_preferences__signature_schemes))) s,
+              8 * val(read (memory :> bytes8 (s2n_pol_sp conn s)) s))
+             (s2n_pol_regions conn s)`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  REWRITE_TAC[s2n_pol_regions; LET_DEF; LET_END_DEF; MEM_APPEND; MEM] THEN
+  ASM_REWRITE_TAC[MEM; PAIR_EQ]);;
+
+let S2N_HSL_CH_POLREG_GP = prove
+ (`!(conn:int64) (s:armstate).
+     ~(s2n_pol_gp conn s = word 0)
+     ==> MEM (s2n_pol_gp conn s,16) (s2n_pol_regions conn s) /\
+         MEM (read (memory :> bytes64 (word_add (s2n_pol_gp conn s)
+                (word 8))) s,
+              2 * val(read (memory :> bytes8 (s2n_pol_gp conn s)) s))
+             (s2n_pol_regions conn s)`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  REWRITE_TAC[s2n_pol_regions; LET_DEF; LET_END_DEF; MEM_APPEND; MEM] THEN
+  ASM_REWRITE_TAC[MEM; PAIR_EQ]);;
+
+let S2N_HSL_CH_FOREIGN_DATA = prove
+ (`!pc (a:int64) (m:num) (blocks:(int64#num)list) (sec:int64).
+     contained (a,m) (word(pc + libs2n_data),libs2n_data_size)
+     ==> S2N_CHV2_FOREIGN pc blocks sec (a,m)`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[S2N_CHV2_FOREIGN; EX] THEN
+  DISJ1_TAC THEN ASM_REWRITE_TAC[] THEN DISJ2_TAC THEN DISJ2_TAC THEN
+  DISJ1_TAC THEN FIRST_ASSUM ACCEPT_TAC);;
+
+let S2N_HSL_CH_FOREIGN_EMPTY = prove
+ (`!pc (a:int64) (blocks:(int64#num)list) (sec:int64).
+     S2N_CHV2_FOREIGN pc blocks sec (a,0)`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[S2N_CHV2_FOREIGN; EX; CONTAINED_TRIVIAL]);;
+
+let S2N_HSL_CH_POLICY_OF = prove
+ (`!(conn:int64) (s:armstate) (override:int64) (config:int64)
+    (cpolicy:int64).
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__security_policy_override))) s = override /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config /\
+     read (memory :> bytes64 (word_add config
+       (word s2n_config__security_policy))) s = cpolicy
+     ==> s2n_policy_of conn s = (if override = word 0 then cpolicy
+                                 else override)`,
+  REPEAT STRIP_TAC THEN
+  REWRITE_TAC[s2n_policy_of; LET_DEF; LET_END_DEF] THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_HSL_CH_CL1 = prove
+ (`!pc (conn:int64) (s:armstate) (override:int64) (cpolicy:int64)
+    (config:int64) (psk:int64) (sec:int64) (ocs:int64) (gp:int64)
+    (cnt:byte) (ids:int64) (blocks:(int64#num)list).
+     s2n_pol_static pc conn s /\
+     contained (ocs,s2n_cipher_suite_size)
+       (word(pc + libs2n_data),libs2n_data_size) /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__security_policy_override))) s = override /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config /\
+     read (memory :> bytes64 (word_add config
+       (word s2n_config__security_policy))) s = cpolicy /\
+     psk = word 0 /\
+     read (memory :> bytes64 (word_add (if override = word 0 then cpolicy
+       else override) (word s2n_security_policy__strongly_preferred_groups)))
+       s = gp /\
+     (~(gp = word 0) ==> read (memory :> bytes8 gp) s = cnt) /\
+     (~(gp = word 0) ==> read (memory :> bytes64 (word_add gp (word 8))) s =
+                          ids)
+     ==> ALL (S2N_CHV2_FOREIGN pc blocks sec)
+          [S2N_CHV2_BLK (if override = word 0 then cpolicy else override) 72;
+           (if psk = word 0 then (word 0:int64,0)
+            else (word_add psk (word 56),4));
+           (word_add ocs (word 24),2);
+           (if gp = word 0 then (word 0:int64,0) else (gp,16));
+           (if gp = word 0 then (word 0:int64,0) else (ids,2 * val cnt))]`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  MP_TAC(SPECL [`conn:int64`; `s:armstate`; `override:int64`;
+                `config:int64`; `cpolicy:int64`] S2N_HSL_CH_POLICY_OF) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  SUBGOAL_THEN `s2n_pol_gp (conn:int64) (s:armstate) = gp` ASSUME_TAC THENL
+   [REWRITE_TAC[s2n_pol_gp] THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  REWRITE_TAC[ALL] THEN REPEAT CONJ_TAC THENL
+   [(* the policy *)
+    REWRITE_TAC[S2N_CHV2_BLK] THEN
+    ASM_CASES_TAC `(if (override:int64) = word 0 then (cpolicy:int64)
+                    else override) = word 0` THENL
+     [ASM_REWRITE_TAC[S2N_HSL_CH_FOREIGN_EMPTY]; ALL_TAC] THEN
+    ASM_REWRITE_TAC[] THEN
+    MP_TAC(SPECL [`pc:num`; `conn:int64`; `s:armstate`;
+      `(if (override:int64) = word 0 then (cpolicy:int64) else override)`;
+      `72`;
+      `(if (override:int64) = word 0 then (cpolicy:int64) else override)`;
+      `72`;
+      `blocks:(int64#num)list`; `sec:int64`] S2N_HSL_CH_POLREG_FOREIGN) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[CONTAINED_REFL] THEN
+      MP_TAC(SPECL [`conn:int64`; `s:armstate`] S2N_HSL_CH_POLREG_POL) THEN
+      ASM_REWRITE_TAC[];
+      DISCH_THEN ACCEPT_TAC];
+    (* the chosen psk *)
+    ASM_REWRITE_TAC[S2N_HSL_CH_FOREIGN_EMPTY];
+    (* the suite *)
+    MATCH_MP_TAC S2N_HSL_CH_FOREIGN_DATA THEN
+    MATCH_MP_TAC S2N_HSL_CH_CONT_SUB THEN
+    EXISTS_TAC `(s2n_cipher_suite_size:num)` THEN
+    ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV;
+        ASM_CASES_TAC `gp:int64 = word 0` THENL
+     [ASM_REWRITE_TAC[S2N_HSL_CH_FOREIGN_EMPTY]; ALL_TAC] THEN
+    S2N_HSL_CH_DETACH THEN
+    ASM_REWRITE_TAC[] THEN
+    MP_TAC(SPECL [`pc:num`; `conn:int64`; `s:armstate`; `gp:int64`; `16`;
+      `gp:int64`; `16`; `blocks:(int64#num)list`; `sec:int64`]
+      S2N_HSL_CH_POLREG_FOREIGN) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[CONTAINED_REFL] THEN
+      MP_TAC(SPECL [`conn:int64`; `s:armstate`] S2N_HSL_CH_POLREG_GP) THEN
+      ASM_REWRITE_TAC[] THEN DISCH_THEN(fun th -> ACCEPT_TAC(CONJUNCT1 th));
+      DISCH_THEN ACCEPT_TAC];
+    ASM_CASES_TAC `gp:int64 = word 0` THENL
+     [ASM_REWRITE_TAC[S2N_HSL_CH_FOREIGN_EMPTY]; ALL_TAC] THEN
+    S2N_HSL_CH_DETACH THEN
+    ASM_REWRITE_TAC[] THEN
+    MP_TAC(SPECL [`pc:num`; `conn:int64`; `s:armstate`; `ids:int64`;
+      `2 * val (cnt:byte)`; `ids:int64`; `2 * val (cnt:byte)`;
+      `blocks:(int64#num)list`; `sec:int64`] S2N_HSL_CH_POLREG_FOREIGN) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[CONTAINED_REFL] THEN
+      MP_TAC(SPECL [`conn:int64`; `s:armstate`] S2N_HSL_CH_POLREG_GP) THEN
+      ASM_REWRITE_TAC[] THEN DISCH_THEN(fun th -> ACCEPT_TAC(CONJUNCT2 th));
+      DISCH_THEN ACCEPT_TAC]] );;
+
+let S2N_HSL_CH_FOREIGN_PAGE0 = prove
+ (`!pc (a:int64) (m:num) (blocks:(int64#num)list) (sec:int64).
+     contained (a,m) (word 0,4096)
+     ==> S2N_CHV2_FOREIGN pc blocks sec (a,m)`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[S2N_CHV2_FOREIGN; EX] THEN
+  DISJ1_TAC THEN ASM_REWRITE_TAC[]);;
+
+let S2N_HSL_CH_POLREG_SP_EQ = prove
+ (`!(conn:int64) (s:armstate) (override:int64) (config:int64)
+    (cpolicy:int64) (a_prefs:int64).
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__security_policy_override))) s = override /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config /\
+     read (memory :> bytes64 (word_add config
+       (word s2n_config__security_policy))) s = cpolicy /\
+     read (memory :> bytes64 (word_add (if override = word 0 then cpolicy
+       else override) (word s2n_security_policy__signature_preferences)))
+       s = a_prefs
+     ==> s2n_pol_sp conn s = a_prefs`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`conn:int64`; `s:armstate`; `override:int64`;
+                `config:int64`; `cpolicy:int64`] S2N_HSL_CH_POLICY_OF) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  REWRITE_TAC[s2n_pol_sp] THEN ASM_REWRITE_TAC[]);;
+
+let S2N_HSL_CH_CL2 = prove
+ (`!pc (conn:int64) (s:armstate) (override:int64) (cpolicy:int64)
+    (config:int64) (a_prefs:int64) (a_count:num) (a_sarr:int64)
+    (a_sch:num->int64) (a_curve:num->int64) (blocks:(int64#num)list)
+    (sec:int64).
+     s2n_pol_static pc conn s /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__security_policy_override))) s = override /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config /\
+     read (memory :> bytes64 (word_add config
+       (word s2n_config__security_policy))) s = cpolicy /\
+     ~(override = word 0 /\ cpolicy = word 0) /\ ~(a_prefs = word 0) /\
+     read (memory :> bytes64 (word_add (if override = word 0 then cpolicy
+       else override) (word s2n_security_policy__signature_preferences)))
+       s = a_prefs /\
+     val(read (memory :> bytes8 a_prefs) s) = a_count /\
+     read (memory :> bytes64 (word_add a_prefs (word 8))) s = a_sarr /\
+     (!i. i < a_count
+          ==> read (memory :> bytes64 (word_add a_sarr (word (8 * i)))) s =
+              a_sch i) /\
+     (!i. i < a_count ==> ~(a_sch i = word 0)
+          ==> read (memory :> bytes64 (word_add (a_sch i) (word 32))) s =
+              a_curve i)
+     ==> ALL (S2N_CHV2_FOREIGN pc blocks sec)
+          (if override = word 0 /\ cpolicy = word 0 \/ a_prefs = word 0
+           then []
+           else APPEND [a_prefs,16; a_sarr,8 * a_count]
+                 (APPEND (list_of_seq (\i. S2N_CHV2_BLK (a_sch i) 56) a_count)
+                    (list_of_seq (\i. if a_sch i = word 0 then (word 0:int64,0)
+                                      else (word_add (a_curve i) (word 4),4))
+                                 a_count)))`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  ASM_REWRITE_TAC[ALL_APPEND; ALL; S2N_HSL_CH_ALL_LOS] THEN
+  SUBGOAL_THEN `s2n_pol_sp (conn:int64) (s:armstate) = a_prefs`
+  ASSUME_TAC THENL
+   [MP_TAC(SPECL [`conn:int64`; `s:armstate`; `override:int64`;
+                  `config:int64`; `cpolicy:int64`; `a_prefs:int64`]
+                 S2N_HSL_CH_POLREG_SP_EQ) THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  MP_TAC(SPECL [`conn:int64`; `s:armstate`] S2N_HSL_CH_POLREG_SP) THEN
+  ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+  REPEAT CONJ_TAC THENL
+   [MP_TAC(SPECL [`pc:num`; `conn:int64`; `s:armstate`; `a_prefs:int64`; `16`;
+      `a_prefs:int64`; `16`; `blocks:(int64#num)list`; `sec:int64`]
+      S2N_HSL_CH_POLREG_FOREIGN) THEN
+    ASM_REWRITE_TAC[CONTAINED_REFL];
+    MP_TAC(SPECL [`pc:num`; `conn:int64`; `s:armstate`; `a_sarr:int64`;
+      `8 * a_count`; `a_sarr:int64`; `8 * a_count`;
+      `blocks:(int64#num)list`; `sec:int64`]
+      S2N_HSL_CH_POLREG_FOREIGN) THEN
+    ASM_REWRITE_TAC[CONTAINED_REFL];
+    X_GEN_TAC `i:num` THEN DISCH_TAC THEN REWRITE_TAC[S2N_CHV2_BLK] THEN
+    ASM_CASES_TAC `(a_sch:num->int64) i = word 0` THENL
+     [ASM_REWRITE_TAC[S2N_HSL_CH_FOREIGN_EMPTY]; ALL_TAC] THEN
+    ASM_REWRITE_TAC[] THEN
+    SUBGOAL_THEN `read (memory :> bytes64 (word_add a_sarr (word (8 * i))))
+                    s = (a_sch:num->int64) i` ASSUME_TAC THENL
+     [FIRST_X_ASSUM(MP_TAC o SPEC `i:num` o check (fun th ->
+        is_forall(concl th) && is_imp(snd(dest_forall(concl th))) &&
+        (match snd(dest_imp(snd(dest_forall(concl th)))) with
+           Comb(Comb(Const("=",_),l),_) ->
+             (match l with Comb(Comb(Const("read",_),_),_) -> true
+                         | _ -> false)
+         | _ -> false))) THEN
+      ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    MP_TAC(SPECL [`pc:num`; `conn:int64`; `s:armstate`;
+      `(a_sch:num->int64) i`; `56`; `(a_sch:num->int64) i`; `56`;
+      `blocks:(int64#num)list`; `sec:int64`] S2N_HSL_CH_POLREG_FOREIGN) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[CONTAINED_REFL] THEN
+      MP_TAC(SPECL [`conn:int64`; `s:armstate`; `(a_sch:num->int64) i`;
+        `((a_sch:num->int64) i,56)`] S2N_HSL_CH_POLREG_SCHEME) THEN
+      ANTS_TAC THENL
+       [CONJ_TAC THENL
+         [MP_TAC(SPECL [`conn:int64`; `s:armstate`; `i:num`]
+            S2N_HSL_CH_SCHEME_LIST_EL) THEN
+          ASM_REWRITE_TAC[];
+          REWRITE_TAC[s2n_pol_scheme_regions] THEN
+          ASM_REWRITE_TAC[MEM; PAIR_EQ]];
+        DISCH_THEN ACCEPT_TAC];
+      DISCH_THEN ACCEPT_TAC];
+    X_GEN_TAC `i:num` THEN DISCH_TAC THEN
+    ASM_CASES_TAC `(a_sch:num->int64) i = word 0` THENL
+     [ASM_REWRITE_TAC[S2N_HSL_CH_FOREIGN_EMPTY]; ALL_TAC] THEN
+    ASM_REWRITE_TAC[] THEN
+    SUBGOAL_THEN `read (memory :> bytes64 (word_add a_sarr (word (8 * i))))
+                    s = (a_sch:num->int64) i` ASSUME_TAC THENL
+     [FIRST_X_ASSUM(MP_TAC o SPEC `i:num` o check (fun th ->
+        is_forall(concl th) && is_imp(snd(dest_forall(concl th))) &&
+        (match snd(dest_imp(snd(dest_forall(concl th)))) with
+           Comb(Comb(Const("=",_),l),_) ->
+             (match l with Comb(Comb(Const("read",_),_),_) -> true
+                         | _ -> false)
+         | _ -> false))) THEN
+      ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    ASM_CASES_TAC `(a_curve:num->int64) i = word 0` THENL
+     [ASM_REWRITE_TAC[] THEN MATCH_MP_TAC S2N_HSL_CH_FOREIGN_PAGE0 THEN
+      MATCH_MP_TAC S2N_HSL_CH_CONT_SUB THEN EXISTS_TAC `4096` THEN
+      REWRITE_TAC[CONTAINED_REFL] THEN ARITH_TAC;
+      ALL_TAC] THEN
+    SUBGOAL_THEN `read (memory :> bytes64 (word_add ((a_sch:num->int64) i)
+                    (word 32))) s = (a_curve:num->int64) i` ASSUME_TAC THENL
+     [FIRST_X_ASSUM(MP_TAC o SPEC `i:num` o check (fun th ->
+        is_forall(concl th) && is_imp(snd(dest_forall(concl th))) &&
+        (match snd(dest_imp(snd(dest_forall(concl th)))) with
+           Comb(Comb(Const("==>",_),_),_) -> true | _ -> false) &&
+        can (find_term (fun t -> t = `a_curve:num->int64`)) (concl th))) THEN
+      ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    MP_TAC(SPECL [`pc:num`; `conn:int64`; `s:armstate`;
+      `word_add ((a_curve:num->int64) i) (word 4)`; `4`;
+      `word_add ((a_curve:num->int64) i) (word 4)`; `4`;
+      `blocks:(int64#num)list`; `sec:int64`] S2N_HSL_CH_POLREG_FOREIGN) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[CONTAINED_REFL] THEN
+      MP_TAC(SPECL [`conn:int64`; `s:armstate`; `(a_sch:num->int64) i`;
+        `(word_add ((a_curve:num->int64) i) (word 4),4)`]
+        S2N_HSL_CH_POLREG_SCHEME) THEN
+      ANTS_TAC THENL
+       [CONJ_TAC THENL
+         [MP_TAC(SPECL [`conn:int64`; `s:armstate`; `i:num`]
+            S2N_HSL_CH_SCHEME_LIST_EL) THEN
+          ASM_REWRITE_TAC[];
+          REWRITE_TAC[s2n_pol_scheme_regions; s2n_fp_blko] THEN
+          ASM_REWRITE_TAC[MEM; PAIR_EQ]];
+        DISCH_THEN ACCEPT_TAC];
+      DISCH_THEN ACCEPT_TAC]]);;
+
+let S2N_HSL_CH_CERTS_REL_MEM = prove
+ (`!pkv ka kl schemes (ps:(num#int64)list) (cs:tls_cert list) (s:armstate)
+    (tt:num) (pp:int64).
+     s2n_certs_rel pkv ka kl schemes ps cs s /\ MEM (tt,pp) ps
+     ==> ?c. s2n_cert_rel pkv ka kl schemes tt pp c s /\
+             (!r. MEM r (s2n_fp_cert pp c s)
+                  ==> MEM r (s2n_fp_certs ps cs s))`,
+  GEN_TAC THEN GEN_TAC THEN GEN_TAC THEN GEN_TAC THEN
+  LIST_INDUCT_TAC THENL
+   [REWRITE_TAC[MEM]; ALL_TAC] THEN
+  LIST_INDUCT_TAC THEN REWRITE_TAC[s2n_certs_rel; MEM] THEN
+  MAP_EVERY X_GEN_TAC [`s:armstate`; `tt:num`; `pp:int64`] THEN
+  STRIP_TAC THENL
+   [EXISTS_TAC `h':tls_cert` THEN
+    FIRST_X_ASSUM(SUBST_ALL_TAC o SYM o check (fun th ->
+      let l,r = dest_eq(concl th) in
+      type_of l = `:num#int64`)) THEN
+    RULE_ASSUM_TAC(REWRITE_RULE[FST; SND]) THEN
+    ASM_REWRITE_TAC[FST; SND; s2n_fp_certs; MEM_APPEND] THEN MESON_TAC[];
+    FIRST_X_ASSUM(MP_TAC o SPECL [`t':tls_cert list`; `s:armstate`;
+                                  `tt:num`; `pp:int64`]) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    DISCH_THEN(X_CHOOSE_THEN `c:tls_cert` STRIP_ASSUME_TAC) THEN
+    EXISTS_TAC `c:tls_cert` THEN ASM_REWRITE_TAC[s2n_fp_certs; MEM_APPEND] THEN
+    ASM_MESON_TAC[]]);;
+
+let S2N_HSL_CH_DEFAULT_CERTS_MEM = prove
+ (`!(config:int64) (s:armstate) (tt:num) (p:int64).
+     tt < 4 /\ ~(p = word 0) /\
+     read (memory :> bytes64 (word_add config
+       (word(s2n_config__default_certs_by_type + 8 * tt)))) s = p
+     ==> MEM (tt,p) (s2n_default_certs config s)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[s2n_default_certs; MEM_FILTER; MEM_MAP] THEN
+  CONJ_TAC THENL
+   [ASM_REWRITE_TAC[];
+    EXISTS_TAC `tt:num` THEN REWRITE_TAC[MEM; PAIR_EQ] THEN
+    ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC]);;
+
+let S2N_HSL_CH_FOREIGN_CFGREL = prove
+ (`!(cfg:tls_cfg) (conn:int64) ms (s:armstate) (config:int64) r.
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config /\
+     MEM r (s2n_fp_certs (s2n_default_certs config s) (tls_cfg_certs cfg) s)
+     ==> MEM r (s2n_fp_foreign cfg conn ms s)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[s2n_fp_foreign; s2n_fp_cfg_rel; LET_DEF; LET_END_DEF;
+              MEM_APPEND] THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_HSL_CH_INT_HEAP_CERTAPART = prove
+ (`!pc (cfg:tls_cfg) (conn:int64) (live:H->(int64#num)list) (h:H) ms
+    (s:armstate) (config:int64).
+     s2n_int_heap pc cfg conn live h ms s /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config
+     ==> ALL (\r. SND r = 0 \/ nonoverlapping r (config,s2n_config_size))
+             (s2n_fp_certs (s2n_default_certs config s)
+                           (tls_cfg_certs cfg) s)`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th ->
+    fst(dest_const(fst(strip_comb(concl th)))) = "s2n_int_heap")) THEN
+  REWRITE_TAC[s2n_int_heap; LET_DEF; LET_END_DEF] THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  FIRST_X_ASSUM(SUBST_ALL_TAC o SYM o check (fun th ->
+    is_eq(concl th) && rand(concl th) = `config:int64`)) THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th ->
+    can (find_term (fun t -> is_const t &&
+                     fst(dest_const t) = "s2n_fp_certs")) (concl th) &&
+    is_comb(concl th) &&
+    (match concl th with
+       Comb(Comb(Const("ALL",_),_),_) -> true | _ -> false))) THEN
+  REWRITE_TAC[ALL_APPEND] THEN STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+
+let S2N_HSL_CH_CERT_FP3 = prove
+ (`!pkv ka kl schemes (tt:num) (chk:int64) (c:tls_cert) (s:armstate)
+    (cch:int64) (leaf:int64).
+     s2n_cert_rel pkv ka kl schemes tt chk c s /\
+     read (memory :> bytes64 chk) s = cch /\
+     read (memory :> bytes64 (word_add cch (word 8))) s = leaf
+     ==> MEM (chk,88) (s2n_fp_cert chk c s) /\
+         MEM (word_add cch (word 8),8) (s2n_fp_cert chk c s) /\
+         MEM (leaf,112) (s2n_fp_cert chk c s)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN `?x:byte list xs. tls_cert_chain (c:tls_cert) = CONS x xs`
+  STRIP_ASSUME_TAC THENL
+   [ASM_CASES_TAC `tls_cert_chain (c:tls_cert) = []` THENL
+     [FIRST_X_ASSUM(MP_TAC o check (fun th ->
+        fst(dest_const(fst(strip_comb(concl th)))) = "s2n_cert_rel")) THEN
+      REWRITE_TAC[s2n_cert_rel; LET_DEF; LET_END_DEF; WORD_ADD_0] THEN
+      ASM_REWRITE_TAC[s2n_chain_rel] THEN MESON_TAC[];
+      MP_TAC(ISPEC `tls_cert_chain (c:tls_cert)` list_CASES) THEN
+      ASM_REWRITE_TAC[] THEN MESON_TAC[]];
+    ALL_TAC] THEN
+  REWRITE_TAC[s2n_fp_cert; LET_DEF; LET_END_DEF; WORD_ADD_0; MEM_APPEND;
+              MEM] THEN
+  ASM_REWRITE_TAC[s2n_fp_chain; LET_DEF; LET_END_DEF; MEM]);;
+
+let S2N_HSL_CH_FOREIGN_OF_CERTS = prove
+ (`!ms pc (cfgr:tls_cfg) (conn:int64) (live0:H->(int64#num)list) (h:H)
+    (s:armstate) (regions0:(int64#num)list) (align:num)
+    (heap_repr0:H->armstate->bool)
+    (alloc:H->num->int64#H) (free:H->int64->H) (tlsb:int64) (ea:int64)
+    (el:num) (ka:int64) (kl:num) (io:int64) (iol:num) (eloc:int64)
+    (config:int64) (cdata:int64) (sec:int64) (a:int64) (m:num)
+    (a0:int64) (m0:num).
+     s2n_int_heap pc cfgr conn live0 h ms s /\
+     allocator_model regions0 align heap_repr0 live0 alloc free /\
+     heap_repr0 h s /\ MEM (conn,s2n_connection_size) (live0 h) /\
+     s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions0 /\
+     s2n_int_ch conn live0 h ms s /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__client_hello__raw_message__data))) s = cdata /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__secure)))
+       s = sec /\
+     MEM (a0,m0) (s2n_fp_certs (s2n_default_certs config s)
+                               (tls_cfg_certs cfgr) s) /\
+     contained (a,m) (a0,m0)
+     ==> S2N_CHV2_FOREIGN pc
+           (FILTER (\b. ~(FST b = cdata))
+             (s2n_hsee_carves_live live0
+               [conn,s2n_connection_size; config,s2n_config_size] h))
+           sec (a,m)`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  SUBGOAL_THEN `MEM (a0:int64,m0:num) (s2n_fp_foreign (cfgr:tls_cfg)
+                  (conn:int64) (ms:(byte list)list) (s:armstate))`
+  ASSUME_TAC THENL
+   [MP_TAC(SPECL [`cfgr:tls_cfg`; `conn:int64`; `ms:(byte list)list`;
+      `s:armstate`; `config:int64`; `(a0:int64,m0:num)`]
+      S2N_HSL_CH_FOREIGN_CFGREL) THEN
+    ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `m0 = 0 \/
+                nonoverlapping (a0:int64,m0:num) (config:int64,
+                  (s2n_config_size:num))` ASSUME_TAC THENL
+   [MP_TAC(SPECL [`pc:num`; `cfgr:tls_cfg`; `conn:int64`;
+      `live0:H->(int64#num)list`; `h:H`; `ms:(byte list)list`;
+      `s:armstate`; `config:int64`]
+      S2N_HSL_CH_INT_HEAP_CERTAPART) THEN
+    ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(MP_TAC o MATCH_MP S2N_HSL_CH_ALL_MEM_P o
+      (fun th -> CONJ th (ASSUME `MEM (a0:int64,m0:num)
+         (s2n_fp_certs (s2n_default_certs (config:int64) (s:armstate))
+                       (tls_cfg_certs (cfgr:tls_cfg)) s)`))) THEN
+    CONV_TAC(DEPTH_CONV BETA_CONV) THEN REWRITE_TAC[SND];
+    ALL_TAC] THEN
+  MP_TAC(SPECL [`ms:(byte list)list`; `pc:num`; `cfgr:tls_cfg`;
+    `conn:int64`; `live0:H->(int64#num)list`; `h:H`; `s:armstate`;
+    `regions0:(int64#num)list`; `align:num`;
+    `heap_repr0:H->armstate->bool`; `alloc:H->num->int64#H`;
+    `free:H->int64->H`; `tlsb:int64`; `ea:int64`; `el:num`; `ka:int64`;
+    `kl:num`; `io:int64`; `iol:num`; `eloc:int64`; `config:int64`;
+    `cdata:int64`; `sec:int64`; `a:int64`; `m:num`; `a0:int64`; `m0:num`]
+    S2N_HSL_CH_FOREIGN_OF_FP) THEN
+  ANTS_TAC THENL
+   [REPEAT CONJ_TAC THEN FIRST [FIRST_ASSUM ACCEPT_TAC; NO_TAC];
+    DISCH_THEN ACCEPT_TAC]);;
+
+let S2N_HSL_CH_CERT_FOREIGN = prove
+ (`!ms pc (cfgr:tls_cfg) (conn:int64) (live0:H->(int64#num)list) (h:H)
+    (s:armstate) (regions0:(int64#num)list) (align:num)
+    (heap_repr0:H->armstate->bool)
+    (alloc:H->num->int64#H) (free:H->int64->H) (tlsb:int64) (ea:int64)
+    (el:num) (ka:int64) (kl:num) (io:int64) (iol:num) (eloc:int64)
+    (config:int64) (cdata:int64) (sec:int64) pkv schemes (tt:num)
+    (chk:int64) (cch:int64) (leaf:int64).
+     s2n_int_heap pc cfgr conn live0 h ms s /\
+     allocator_model regions0 align heap_repr0 live0 alloc free /\
+     heap_repr0 h s /\ MEM (conn,s2n_connection_size) (live0 h) /\
+     s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions0 /\
+     s2n_int_ch conn live0 h ms s /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__client_hello__raw_message__data))) s = cdata /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__secure)))
+       s = sec /\
+     s2n_certs_rel pkv ka kl schemes (s2n_default_certs config s)
+       (tls_cfg_certs cfgr) s /\
+     MEM (tt,chk) (s2n_default_certs config s) /\
+     read (memory :> bytes64 chk) s = cch /\
+     read (memory :> bytes64 (word_add cch (word 8))) s = leaf
+     ==> S2N_CHV2_FOREIGN pc
+           (FILTER (\b. ~(FST b = cdata))
+             (s2n_hsee_carves_live live0
+               [conn,s2n_connection_size; config,s2n_config_size] h))
+           sec (chk,16) /\
+         S2N_CHV2_FOREIGN pc
+           (FILTER (\b. ~(FST b = cdata))
+             (s2n_hsee_carves_live live0
+               [conn,s2n_connection_size; config,s2n_config_size] h))
+           sec (word_add cch (word 8),8) /\
+         S2N_CHV2_FOREIGN pc
+           (FILTER (\b. ~(FST b = cdata))
+             (s2n_hsee_carves_live live0
+               [conn,s2n_connection_size; config,s2n_config_size] h))
+           sec (leaf,68)`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  MP_TAC(SPECL [`pkv:num->int64->num option`; `ka:int64`; `kl:num`;
+    `schemes:int16 list`; `s2n_default_certs (config:int64) (s:armstate)`;
+    `tls_cfg_certs (cfgr:tls_cfg)`; `s:armstate`; `tt:num`; `chk:int64`]
+    S2N_HSL_CH_CERTS_REL_MEM) THEN
+  ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(X_CHOOSE_THEN `c:tls_cert` STRIP_ASSUME_TAC) THEN
+  MP_TAC(SPECL [`pkv:num->int64->num option`; `ka:int64`; `kl:num`;
+    `schemes:int16 list`; `tt:num`; `chk:int64`; `c:tls_cert`; `s:armstate`;
+    `cch:int64`; `leaf:int64`] S2N_HSL_CH_CERT_FP3) THEN
+  ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+  SUBGOAL_THEN `!(a:int64) (m:num) (a0:int64) (m0:num).
+      MEM (a0,m0) (s2n_fp_cert (chk:int64) (c:tls_cert) (s:armstate)) /\
+      contained (a,m) (a0,m0)
+      ==> S2N_CHV2_FOREIGN (pc:num)
+           (FILTER (\b. ~(FST b = (cdata:int64)))
+             (s2n_hsee_carves_live (live0:H->(int64#num)list)
+               [conn,s2n_connection_size; config,s2n_config_size] (h:H)))
+           (sec:int64) (a,m)` ASSUME_TAC THENL
+   [REPEAT STRIP_TAC THEN
+    MP_TAC(SPECL [`ms:(byte list)list`; `pc:num`; `cfgr:tls_cfg`;
+      `conn:int64`; `live0:H->(int64#num)list`; `h:H`; `s:armstate`;
+      `regions0:(int64#num)list`; `align:num`;
+      `heap_repr0:H->armstate->bool`; `alloc:H->num->int64#H`;
+      `free:H->int64->H`; `tlsb:int64`; `ea:int64`; `el:num`; `ka:int64`;
+      `kl:num`; `io:int64`; `iol:num`; `eloc:int64`; `config:int64`;
+      `cdata:int64`; `sec:int64`; `a:int64`; `m:num`; `a0:int64`; `m0:num`]
+      S2N_HSL_CH_FOREIGN_OF_CERTS) THEN
+    ANTS_TAC THENL
+     [REPEAT CONJ_TAC THEN
+      FIRST [FIRST_ASSUM ACCEPT_TAC;
+             FIRST_ASSUM(fun th -> MATCH_MP_TAC th THEN
+                                   FIRST_ASSUM ACCEPT_TAC)] THEN NO_TAC;
+      DISCH_THEN ACCEPT_TAC];
+    ALL_TAC] THEN
+  REPEAT CONJ_TAC THENL
+   [FIRST_X_ASSUM(MP_TAC o SPECL [`chk:int64`; `16`; `chk:int64`; `88`]) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN
+      MP_TAC(ISPECL [`chk:int64`; `0`; `16`; `88`; `(chk:int64,88)`]
+        S2N_HSL_CH_CONT_SUB) THEN
+      REWRITE_TAC[WORD_ADD_0; CONTAINED_REFL] THEN ARITH_TAC;
+      DISCH_THEN ACCEPT_TAC];
+    FIRST_X_ASSUM(MP_TAC o SPECL [`word_add (cch:int64) (word 8)`; `8`;
+      `word_add (cch:int64) (word 8)`; `8`]) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[CONTAINED_REFL]; DISCH_THEN ACCEPT_TAC];
+    FIRST_X_ASSUM(MP_TAC o SPECL [`leaf:int64`; `68`; `leaf:int64`;
+                                  `112`]) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN
+      MP_TAC(ISPECL [`leaf:int64`; `0`; `68`; `112`; `(leaf:int64,112)`]
+        S2N_HSL_CH_CONT_SUB) THEN
+      REWRITE_TAC[WORD_ADD_0; CONTAINED_REFL] THEN ARITH_TAC;
+      DISCH_THEN ACCEPT_TAC]]);;
+
+let S2N_HSL_CH_CL3 = prove
+ (`!ms pc (cfgr:tls_cfg) (conn:int64) (live0:H->(int64#num)list) (h:H)
+    (s:armstate) (regions0:(int64#num)list) (align:num)
+    (heap_repr0:H->armstate->bool)
+    (alloc:H->num->int64#H) (free:H->int64->H) (tlsb:int64) (ea:int64)
+    (el:num) (ka:int64) (kl:num) (io:int64) (iol:num) (eloc:int64)
+    (config:int64) (cdata:int64) (sec:int64) pkv schemes
+    (dc:num->int64) (a_ch:num->int64) (a_hd:num->int64).
+     s2n_int_heap pc cfgr conn live0 h ms s /\
+     allocator_model regions0 align heap_repr0 live0 alloc free /\
+     heap_repr0 h s /\ MEM (conn,s2n_connection_size) (live0 h) /\
+     s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions0 /\
+     s2n_int_ch conn live0 h ms s /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__client_hello__raw_message__data))) s = cdata /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__secure)))
+       s = sec /\
+     s2n_certs_rel pkv ka kl schemes (s2n_default_certs config s)
+       (tls_cfg_certs cfgr) s /\
+     (!t. t < 4 ==> read (memory :> bytes64 (word_add config
+        (word(24 + 8 * t)))) s = dc t) /\
+     (!t. t < 4 /\ ~(dc t = word 0) ==> read (memory :> bytes64 (dc t)) s =
+        a_ch t) /\
+     (!t. t < 4 /\ ~(dc t = word 0) ==> ~(a_ch t = word 0)
+          ==> read (memory :> bytes64 (word_add (a_ch t) (word 8))) s =
+              a_hd t)
+     ==> ALL (S2N_CHV2_FOREIGN pc
+           (FILTER (\b. ~(FST b = cdata))
+             (s2n_hsee_carves_live live0
+               [conn,s2n_connection_size; config,s2n_config_size] h)) sec)
+          (APPEND (list_of_seq (\t. S2N_CHV2_BLK (dc t) 16) 4)
+            (APPEND (list_of_seq (\t. if dc t = word 0 \/ a_ch t = word 0
+                                      then (word 0:int64,0)
+                                      else (word_add (a_ch t) (word 8),8)) 4)
+                    (list_of_seq (\t. if dc t = word 0 \/ a_ch t = word 0 \/
+                                         a_hd t = word 0
+                                      then (word 0:int64,0)
+                                      else (a_hd t,68)) 4)))`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  REWRITE_TAC[ALL_APPEND; S2N_HSL_CH_ALL_LOS] THEN
+  CONV_TAC(DEPTH_CONV BETA_CONV) THEN
+  SUBGOAL_THEN `!t. t < 4 ==> ~((dc:num->int64) t = word 0)
+     ==> S2N_CHV2_FOREIGN pc
+           (FILTER (\b. ~(FST b = (cdata:int64)))
+             (s2n_hsee_carves_live (live0:H->(int64#num)list)
+               [conn,s2n_connection_size; config,s2n_config_size] (h:H)))
+           (sec:int64) (dc t,16) /\
+         (~((a_ch:num->int64) t = word 0)
+          ==> S2N_CHV2_FOREIGN pc
+           (FILTER (\b. ~(FST b = cdata))
+             (s2n_hsee_carves_live live0
+               [conn,s2n_connection_size; config,s2n_config_size] h))
+           sec (word_add (a_ch t) (word 8),8) /\
+              S2N_CHV2_FOREIGN pc
+           (FILTER (\b. ~(FST b = cdata))
+             (s2n_hsee_carves_live live0
+               [conn,s2n_connection_size; config,s2n_config_size] h))
+           sec ((a_hd:num->int64) t,68))`
+  ASSUME_TAC THENL
+   [X_GEN_TAC `t:num` THEN DISCH_TAC THEN DISCH_TAC THEN
+    MP_TAC(SPECL [`ms:(byte list)list`; `pc:num`; `cfgr:tls_cfg`;
+      `conn:int64`; `live0:H->(int64#num)list`; `h:H`; `s:armstate`;
+      `regions0:(int64#num)list`; `align:num`;
+      `heap_repr0:H->armstate->bool`; `alloc:H->num->int64#H`;
+      `free:H->int64->H`; `tlsb:int64`; `ea:int64`; `el:num`; `ka:int64`;
+      `kl:num`; `io:int64`; `iol:num`; `eloc:int64`; `config:int64`;
+      `cdata:int64`; `sec:int64`; `pkv:num->int64->num option`;
+      `schemes:int16 list`; `t:num`; `(dc:num->int64) t`;
+      `(a_ch:num->int64) t`;
+      `read (memory :> bytes64 (word_add ((a_ch:num->int64) t) (word 8))) s`]
+      S2N_HSL_CH_CERT_FOREIGN) THEN
+    ANTS_TAC THENL
+     [REPEAT CONJ_TAC THEN
+      FIRST [FIRST_ASSUM ACCEPT_TAC;
+             MATCH_MP_TAC S2N_HSL_CH_DEFAULT_CERTS_MEM THEN
+             ASM_REWRITE_TAC[] THEN
+             FIRST_X_ASSUM(MP_TAC o SPEC `t:num` o check (fun th ->
+               is_forall(concl th) &&
+               can (find_term (fun t -> t = `24`)) (concl th))) THEN
+             ASM_REWRITE_TAC[];
+             FIRST_X_ASSUM(MP_TAC o SPEC `t:num` o check (fun th ->
+               is_forall(concl th) &&
+               can (find_term (fun t -> t = `a_ch:num->int64`)) (concl th) &&
+               not(can (find_term (fun t -> t = `a_hd:num->int64`))
+                       (concl th)))) THEN
+             ASM_REWRITE_TAC[]] THEN NO_TAC;
+      ALL_TAC] THEN
+    STRIP_TAC THEN ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+    SUBGOAL_THEN `read (memory :> bytes64 (word_add ((a_ch:num->int64) t)
+                    (word 8))) s = (a_hd:num->int64) t` MP_TAC THENL
+     [FIRST_X_ASSUM(MP_TAC o SPEC `t:num` o check (fun th ->
+        is_forall(concl th) &&
+        can (find_term (fun t -> t = `a_hd:num->int64`)) (concl th))) THEN
+      ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    DISCH_THEN(fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th])) THEN
+    ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  REPEAT CONJ_TAC THEN X_GEN_TAC `t:num` THEN DISCH_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o SPEC `t:num`) THEN ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[S2N_CHV2_BLK] THEN
+  ASM_CASES_TAC `(dc:num->int64) t = word 0` THEN
+  ASM_REWRITE_TAC[S2N_HSL_CH_FOREIGN_EMPTY] THEN
+  ASM_CASES_TAC `(a_ch:num->int64) t = word 0` THEN
+  ASM_REWRITE_TAC[S2N_HSL_CH_FOREIGN_EMPTY] THEN
+  ASM_CASES_TAC `(a_hd:num->int64) t = word 0` THEN
+  ASM_REWRITE_TAC[S2N_HSL_CH_FOREIGN_EMPTY] THEN
+  STRIP_TAC THEN FIRST_ASSUM ACCEPT_TAC);;
+
+let S2N_HSL_CH_MAP_IN_FP = prove
+ (`!(H:num->byte list->byte list) (map:int64) (cap:num) (tbl:int64)
+    (keys:num->byte list) (kp:num->int64) (mfound:byte list->bool)
+    (mdata:byte list->int64) (mval:byte list->byte list)
+    (mvr:int64#num->num) (s:armstate).
+     s2n_map_regs_gcc13_O2 H map cap tbl keys kp mfound mdata mval mvr /\
+     s2n_map_in_gcc13_O2 map cap tbl keys kp mdata mval mvr s /\
+     (!k. mfound k ==> LENGTH (mval k) = 32)
+     ==> ALL (\r. SND r = 0 \/
+                  MEM r (APPEND [map,24; tbl,48 * cap]
+                                (s2n_fp_map_only tbl cap s)))
+             (s2n_map_pieces_gcc13_O2 map cap tbl keys kp mdata mval)`,
+  REPEAT GEN_TAC THEN DISCH_THEN(fun th ->
+    MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th ->
+    match fst(strip_comb(concl th)) with
+      Const("s2n_map_regs_gcc13_O2",_) -> true | _ -> false)) THEN
+  REWRITE_TAC[s2n_map_regs_gcc13_O2] THEN STRIP_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o SPEC `s:armstate` o
+    check (fun th -> is_forall(concl th) &&
+                     is_imp(snd(dest_forall(concl th))) &&
+                     is_var(fst(dest_forall(concl th))) &&
+                     type_of(fst(dest_forall(concl th))) = `:armstate`)) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  REWRITE_TAC[s2n_map_pieces_gcc13_O2; ALL_APPEND; ALL;
+              S2N_HSL_CH_ALL_LOS] THEN
+  CONV_TAC(DEPTH_CONV BETA_CONV) THEN
+  (let tac34 =
+     X_GEN_TAC `i:num` THEN DISCH_TAC THEN
+     (COND_CASES_TAC THENL
+       [DISJ1_TAC THEN REWRITE_TAC[SND]; ALL_TAC]) THEN
+     DISJ2_TAC THEN REWRITE_TAC[MEM_APPEND] THEN DISJ2_TAC THEN
+     MP_TAC(ISPECL [`map:int64`; `cap:num`; `tbl:int64`;
+                    `keys:num->byte list`; `kp:num->int64`;
+                    `mdata:byte list->int64`; `mval:byte list->byte list`;
+                    `s:armstate`; `i:num`] S2N_HSL_CH_MAP_ENTRY) THEN
+     ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+     FIRST_X_ASSUM(MP_TAC o SPEC `i:num` o check (fun th ->
+       is_forall(concl th) && is_imp(snd(dest_forall(concl th))) &&
+       can (find_term (fun t -> is_const t && fst(dest_const t) = "LENGTH"))
+           (concl th) &&
+       is_var(fst(dest_forall(concl th))) &&
+       type_of(fst(dest_forall(concl th))) = `:num`)) THEN
+     ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+     SUBGOAL_THEN `LENGTH ((mval:byte list->byte list)
+                     ((keys:num->byte list) i)) = 32` ASSUME_TAC THENL
+      [FIRST_X_ASSUM(MP_TAC o SPEC `(keys:num->byte list) i` o check (fun th ->
+         is_forall(concl th) && is_imp(snd(dest_forall(concl th))) &&
+         type_of(fst(dest_forall(concl th))) = `:byte list` &&
+         can (find_term (fun t -> is_const t && fst(dest_const t) = "LENGTH"))
+             (concl th))) THEN
+       ANTS_TAC THENL
+        [FIRST_X_ASSUM(MP_TAC o SPEC `(keys:num->byte list) i` o check
+           (fun th -> is_forall(concl th) &&
+                      is_iff(snd(dest_forall(concl th))))) THEN
+         DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
+         EXISTS_TAC `i:num` THEN ASM_REWRITE_TAC[];
+         DISCH_THEN ACCEPT_TAC];
+       ALL_TAC] THEN
+     MP_TAC(SPEC `(keys:num->byte list) i` S2N_HSL_CH_LEN_NZ) THEN
+     ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+     MP_TAC(SPECL [`tbl:int64`; `cap:num`; `i:num`; `s:armstate`]
+                 S2N_HSL_CH_FPMAP_MEM) THEN
+     ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+     ASM_REWRITE_TAC[] in
+   REPEAT CONJ_TAC THENL
+    [DISJ2_TAC THEN REWRITE_TAC[MEM_APPEND; MEM];
+     DISJ2_TAC THEN REWRITE_TAC[MEM_APPEND; MEM];
+     tac34; tac34]));;
+
+let S2N_HSL_CH_FOREIGN_OF_L = prove
+ (`!ms pc (cfgr:tls_cfg) (conn:int64) (live0:H->(int64#num)list) (h:H)
+    (s:armstate) (regions0:(int64#num)list) (align:num)
+    (heap_repr0:H->armstate->bool)
+    (alloc:H->num->int64#H) (free:H->int64->H) (tlsb:int64) (ea:int64)
+    (el:num) (ka:int64) (kl:num) (io:int64) (iol:num) (eloc:int64)
+    (config:int64) (map:int64) (cdata:int64) (sec:int64) (cap:num)
+    (tbl:int64) (a:int64) (m:num).
+     s2n_int_heap pc cfgr conn live0 h ms s /\
+     allocator_model regions0 align heap_repr0 live0 alloc free /\
+     heap_repr0 h s /\ MEM (conn,s2n_connection_size) (live0 h) /\
+     s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions0 /\
+     s2n_int_ch conn live0 h ms s /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config /\
+     read (memory :> bytes64 (word_add config
+       (word s2n_config__domain_name_to_cert_map))) s = map /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__client_hello__raw_message__data))) s = cdata /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__secure)))
+       s = sec /\
+     ~(map = word 0) /\
+     read (memory :> bytes64 (word_add map (word s2n_map__table))) s = tbl /\
+     val(read (memory :> bytes32 (word_add map (word s2n_map__capacity)))
+       s) = cap /\
+     MEM (a,m) (APPEND [map,24; tbl,48 * cap] (s2n_fp_map_only tbl cap s))
+     ==> S2N_CHV2_FOREIGN pc
+           (FILTER (\b. ~(FST b = cdata))
+             (s2n_hsee_carves_live live0
+               [conn,s2n_connection_size; config,s2n_config_size] h))
+           sec (a,m)`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  SUBGOAL_THEN `MEM (a:int64,m:num) (s2n_fp_foreign (cfgr:tls_cfg)
+                  (conn:int64) (ms:(byte list)list) (s:armstate))`
+  ASSUME_TAC THENL
+   [MP_TAC(SPECL [`conn:int64`; `s:armstate`; `config:int64`; `map:int64`;
+      `tbl:int64`; `cap:num`] S2N_HSL_CH_CFGOK_MAP) THEN
+    ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(MP_TAC o SPEC `(a:int64,m:num)`) THEN
+    ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+    DISCH_THEN(MP_TAC o MATCH_MP S2N_HSL_CH_FOREIGN_CFGOK) THEN
+    DISCH_THEN(MP_TAC o SPECL [`cfgr:tls_cfg`; `ms:(byte list)list`]) THEN
+    REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `SND (a:int64,m:num) = 0 \/
+                nonoverlapping (a:int64,m:num) (config:int64,
+                  (s2n_config_size:num))` ASSUME_TAC THENL
+   [MP_TAC(SPECL [`pc:num`; `cfgr:tls_cfg`; `conn:int64`;
+      `live0:H->(int64#num)list`; `h:H`; `ms:(byte list)list`;
+      `s:armstate`; `config:int64`; `map:int64`; `tbl:int64`; `cap:num`]
+      S2N_HSL_CH_INT_HEAP_MAPAPART) THEN
+    ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(MP_TAC o MATCH_MP S2N_HSL_CH_ALL_MEM_P o
+      (fun th -> CONJ th (ASSUME `MEM (a:int64,m:num)
+         (APPEND [map,24; (tbl:int64),48 * cap]
+           (s2n_fp_map_only tbl cap (s:armstate)))`))) THEN
+    CONV_TAC(DEPTH_CONV BETA_CONV) THEN REWRITE_TAC[];
+    ALL_TAC] THEN
+  MP_TAC(SPECL [`ms:(byte list)list`; `pc:num`; `cfgr:tls_cfg`;
+    `conn:int64`; `live0:H->(int64#num)list`; `h:H`; `s:armstate`;
+    `regions0:(int64#num)list`; `align:num`;
+    `heap_repr0:H->armstate->bool`; `alloc:H->num->int64#H`;
+    `free:H->int64->H`; `tlsb:int64`; `ea:int64`; `el:num`; `ka:int64`;
+    `kl:num`; `io:int64`; `iol:num`; `eloc:int64`; `config:int64`;
+    `cdata:int64`; `sec:int64`; `a:int64`; `m:num`; `a:int64`; `m:num`]
+    S2N_HSL_CH_FOREIGN_OF_FP) THEN
+  ANTS_TAC THENL
+   [REPEAT CONJ_TAC THEN
+    FIRST [FIRST_ASSUM ACCEPT_TAC;
+           REWRITE_TAC[CONTAINED_REFL] THEN NO_TAC;
+           UNDISCH_TAC `SND (a:int64,m:num) = 0 \/
+                nonoverlapping (a:int64,m:num) (config:int64,
+                  (s2n_config_size:num))` THEN
+           REWRITE_TAC[SND] THEN MESON_TAC[]];
+    DISCH_THEN ACCEPT_TAC]);;
+let S2N_HSL_CH_CL4 = prove
+ (`!ms pc (cfgr:tls_cfg) (conn:int64) (live0:H->(int64#num)list) (h:H)
+    (s:armstate) (regions0:(int64#num)list) (align:num)
+    (heap_repr0:H->armstate->bool)
+    (alloc:H->num->int64#H) (free:H->int64->H) (tlsb:int64) (ea:int64)
+    (el:num) (ka:int64) (kl:num) (io:int64) (iol:num) (eloc:int64)
+    (config:int64) (map:int64) (cdata:int64) (sec:int64)
+    (H:num->byte list->byte list) (cap:num) (tbl:int64)
+    (keys:num->byte list) (kp:num->int64) (mfound:byte list->bool)
+    (mdata:byte list->int64) (mval:byte list->byte list)
+    (mvr:int64#num->num).
+     s2n_int_heap pc cfgr conn live0 h ms s /\
+     allocator_model regions0 align heap_repr0 live0 alloc free /\
+     heap_repr0 h s /\ MEM (conn,s2n_connection_size) (live0 h) /\
+     s2n_srv_apart_fixed pc tlsb ea el ka kl io iol eloc regions0 /\
+     s2n_int_ch conn live0 h ms s /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__config)))
+       s = config /\
+     read (memory :> bytes64 (word_add config
+       (word s2n_config__domain_name_to_cert_map))) s = map /\
+     read (memory :> bytes64 (word_add conn
+       (word s2n_connection__client_hello__raw_message__data))) s = cdata /\
+     read (memory :> bytes64 (word_add conn (word s2n_connection__secure)))
+       s = sec /\
+     s2n_map_regs_gcc13_O2 H map cap tbl keys kp mfound mdata mval mvr /\
+     s2n_map_in_gcc13_O2 map cap tbl keys kp mdata mval mvr s /\
+     (!k. mfound k ==> LENGTH (mval k) = 32)
+     ==> ALL (S2N_CHV2_FOREIGN pc
+           (FILTER (\b. ~(FST b = cdata))
+             (s2n_hsee_carves_live live0
+               [conn,s2n_connection_size; config,s2n_config_size] h)) sec)
+          (s2n_map_pieces_gcc13_O2 map cap tbl keys kp mdata mval)`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  SUBGOAL_THEN `read (memory :> bytes64 (word_add map (word s2n_map__table))) s
+                = tbl /\ val(read (memory :> bytes32 (word_add map
+                  (word s2n_map__capacity))) s) = cap` STRIP_ASSUME_TAC THENL
+   [MATCH_MP_TAC S2N_HSL_CH_MAP_HDR THEN
+    MAP_EVERY EXISTS_TAC [`H:num->byte list->byte list`;
+      `keys:num->byte list`; `kp:num->int64`; `mfound:byte list->bool`;
+      `mdata:byte list->int64`; `mval:byte list->byte list`;
+      `mvr:int64#num->num`] THEN
+    ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `~((map:int64) = word 0)` ASSUME_TAC THENL
+   [MATCH_MP_TAC S2N_HSL_CH_REGS_NN THEN
+    MAP_EVERY EXISTS_TAC [`H:num->byte list->byte list`; `cap:num`;
+      `tbl:int64`; `keys:num->byte list`; `kp:num->int64`;
+      `mfound:byte list->bool`; `mdata:byte list->int64`;
+      `mval:byte list->byte list`; `mvr:int64#num->num`] THEN
+    ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  MP_TAC(SPECL [`H:num->byte list->byte list`; `map:int64`; `cap:num`;
+    `tbl:int64`; `keys:num->byte list`; `kp:num->int64`;
+    `mfound:byte list->bool`; `mdata:byte list->int64`;
+    `mval:byte list->byte list`; `mvr:int64#num->num`; `s:armstate`]
+    S2N_HSL_CH_MAP_IN_FP) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  MATCH_MP_TAC(ISPECL
+    [`\r:int64#num. SND r = 0 \/ MEM r (APPEND [map,24; (tbl:int64),48 * cap]
+        (s2n_fp_map_only tbl cap (s:armstate)))`;
+     `S2N_CHV2_FOREIGN pc (FILTER (\b. ~(FST b = (cdata:int64)))
+       (s2n_hsee_carves_live (live0:H->(int64#num)list)
+         [conn,s2n_connection_size; config,s2n_config_size] (h:H)))
+     (sec:int64)`;
+     `s2n_map_pieces_gcc13_O2 map cap tbl keys kp mdata mval`] ALL_IMP) THEN
+  CONJ_TAC THENL
+   [ALL_TAC; FIRST_ASSUM ACCEPT_TAC] THEN
+  X_GEN_TAC `r:int64#num` THEN
+  DISCH_THEN(CONJUNCTS_THEN2 (K ALL_TAC) MP_TAC) THEN BETA_TAC THEN
+  MP_TAC(ISPEC `r:int64#num` PAIR_SURJECTIVE) THEN
+  DISCH_THEN(X_CHOOSE_THEN `a:int64`
+    (X_CHOOSE_THEN `m:num` SUBST_ALL_TAC)) THEN
+  REWRITE_TAC[SND] THEN
+  DISCH_THEN(DISJ_CASES_THEN2 SUBST_ALL_TAC ASSUME_TAC) THENL
+   [REWRITE_TAC[S2N_HSL_CH_FOREIGN_EMPTY];
+    MP_TAC(SPECL [`ms:(byte list)list`; `pc:num`; `cfgr:tls_cfg`;
+      `conn:int64`; `live0:H->(int64#num)list`; `h:H`; `s:armstate`;
+      `regions0:(int64#num)list`; `align:num`;
+      `heap_repr0:H->armstate->bool`; `alloc:H->num->int64#H`;
+      `free:H->int64->H`; `tlsb:int64`; `ea:int64`; `el:num`; `ka:int64`;
+      `kl:num`; `io:int64`; `iol:num`; `eloc:int64`; `config:int64`;
+      `map:int64`; `cdata:int64`; `sec:int64`; `cap:num`; `tbl:int64`;
+      `a:int64`; `m:num`] S2N_HSL_CH_FOREIGN_OF_L) THEN
+    ANTS_TAC THENL
+     [REPEAT CONJ_TAC THEN FIRST [FIRST_ASSUM ACCEPT_TAC; NO_TAC];
+      DISCH_THEN ACCEPT_TAC]]);;
+
+let S2N_HSL_CH_B08_DEFS =
+  [s2n_srv_inv_pend_in; s2n_srv_mem_in; s2n_srv_int_core; s2n_srv_heap;
+   s2n_cfg_ok; s2n_cfg_rel; LET_DEF; LET_END_DEF];;
+
+let s2n_hsl_ch_is_head (name:string) (th:thm) =
+  match strip_comb(concl th) with
+    Const(n,_),_ -> n = name | _ -> false;;
+
+(* the blocks of the allocator that the foreign regions may lie in *)
+let s2n_hsl_ch_b08_blocks =
+  `FILTER (\b. ~(FST b = (cdata:int64)))
+     (s2n_hsee_carves_live (live0:H->(int64#num)list)
+       [(conn:int64),s2n_connection_size; (config:int64),s2n_config_size]
+       (h:H))`;;
+
+(* the lemma cl at the variables of the goal, its hypotheses by assumption *)
+let s2n_hsl_ch_use_cl cl =
+  MP_TAC(INST [s2n_hsl_ch_b08_blocks,`blocks:(int64#num)list`]
+              (SPEC_ALL cl)) THEN
+  ANTS_TAC THENL
+   [REPEAT CONJ_TAC THEN FIRST [FIRST_ASSUM ACCEPT_TAC; NO_TAC];
+    DISCH_TAC];;
+
+(* the same for the lemmas that have the messages ms and the schemes of the *)
+(* certificates as variables: those of the assumptions                      *)
+let s2n_hsl_ch_use_cl_ms cl : tactic =
+  fun (asl,w) ->
+    let ms = s2n_hsl_ch_heap_ms asl in
+    let crs = try Some(snd(find (fun (_,th) ->
+                s2n_hsl_ch_is_head "s2n_certs_rel" th) asl))
+              with Failure _ -> None in
+    let insts = [ms,`ms:(byte list)list`] @
+      (match crs with
+         Some th -> [el 3 (snd(strip_comb(concl th))),`schemes:int16 list`]
+       | None -> []) in
+    (MP_TAC(INST insts (SPEC_ALL cl)) THEN
+     ANTS_TAC THENL
+      [REPEAT CONJ_TAC THEN FIRST [FIRST_ASSUM ACCEPT_TAC; NO_TAC];
+       DISCH_TAC]) (asl,w);;
+
+(* the signature preferences of the policy: the case of the guard *)
+let S2N_HSL_CH_B08_SIG_TAC : tactic =
+  ASM_CASES_TAC `override:int64 = word 0 /\ cpolicy:int64 = word 0 \/
+                 a_prefs:int64 = word 0` THENL
+   [FIRST_ASSUM(fun th -> if is_disj(concl th) then REWRITE_TAC[th; ALL]
+                          else NO_TAC);
+    SUBGOAL_THEN `~(override:int64 = word 0 /\ cpolicy:int64 = word 0)`
+    ASSUME_TAC THENL
+     [FIRST_X_ASSUM(MP_TAC o check (fun th -> is_neg(concl th) &&
+         is_disj(rand(concl th)))) THEN MESON_TAC[]; ALL_TAC] THEN
+    SUBGOAL_THEN `~(a_prefs:int64 = word 0)` ASSUME_TAC THENL
+     [FIRST_X_ASSUM(MP_TAC o check (fun th -> is_neg(concl th) &&
+         is_disj(rand(concl th)))) THEN MESON_TAC[]; ALL_TAC] THEN
+    S2N_HSL_CH_DETACH THEN S2N_HSL_CH_DETACH THEN
+    s2n_hsl_ch_use_cl S2N_HSL_CH_CL2 THEN FIRST_ASSUM ACCEPT_TAC];;
+
+(* a conjunct of an assumption that is a conjunction *)
+let S2N_HSL_CH_IN_CONJ : tactic =
+  fun (asl,w) ->
+    ACCEPT_TAC (tryfind (fun (_,th) ->
+      find (fun c -> aconv (concl c) w) (CONJUNCTS th)) asl) (asl,w);;
+
+let S2N_HSL_CH_B08_C1_TAC =
+  S2N_HSL_CH_START S2N_HSL_CH_B08_DEFS THEN
+  SUBGOAL_THEN `psk:int64 = word 0` ASSUME_TAC THENL
+   [FIRST_ASSUM(MP_TAC o check (s2n_hsl_ch_is_head "s2n_int_fresh")) THEN
+    REWRITE_TAC[s2n_int_fresh; LET_DEF; LET_END_DEF] THEN
+    ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+    FIRST_ASSUM ACCEPT_TAC;
+    ALL_TAC] THEN
+  SUBGOAL_THEN `contained (ocs:int64,s2n_cipher_suite_size)
+       (word(pc + libs2n_data),libs2n_data_size)` ASSUME_TAC THENL
+   [FIRST_ASSUM(MP_TAC o check (s2n_hsl_ch_is_head "s2n_int_suite")) THEN
+    REWRITE_TAC[s2n_int_suite; LET_DEF; LET_END_DEF; WORD_ADD_0] THEN
+    ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+    FIRST_ASSUM ACCEPT_TAC;
+    ALL_TAC] THEN
+  s2n_hsl_ch_use_cl S2N_HSL_CH_CL1 THEN
+  s2n_hsl_ch_use_cl_ms S2N_HSL_CH_CL4 THEN
+  s2n_hsl_ch_use_cl_ms S2N_HSL_CH_CL3 THEN
+  REWRITE_TAC[S2N_CHV2_READSET; ALL_APPEND] THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[ALL_APPEND]) THEN
+  REPEAT CONJ_TAC THEN
+  FIRST [FIRST_ASSUM ACCEPT_TAC; S2N_HSL_CH_IN_CONJ;
+         S2N_HSL_CH_B08_SIG_TAC];;
+
+let S2N_HSL_CH_B08_C2_TAC =
+  S2N_HSL_CH_START S2N_HSL_CH_B08_DEFS THEN
+  X_GEN_TAC `k:byte list` THEN DISCH_TAC THEN
+  s2n_hsl_ch_use_cl_ms S2N_HSL_CH_MAP_FOREIGN THEN
+  FIRST_ASSUM ACCEPT_TAC;;
+
+let S2N_HSL_CH_B08_C1 =
+  prove(s2n_hsl_ch_conj_stmt "B08" 1, S2N_HSL_CH_B08_C1_TAC);;
+let S2N_HSL_CH_B08_C2 =
+  prove(s2n_hsl_ch_conj_stmt "B08" 2, S2N_HSL_CH_B08_C2_TAC);;
+
+let S2N_HSL_CH_B08_TAC =
+  s2n_hsl_ch_parts_tac [S2N_HSL_CH_B08_C1; S2N_HSL_CH_B08_C2];;
+
+(* ------------------------------------------------------------------------- *)
 (* B19: the stored first hello (raw message block, hello struct, handshake   *)
 (* flags of the retry). C1: no stored message means no block and no size;    *)
 (* C2: a stored message exists only after a HelloRetryRequest, in a growable *)
@@ -3661,7 +5175,7 @@ let S2N_HSL_CH_B19_TAC =
 
 (* ------------------------------------------------------------------------- *)
 (* The group lemmas that are proved here (the others stay assumed in the     *)
-(* spec file: B08, B79 and the callbacks CB; B79P is bound by its own file). *)
+(* spec file: B79 and the callbacks CB; B79P is bound by its own file).      *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_hsl_ch_prove_group name tac =
@@ -3674,6 +5188,7 @@ let S2N_HSL_CH_B04 = s2n_hsl_ch_prove_group "B04" S2N_HSL_CH_B04_TAC;;
 let S2N_HSL_CH_B05 = s2n_hsl_ch_prove_group "B05" S2N_HSL_CH_B05_TAC;;
 let S2N_HSL_CH_B06 = s2n_hsl_ch_prove_group "B06" S2N_HSL_CH_B06_TAC;;
 let S2N_HSL_CH_B07 = s2n_hsl_ch_prove_group "B07" S2N_HSL_CH_B07_TAC;;
+let S2N_HSL_CH_B08 = s2n_hsl_ch_prove_group "B08" S2N_HSL_CH_B08_TAC;;
 let S2N_HSL_CH_B09 = s2n_hsl_ch_prove_group "B09" S2N_HSL_CH_B09_TAC;;
 let S2N_HSL_CH_B10 = s2n_hsl_ch_prove_group "B10" S2N_HSL_CH_B10_TAC;;
 let S2N_HSL_CH_B11 = s2n_hsl_ch_prove_group "B11" S2N_HSL_CH_B11_TAC;;
