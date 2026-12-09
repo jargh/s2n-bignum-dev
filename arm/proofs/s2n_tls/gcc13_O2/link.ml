@@ -628,6 +628,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_tx_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_t23_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_t23_bits_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_pure_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_t21_geom_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_t21_close_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_entry_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_call_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_ant_proof.ml";;
