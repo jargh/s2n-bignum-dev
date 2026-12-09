@@ -100,8 +100,12 @@ let S2N_KW_INV02 = new_definition
     (5 <= i
      ==> (!h r. S2N_KT_PRES pt 4 /\
                 s2n_get_server_name_gcc13_O2 (d 4) = SOME(h,r) /\
-                ~(h = []) /\ LENGTH h < 256
+                ~(h = []) /\ LENGTH h < 256 /\
+                s2n_elp_bytes_gcc13_O2 ccx 2128 1 = 0
                 ==> word(s2n_elp_bytes_gcc13_O2 c 2128 1):byte = HD h) /\
+         (~(s2n_elp_bytes_gcc13_O2 ccx 2128 1 = 0)
+          ==> s2n_elp_bytes_gcc13_O2 c 2128 1 =
+              s2n_elp_bytes_gcc13_O2 ccx 2128 1) /\
          (~(S2N_KT_PRES pt 4 /\
             ?h r. s2n_get_server_name_gcc13_O2 (d 4) = SOME(h,r) /\
                   ~(h = []) /\ LENGTH h < 256)

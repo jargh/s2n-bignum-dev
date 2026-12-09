@@ -217,6 +217,31 @@ let S2N_KT_J2_PRE_TAC2 =
   DISCH_THEN(CONJUNCTS_THEN2 (X_CHOOSE_THEN `ks:(int16#byte
     list)list` STRIP_ASSUME_TAC) ASSUME_TAC);;
 
+let S2N_KT_J4_TAC2 =
+  FIRST
+   [DISCH_TAC THEN
+    FIRST_X_ASSUM(fun th ->
+      STRIP_ASSUME_TAC(MATCH_MP th (ASSUME
+        `~(s2n_elp_bytes_gcc13_O2 c' 2128 1 = 0)`)) THENL
+       [FIRST_ASSUM(fun a ->
+          if concl a = `~(s2n_elp_bytes_gcc13_O2 c 2128 1 = 0)`
+          then FIRST_X_ASSUM(fun th2 -> MP_TAC(MATCH_MP th2 a)) THEN
+               DISCH_THEN ACCEPT_TAC
+          else NO_TAC);
+        (DISJ2_TAC THEN ASM_REWRITE_TAC[]) THEN NO_TAC]);
+    DISCH_TAC THEN
+    FIRST_X_ASSUM(fun th ->
+      if concl th = `~(s2n_elp_bytes_gcc13_O2 c 2128 1 = 0)
+                     ==> s2n_elp_bytes_gcc13_O2 c' 2128 1 =
+                         s2n_elp_bytes_gcc13_O2 c 2128 1`
+      then MP_TAC th else NO_TAC) THEN
+    (ASM_REWRITE_TAC[]) THEN NO_TAC;
+    REPEAT STRIP_TAC THEN
+    FIRST_X_ASSUM(fun th ->
+      MP_TAC(SPECL [`h:byte list`; `r:byte list`] th) THEN
+      ANTS_TAC THENL
+       [ASM_REWRITE_TAC[] THEN NO_TAC; DISCH_THEN ACCEPT_TAC])];;
+
 let S2N_KT_J2_CLOSERS2 =
    [MATCH_MP_TAC S2N_KT_CUR0_KSC THEN
     MAP_EVERY EXISTS_TAC [`cid:num->int16`; `csz:num->byte`; `S2N_KT_SLOTS c`;
@@ -346,7 +371,7 @@ let kt_cb_rs_tac2 j =
   else if j = 2 then S2N_KT_CB_RS_TAC2 THEN TRY S2N_KT_FRAME_CLOSE_TAC THEN
     S2N_KT_J2_PRE_TAC2 THENL S2N_KT_J2_CLOSERS2
   else if j = 4 then S2N_KT_CB_RS_TAC2 THEN TRY S2N_KT_FRAME_CLOSE_TAC THEN
-    S2N_KT_J4_TAC
+    S2N_KT_J4_TAC2
   else S2N_KT_CB_RS_TAC2 THEN TRY S2N_KT_FRAME_CLOSE_TAC;;
 
 let kt_cb_rs2 = Array.init 20 (fun j ->
@@ -680,35 +705,162 @@ let S2N_KT_CLOSURE2 = prove
          DISCH_THEN SUBST1_TAC THEN ASM_REWRITE_TAC[]]);;
 
 (* ------------------------------------------------------------------------- *)
-(* RS2 is RS for the types other than 2 and 3, and implies it for all.       *)
+(* RS2 is RS for the types other than 2, 3 and 4.                            *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_KT_RS2_EQ_RS = prove
  (`!mdr d nc cp cid csz cnid kv ptf P j c m c' m'.
-     ~(j = 2) /\ ~(j = 3)
+     ~(j = 2) /\ ~(j = 3) /\ ~(j = 4)
      ==> (S2N_KT_RS2 mdr d nc cp cid csz cnid kv ptf P j c m c' m' <=>
           S2N_KT_RS mdr d nc cp cid csz cnid kv ptf j c m c' m')`,
   REPEAT GEN_TAC THEN DISCH_TAC THEN
   REWRITE_TAC[S2N_KT_RS2; S2N_KT_RS] THEN ASM_REWRITE_TAC[]);;
 
-let S2N_KT_RS2_IMP_RS = prove
- (`!mdr d nc cp cid csz cnid kv ptf P j c m c' m'.
-     S2N_KT_RS2 mdr d nc cp cid csz cnid kv ptf P j c m c' m'
-     ==> S2N_KT_RS mdr d nc cp cid csz cnid kv ptf j c m c' m'`,
-  REPEAT GEN_TAC THEN ASM_CASES_TAC `j = 2` THENL
-   [ASM_REWRITE_TAC[S2N_KT_RS2; S2N_KT_RS] THEN
-    CONV_TAC(DEPTH_CONV NUM_RED_CONV) THEN REWRITE_TAC[] THEN
-    STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
+(* ------------------------------------------------------------------------- *)
+(* The blobs of the KEM groups of the client (784..855) and the word at 864  *)
+(* are not written before the key share callback: if they are 0 at the entry *)
+(* of the loop they are 0 in every state reached after at most two calls.    *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_KT_KEMB_DISJ = prove
+ (`!j. j <= 1
+       ==> S2N_KT_DISJ (784,72) (S2N_KT_W j) /\
+           S2N_KT_DISJ (864,8) (S2N_KT_W j) /\
+           S2N_KT_DISJ (784,72) (S2N_KT_WM j) /\
+           S2N_KT_DISJ (864,8) (S2N_KT_WM j)`,
+  CONV_TAC EXPAND_CASES_CONV THEN
+  S2N_KT_EVAL_TAC [S2N_KT_DISJ; S2N_KT_W; S2N_KT_WM]);;
+
+let S2N_KT_KEMB_DISJ_LOOPW = prove
+ (`S2N_KT_DISJ (784,72) S2N_KT_LOOPW /\ S2N_KT_DISJ (864,8) S2N_KT_LOOPW`,
+  S2N_KT_EVAL_TAC [S2N_KT_DISJ; S2N_KT_LOOPW]);;
+
+let S2N_KT_KEMB_FROM_SAME = prove
+ (`!w c c'.
+     S2N_KT_SAME w c c' /\ S2N_KT_DISJ (784,72) w /\ S2N_KT_DISJ (864,8) w /\
+     s2n_elp_bytes_gcc13_O2 c 784 72 = 0 /\ s2n_elp_bytes_gcc13_O2 c 864 8 = 0
+     ==> s2n_elp_bytes_gcc13_O2 c' 784 72 = 0 /\
+         s2n_elp_bytes_gcc13_O2 c' 864 8 = 0`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN CONJ_TAC THENL
+   [MP_TAC(SPECL [`72`; `w:(num#num)list`; `c:num`; `c':num`; `784`]
+      S2N_KT_BYTES_FROM_SAME) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV;
+      DISCH_THEN SUBST1_TAC THEN ASM_REWRITE_TAC[]];
+    MP_TAC(SPECL [`8`; `w:(num#num)list`; `c:num`; `c':num`; `864`]
+      S2N_KT_BYTES_FROM_SAME) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV;
+      DISCH_THEN SUBST1_TAC THEN ASM_REWRITE_TAC[]]]);;
+
+(* one step: the call of the type j <= 1 and the writes of the loop *)
+
+let S2N_KT_KEMB_STEP = prove
+ (`!(mdr:num->int64->num->(byte)list->bool) (d:num->byte list) ccx nc
+    (cp:num->int64) (cid:num->int16) (csz:num->byte) (cnid:num->int32)
+    (kv:num->int64->kex_obj option) (ptf:num->byte list->byte list)
+    (P:tls_prims) pt n (iana:num->int16) (resp:num->byte) (minv:num->int16)
+    j m c m' c1.
+     S2N_KT_HYP n iana resp minv d pt ccx nc cp cid /\ j <= 1 /\
+     (1 <= j ==> s2n_elp_bytes_gcc13_O2 c 163 1 = 34) /\
+     s2n_elp_bytes_gcc13_O2 c 784 72 = 0 /\
+     s2n_elp_bytes_gcc13_O2 c 864 8 = 0 /\
+     s2n_elg_step_gcc13_O2 T iana resp minv S2N_KT_WO S2N_KT_WL S2N_KT_MW
+      S2N_KT_MB (S2N_KT_RS2 mdr d nc cp cid csz cnid kv ptf P) pt j m c m' c1
+     ==> s2n_elp_bytes_gcc13_O2 c1 784 72 = 0 /\
+         s2n_elp_bytes_gcc13_O2 c1 864 8 = 0`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPECL [`mdr:num->int64->num->(byte)list->bool`; `d:num->byte list`;
+                `ccx:num`; `nc:num`; `cp:num->int64`; `cid:num->int16`;
+                `csz:num->byte`; `cnid:num->int32`;
+                `kv:num->int64->kex_obj option`;
+                `ptf:num->byte list->byte list`; `P:tls_prims`; `pt:num`;
+                `n:num`; `iana:num->int16`; `resp:num->byte`;
+                `minv:num->int16`; `j:num`; `m:num`; `c:num`; `m':num`;
+                `c1:num`] S2N_KT_DECOMP2) THEN
+  ANTS_TAC THENL
+   [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  DISCH_THEN(X_CHOOSE_THEN `c2:num` STRIP_ASSUME_TAC) THEN
+  MP_TAC(SPEC `j:num` S2N_KT_KEMB_DISJ) THEN ASM_REWRITE_TAC[] THEN
+  STRIP_TAC THEN
+  SUBGOAL_THEN `s2n_elp_bytes_gcc13_O2 c2 784 72 = 0 /\
+                s2n_elp_bytes_gcc13_O2 c2 864 8 = 0` ASSUME_TAC THENL
+   [UNDISCH_TAC `S2N_KT_OUT2 mdr d nc cp cid csz cnid kv ptf P pt j c m c2 m'`
+    THEN REWRITE_TAC[S2N_KT_OUT2] THEN COND_CASES_TAC THENL
+     [DISCH_THEN(fun th ->
+        MP_TAC(SPECL [`S2N_KT_W j`; `c:num`; `c2:num`]
+                     S2N_KT_KEMB_FROM_SAME) THEN
+        ANTS_TAC THENL
+         [ASM_REWRITE_TAC[] THEN
+          MATCH_MP_TAC S2N_KT_RS_SAME2 THEN
+          MAP_EVERY EXISTS_TAC [`mdr:num->int64->num->(byte)list->bool`;
+            `d:num->byte list`; `nc:num`; `cp:num->int64`; `cid:num->int16`;
+            `csz:num->byte`; `cnid:num->int32`;
+            `kv:num->int64->kex_obj option`;
+            `ptf:num->byte list->byte list`; `P:tls_prims`; `m:num`;
+            `m':num`] THEN ACCEPT_TAC th;
+          DISCH_THEN ACCEPT_TAC]);
+      REWRITE_TAC[S2N_KT_MS] THEN STRIP_TAC THEN
+      MP_TAC(SPECL [`S2N_KT_WM j`; `c:num`; `c2:num`]
+                   S2N_KT_KEMB_FROM_SAME) THEN
+      ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_THEN ACCEPT_TAC]];
+    ALL_TAC] THEN
+  MP_TAC(SPECL [`S2N_KT_LOOPW`; `c2:num`; `c1:num`]
+              S2N_KT_KEMB_FROM_SAME) THEN
+  ANTS_TAC THENL
+   [ASM_REWRITE_TAC[] THEN
+    MP_TAC S2N_KT_KEMB_DISJ_LOOPW THEN REWRITE_TAC[];
+    DISCH_THEN ACCEPT_TAC]);;
+
+let S2N_KT_KEMB2 = prove
+ (`!(mdr:num->int64->num->(byte)list->bool) (d:num->byte list) ccx nc
+    (cp:num->int64) (cid:num->int16) (csz:num->byte) (cnid:num->int32)
+    (kv:num->int64->kex_obj option) (ptf:num->byte list->byte list)
+    (P:tls_prims) pt n (iana:num->int16) (resp:num->byte) (minv:num->int16)
+    m0 i m' c'.
+     S2N_KT_HYP n iana resp minv d pt ccx nc cp cid /\ i <= 2 /\
+     s2n_elp_bytes_gcc13_O2 ccx 784 72 = 0 /\
+     s2n_elp_bytes_gcc13_O2 ccx 864 8 = 0 /\
+     s2n_elg_reach_gcc13_O2 T iana resp minv S2N_KT_WO S2N_KT_WL S2N_KT_MW
+      S2N_KT_MB (S2N_KT_RS2 mdr d nc cp cid csz cnid kv ptf P) pt ccx m0 i m'
+      c'
+     ==> s2n_elp_bytes_gcc13_O2 c' 784 72 = 0 /\
+         s2n_elp_bytes_gcc13_O2 c' 864 8 = 0`,
+  REPEAT GEN_TAC THEN
+  SPEC_TAC (`c':num`,`c':num`) THEN SPEC_TAC (`m':num`,`m':num`) THEN
+  SPEC_TAC (`i:num`,`i:num`) THEN INDUCT_TAC THENL
+   [REPEAT GEN_TAC THEN REWRITE_TAC[s2n_elg_reach_gcc13_O2] THEN BETA_TAC THEN
+    STRIP_TAC THEN ASM_REWRITE_TAC[];
+    REPEAT GEN_TAC THEN STRIP_TAC THEN
+    FIRST_X_ASSUM(fun th ->
+      if (try fst(dest_const(fst(strip_comb(concl th)))) =
+                "s2n_elg_reach_gcc13_O2" with Failure _ -> false)
+      then MP_TAC th else NO_TAC) THEN
+    REWRITE_TAC[s2n_elg_reach_gcc13_O2] THEN BETA_TAC THEN
+    DISCH_THEN(X_CHOOSE_THEN `m:num` (X_CHOOSE_THEN `c:num`
+      STRIP_ASSUME_TAC)) THEN
+    SUBGOAL_THEN `i <= 1` ASSUME_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+    FIRST_X_ASSUM(MP_TAC o SPECL [`m:num`; `c:num`]) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+    STRIP_TAC THEN
+    MP_TAC(SPECL [`mdr:num->int64->num->(byte)list->bool`;
+                  `d:num->byte list`; `ccx:num`; `nc:num`;
+                  `cp:num->int64`; `cid:num->int16`; `csz:num->byte`;
+                  `cnid:num->int32`; `kv:num->int64->kex_obj option`;
+                  `ptf:num->byte list->byte list`; `P:tls_prims`; `pt:num`;
+                  `n:num`; `iana:num->int16`; `resp:num->byte`;
+                  `minv:num->int16`; `i:num`; `m0:num`; `m:num`; `c:num`]
+                 S2N_KT_REACH2) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+    DISCH_THEN(MP_TAC o CONJUNCT1) THEN REWRITE_TAC[S2N_KT_INV2] THEN
+    DISCH_THEN(MP_TAC o MATCH_MP S2N_KT_INV_1632 o CONJUNCT1) THEN
     DISCH_TAC THEN
-    FIRST_X_ASSUM(fun th -> MP_TAC(MATCH_MP th (ASSUME
-      `word(s2n_elp_bytes_gcc13_O2 c 648 8):int64 = word 0 /\
-       word(s2n_elp_bytes_gcc13_O2 c 656 8):int64 = word 0`))) THEN
-    STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
-    EXISTS_TAC `ks:(int16#byte list)list` THEN
-    EXISTS_TAC `MAP (\(g,k). tls_p_ptv P (tls_group_nid g) k) ks` THEN
-    ASM_REWRITE_TAC[LENGTH_MAP];
-    ASM_CASES_TAC `j = 3` THENL
-     [ASM_REWRITE_TAC[S2N_KT_RS2; S2N_KT_RS] THEN
-      CONV_TAC(DEPTH_CONV NUM_RED_CONV) THEN REWRITE_TAC[] THEN
-      STRIP_TAC THEN ASM_REWRITE_TAC[];
-      ASM_SIMP_TAC[S2N_KT_RS2_EQ_RS]]]);;
+    MP_TAC(SPECL [`mdr:num->int64->num->(byte)list->bool`;
+                  `d:num->byte list`; `ccx:num`; `nc:num`;
+                  `cp:num->int64`; `cid:num->int16`; `csz:num->byte`;
+                  `cnid:num->int32`; `kv:num->int64->kex_obj option`;
+                  `ptf:num->byte list->byte list`; `P:tls_prims`; `pt:num`;
+                  `n:num`; `iana:num->int16`; `resp:num->byte`;
+                  `minv:num->int16`; `i:num`; `m:num`; `c:num`; `m':num`;
+                  `c':num`] S2N_KT_KEMB_STEP) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_THEN ACCEPT_TAC]]);;

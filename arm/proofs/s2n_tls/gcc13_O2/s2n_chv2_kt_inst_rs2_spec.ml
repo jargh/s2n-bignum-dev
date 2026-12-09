@@ -26,10 +26,8 @@
 (*    with the verdicts of the primitives (the contract of the point         *)
 (*    validity of the environment) in the model.                             *)
 (* The other lemmas of s2n_chv2_kt_inst_spec.ml do not mention the summary   *)
-(* (S2N_KT_INST_HYP, S2N_KT_INST_KWHYP, S2N_KT_INST_PRES and the callback    *)
-(* leaves 1 to 4) and are used as they are; the leaf 0 at the types other    *)
-(* than 2 is that of s2n_chv2_callbacks_spec.ml (S2N_KT_RS2_EQ_RS of         *)
-(* s2n_chv2_kt_rs2_proof.ml).                                                *)
+(* (S2N_KT_INST_HYP, S2N_KT_INST_KWHYP and S2N_KT_INST_PRES) and are used as *)
+(* they are.                                                                 *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_kt_inst_spec.ml";;
