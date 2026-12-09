@@ -84,10 +84,12 @@ let s2n_imw_flushed = new_definition
 (* and the position (the message number is at least 1 once the TLS 1.3      *)
 (* machine is chosen), the status of the record in progress (none at a head  *)
 (* state) and, with nothing in flight, the bytes sent are the wire (D1b-xi:  *)
-(* the last conjuncts of s2n_drv_mem and s2n_drv_core). The senders keep     *)
-(* them (their contracts keep the words that these read; inside a send call  *)
-(* something is in flight); the lifts and the label lemmas carry them from   *)
-(* the invariant at the call to the invariant after it.                      *)
+(* the last conjuncts of s2n_drv_mem and s2n_drv_core), and the records      *)
+(* written against the read cursor of handshake.io (D13: s2n_srv_io_ro, the  *)
+(* last conjunct of s2n_drv_inv). The senders keep them (their contracts     *)
+(* keep the words that these read; inside a send call something is in        *)
+(* flight); the lifts and the label lemmas carry them from the invariant at  *)
+(* the call to the invariant after it.                                       *)
 let s2n_imw_drvonly = new_definition
  `s2n_imw_drvonly (P:tls_prims) (cfg:tls_cfg) (conn:int64) (g:tls_ghost)
                   (s:armstate) <=>
@@ -95,7 +97,8 @@ let s2n_imw_drvonly = new_definition
     s2n_srv_pending_in conn s = tls_g_rest g /\
     s2n_srv_in_rel conn s /\ s2n_srv_pos_ok conn s /\
     s2n_srv_in_status conn s /\
-    (tls_g_fl g = [] ==> tls_g_S g = tls_g_wire P g)`;;
+    (tls_g_fl g = [] ==> tls_g_S g = tls_g_wire P g) /\
+    s2n_srv_io_ro conn g s`;;
 
 let s2n_imw_post = new_definition
  `s2n_imw_post (pc:num) (imp:string->int64) (hs12:num) (sm12:num)
@@ -868,7 +871,8 @@ let S2N_IMW_MESSAGE_SEND_STMT =
      4368 + cbw <= n /\
      ALL (nonoverlapping (word_add stackpointer (word 120),4))
        [tlsb,libs2n_tls_size; blocked,4; eloc,4; ka,kl; io,iol;
-        word pc,libs2n_size; ea,el] /\
+        word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+        word 0,1; ea,el] /\
      ALL (nonoverlapping (word_add stackpointer (word 120),4)) regions
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
@@ -1761,7 +1765,10 @@ let S2N_IMW_L308 = assume_spec S2N_IMW_L308_STMT;;
 (* THE ERROR EXIT (offset 1040): the error of the pass is read; if it is of  *)
 (* the type blocked (the I/O callback blocked inside s2n_handshake_message_ *)
 (* send) the pass returns -1 after s2n_set_blocked_error_from_errno, else    *)
-(* it stops at offset 1076 (s2n_drv_wfail)                                   *)
+(* it stops at offset 1076 (s2n_drv_wfail). The ghost state gc of a blocked  *)
+(* write has the clause of the postcondition of the drivers: with nothing in *)
+(* flight the bytes sent are the wire (D1b-xi; for a blocked write the       *)
+(* message stays in flight, so that the clause is vacuous)                   *)
 let S2N_IMW_L1040_STMT =
  `!pc imp hs12 sm12 sk cbw stackpointer returnaddress tlsb ea el ev ka kl
    conn blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr
@@ -1823,6 +1830,7 @@ let S2N_IMW_L1040_STMT =
          inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp gc /\
                    outpf (read (memory :> bytes(io,iol)) s) = tls_g_S gc /\
          tls_head_ok P cfg gc /\
+         (tls_g_fl gc = [] ==> tls_g_S gc = tls_g_wire P gc) /\
          s2n_imw_bpost pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv
            P cfg conn recvf sendf rctx sctx live h2 gc s)))
           (\s. s2n_imw_post pc imp hs12 sm12 stackpointer returnaddress tlsb
