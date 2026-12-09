@@ -244,16 +244,26 @@ let s2n_rio_stk_frame =
     MAYCHANGE (MAP (\r. memory :> bytes r) ([]:(int64#num)list)))
    (s:armstate) (s':armstate)`;;
 
-let s2n_rio_blind_stmt (extras:term list) (j:term) : term =
+(* The window of the lemma is the part of the stack region given by len     *)
+(* bytes from its bottom: sk + 130832 (the whole region) for the invariants *)
+(* that say nothing of the frame of the function, sk + 130720 (the part     *)
+(* below the frame of the function, 112 bytes) for the invariant that says  *)
+(* something of its locals (s2n_rio_rdok: the type byte and the SSLv2 flag  *)
+(* of the record, at sp - 37 and sp - 36).                                  *)
+
+let s2n_rio_blind_stmt_w (len:string) (extras:term list) (j:term) : term =
   let j' = vsubst [`s':armstate`,`s:armstate`] j in
   list_mk_forall(s2n_rio_vars @ extras @
                  [`a:int64`; `n:num`; `s:armstate`; `s':armstate`],
     mk_imp(s2n_rio_hyps,
       mk_imp(list_mk_conj
-        [`contained (a:int64,n:num)
-            (word_sub stackpointer (word (sk + 130832)),sk + 130832)`;
+        [parse_term
+          ("contained (a:int64,n:num) \
+            (word_sub stackpointer (word (sk + 130832)),(" ^ len ^ "))");
          j; s2n_rio_stk_frame],
         j')));;
+
+let s2n_rio_blind_stmt = s2n_rio_blind_stmt_w "sk + 130832";;
 
 let s2n_rio_j_head =
   parse_term
@@ -279,7 +289,7 @@ let s2n_rio_j_rdf =
 
 let S2N_RIO_BLIND_HEAD_STMT = s2n_rio_blind_stmt [] s2n_rio_j_head;;
 let S2N_RIO_BLIND_REC_STMT =
-  s2n_rio_blind_stmt s2n_rio_tail_extras s2n_rio_j_rec;;
+  s2n_rio_blind_stmt_w "sk + 130720" s2n_rio_tail_extras s2n_rio_j_rec;;
 let S2N_RIO_BLIND_RDF_STMT =
   s2n_rio_blind_stmt [`g':tls_ghost`; `h':H`] s2n_rio_j_rdf;;
 

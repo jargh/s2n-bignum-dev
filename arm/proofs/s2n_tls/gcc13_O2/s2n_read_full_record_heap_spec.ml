@@ -79,6 +79,19 @@
 (* of its blob (data, size, allocated size and growable byte) are as they    *)
 (* were after every outcome that does not fail to allocate.                  *)
 (*                                                                           *)
+(* A failure after a receive (the header incomplete, or the fragment         *)
+(* incomplete) keeps the rest of the connection: the client and server      *)
+(* pointers cp and spp and the regions cr0 to cr9 of the bytes of the        *)
+(* connection outside the fields that the function writes (the regions are  *)
+(* those of the success branch; cr3 is the 4 bytes at s2n_connection__      *)
+(* header_in__alloced, before the blob of buffer_in, whose fields the heap   *)
+(* part of the postcondition gives). When the header parses badly (an       *)
+(* established version with a content type outside 20 to 23, or a version   *)
+(* that is not the expected one) the stream has the 5 bytes of the header   *)
+(* (5 <= hwc + ucnt + m) and, if the receive is not buffered (bit 21 of cfl *)
+(* clear) and bytes were received (m not 0), exactly the 5: the callback is *)
+(* asked only for the bytes that the header lacks.                          *)
+(*                                                                           *)
 (* The stack window of the receive callback is a parameter cbw (with         *)
 (* 256 <= cbw): the callback contract s2n_recv_contract_of1 is at the        *)
 (* window cbw, and the stack region of the statement is skh + 4368 + cbw     *)
@@ -149,6 +162,88 @@ let rec rfh_add_regions (seq:term) (f:term) : term =
 
 let seq_const = rator(rator `MAYCHANGE [X18] ,, MAYCHANGE [X19]`);;
 
+(* The rest of the connection, which the outcomes that return after a       *)
+(* receive keep (the frames of the callees are precise there): the client   *)
+(* and server pointers and the bytes of the connection outside the fields   *)
+(* that the function writes (cr3 is the 4 bytes before the blob of          *)
+(* buffer_in)                                                               *)
+
+let rfh_kept_tm =
+  `read (memory :> bytes64(word_add conn (word s2n_connection__client))) s =
+    cp /\
+    read (memory :> bytes64(word_add conn (word s2n_connection__server))) s =
+    spp /\
+    read (memory :> bytes(conn,576)) s = cr0 /\
+    read (memory :> bytes(word_add conn (word 592),1032)) s = cr1 /\
+    read (memory :> bytes(word_add conn (word 1629),27)) s = cr2 /\
+    read (memory :> bytes(word_add conn (word 1668),4)) s = cr3 /\
+    read (memory :> bytes(word_add conn (word 1709),3)) s = cr4 /\
+    read (memory :> bytes(word_add conn (word 1752),40)) s = cr5 /\
+    read (memory :> bytes(word_add conn (word 1796),300)) s = cr6 /\
+    read (memory :> bytes(word_add conn (word 2104),16)) s = cr7 /\
+    read (memory :> bytes(word_add conn (word 2124),1461)) s = cr8 /\
+    read (memory :> bytes(word_add conn (word 3587),693)) s = cr9`;;
+
+(* The outcome of the header incomplete keeps more: the stuffer in, the     *)
+(* status, the version bytes, the keys and the MAC state (new ghosts cin,   *)
+(* cv and macv in the precondition), and says what the callbacks and the    *)
+(* stuffers did to the cursors and to the counter of the bytes received     *)
+
+let rfh_c1_tm =
+  `read (memory :> bytes(word_add conn (word s2n_connection__in),40)) s =
+   cin /\
+   read (memory :> bytes32(word_add conn (word s2n_connection__in_status))) s =
+   isv /\
+   read (memory :> bytes(word_add conn (word 3585),2)) s = cv /\
+   read (memory :> bytelist(seqp,8)) s = seq /\
+   read (memory :> bytes(mac,432)) s = macv /\
+   read (memory :> bytes(ka,kl)) s = am /\
+   read (memory :> bytes32(word_add conn
+          (word s2n_connection__header_in__read_cursor))) s = word 0 /\
+   (?hh. val(hwc:int32) + (val(bwc:int32) - val(brc:int32)) + m <= hh /\
+         hh <= 5 /\
+         read (memory :> bytes32(word_add conn
+                (word s2n_connection__header_in__high_water_mark))) s =
+         word hh) /\
+   (?hq. w <= hq /\ hq <= val(bsize1:int32) /\
+         read (memory :> bytes32(word_add conn
+                (word s2n_connection__buffer_in__high_water_mark))) s =
+         word hq) /\
+   read (memory :> bytes8(word_add conn
+          (word s2n_connection__buffer_in__alloced))) s = bfl /\
+   read (memory :> bytes64(word_add conn
+          (word s2n_connection__wire_bytes_in))) s = word_add wb (word m)`;;
+
+(* The outcome of the fragment incomplete (the stuffer in is the view of the *)
+(* bytes received so far: not kept) keeps the status, the keys and the MAC  *)
+(* state, and says the same about the counter and the high water mark       *)
+
+let rfh_c3_tm =
+  `read (memory :> bytes32(word_add conn (word s2n_connection__in_status))) s =
+   isv /\
+   read (memory :> bytelist(seqp,8)) s = seq /\
+   read (memory :> bytes(mac,432)) s = macv /\
+   read (memory :> bytes(ka,kl)) s = am /\
+   (?hq. off + ((val(hwc:int32) + (val(bwc:int32) - val(brc:int32)) + m) - 5)
+         <= hq /\
+         hq <= val(bsize1:int32) /\
+         read (memory :> bytes32(word_add conn
+                (word s2n_connection__buffer_in__high_water_mark))) s =
+         word hq) /\
+   read (memory :> bytes8(word_add conn
+          (word s2n_connection__buffer_in__alloced))) s =
+   word_or bfl (word 4) /\
+   read (memory :> bytes64(word_add conn
+          (word s2n_connection__wire_bytes_in))) s = word_add wb (word m)`;;
+
+(* the ghosts of the new facts of the precondition *)
+
+let rfh_new_ghost_pre =
+ [`read (memory :> bytes(word_add conn (word s2n_connection__in),40)) s =
+   cin`;
+  `read (memory :> bytes(word_add conn (word 3585),2)) s = cv`;
+  `read (memory :> bytes(mac,432)) s = macv`];;
+
 let rfh_pat_bdata = `bdata:int64`;;
 let rfh_pat_idata = `idata:int64`;;
 let rfh_pat_bsize_pair = `(bdata:int64,val(bsize:int32))`;;
@@ -210,7 +305,8 @@ let S2N_READ_FULL_RECORD_HEAP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
     `(heap_repr:H->armstate->bool) (h:H) (s:armstate)`;
     `ALL (\blk. read (memory :> bytes blk) s = (cont:int64#num->num) blk)
          (live (h:H))`] in
-  let pre' = mk_abs(s0,list_mk_conj(pcs1 @ new_pre)) in
+  let pre' = mk_abs(s0,list_mk_conj(pcs1 @ new_pre @
+                                    map (rfh_at s0) rfh_new_ghost_pre)) in
   (* ---- the hypotheses: the room and the regions of buffer_in and in are
      replaced by the shapes, the resumption and the allocator *)
   let hcs = conjuncts hyp in
@@ -301,9 +397,23 @@ let S2N_READ_FULL_RECORD_HEAP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    `read (memory :> bytes32(word_add tlsb (word tls_s2n_errno))) s =
     word S2N_ERR_IO_BLOCKED
     ==> read (memory :> bytes32 eloc) s = word 11` in
+  (* the outcomes that return after a receive keep the rest of the connection
+     (the frames of the callees are precise there) *)
+  let kept = rfh_at s1 rfh_kept_tm in
+  (* when the header parses badly, the bytes received are those that the
+     header needed (more only if the receive is buffered) *)
+  let hdrm = vsubst [m,`m:num`]
+   `5 <= val(hwc:int32) + (val(bwc:int32) - val(brc:int32)) + m /\
+    (~bit 21 (cfl:int32) /\ ~(m = 0)
+     ==> val hwc + (val bwc - val brc) + m = 5)` in
+  let c1x = vsubst [m,`m:num`] (rfh_at s1 rfh_c1_tm)
+  and c3x = vsubst [m,`m:num`] (rfh_at s1 rfh_c3_tm) in
   let b1' = mk_conj(rfh_set rc_f `word w:int32`
-                      (rfh_set wc_f `word w:int32` b1),blocked) in
-  let b3' = mk_conj(rfh_set rc_f wcf (rfh_set wc_f wcf b3),blocked) in
+                      (rfh_set wc_f `word w:int32` b1),
+                    list_mk_conj [blocked; kept; c1x]) in
+  let b2' = mk_conj(b2,hdrm) in
+  let b3' = mk_conj(rfh_set rc_f wcf (rfh_set wc_f wcf b3),
+                    list_mk_conj [blocked; kept; c3x]) in
   let b4' = rfh_set hwm_f `word hF:int32` (rfh_set wc_f wcf b4) in
   let extra34 = vsubst [m,`m:num`]
    `off + ((val(hwc:int32) + (val(bwc:int32) - val(brc:int32)) + m) - 5) <=
@@ -313,7 +423,7 @@ let S2N_READ_FULL_RECORD_HEAP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
     off + ((val(hwc:int32) + (val(bwc:int32) - val(brc:int32)) + m) - 5) <=
     hF /\ hF <= val(bsize1:int32)` in
   let sel' = mk_cond(c1,b1',
-              mk_cond(c2,b2,
+              mk_cond(c2,b2',
                mk_cond(c3,mk_conj(extra34,b3'),
                        mk_conj(extra34,mk_conj(extra4,b4'))))) in
   let ecs' = map (fun t -> if t = sel then sel' else t) ecs in
@@ -390,6 +500,11 @@ let S2N_READ_FULL_RECORD_HEAP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
   let body = mk_imp(hyp',list_mk_comb(c,[el 0 args; pre'; post'; frame'])) in
   let body = rfc_map (fun t -> t = rfh_pat_stack) (fun _ -> rfh_new_stack)
    body in
+  (* the 28 bytes at 1668 of the statement of the codes file cover the blob
+     of buffer_in, which the heap says: only the 4 bytes before it remain *)
+  let body = rfc_map
+   (fun t -> t = `memory :> bytes(word_add (conn:int64) (word 1668),28)`)
+   (fun _ -> `memory :> bytes(word_add (conn:int64) (word 1668),4)`) body in
   let fv = frees body in
   let vs' = filter (fun v -> mem v fv) vs in
   let nv = subtract fv vs' in

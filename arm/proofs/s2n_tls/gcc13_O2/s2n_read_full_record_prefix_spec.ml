@@ -51,6 +51,12 @@
 (* (the one at s2n_connection__buffer_in__alloced) is as it was at the       *)
 (* point, and the cipher structures are apart from the owned regions.        *)
 (*                                                                           *)
+(* The hypothesis that the first byte of the header is below 128 is not      *)
+(* made: the code up to the label never looks at it (the test for an SSL    *)
+(* 2.0 header comes after the label). The outcome of the header incomplete  *)
+(* keeps the rest of the connection (as the statement of the heap file: the *)
+(* client and server pointers and the regions cr0 to cr9).                  *)
+(*                                                                           *)
 (* The stack window of the receive callback is a parameter cbw (256 <= cbw), *)
 (* as in the statement of the heap file, with the stack region skh + 4368 +  *)
 (* cbw, and the outcome of the header incomplete says, as there, that the    *)
@@ -143,7 +149,8 @@ let rfp_build (mk_label:term->term->term) (mk_frame:term->term) : term =
     `(heap_repr:H->armstate->bool) (h:H) (s:armstate)`;
     `ALL (\blk. read (memory :> bytes blk) s = (cont:int64#num->num) blk)
          (live (h:H))`] in
-  let pre' = mk_abs(s0,list_mk_conj(conjuncts preb @ new_pre)) in
+  let pre' = mk_abs(s0,list_mk_conj(conjuncts preb @ new_pre @
+                                    map (rfh_at s0) rfh_new_ghost_pre)) in
   (* ---- the hypotheses: no room for len, the shapes, the allocator *)
   let hcs = conjuncts hyp in
   let drops =
@@ -155,6 +162,9 @@ let rfp_build (mk_label:term->term->term) (mk_frame:term->term) : term =
   let hcs1 = filter (fun t -> not(mem t drops)) hcs in
   if length hcs1 <> length hcs - 4 then
     failwith "rfp: the hypotheses on the room were not found" else
+  (* the code before the label never looks at the first byte of the header
+     (the test for an SSL 2.0 header comes after the label) *)
+  let hcs1 = filter (fun t -> t <> `~bit 7 (t:byte)`) hcs1 in
   let hcs2 = map (rfh_drop_elems
     (fun e -> e = rfh_pat_bsize_pair)) hcs1 in
   let new_hyp = [
@@ -208,7 +218,10 @@ let rfp_build (mk_label:term->term->term) (mk_frame:term->term) : term =
     word S2N_ERR_IO_BLOCKED
     ==> read (memory :> bytes32 eloc) s = word 11` in
   let b1' = mk_conj(rfh_set rc_f `word w:int32`
-                      (rfh_set wc_f `word w:int32` b1),blocked) in
+                      (rfh_set wc_f `word w:int32` b1),
+                    list_mk_conj [blocked; rfh_at s1 rfh_kept_tm;
+                                  vsubst [m,`m:num`]
+                                    (rfh_at s1 rfh_c1_tm)]) in
   let ret = rfh_at s1
    `read PC s = returnaddress /\ read SP s = stackpointer /\
     read X30 s = returnaddress /\ read X29 s = x29_0 /\ read X19 s = x19_0 /\
@@ -294,6 +307,11 @@ let rfp_build (mk_label:term->term->term) (mk_frame:term->term) : term =
   let body = mk_imp(hyp',list_mk_comb(c,[el 0 args; pre'; post'; frame''])) in
   let body = rfc_map (fun t -> t = rfh_pat_stack) (fun _ -> rfh_new_stack)
    body in
+  (* the 28 bytes at 1668 of the statement of the codes file cover the blob
+     of buffer_in: only the 4 bytes before it remain *)
+  let body = rfc_map
+   (fun t -> t = `memory :> bytes(word_add (conn:int64) (word 1668),28)`)
+   (fun _ -> `memory :> bytes(word_add (conn:int64) (word 1668),4)`) body in
   let fv = frees body in
   let vs' = filter (fun v -> mem v fv) vs in
   let nv = subtract fv vs' in

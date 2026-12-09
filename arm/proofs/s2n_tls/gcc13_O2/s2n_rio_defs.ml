@@ -23,12 +23,29 @@
 (*    trace.ml accepts (tls_wire_in: a handshake record, a change_cipher_    *)
 (*    spec record with the byte 1, an alert user_canceled after the          *)
 (*    ServerHello); s2n_rio_wire P g1: its wire part holds of g1.            *)
+(*  - s2n_rio_tie P g ty d p k: the tie between the bytes consumed and the   *)
+(*    record, for EVERY record that the read delivers (accepted by the wire  *)
+(*    or not): the rest of g and the k bytes taken from the input make the   *)
+(*    record bytes: for a plaintext record, tls_record (ty,v,d) for some     *)
+(*    legacy version v; for a protected one, a record that the client        *)
+(*    handshake traffic key opens (tls_unprotect) at the sequence number of  *)
+(*    the next protected record (s2n_rio_nprot of the records read before)   *)
+(*    to the inner type ty and the fragment d. A record that the wire does   *)
+(*    not accept (a change_cipher_spec record with another byte than 1) is   *)
+(*    accepted by the image after some tails of handshake.io: the proof of   *)
+(*    the tail shows the exit class of the bytes from this tie.              *)
 (*  - s2n_rio_recm, s2n_rio_recc: the memory part and the internal part of   *)
 (*    the invariant inside the call (s2n_drv_inv_mid) at the state with the  *)
 (*    record in `in` (header_in complete, the fragment d unread, the         *)
 (*    incomplete tail hb in handshake.io): the internal part depends on the  *)
 (*    records read (the sequence number of the client): it holds only for    *)
-(*    a record that the wire accepts.                                        *)
+(*    a record that the wire accepts. The memory part also has the facts of  *)
+(*    the heap and the buffers that do not depend on the records read        *)
+(*    (s2n_int_heap, s2n_int_bufs, s2n_int_hio): the callees of the tails    *)
+(*    (s2n_stuffer_copy, the handler of the record) need them for every      *)
+(*    record, accepted or not, and so does the blindness of the invariant    *)
+(*    to the stack window (the pointers that the memory part reads are live  *)
+(*    blocks: S2N_RIO_RECM_PARTS gives the shape and blobs facts).           *)
 (*  - s2n_rio_rdf: the outcomes of the call of s2n_read_full_record that     *)
 (*    return -1 (blocked on read, with the head invariant at the new ghost   *)
 (*    state; failed, not of the type blocked); s2n_rio_rdok: the outcome     *)
@@ -74,6 +91,31 @@ let s2n_rio_wire = new_definition
       (tls_g_R g) /\
     tls_ri_epochs (tls_sent_sh (tls_ev_msgs (tls_g_tr g))) (tls_g_ri g)`;;
 
+(* The number of protected records of a list: the sequence number of the    *)
+(* next protected record (tls_wire_in numbers them from 0).                  *)
+
+let s2n_rio_nprot = define
+ `(s2n_rio_nprot ([]:tls_rec list) = 0) /\
+  (s2n_rio_nprot (CONS (TlsRec t d prot) rs) =
+     (if prot then 1 else 0) + s2n_rio_nprot rs)`;;
+
+(* The record that the read delivered, as bytes: for every record, accepted *)
+(* by the wire or not.                                                       *)
+
+let s2n_rio_tie = new_definition
+ `s2n_rio_tie (P:tls_prims) (g:tls_ghost) (ty:byte) (d:byte list)
+    (p:bool) (k:num) <=>
+    (~p ==> ?v. APPEND (tls_g_rest g) (SUB_LIST(0,k) (tls_g_inp g)) =
+                tls_record (ty,v,d)) /\
+    (p ==> tls_unprotect (tls_p_OPEN P)
+             (tls_suite_aead (tls_ms_suite (tls_ev_msgs (tls_g_tr g))))
+             (tls_c_hs_key P (tls_ms_suite (tls_ev_msgs (tls_g_tr g)))
+                (tls_g_ss g) (tls_sh_prefix (tls_ev_msgs (tls_g_tr g))))
+             (tls_c_hs_iv P (tls_ms_suite (tls_ev_msgs (tls_g_tr g)))
+                (tls_g_ss g) (tls_sh_prefix (tls_ev_msgs (tls_g_tr g))))
+             (s2n_rio_nprot (tls_g_ri g))
+             (APPEND (tls_g_rest g) (SUB_LIST(0,k) (tls_g_inp g))) ty d)`;;
+
 (* ------------------------------------------------------------------------- *)
 (* The invariant inside the call after a record has been read into `in`.    *)
 (* ------------------------------------------------------------------------- *)
@@ -92,7 +134,11 @@ let s2n_rio_recm = new_definition
       (tls_g_tr g) (tls_g_ri g) d s /\
     s2n_srv_pos_ok conn s /\
     s2n_srv_hs_in conn hb s /\
-    s2n_srv_heap conn live h s`;;
+    s2n_srv_heap conn live h s /\
+    s2n_int_heap pc cfg conn live h
+      (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
+    s2n_int_bufs conn live h s /\
+    s2n_int_hio conn live h (tls_ev_msgs (tls_g_tr g)) s`;;
 
 let s2n_rio_recc = new_definition
  `s2n_rio_recc (pc:num) (ka:int64) (kl:num) (mds:num->int64)
@@ -103,6 +149,32 @@ let s2n_rio_recc = new_definition
     (s:armstate) <=>
     s2n_drv_int_core pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g
       s`;;
+
+(* The facts of the heap and the buffers that the internal part of the      *)
+(* invariant inside the call has and the memory part has for every record.   *)
+
+let S2N_RIO_INT_CORE_PARTS = prove
+ (`!pc ka kl mds mdr blkv aeadv (cipv:num->int64->C option) kv P cfg conn
+    (live:H->(int64#num)list) (h:H) g s.
+     s2n_drv_int_core pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g
+       s
+     ==> s2n_int_heap pc cfg conn live h
+           (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\
+         s2n_int_bufs conn live h s /\
+         s2n_int_hio conn live h (tls_ev_msgs (tls_g_tr g)) s`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_drv_int_core] THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+
+let S2N_RIO_RECM_PARTS = prove
+ (`!pc imp hs12 sm12 pkv ka kl cfg conn recvf sendf rctx sctx io iol inpf
+    outpf (live:H->(int64#num)list) (h:H) g hb d s.
+     s2n_rio_recm pc imp hs12 sm12 pkv ka kl cfg conn recvf sendf rctx sctx
+       io iol inpf outpf live h g hb d s
+     ==> s2n_int_bufs conn live h s /\ s2n_int_shape conn s /\
+         s2n_int_blobs conn live h s /\
+         s2n_int_hio conn live h (tls_ev_msgs (tls_g_tr g)) s`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_rio_recm; s2n_int_heap] THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[]);;
 
 let S2N_RIO_INV_MID_REC = prove
  (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
@@ -120,7 +192,17 @@ let S2N_RIO_INV_MID_REC = prove
      s2n_rio_recc pc ka kl mds mdr blkv aeadv cipv kv P cfg conn live h g s`,
   REPEAT GEN_TAC THEN
   REWRITE_TAC[s2n_drv_inv_mid; s2n_rio_recm; s2n_rio_recc] THEN
-  EQ_TAC THEN STRIP_TAC THEN ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[]);;
+  EQ_TAC THENL
+   [STRIP_TAC THEN
+    FIRST_ASSUM(fun th ->
+      if has_const_named "s2n_drv_int_core" (concl th) &&
+         not(is_conj (concl th))
+      then MP_TAC(MATCH_MP S2N_RIO_INT_CORE_PARTS th) else NO_TAC) THEN
+    STRIP_TAC;
+    STRIP_TAC] THEN
+  REPEAT CONJ_TAC THEN
+  FIRST [FIRST_ASSUM ACCEPT_TAC;
+         EXISTS_TAC `st:tls_server_state` THEN FIRST_ASSUM ACCEPT_TAC]);;
 
 (* ------------------------------------------------------------------------- *)
 (* The outcomes of the call of s2n_read_full_record from the head state.     *)
@@ -191,6 +273,7 @@ let s2n_rio_rdok = new_definition
     read (memory :> bytes32 (word_add conn
       (word s2n_connection__in__read_cursor))) s = word 0 /\
     hb = tls_g_hb g /\
+    s2n_rio_tie P g ty d p k /\
     tls_step P cfg fair_r fair_w g (s2n_rio_gf g k) OcFailed /\
     s2n_rio_recm pc imp hs12 sm12 pkv ka kl cfg conn recvf sendf rctx sctx
       io iol inpf outpf live h' (s2n_rio_g1 g ty d p k) hb d s /\
