@@ -680,12 +680,12 @@ let S2N_KT_CLOSURE2 = prove
          DISCH_THEN SUBST1_TAC THEN ASM_REWRITE_TAC[]]);;
 
 (* ------------------------------------------------------------------------- *)
-(* RS2 is RS for the types other than 2, and implies it for the type 2.      *)
+(* RS2 is RS for the types other than 2 and 3, and implies it for all.       *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_KT_RS2_EQ_RS = prove
  (`!mdr d nc cp cid csz cnid kv ptf P j c m c' m'.
-     ~(j = 2)
+     ~(j = 2) /\ ~(j = 3)
      ==> (S2N_KT_RS2 mdr d nc cp cid csz cnid kv ptf P j c m c' m' <=>
           S2N_KT_RS mdr d nc cp cid csz cnid kv ptf j c m c' m')`,
   REPEAT GEN_TAC THEN DISCH_TAC THEN
@@ -707,4 +707,8 @@ let S2N_KT_RS2_IMP_RS = prove
     EXISTS_TAC `ks:(int16#byte list)list` THEN
     EXISTS_TAC `MAP (\(g,k). tls_p_ptv P (tls_group_nid g) k) ks` THEN
     ASM_REWRITE_TAC[LENGTH_MAP];
-    ASM_SIMP_TAC[S2N_KT_RS2_EQ_RS]]);;
+    ASM_CASES_TAC `j = 3` THENL
+     [ASM_REWRITE_TAC[S2N_KT_RS2; S2N_KT_RS] THEN
+      CONV_TAC(DEPTH_CONV NUM_RED_CONV) THEN REWRITE_TAC[] THEN
+      STRIP_TAC THEN ASM_REWRITE_TAC[];
+      ASM_SIMP_TAC[S2N_KT_RS2_EQ_RS]]]);;

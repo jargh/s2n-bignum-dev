@@ -18,17 +18,22 @@
 (* primitives P of the model.                                                *)
 (*                                                                           *)
 (* WHAT THIS FILE STATES. S2N_KT_RS2 is S2N_KT_RS with one more parameter    *)
-(* P:tls_prims (after ptf) and the clause of the type 2 changed: the shares  *)
-(* ks of the hello are those of its extension, and the curve of the client   *)
-(* is the fold with the verdicts MAP (\(g,k). tls_p_ptv P (tls_group_nid g)  *)
-(* k) ks. The clauses of the other types are those of S2N_KT_RS              *)
-(* (S2N_KT_RS2_EQ_RS of s2n_chv2_kt_rs2_proof.ml: equal for j <> 2, and RS2  *)
-(* implies RS). The invariant S2N_KT_INV02 and the closure facts             *)
-(* S2N_KT_CLOSURE2 have the same change in their clause of the curve of the  *)
-(* client. The lemmas INIT, STEP, REACH, PURE and CLOSURE are those of       *)
-(* s2n_chv2_kt_spec.ml for the new relations, with names with 2 appended     *)
-(* (S2N_KT_STEP2, ..) and one more argument P after ptf. The definitions     *)
-(* that do not mention the summary are those of s2n_chv2_kt_spec.ml.         *)
+(* P:tls_prims (after ptf) and two clauses changed. Type 2: the shares ks of *)
+(* the hello are those of its extension, and the curve of the client is the  *)
+(* fold with the verdicts MAP (\(g,k). tls_p_ptv P (tls_group_nid g) k) ks.  *)
+(* Type 3 (signature_algorithms): the callback succeeds only if the list     *)
+(* decodes or is ignored, ~(s2n_get_sig_scheme_list (d 3) = NONE) (a list of *)
+(* more than 128 schemes does not decode and the callback fails). The        *)
+(* clauses of the other types are those of S2N_KT_RS (S2N_KT_RS2_EQ_RS of    *)
+(* s2n_chv2_kt_rs2_proof.ml: equal for j <> 2, 3; RS2 implies RS). The       *)
+(* invariant S2N_KT_INV02 has the same two changes (the curve of the client  *)
+(* from the step 2 on, the decoding of the list from the step 4 on, as its   *)
+(* last conjunct) and so have the closure facts S2N_KT_CLOSURE2 (the         *)
+(* decoding is their last conjunct). The lemmas INIT, STEP, REACH, PURE and  *)
+(* CLOSURE are those of s2n_chv2_kt_spec.ml for the new relations, with      *)
+(* names with 2 appended (S2N_KT_STEP2, ..) and one more argument P after    *)
+(* ptf. The definitions that do not mention the summary are those of         *)
+(* s2n_chv2_kt_spec.ml.                                                      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_kt_spec.ml";;
@@ -93,7 +98,8 @@ let S2N_KT_RS2 = new_definition
      ==> (s2n_elp_bytes_gcc13_O2 c 1412 1 <= 128
           ==> s2n_elp_bytes_gcc13_O2 c' 1412 1 <= 128) /\
          (!ss r. s2n_get_sig_scheme_list_gcc13_O2 (d 3) = SOME(SOME ss,r)
-                 ==> S2N_KT_SIGS ss c')) /\
+                 ==> S2N_KT_SIGS ss c') /\
+         ~(s2n_get_sig_scheme_list_gcc13_O2 (d 3) = NONE)) /\
     (j = 4
      ==> (s2n_elp_bytes_gcc13_O2 c 2383 1 = 0
           ==> s2n_elp_bytes_gcc13_O2 c' 2383 1 = 0) /\
@@ -217,7 +223,10 @@ let S2N_KT_INV02 = new_definition
             ?h r. s2n_get_server_name_gcc13_O2 (d 4) = SOME(h,r) /\
                   ~(h = []) /\ LENGTH h < 256)
           ==> s2n_elp_bytes_gcc13_O2 c 2128 1 =
-              s2n_elp_bytes_gcc13_O2 ccx 2128 1))`;;
+              s2n_elp_bytes_gcc13_O2 ccx 2128 1)) /\
+    (4 <= i
+     ==> (S2N_KT_PRES pt 3
+          ==> ~(s2n_get_sig_scheme_list_gcc13_O2 (d 3) = NONE)))`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The invariant of the loop with the bitmap.                                *)
@@ -424,6 +433,8 @@ let S2N_KT_CLOSURE_STMT2 =
                    ==> (ODD(s2n_elp_bytes_gcc13_O2 ccp 83 3 DIV
                             2 EXP s2n_extension_id_gcc13_O2 (iana j)) <=>
                         S2N_KT_PRES pt j)) /\
-              s2n_elp_bytes_gcc13_O2 ccp 2383 1 = 0`;;
+              s2n_elp_bytes_gcc13_O2 ccp 2383 1 = 0 /\
+              (S2N_KT_PRES pt 3
+               ==> ~(s2n_get_sig_scheme_list_gcc13_O2 (d 3) = NONE))`;;
 
 let S2N_KT_CLOSURE2 = assume_spec S2N_KT_CLOSURE_STMT2;;

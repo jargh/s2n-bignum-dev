@@ -106,7 +106,10 @@ let S2N_KW_INV02 = new_definition
             ?h r. s2n_get_server_name_gcc13_O2 (d 4) = SOME(h,r) /\
                   ~(h = []) /\ LENGTH h < 256)
           ==> s2n_elp_bytes_gcc13_O2 c 2128 1 =
-              s2n_elp_bytes_gcc13_O2 ccx 2128 1))`;;
+              s2n_elp_bytes_gcc13_O2 ccx 2128 1)) /\
+    (4 <= i
+     ==> (S2N_KT_PRES pt 3
+          ==> ~(s2n_get_sig_scheme_list_gcc13_O2 (d 3) = NONE)))`;;
 
 let S2N_KW_INV2 = new_definition
  `S2N_KW_INV2 (d:num->byte list) (ccx:num) (nc:num) (cp:num->int64)
