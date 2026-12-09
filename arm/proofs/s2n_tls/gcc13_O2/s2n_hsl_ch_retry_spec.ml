@@ -25,6 +25,10 @@
 (* - S2N_HCR_GROUPS: the groups of the two hellos are equal if both          *)
 (*   decode.                                                                 *)
 (*                                                                           *)
+(* - S2N_HCR_GROUPS1: the groups of the first hello, if they decode, are     *)
+(*   the groups of the second hello (which decode too): S2N_HCR_GROUPS       *)
+(*   without the decode of the second hello as a hypothesis.                 *)
+(*                                                                           *)
 (* - S2N_HCR_NAME: if the first hello has a server_name extension with       *)
 (*   data that are not empty (and the hello was decoded from a message of    *)
 (*   less than 2^32 bytes) the second has the same data.                     *)
@@ -70,6 +74,29 @@ let S2N_HCR_GROUPS_STMT =
     ==> gs1 = gs`;;
 
 let S2N_HCR_GROUPS = assume_spec S2N_HCR_GROUPS_STMT;;
+
+(* ========================================================================= *)
+(* The groups of the first hello, if they decode, are the groups of the      *)
+(* second hello, which decode too: the entry of the groups extension of      *)
+(* the first hello is not empty, so that the comparison of the entries       *)
+(* gives the same data in the second hello (S2N_HCR_GROUPS has the           *)
+(* decode of the second hello as a hypothesis).                              *)
+(* ========================================================================= *)
+
+let S2N_HCR_GROUPS1_STMT =
+ `!test (v1:int16) (r1:byte list) (sid1:byte list) (cs1:int16 list)
+   (m1:byte list) (e1:tls_exts option)
+   (v2:int16) (r2:byte list) (sid2:byte list) (cs2:int16 list)
+   (m2:byte list) (e2:tls_exts option) (gs1:int16 list).
+    s2n_pch_retry_ok_gcc13_O2 test
+      (s2n_pch_hview (ClientHello v1 r1 sid1 cs1 m1 e1))
+      (s2n_pch_hview (ClientHello v2 r2 sid2 cs2 m2 e2)) /\
+    tls_ch_groups (tls_ch_repair (ClientHello v1 r1 sid1 cs1 m1 e1)) =
+    SOME gs1
+    ==> tls_ch_groups (tls_ch_repair (ClientHello v2 r2 sid2 cs2 m2 e2)) =
+        SOME gs1`;;
+
+let S2N_HCR_GROUPS1 = assume_spec S2N_HCR_GROUPS1_STMT;;
 
 (* ------------------------------------------------------------------------- *)
 (* The server name of the two hellos.                                        *)

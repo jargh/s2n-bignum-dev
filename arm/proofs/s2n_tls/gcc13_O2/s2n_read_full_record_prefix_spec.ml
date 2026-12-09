@@ -312,6 +312,8 @@ let rfp_build (mk_label:term->term->term) (mk_frame:term->term) : term =
   let body = rfc_map
    (fun t -> t = `memory :> bytes(word_add (conn:int64) (word 1668),28)`)
    (fun _ -> `memory :> bytes(word_add (conn:int64) (word 1668),4)`) body in
+  let body = rfh_drop_conj (rfh_cr4_lhs s0)
+               (rfh_drop_conj (rfh_cr4_lhs s1) body) in
   let fv = frees body in
   let vs' = filter (fun v -> mem v fv) vs in
   let nv = subtract fv vs' in

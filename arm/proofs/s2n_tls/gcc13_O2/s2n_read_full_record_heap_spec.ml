@@ -80,17 +80,24 @@
 (* were after every outcome that does not fail to allocate.                  *)
 (*                                                                           *)
 (* A failure after a receive (the header incomplete, or the fragment         *)
-(* incomplete) keeps the rest of the connection: the client and server      *)
+(* incomplete) keeps the rest of the connection: the client and server       *)
 (* pointers cp and spp and the regions cr0 to cr9 of the bytes of the        *)
-(* connection outside the fields that the function writes (the regions are  *)
-(* those of the success branch; cr3 is the 4 bytes at s2n_connection__      *)
-(* header_in__alloced, before the blob of buffer_in, whose fields the heap   *)
-(* part of the postcondition gives). When the header parses badly (an       *)
-(* established version with a content type outside 20 to 23, or a version   *)
-(* that is not the expected one) the stream has the 5 bytes of the header   *)
-(* (5 <= hwc + ucnt + m) and, if the receive is not buffered (bit 21 of cfl *)
-(* clear) and bytes were received (m not 0), exactly the 5: the callback is *)
-(* asked only for the bytes that the header lacks.                          *)
+(* connection outside the fields that the function writes (the regions are   *)
+(* those of the success branch; cr3 is the 4 bytes at                        *)
+(* s2n_connection__header_in__alloced, before the blob of buffer_in, whose   *)
+(* fields the heap part of the postcondition gives; the 3 bytes of padding   *)
+(* at the end of the 40 bytes of the stuffer buffer_in, cr4 of the           *)
+(* statements of the files before, are not kept: the frames of the callees   *)
+(* cover the whole stuffer). The outcome of the header incomplete keeps      *)
+(* more: the stuffer in (bytes of it, cin), the status, the version bytes    *)
+(* (cv), the sequence number, the MAC state (macv) and the state of AWS-LC;  *)
+(* the stuffer in of the outcome of the fragment incomplete is the view of   *)
+(* the bytes received. When the header parses badly (an established version  *)
+(* with a content type outside 20 to 23, or a version that is not the        *)
+(* expected one) the stream has the 5 bytes of the header (5 <= hwc + ucnt + *)
+(* m) and, if the receive is not buffered (bit 21 of cfl clear) and bytes    *)
+(* were received (m not 0), exactly the 5: the callback is asked only for    *)
+(* the bytes that the header lacks.                                          *)
 (*                                                                           *)
 (* The stack window of the receive callback is a parameter cbw (with         *)
 (* 256 <= cbw): the callback contract s2n_recv_contract_of1 is at the        *)
@@ -162,6 +169,26 @@ let rec rfh_add_regions (seq:term) (f:term) : term =
 
 let seq_const = rator(rator `MAYCHANGE [X18] ,, MAYCHANGE [X19]`);;
 
+(* The equation of a term with the left side lhs is dropped from the        *)
+(* conjunctions that contain it (a conjunct that is such an equation)       *)
+
+let rec rfh_drop_conj (lhs:term) (t:term) : term =
+  match t with
+    Comb(Comb(Const("/\\",_),a),b) ->
+      if is_eq a && lhand a = lhs then rfh_drop_conj lhs b
+      else if is_eq b && lhand b = lhs then rfh_drop_conj lhs a
+      else mk_conj(rfh_drop_conj lhs a,rfh_drop_conj lhs b)
+  | Comb(l,r) -> mk_comb(rfh_drop_conj lhs l,rfh_drop_conj lhs r)
+  | Abs(v,b) -> mk_abs(v,rfh_drop_conj lhs b)
+  | _ -> t;;
+
+(* The 3 bytes at s2n_connection__buffer_in + 37 (cr4) are padding of the    *)
+(* 40 bytes of the stuffer buffer_in, which the frames of the callees (the   *)
+(* heap theorems) may write: they are not kept                               *)
+
+let rfh_cr4_lhs s =
+  rfh_at s `read (memory :> bytes(word_add conn (word 1709),3)) s`;;
+
 (* The rest of the connection, which the outcomes that return after a       *)
 (* receive keep (the frames of the callees are precise there): the client   *)
 (* and server pointers and the bytes of the connection outside the fields   *)
@@ -177,7 +204,6 @@ let rfh_kept_tm =
     read (memory :> bytes(word_add conn (word 592),1032)) s = cr1 /\
     read (memory :> bytes(word_add conn (word 1629),27)) s = cr2 /\
     read (memory :> bytes(word_add conn (word 1668),4)) s = cr3 /\
-    read (memory :> bytes(word_add conn (word 1709),3)) s = cr4 /\
     read (memory :> bytes(word_add conn (word 1752),40)) s = cr5 /\
     read (memory :> bytes(word_add conn (word 1796),300)) s = cr6 /\
     read (memory :> bytes(word_add conn (word 2104),16)) s = cr7 /\
@@ -505,6 +531,8 @@ let S2N_READ_FULL_RECORD_HEAP_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
   let body = rfc_map
    (fun t -> t = `memory :> bytes(word_add (conn:int64) (word 1668),28)`)
    (fun _ -> `memory :> bytes(word_add (conn:int64) (word 1668),4)`) body in
+  let body = rfh_drop_conj (rfh_cr4_lhs s0)
+               (rfh_drop_conj (rfh_cr4_lhs s1) body) in
   let fv = frees body in
   let vs' = filter (fun v -> mem v fv) vs in
   let nv = subtract fv vs' in

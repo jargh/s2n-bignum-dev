@@ -294,15 +294,15 @@ let S2N_HCR_SIDE = prove
   CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN CONV_TAC NUM_REDUCE_CONV);;
 
 (* ------------------------------------------------------------------------- *)
-(* The groups of the two hellos (S2N_HCR_GROUPS).                            *)
+(* The groups of the two hellos (S2N_HCR_GROUPS1, S2N_HCR_GROUPS).           *)
 (* ------------------------------------------------------------------------- *)
 
-let S2N_HCR_GROUPS = prove
- (S2N_HCR_GROUPS_STMT,
+let S2N_HCR_GROUPS1 = prove
+ (S2N_HCR_GROUPS1_STMT,
     REPEAT GEN_TAC THEN
     REWRITE_TAC[S2N_CHB_REPAIR_ACCESSORS] THEN
     DISCH_THEN(fun th -> MAP_EVERY (fun (n,x) -> LABEL_TAC n x)
-      (zip ["RETRY";"G1";"G2"] (CONJUNCTS th))) THEN
+      (zip ["RETRY";"G1"] (CONJUNCTS th))) THEN
     USE_THEN "G1" (fun g1 -> MP_TAC(MATCH_MP S2N_HCR_GROUPS_NE g1)) THEN
     DISCH_THEN(X_CHOOSE_THEN `d:byte list`
       (fun th -> MAP_EVERY (fun (n,x) -> LABEL_TAC n x)
@@ -332,11 +332,25 @@ let S2N_HCR_GROUPS = prove
              FIRST_ASSUM ACCEPT_TAC];
       ALL_TAC] THEN
     DISCH_THEN(LABEL_TAC "EXT2") THEN
-    USE_THEN "G1" (fun g1 -> USE_THEN "G2" (fun g2 ->
+    USE_THEN "G1" (fun g1 ->
       USE_THEN "EXT1" (fun x1 -> USE_THEN "EXT2" (fun x2 ->
-        MP_TAC(TRANS (SYM (REWRITE_RULE[tls_ch_groups; x1; tls_opt_decode] g1))
-                     (REWRITE_RULE[tls_ch_groups; x2; tls_opt_decode] g2))))))
-                       THEN
+        REWRITE_TAC[tls_ch_groups; x2; tls_opt_decode] THEN
+        ACCEPT_TAC(REWRITE_RULE[tls_ch_groups; x1; tls_opt_decode] g1)))));;
+
+let S2N_HCR_GROUPS = prove
+ (S2N_HCR_GROUPS_STMT,
+    REPEAT GEN_TAC THEN
+    DISCH_THEN(fun th -> MAP_EVERY (fun (n,x) -> LABEL_TAC n x)
+      (zip ["RETRY";"G1";"G2"] (CONJUNCTS th))) THEN
+    MP_TAC(ISPECL [`test:bool`; `v1:int16`; `r1:byte list`; `sid1:byte list`;
+      `cs1:int16 list`; `m1:byte list`; `e1:tls_exts option`; `v2:int16`;
+      `r2:byte list`; `sid2:byte list`; `cs2:int16 list`; `m2:byte list`;
+      `e2:tls_exts option`; `gs1:int16 list`] S2N_HCR_GROUPS1) THEN
+    ANTS_TAC THENL
+     [CONJ_TAC THENL [USE_THEN "RETRY" ACCEPT_TAC; USE_THEN "G1" ACCEPT_TAC];
+      ALL_TAC] THEN
+    DISCH_THEN(fun g12 -> USE_THEN "G2" (fun g2 ->
+      MP_TAC(TRANS (SYM g12) g2))) THEN
     REWRITE_TAC[option_INJ]);;
 
 (* ------------------------------------------------------------------------- *)
