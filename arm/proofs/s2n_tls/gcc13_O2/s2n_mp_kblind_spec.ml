@@ -229,6 +229,13 @@ let NIL_NOT_CCS = prove
  (`~(([]:tls_ev list) = [EvCcs F])`,
   MESON_TAC[NOT_CONS_NIL]);;
 
+let S2N_SRV_IO_RO_NIL = prove
+ (`!(conn:int64) (g:tls_ghost) (s:armstate).
+     tls_g_fl g = [] ==> s2n_srv_io_ro conn g s`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  REWRITE_TAC[s2n_srv_io_ro; LET_DEF; LET_END_DEF] THEN
+  ASM_REWRITE_TAC[NOT_CONS_NIL; NIL_NOT_CCS]);;
+
 let S2N_MP_HEAD_SPLIT = prove
  (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
     kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
@@ -253,7 +260,9 @@ let S2N_MP_HEAD_SPLIT = prove
     SUBGOAL_THEN `tls_g_S (g:tls_ghost) = tls_g_wire P g` ASSUME_TAC THENL
      [FIRST_ASSUM MATCH_MP_TAC THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
     ASM_REWRITE_TAC[NIL_NOT_CCS; S2N_SRV_FL_POS_NIL];
-    DISCH_TAC THEN ASM_REWRITE_TAC[NIL_NOT_CCS; S2N_SRV_FL_POS_NIL]]);;
+    DISCH_TAC THEN
+    ASM_REWRITE_TAC[NIL_NOT_CCS; S2N_SRV_FL_POS_NIL] THEN
+    MATCH_MP_TAC S2N_SRV_IO_RO_NIL THEN ASM_REWRITE_TAC[]]);;
 
 let S2N_MP_MID_SPLIT = prove
  (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
