@@ -735,7 +735,9 @@ let S2N_KT_PURE = assume_spec S2N_KT_PURE_STMT;;
 (* unless it was not or the hello has the extension; and the bits of the     *)
 (* bitmap of the requests received (the 3 bytes at 83) are those of the      *)
 (* extensions in the table of the hello, for the types that are requests     *)
-(* (not 14).                                                                 *)
+(* (not 14); and the last byte of the server name (at 2383) is 0, as at the  *)
+(* entry (no callback writes it: the server name callback copies at most 255 *)
+(* bytes).                                                                   *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_KT_CLOSURE_STMT =
@@ -813,6 +815,7 @@ let S2N_KT_CLOSURE_STMT =
               (!j. j < 20 /\ ~(j = 14)
                    ==> (ODD(s2n_elp_bytes_gcc13_O2 ccp 83 3 DIV
                             2 EXP s2n_extension_id_gcc13_O2 (iana j)) <=>
-                        S2N_KT_PRES pt j))`;;
+                        S2N_KT_PRES pt j)) /\
+              s2n_elp_bytes_gcc13_O2 ccp 2383 1 = 0`;;
 
 let S2N_KT_CLOSURE = assume_spec S2N_KT_CLOSURE_STMT;;

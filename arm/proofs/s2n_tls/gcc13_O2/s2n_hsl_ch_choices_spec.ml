@@ -145,8 +145,11 @@ let S2N_HCC_SUITE = assume_spec S2N_HCC_SUITE_STMT;;
 (* the supported_groups callback recorded (S2N_CHV2_PIECES with the splices  *)
 (* of the post, and the closure facts of the callbacks as hypotheses: slots, *)
 (* sc, cc as functions of the groups gs and shares zs of the hello). The     *)
-(* slots of the entry, oldc, are NULL for a first hello, and the curves of   *)
-(* the first hello after a HelloRetryRequest.                                *)
+(* slots of the entry, oldc j for j < 4, are NULL for a first hello, and the *)
+(* curves of the first hello after a HelloRetryRequest; oldc is not given    *)
+(* above 4 (the positions after the slots are other fields of the            *)
+(* connection), and the list of the curves of the policy has at most four    *)
+(* entries (the last hypothesis, val ecnt <= 4, of s2n_pol_ecc_le4).         *)
 (* ========================================================================= *)
 
 let S2N_HCC_GROUP_STMT =
@@ -177,8 +180,9 @@ let S2N_HCC_GROUP_STMT =
          ==> read (memory :> bytes64 (word_add ecurves (word (8 * i)))) s =
              ecv i /\
              read (memory :> bytes16 (ecv i)) s = eids i) /\
-    (!j. oldc j = word 0 \/
-         (j < val ecnt /\ oldc j = ecv j /\ MEM (eids j) gs)) /\
+    (!j. j < 4
+         ==> oldc j = word 0 \/
+             (j < val ecnt /\ oldc j = ecv j /\ MEM (eids j) gs)) /\
     word (s2n_elp_bytes_gcc13_O2 ccp 616 8) = p0 /\
     word (s2n_elp_bytes_gcc13_O2 ccp (616 + 8) 8) = p1 /\
     word (s2n_elp_bytes_gcc13_O2 ccp (616 + 16) 8) = p2 /\
@@ -213,7 +217,8 @@ let S2N_HCC_GROUP_STMT =
      (s2n_prch_splice_gcc13_O2 c1 0 900
        [596,8,val(if kd = 1 \/ kd = 2 then word 0
                   else if kd = 3 then cc else if kd = 4 then x2 else sc);
-        660,16,v2; 748,8,v3]) c2 s
+        660,16,v2; 748,8,v3]) c2 s /\
+    val ecnt <= 4
     ==> tls_group_legal cfg ch
           (read (memory :> bytes16
             (read (memory :> bytes64 (word_add conn (word 600))) s)) s) /\

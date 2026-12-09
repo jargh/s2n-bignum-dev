@@ -48,7 +48,9 @@
 (*    blocks: S2N_RIO_RECM_PARTS gives the shape and blobs facts).           *)
 (*  - s2n_rio_rdf: the outcomes of the call of s2n_read_full_record that     *)
 (*    return -1 (blocked on read, with the head invariant at the new ghost   *)
-(*    state; failed, not of the type blocked); s2n_rio_rdok: the outcome     *)
+(*    state; failed, not of the type blocked, with the configuration kept:  *)
+(*    s2n_cfg_ok and its block live, as the failed outcomes of the posts of  *)
+(*    the drivers have them); s2n_rio_rdok: the outcome                      *)
 (*    that returns 0 with a record in `in` (the type is stored at the        *)
 (*    record_type variable and the flag isSSLv2 is 0, on the stack of the    *)
 (*    caller: stackpointer is that of the entry of the function).            *)
@@ -235,7 +237,11 @@ let s2n_rio_rdf = new_definition
         P cfg conn recvf sendf rctx sctx io iol inpf outpf live h' g' s) \/
      (~s2n_drv_blocked_type
         (read (memory :> bytes32 (word_add tlsb (word tls_s2n_errno))) s) /\
-      tls_step P cfg fair_r fair_w g g' OcFailed))`;;
+      tls_step P cfg fair_r fair_w g g' OcFailed /\
+      s2n_cfg_ok pc conn s /\
+      MEM (read (memory :> bytes64
+             (word_add conn (word s2n_connection__config))) s,
+           s2n_config_size) (live h')))`;;
 
 let S2N_RIO_RD_POST_OF_RDF = prove
  (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)

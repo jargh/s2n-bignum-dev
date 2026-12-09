@@ -414,7 +414,7 @@ let S2N_HCR_OLDC = prove
  (S2N_HCR_OLDC_STMT,
     REPEAT GEN_TAC THEN
     DISCH_THEN(fun th -> MAP_EVERY (fun (n,x) -> LABEL_TAC n x)
-      (zip ["FRESH";"SHAPE";"GEQ";"OLDLT";"OLDGE";"CF1";"CF2";"CF3";"CPOL";
+      (zip ["FRESH";"SHAPE";"GEQ";"OLDLT";"CF1";"CF2";"CF3";"CPOL";
             "CF4";"ECNZ";"CF5";"CF6";"ECV"] (CONJUNCTS th))) THEN
     SUBGOAL_THEN `s2n_pol_curve_list conn s0 =
                   s2n_pol_arr ecurves (val (ecnt:byte)) s0`
@@ -446,12 +446,7 @@ let S2N_HCR_OLDC = prove
         REWRITE_TAC[p] THEN
         DISCH_THEN SUBST1_TAC THEN SIMP_TAC[]));
       ALL_TAC] THEN
-    X_GEN_TAC `j:num` THEN
-    ASM_CASES_TAC `4 <= j` THENL
-     [DISJ1_TAC THEN USE_THEN "OLDGE" (fun t -> ACCEPT_TAC(MP (SPEC `j:num` t)
-       (ASSUME `4 <= j`)));
-      ALL_TAC] THEN
-    SUBGOAL_THEN `j < 4` (LABEL_TAC "J4") THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+    X_GEN_TAC `j:num` THEN DISCH_THEN(LABEL_TAC "J4") THEN
     USE_THEN "OLDLT" (fun t -> USE_THEN "J4" (fun j4 ->
       LABEL_TAC "OJ" (MP (SPEC `j:num` t) j4))) THEN
     USE_THEN "FRESH" (fun f -> MP_TAC(REWRITE_RULE[s2n_int_fresh; LET_DEF;

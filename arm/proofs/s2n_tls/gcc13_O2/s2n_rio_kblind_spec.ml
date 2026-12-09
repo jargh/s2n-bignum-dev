@@ -49,7 +49,7 @@
 (*    TLS block, the errno location and (io,iol); the ghost state may differ *)
 (*    in the bytes read, the input left and the rest (R, rest, inp);         *)
 (*  - S2N_RIO_KBLIND_N, for every outcome: Kn alone is blind to the same     *)
-(*    regions and also to s2n_rio_wcp (the sequence numbers and the MAC      *)
+(*    regions and also to s2n_rio_wcp (the client's sequence number and MAC  *)
 (*    states of the two crypto parameter blocks) and to (ka,kl); the ghost   *)
 (*    state may also differ in the records read (ri).                        *)
 (* In both the live blocks at the state after may be those before and the    *)
@@ -188,8 +188,9 @@ let S2N_RIO_K_SPLIT = prove
 (* ------------------------------------------------------------------------- *)
 (* The regions that the read writes in the connection and the block of       *)
 (* buffer_in (s2n_rio_wrd), and in the crypto parameters when a record is    *)
-(* opened (s2n_rio_wcp: the MAC states and the sequence numbers of the       *)
-(* initial and of the secure block), as at the state s.                      *)
+(* opened (s2n_rio_wcp: the MAC state and the sequence number of the client  *)
+(* in the initial and in the secure block: a server reads the client's       *)
+(* records), as at the state s.                                              *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_rio_wrd = new_definition
@@ -198,7 +199,7 @@ let s2n_rio_wrd = new_definition
        s2n_connection__header_in_data_size;
      word_add conn (word s2n_connection__header_in__read_cursor),12;
      word_add conn (word s2n_connection__buffer_in),24;
-     word_add conn (word s2n_connection__buffer_in__read_cursor),13;
+     word_add conn (word s2n_connection__buffer_in__read_cursor),16;
      word_add conn (word s2n_connection__in),40;
      word_add conn (word s2n_connection__in_status),4;
      word_add conn (word s2n_connection__wire_bytes_in),8;
@@ -214,22 +215,45 @@ let s2n_rio_wrd = new_definition
 let s2n_rio_wcp = new_definition
  `s2n_rio_wcp (conn:int64) (s:armstate) : (int64#num)list =
     [word_add (read (memory :> bytes64
-       (word_add conn (word s2n_connection__initial))) s) (word 40),864;
+       (word_add conn (word s2n_connection__initial))) s)
+       (word s2n_crypto_parameters__client_record_mac),
+       s2n_crypto_parameters__client_record_mac_size;
      word_add (read (memory :> bytes64
-       (word_add conn (word s2n_connection__initial))) s) (word 936),16;
+       (word_add conn (word s2n_connection__initial))) s)
+       (word s2n_crypto_parameters__client_sequence_number),8;
      word_add (read (memory :> bytes64
-       (word_add conn (word s2n_connection__secure))) s) (word 40),864;
+       (word_add conn (word s2n_connection__secure))) s)
+       (word s2n_crypto_parameters__client_record_mac),
+       s2n_crypto_parameters__client_record_mac_size;
      word_add (read (memory :> bytes64
-       (word_add conn (word s2n_connection__secure))) s) (word 936),16]`;;
+       (word_add conn (word s2n_connection__secure))) s)
+       (word s2n_crypto_parameters__client_sequence_number),8]`;;
 
 (* ------------------------------------------------------------------------- *)
-(* The blindness of J to the regions W: J holds at every state s' whose     *)
-(* memory agrees with that of s on every byte outside W except the bytes    *)
-(* that are in the regions of the allocator and in no live block of h (the  *)
-(* callees of the read have MAYCHANGE (MAP .. regions) in their frames: the *)
-(* free bytes of the heap, and the block that the first receive allocates,  *)
-(* are not constrained by their postconditions, which keep the contents of  *)
-(* the live blocks). s2n_hsl_blind with W only is the case without regions. *)
+(* The bits that the read keeps of the byte after the first byte of the      *)
+(* version of the record in the stored ClientHello (conn + 3586): the read   *)
+(* sets its bit 0 (the version has been recorded) and keeps the others,      *)
+(* which s2n_int_fresh reads (bits 1, 2, 4, 5).                              *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_rio_bits = new_definition
+ `s2n_rio_bits (conn:int64) (s:armstate) (s':armstate) <=>
+    !i. 1 <= i /\ i < 8
+        ==> (bit i (read (memory :> bytes8 (word_add conn
+               (word (s2n_connection__client_hello__legacy_record_version +
+                      1)))) s') <=>
+             bit i (read (memory :> bytes8 (word_add conn
+               (word (s2n_connection__client_hello__legacy_record_version +
+                      1)))) s))`;;
+
+(* ------------------------------------------------------------------------- *)
+(* The blindness of J to the regions W: J holds at every state s' whose      *)
+(* memory agrees with that of s on every byte outside W except the bytes     *)
+(* that are in the regions of the allocator and in no live block of h (the   *)
+(* callees of the read have MAYCHANGE (MAP .. regions) in their frames: the  *)
+(* free bytes of the heap, and the block that the first receive allocates,   *)
+(* are not constrained by their postconditions, which keep the contents of   *)
+(* the live blocks). s2n_hsl_blind with W only is the case without regions.  *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_rio_blind = new_definition
@@ -248,7 +272,10 @@ let s2n_rio_blind = new_definition
 (* statement of the driver, the heap model h at s and h' at s' (the live     *)
 (* blocks of h are live in h'), the ghost states g and g' that differ only   *)
 (* in what the lemma allows, and the part s2n_mp_K of the head invariant at  *)
-(* s (which has the apartness of the blocks that the proof needs).           *)
+(* s with the heap and the buffers (s2n_int_heap, s2n_int_bufs: the head     *)
+(* invariant has them, and so has s2n_rio_recm), which give the apartness   *)
+(* of the blocks that the proof needs. The conclusion is conditional on the  *)
+(* bits that the read keeps (s2n_rio_bits).                                  *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_rio_kb_stmt (ghost:string) (conclusion:string) : term =
@@ -263,33 +290,38 @@ let s2n_rio_kb_stmt (ghost:string) (conclusion:string) : term =
          tls_g_S g' = tls_g_S g /\\ " ^ ghost ^ " \
          s2n_mp_K pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv \
            (cipv:num->int64->C option) kv P cfg conn recvf sendf rctx sctx \
-           io iol inpf outpf live h g s \
+           io iol inpf outpf live h g s /\\ \
+         s2n_int_heap pc cfg conn live h \
+           (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) s /\\ \
+         s2n_int_bufs conn live h s \
          ==> " ^ conclusion)));;
 
 let s2n_rio_kb_win =
   "word_sub stackpointer (word (sk + 130832)),sk + 130832; \
    tlsb,libs2n_tls_size; eloc,4; io,iol";;
 
-(* the outcomes that fail or block: seqp, the MAC states and (ka,kl) kept *)
+(* the outcomes that fail or block: seqp, the MAC states and (ka,kl) kept    *)
 
 let S2N_RIO_KBLIND_F_STMT =
   s2n_rio_kb_stmt "tls_g_ri g' = tls_g_ri g /\\"
    ("s2n_rio_blind \
-       (\\s'. s2n_rio_Kn pc imp hs12 sm12 P cfg conn recvf sendf rctx sctx \
+       (\\s'. s2n_rio_bits conn s s' ==> \
+              (s2n_rio_Kn pc imp hs12 sm12 P cfg conn recvf sendf rctx sctx \
                 live (h':H) g' s' /\\ \
-              s2n_rio_Ka pc pkv ka kl mds mdr blkv aeadv cipv kv P cfg \
+               s2n_rio_Ka pc pkv ka kl mds mdr blkv aeadv cipv kv P cfg \
                 conn g' s' /\\ \
-              s2n_rio_Kr P conn g' s') \
+               s2n_rio_Kr P conn g' s')) \
        (APPEND (s2n_rio_wrd conn s) [" ^ s2n_rio_kb_win ^ "]) \
        regions live h s");;
 
-(* every outcome: only the part Kn, blind also to the crypto parameters *)
-(* and AWS-LC's region                                                  *)
+(* every outcome: only the part Kn, blind also to the crypto parameters      *)
+(* and AWS-LC's region                                                       *)
 
 let S2N_RIO_KBLIND_N_STMT =
   s2n_rio_kb_stmt ""
    ("s2n_rio_blind \
-       (\\s'. s2n_rio_Kn pc imp hs12 sm12 P cfg conn recvf sendf rctx sctx \
+       (\\s'. s2n_rio_bits conn s s' ==> \
+              s2n_rio_Kn pc imp hs12 sm12 P cfg conn recvf sendf rctx sctx \
                 live (h':H) g' s') \
        (APPEND (s2n_rio_wrd conn s) \
           (APPEND (s2n_rio_wcp conn s) [" ^ s2n_rio_kb_win ^ "; ka,kl])) \

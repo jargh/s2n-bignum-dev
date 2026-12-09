@@ -132,14 +132,15 @@ let S2N_HCR_NAME = assume_spec S2N_HCR_NAME_STMT;;
 (* ------------------------------------------------------------------------- *)
 
 (* ========================================================================= *)
-(* The slots at conn + 616 of the entry state s0 (oldc j for j < 4, NULL     *)
-(* above) and the groups gs of the second hello: for the first hello they    *)
-(* are NULL (s2n_int_fresh with no hello in the messages) and for the second *)
-(* they are NULL or the curve j of the list of the policy with its code      *)
-(* among the groups of the first hello, which are those of the second (the   *)
-(* hypothesis on c is S2N_HCR_GROUPS for the decoded first hello). The list  *)
-(* of the policy is read through the chain conn -> config -> policy -> ECC   *)
-(* preferences as in S2N_HCC_GROUP.                                          *)
+(* The slots at conn + 616 of the entry state s0 (oldc j for j < 4: the      *)
+(* function oldc is not given above 4, where the positions are other         *)
+(* fields of the connection) and the groups gs of the second hello: for      *)
+(* the first hello they are NULL (s2n_int_fresh with no hello in the         *)
+(* messages) and for the second they are NULL or the curve j of the list     *)
+(* of the policy with its code among the groups of the first hello, which    *)
+(* are those of the second (the hypothesis on c is S2N_HCR_GROUPS for the    *)
+(* decoded first hello). The list of the policy is read through the chain    *)
+(* conn -> config -> policy -> ECC preferences as in S2N_HCC_GROUP.          *)
 (* ========================================================================= *)
 
 let S2N_HCR_OLDC_STMT =
@@ -156,7 +157,6 @@ let S2N_HCR_OLDC_STMT =
                (word_add conn
                  (word(s2n_connection__kex_params__mutually_supported_curves +
                        8 * j)))) s0) /\
-    (!j. 4 <= j ==> oldc j = word 0) /\
     read (memory :> bytes64 (word_add conn (word 8))) s0 = config /\
     read (memory :> bytes64 (word_add conn (word 16))) s0 = override /\
     read (memory :> bytes64 (word_add config (word 96))) s0 = cpolicy /\
@@ -169,7 +169,8 @@ let S2N_HCR_OLDC_STMT =
          ==> read (memory :> bytes64 (word_add ecurves (word (8 * i)))) s0 =
              ecv i /\
              read (memory :> bytes16 (ecv i)) s0 = eids i)
-    ==> !j. oldc j = word 0 \/
-            (j < val ecnt /\ oldc j = ecv j /\ MEM (eids j) gs)`;;
+    ==> !j. j < 4
+            ==> oldc j = word 0 \/
+                (j < val ecnt /\ oldc j = ecv j /\ MEM (eids j) gs)`;;
 
 let S2N_HCR_OLDC = assume_spec S2N_HCR_OLDC_STMT;;

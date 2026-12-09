@@ -1642,8 +1642,185 @@ let S2N_HCC_GROUP_AUX = prove
         THEN
       DISCH_THEN ACCEPT_TAC]]);;
 
-let S2N_HCC_GROUP = prove
- (S2N_HCC_GROUP_STMT,
+(* ------------------------------------------------------------------------- *)
+(* The slots below four of the connection are all that the entry gives (the  *)
+(* other positions of the function oldc are other fields).                   *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HCC_SLOT_CLAMP = prove
+ (`!nc (cp:num->int64) (cid:num->int16) (gs:int16 list) (oldc:num->int64) j.
+     j < 4
+     ==> s2n_sg_curve_slot_gcc13_O2 nc cp cid gs
+           (\i. if i < 4 then oldc i else word 0) j =
+         s2n_sg_curve_slot_gcc13_O2 nc cp cid gs oldc j`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[s2n_sg_curve_slot_gcc13_O2] THEN
+  ASM_REWRITE_TAC[]);;
+
+let S2N_HCC_FIRST_CONG = prove
+ (`!n (P:num->bool) (Q:num->bool).
+     (!i. i < n ==> (P i <=> Q i))
+     ==> s2n_key_share_first_gcc13_O2 n P = s2n_key_share_first_gcc13_O2 n Q`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[s2n_key_share_first_gcc13_O2] THEN
+  SUBGOAL_THEN `!i. i < n /\ (P:num->bool) i <=> i < n /\ (Q:num->bool) i`
+    (fun th -> REWRITE_TAC[th]) THEN
+  ASM_MESON_TAC[]);;
+
+let S2N_HCC_KSTEP_CONG = prove
+ (`!nc (cp:num->int64) (cid:num->int16) (csz:num->byte) (c1:num->int64)
+    (c2:num->int64) (cc:int64) (e:int16#byte list#bool).
+     (!j. j < nc ==> c1 j = c2 j)
+     ==> s2n_key_share_curve_step_gcc13_O2 nc cp cid csz c1 cc e =
+         s2n_key_share_curve_step_gcc13_O2 nc cp cid csz c2 cc e`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  SPEC_TAC(`e:int16#byte list#bool`,`e:int16#byte list#bool`) THEN
+  REWRITE_TAC[FORALL_PAIR_THM] THEN
+  MAP_EVERY X_GEN_TAC [`g:int16`; `k:byte list`; `b:bool`] THEN
+  REWRITE_TAC[s2n_key_share_curve_step_gcc13_O2; LET_DEF; LET_END_DEF] THEN
+  SUBGOAL_THEN
+   `s2n_key_share_first_gcc13_O2 nc
+      (\j. (cp:num->int64) j = cc \/ ~((c1:num->int64) j = word 0) /\
+           (cid:num->int16) j = g) =
+    s2n_key_share_first_gcc13_O2 nc
+      (\j. (cp:num->int64) j = cc \/ ~((c2:num->int64) j = word 0) /\
+           (cid:num->int16) j = g)`
+   (fun th -> REWRITE_TAC[th]) THEN
+  MATCH_MP_TAC S2N_HCC_FIRST_CONG THEN BETA_TAC THEN ASM_MESON_TAC[]);;
+
+let S2N_HCC_KSC_CONG = prove
+ (`!nc (cp:num->int64) (cid:num->int16) (csz:num->byte) (c1:num->int64)
+    (c2:num->int64) (zs:(int16#byte list#bool)list) (cc:int64).
+     (!j. j < nc ==> c1 j = c2 j)
+     ==> s2n_key_share_curve_gcc13_O2 nc cp cid csz c1 cc zs =
+         s2n_key_share_curve_gcc13_O2 nc cp cid csz c2 cc zs`,
+  REPEAT GEN_TAC THEN DISCH_THEN(LABEL_TAC "H") THEN
+  SPEC_TAC(`cc:int64`,`cc:int64`) THEN
+  SPEC_TAC(`zs:(int16#byte list#bool)list`,
+           `zs:(int16#byte list#bool)list`) THEN
+  LIST_INDUCT_TAC THEN REWRITE_TAC[s2n_key_share_curve_gcc13_O2] THEN
+  X_GEN_TAC `cc:int64` THEN
+  USE_THEN "H" (fun h ->
+    MP_TAC(MP (SPECL [`nc:num`; `cp:num->int64`; `cid:num->int16`;
+      `csz:num->byte`; `c1:num->int64`; `c2:num->int64`; `cc:int64`;
+      `h:int16#byte list#bool`] S2N_HCC_KSTEP_CONG) h)) THEN
+  DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
+  FIRST_X_ASSUM MATCH_ACCEPT_TAC);;
+
+let S2N_HCC_CHOICE_CONG = prove
+ (`!nc (c1:num->int64) (c2:num->int64).
+     (!j. j < nc ==> c1 j = c2 j)
+     ==> s2n_sg_curve_choice_gcc13_O2 nc c1 =
+         s2n_sg_curve_choice_gcc13_O2 nc c2`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[s2n_sg_curve_choice_gcc13_O2] THEN
+  SUBGOAL_THEN `!j. j < nc /\ ~((c1:num->int64) j = word 0) <=>
+                    j < nc /\ ~((c2:num->int64) j = word 0)`
+    (fun th -> REWRITE_TAC[th]) THENL
+   [ASM_MESON_TAC[]; ALL_TAC] THEN
+  COND_CASES_TAC THENL
+   [MP_TAC(ISPEC `\j. j < nc /\ ~((c2:num->int64) j = word 0)` MINIMAL) THEN
+    BETA_TAC THEN ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+    ASM_MESON_TAC[];
+    REWRITE_TAC[]]);;
+
+(* ========================================================================= *)
+(* S2N_HCC_GROUP_ALL is the statement of S2N_HCC_GROUP with the function     *)
+(* oldc given at every position and no bound on the number of the curves     *)
+(* of the policy. The statement of the spec gives oldc only at j < 4 (a      *)
+(* caller's function is the bytes of the connection from 616 on, which       *)
+(* are other fields above the four slots) and has val ecnt <= 4: the         *)
+(* clamp of oldc to NULL above 4 gives the hypotheses of the original,       *)
+(* and with at most four curves the choice of the curve and the curve of     *)
+(* the key share read the slots below 4 only (the congruence lemmas).        *)
+(* ========================================================================= *)
+
+let S2N_HCC_GROUP_ALL_STMT =
+ `!(pc:num) (imp:string->int64) (hs12:num) (sm12:num)
+   (pkv:num->int64->num option) (ka:int64) (kl:num)
+   (cfg:tls_cfg) (ch:tls_client_hello) (body:byte list) (gs:int16 list)
+   (ecnt:byte) (ecv:num->int64) (eids:num->int16) (oldc:num->int64)
+   (csz:num->byte) (zs:(int16#byte list#bool)list)
+   (sc:int64) (skg:int64) (cc:int64) (ckg:int64) (ckm:int64) (x2:int64)
+   (kd:num) (p0:int64) (p1:int64) (p2:int64) (p3:int64)
+   (d0:int16) (d1:int16) (d2:int16) (d3:int16) (idv:num) (cnt:byte)
+   (gp:int64) (cid:int16) (config:int64) (override:int64) (cpolicy:int64)
+   (pol:int64) (eccp:int64) (ecurves:int64) (sm:int32) (conn:int64)
+   (c1:num) (c2:num) (v2:num) (v3:num) (ccp:num) (s:armstate).
+    tls_msg_ch (tls_handshake (word 1:byte,body)) = SOME ch /\
+    tls_ch_groups ch = SOME gs /\
+    s2n_cfg_rel pkv ka kl conn cfg s /\
+    s2n_pol_closed pc conn s /\
+    s2n_srv_env pc imp hs12 sm12 s /\
+    read (memory :> bytes64 (word_add conn (word 8))) s = config /\
+    read (memory :> bytes64 (word_add conn (word 16))) s = override /\
+    read (memory :> bytes64 (word_add config (word 96))) s = cpolicy /\
+    pol = (if override = word 0 then cpolicy else override) /\
+    read (memory :> bytes64 (word_add pol (word 40))) s = eccp /\
+    read (memory :> bytes8 eccp) s = ecnt /\
+    read (memory :> bytes64 (word_add eccp (word 8))) s = ecurves /\
+    (!i. i < val ecnt
+         ==> read (memory :> bytes64 (word_add ecurves (word (8 * i)))) s =
+             ecv i /\
+             read (memory :> bytes16 (ecv i)) s = eids i) /\
+    (!j. oldc j = word 0 \/
+         (j < val ecnt /\ oldc j = ecv j /\ MEM (eids j) gs)) /\
+    word (s2n_elp_bytes_gcc13_O2 ccp 616 8) = p0 /\
+    word (s2n_elp_bytes_gcc13_O2 ccp (616 + 8) 8) = p1 /\
+    word (s2n_elp_bytes_gcc13_O2 ccp (616 + 16) 8) = p2 /\
+    word (s2n_elp_bytes_gcc13_O2 ccp (616 + 24) 8) = p3 /\
+    word (s2n_elp_bytes_gcc13_O2 ccp 600 8) = sc /\
+    word (s2n_elp_bytes_gcc13_O2 ccp 648 8) = cc /\
+    s2n_elp_bytes_gcc13_O2 ccp 4 900 = c1 /\
+    (!j. j < 4
+         ==> word (s2n_elp_bytes_gcc13_O2 ccp (616 + 8 * j) 8) =
+             s2n_sg_curve_slot_gcc13_O2 (val ecnt) ecv eids gs oldc j) /\
+    (sc = word 0 \/
+     sc = s2n_sg_curve_choice_gcc13_O2 (val ecnt)
+            (s2n_sg_curve_slot_gcc13_O2 (val ecnt) ecv eids gs oldc)) /\
+    skg = word 0 /\ ckg = word 0 /\
+    cc = s2n_key_share_curve_gcc13_O2 (val ecnt) ecv eids csz
+          (s2n_sg_curve_slot_gcc13_O2 (val ecnt) ecv eids gs oldc)
+          (word 0) zs /\
+    x2 = s2n_sks_slot_gcc13_O2 p0 p1 p2 p3 d0 d1 d2 d3
+          (s2n_sks_group_gcc13_O2 p0 p1 p2 p3 d0 d1 d2 d3 idv (val cnt)) /\
+    kd = s2n_sks_kind_gcc13_O2
+          ((sc = word 0 <=> skg = word 0) \/ config = word 0 \/
+           override = word 0 /\ cpolicy = word 0)
+          ckg ckm skg
+          (~(gp = word 0) /\
+           s2n_sks_index_gcc13_O2 p0 p1 p2 p3 d0 d1 d2 d3 idv (val cnt) <
+           val cnt)
+          cc (cid = s2n_sks_group_gcc13_O2 p0 p1 p2 p3 d0 d1 d2 d3 idv
+                     (val cnt)) /\
+    s2n_prch_sel_ok_gcc13_O2 sc skg kd sm /\
+    ~(config = word 0) /\ ~(override = word 0 /\ cpolicy = word 0) /\
+    S2N_CHV2_PIECES conn
+     (s2n_prch_splice_gcc13_O2 c1 0 900
+       [596,8,val(if kd = 1 \/ kd = 2 then word 0
+                  else if kd = 3 then cc else if kd = 4 then x2 else sc);
+        660,16,v2; 748,8,v3]) c2 s
+    ==> tls_group_legal cfg ch
+          (read (memory :> bytes16
+            (read (memory :> bytes64 (word_add conn (word 600))) s)) s) /\
+        ~(read (memory :> bytes64 (word_add conn (word 600))) s = word 0) /\
+        ALL (\off. let p = read (memory :> bytes64
+                             (word_add conn (word off))) s in
+                   p = word 0 \/ MEM p (s2n_pol_curve_list conn s))
+            [s2n_connection__kex_params__server_ecc_evp_params;
+             s2n_connection__kex_params__client_ecc_evp_params] /\
+        (let msc = s2n_connection__kex_params__mutually_supported_curves in
+         ALL (\j. let p = read (memory :> bytes64
+                            (word_add conn (word(msc + 8 * j)))) s in
+                  p = word 0 \/
+                  (j < LENGTH (s2n_pol_curve_list conn s) /\
+                   p = EL j (s2n_pol_curve_list conn s) /\
+                   tls_opt_all
+                    (\ch. tls_opt_all
+                          (\gs. MEM (read (memory :> bytes16 p) s) gs)
+                          (tls_ch_groups ch))
+                    (tls_msg_ch (tls_handshake (word 1:byte,body)))))
+             [0;1;2;3])`;;
+
+let S2N_HCC_GROUP_ALL = prove
+ (S2N_HCC_GROUP_ALL_STMT,
   REPEAT GEN_TAC THEN DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
   FIRST_X_ASSUM(LABEL_TAC "ECURVES" o check (fun th ->
     is_forall(concl th) && free_in `ecurves:int64` (concl th))) THEN
@@ -1796,6 +1973,72 @@ let S2N_HCC_GROUP = prove
     TRY(USE_THEN "OLDC" ACCEPT_TAC) THEN TRY(USE_THEN "SLOTS" ACCEPT_TAC) THEN
     TRY(USE_THEN "GL" (ACCEPT_TAC o CONJUNCT1)) THEN
     TRY(USE_THEN "GL" (ACCEPT_TAC o CONJUNCT2));
+    DISCH_THEN ACCEPT_TAC]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The group with the slots given below 4 (S2N_HCC_GROUP).                   *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HCC_GROUP = prove
+ (S2N_HCC_GROUP_STMT,
+  REPEAT GEN_TAC THEN DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+  FIRST_X_ASSUM(LABEL_TAC "OLDC" o check (fun th ->
+    is_forall(concl th) && free_in `oldc:num->int64` (concl th) &&
+    free_in `gs:int16 list` (concl th) &&
+    not(free_in `ccp:num` (concl th)))) THEN
+  FIRST_X_ASSUM(LABEL_TAC "SLOTS" o check (fun th ->
+    is_forall(concl th) && free_in `ccp:num` (concl th) &&
+    free_in `oldc:num->int64` (concl th))) THEN
+  FIRST_X_ASSUM(LABEL_TAC "LE4" o check (fun th ->
+    try concl th = `val (ecnt:byte) <= 4` with _ -> false)) THEN
+  SUBGOAL_THEN
+   `!j. j < val (ecnt:byte)
+        ==> s2n_sg_curve_slot_gcc13_O2 (val ecnt) ecv eids gs
+              (\i. if i < 4 then (oldc:num->int64) i else word 0) j =
+            s2n_sg_curve_slot_gcc13_O2 (val ecnt) ecv eids gs oldc j`
+    (LABEL_TAC "SEQ") THENL
+   [X_GEN_TAC `j:num` THEN DISCH_TAC THEN
+    MATCH_MP_TAC S2N_HCC_SLOT_CLAMP THEN
+    USE_THEN "LE4" (fun le4 -> MP_TAC le4 THEN MP_TAC(ASSUME
+      `j < val (ecnt:byte)`)) THEN ARITH_TAC;
+    ALL_TAC] THEN
+  MP_TAC(CONV_RULE(DEPTH_CONV BETA_CONV)
+    (INST [`(\i. if i < 4 then (oldc:num->int64) i else word 0)`,
+           `oldc:num->int64`] (SPEC_ALL S2N_HCC_GROUP_ALL))) THEN
+  ANTS_TAC THENL
+   [REPEAT CONJ_TAC THEN TRY(FIRST_ASSUM ACCEPT_TAC) THEN
+    FIRST
+     [(* the slots of the entry *)
+      X_GEN_TAC `j:num` THEN COND_CASES_TAC THENL
+       [USE_THEN "OLDC" (fun th ->
+          ACCEPT_TAC(MP (SPEC `j:num` th) (ASSUME `j < 4`)));
+        REWRITE_TAC[]];
+      (* the slots recorded *)
+      X_GEN_TAC `j:num` THEN DISCH_TAC THEN
+      USE_THEN "SLOTS" (fun th ->
+        MP_TAC(MP (SPEC `j:num` th) (ASSUME `j < 4`))) THEN
+      MP_TAC(MP (SPECL [`val (ecnt:byte)`; `ecv:num->int64`;
+        `eids:num->int16`; `gs:int16 list`; `oldc:num->int64`; `j:num`]
+        S2N_HCC_SLOT_CLAMP) (ASSUME `j < 4`)) THEN
+      DISCH_THEN(fun b -> DISCH_THEN(fun a -> ACCEPT_TAC(TRANS a (SYM b))));
+      (* the choice of the curve *)
+      MP_TAC(SPECL [`val (ecnt:byte)`;
+        `s2n_sg_curve_slot_gcc13_O2 (val (ecnt:byte)) ecv eids gs
+           (\i. if i < 4 then (oldc:num->int64) i else word 0)`;
+        `s2n_sg_curve_slot_gcc13_O2 (val (ecnt:byte)) ecv eids gs oldc`]
+        S2N_HCC_CHOICE_CONG) THEN
+      ANTS_TAC THENL [USE_THEN "SEQ" ACCEPT_TAC; ALL_TAC] THEN
+      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN FIRST_ASSUM ACCEPT_TAC;
+      (* the curve of the key share *)
+      MP_TAC(SPECL [`val (ecnt:byte)`; `ecv:num->int64`; `eids:num->int16`;
+        `csz:num->byte`;
+        `s2n_sg_curve_slot_gcc13_O2 (val (ecnt:byte)) ecv eids gs
+           (\i. if i < 4 then (oldc:num->int64) i else word 0)`;
+        `s2n_sg_curve_slot_gcc13_O2 (val (ecnt:byte)) ecv eids gs oldc`;
+        `zs:(int16#byte list#bool)list`; `word 0:int64`]
+        S2N_HCC_KSC_CONG) THEN
+      ANTS_TAC THENL [USE_THEN "SEQ" ACCEPT_TAC; ALL_TAC] THEN
+      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN FIRST_ASSUM ACCEPT_TAC];
     DISCH_THEN ACCEPT_TAC]);;
 
 (* ------------------------------------------------------------------------- *)
