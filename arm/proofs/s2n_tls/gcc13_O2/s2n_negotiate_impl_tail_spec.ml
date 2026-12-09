@@ -18,6 +18,7 @@ let () = List.iter (fun n -> ignore(layout n))
   ["s2n_tls13_secrets_clean"; "s2n_post_handshake_send"; "s2n_stuffer_resize";
    "s2n_connection__handshake__io";
    "s2n_connection__handshake__io__blob__size";
+   "s2n_connection__handshake__io__alloced";
    "s2n_connection_size"; "APPLICATION_DATA"];;
 
 (* ------------------------------------------------------------------------- *)
@@ -89,6 +90,7 @@ let S2N_IMR_PSEND_STMT = s2n_imr_mk_lift `240 <= n`
       read X0 s = conn /\ read X1 s = blocked /\
       read (memory :> bytes(ea,el)) s = ev /\
       heap_repr h s /\ tls_g_hb g = [] /\
+      tls_g_fl g = [] /\ tls_in_done P cfg g /\
       s2n_imt_done pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P
         cfg conn recvf sendf rctx sctx io iol inpf outpf live h g s`
  `\s. read PC s = returnaddress /\
@@ -97,6 +99,8 @@ let S2N_IMR_PSEND_STMT = s2n_imr_mk_lift `240 <= n`
       (?h'. heap_repr h' s /\ MEM (conn,s2n_connection_size) (live h') /\
             read (memory :> bytes32 (word_add conn
               (word s2n_connection__handshake__io__blob__size))) s = word 0 /\
+            ~bit 2 (read (memory :> bytes8 (word_add conn
+              (word s2n_connection__handshake__io__alloced))) s) /\
             s2n_imt_done pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
               kv P cfg conn recvf sendf rctx sctx io iol inpf outpf live h'
               g s)`;;
@@ -112,6 +116,8 @@ let S2N_IMR_RESIZE_STMT = s2n_imr_mk_lift `240 <= n`
       heap_repr h s /\
       read (memory :> bytes32 (word_add conn
         (word s2n_connection__handshake__io__blob__size))) s = word 0 /\
+      ~bit 2 (read (memory :> bytes8 (word_add conn
+        (word s2n_connection__handshake__io__alloced))) s) /\
       s2n_imt_done pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P
         cfg conn recvf sendf rctx sctx io iol inpf outpf live h g s`
  `\s. read PC s = returnaddress /\

@@ -60,7 +60,10 @@ let S2N_IMR_TAIL336_CALL2_TAC =
   S2N_IMR_ENV_AT 130832 128 THEN
   S2N_IMW_SLOT_FACTS_TAC s2n_imr_lits THEN
   S2N_IMW_G_SUB_TAC (ex,S2N_IMR_PSEND) (s2n_imr_il S2N_IMR_PSEND) 22 THEN
-  S2N_IMW_SLOT_FACTS_DROP;;
+  S2N_IMW_SLOT_FACTS_DROP THEN
+  (* the flags byte of handshake.io (not tainted) for the resize *)
+  ABBREV_TAC `iofl8:byte = read (memory :> bytes8
+                             (word_add conn (word 1908))) s22`;;
 
 (* s2n_stuffer_resize(&handshake.io, 0) (the bl at step 26)                  *)
 let S2N_IMR_TAIL336_CALL3_TAC =
