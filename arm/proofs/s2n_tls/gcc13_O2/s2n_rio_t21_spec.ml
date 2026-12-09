@@ -35,8 +35,11 @@
 (*    differs from that of the state at the label (the invariant inside the  *)
 (*    call, s2n_rio_rdok) only in the regions that the two calls write       *)
 (*    (s2n_rio_ah_w), with the contents that their statements give          *)
-(*    (s2n_rio_ah_after); the abstract part of the invariant at g1 and the   *)
-(*    heap are premises (the proof of the piece has them).                   *)
+(*    (s2n_rio_ah_after); the abstract part of the invariant at g1, the      *)
+(*    reads of g with the bytes sent equal to the wire (as at the label)     *)
+(*    and the heap are premises (the proof of the piece has them). Proved    *)
+(*    in s2n_rio_t21_head_proof.ml from the blindness of the memory part K   *)
+(*    of the invariant to these regions (S2N_RT21_KBLIND).                   *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_stmts_spec.ml";;
@@ -372,6 +375,7 @@ let S2N_RIO_ALERT_HEAD_STMT =
     mk_imp(list_mk_conj
       [s2n_rio_hyps; s2n_rt21_rdok;
        `s2n_rio_acc g (ty:byte) (d:byte list)`; `ty = word 21:byte`;
+       `tls_srv_reads P cfg g`; `tls_g_S g = tls_g_wire P g`;
        s2n_rt21_inv1; s2n_rt21_hok1;
        `(heap_repr:H->armstate->bool) (h':H) s'`;
        `(MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,

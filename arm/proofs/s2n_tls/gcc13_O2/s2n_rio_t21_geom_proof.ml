@@ -822,13 +822,17 @@ let rec s2n_rt21p_nov3 (facts:thm list) (depth:int) (a:term) (b:term) : thm =
            s2n_rt21p_base_nov b1 k1 n1 k2 n2
        | _ -> failwith "base")
   with Failure _ ->
-  try (let (_,z,cth) = find (fun (s,_,_) -> aconv s a) !s2n_rt21p_cont in
-       let th = s2n_rt21p_nov3 facts (depth+1) b z in
-       CONJUNCT2 (MP (SPECL [b; a; z] S2N_RT21P_SUB_NONOV) (CONJ cth th)))
+  try (tryfind (fun (s,z,cth) ->
+         if aconv s a then
+           let th = s2n_rt21p_nov3 facts (depth+1) b z in
+           CONJUNCT2 (MP (SPECL [b; a; z] S2N_RT21P_SUB_NONOV) (CONJ cth th))
+         else failwith "cont") !s2n_rt21p_cont)
   with Failure _ ->
-  try (let (_,z,cth) = find (fun (s,_,_) -> aconv s b) !s2n_rt21p_cont in
-       let th = s2n_rt21p_nov3 facts (depth+1) a z in
-       CONJUNCT1 (MP (SPECL [a; b; z] S2N_RT21P_SUB_NONOV) (CONJ cth th)))
+  try (tryfind (fun (s,z,cth) ->
+         if aconv s b then
+           let th = s2n_rt21p_nov3 facts (depth+1) a z in
+           CONJUNCT1 (MP (SPECL [a; b; z] S2N_RT21P_SUB_NONOV) (CONJ cth th))
+         else failwith "cont") !s2n_rt21p_cont)
   with Failure _ ->
   try (match s2n_rt21p_base_off a with
          Some (bs,k,n,sz) ->
@@ -1251,7 +1255,7 @@ let s2n_rt21p_nov_hd (o2:int) (n2:int) : tactic =
        else NO_TAC) THEN
      DISCH_THEN ACCEPT_TAC);;
 
-let S2N_RT21P_WIPE_TAC : tactic =
+let S2N_RT21P_WIPE_SETUP_TAC : tactic =
   S2N_RT21P_SETUP_TAC THEN
   s2n_rt21p_hv (s2n_rt21p_pt ("val " ^ s2n_rt21p_hhwm ^ " <= 5"))
     (MATCH_MP_TAC LE_TRANS THEN
@@ -1347,7 +1351,10 @@ let S2N_RT21P_WIPE_TAC : tactic =
        DISCH_THEN(fun th -> ASSUME_TAC (CONJUNCT2 th)) THEN
        S2N_RT21P_NOV3_TAC]) THEN
   s2n_rt21p_nov_hd 1632 120 THEN s2n_rt21p_nov_hd 1792 4 THEN
-  s2n_rt21p_nov_hd 1808 2 THEN s2n_rt21p_nov_hd 1816 40 THEN
+  s2n_rt21p_nov_hd 1808 2 THEN s2n_rt21p_nov_hd 1816 40;;
+
+let S2N_RT21P_WIPE_TAC : tactic =
+  S2N_RT21P_WIPE_SETUP_TAC THEN
   REPEAT CONJ_TAC THENL
    [s2n_rt21p_acc; s2n_rt21p_acc;
     MATCH_MP_TAC S2N_RT21P_ALIGN_112 THEN s2n_rt21p_acc;
