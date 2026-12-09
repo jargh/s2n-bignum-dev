@@ -723,6 +723,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hssh_get_public_random_data_fair_proof.ml
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hssh_server_hello_send_kx_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hssh_sh_fair_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hssh_hrr_flags_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hssh_hrr_callbacks_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_parse_client_hello_keep_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_buffer_in_heap_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_buffer_in_heap_cbw_proof.ml";;
