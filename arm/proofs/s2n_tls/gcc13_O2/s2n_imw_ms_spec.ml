@@ -30,14 +30,15 @@
 (* under the frame of the call (s2n_ims_keep: the callbacks' region, the     *)
 (* output stuffer, the counters, the keys) and the rest (s2n_ims_rest), for  *)
 (* which a blindness lemma says that it holds again after the call:          *)
-(* S2N_IMS_BLIND (the buffers of the connection are as before) and           *)
+(* S2N_IMS_BLIND (the buffers of the connection are as before; proved in     *)
+(* s2n_imw_ms_blind_proof.ml, which the files of the cases need) and         *)
 (* S2N_IMS_BLIND_K4 (the output buffer is a new block of the allocator),     *)
-(* ASSUMED until the owner of the invariant proves them. Also assumed: the   *)
-(* bound of the number of protected records written (S2N_IMS_RO_BOUND),      *)
-(* copies of the discharge lemmas of the contracts of the record writer      *)
-(* (S2N_IMS_RWD3_DISCH, S2N_IMS_IOWA_DISCH) and of the encrypt functions of  *)
-(* the ciphers (S2N_IMS_ENC_AES_GCM, S2N_IMS_ENC_CHACHA), and facts of the   *)
-(* abstract machine about a message in flight (S2N_IMS_FLIGHT_FACTS,         *)
+(* ASSUMED until it is proved. Also assumed: the bound of the number of      *)
+(* protected records written (S2N_IMS_RO_BOUND), copies of the discharge     *)
+(* lemmas of the contracts of the record writer (S2N_IMS_RWD3_DISCH,         *)
+(* S2N_IMS_IOWA_DISCH) and of the encrypt functions of the ciphers           *)
+(* (S2N_IMS_ENC_AES_GCM, S2N_IMS_ENC_CHACHA), and facts of the abstract      *)
+(* machine about a message in flight (S2N_IMS_FLIGHT_FACTS,                  *)
 (* S2N_IMS_PROT_STATE, S2N_IMS_OUT_NONNIL). The proofs of these four facts,  *)
 (* with no hypothesis, are in s2n_imw_ms_pure_proof.ml (the files of the     *)
 (* cases and of the lift need that file, whose theorems replace the assumed  *)
@@ -395,10 +396,22 @@ let S2N_IMS_NOOP_STMT =
 (* The assumed lemmas.                                                       *)
 (* ------------------------------------------------------------------------- *)
 
-(* The blindness of the rest of the invariant to the message send, an        *)
-(* assumed lemma for the owner of the invariant: the call writes the         *)
-(* footprint listed and keeps the fields of the connection listed, among     *)
-(* them the blob fields of out, which the heap part of the rest reads.       *)
+(* The blindness of the rest of the invariant to the message send: the call  *)
+(* writes the footprint listed (the stack window, the thread-local block,    *)
+(* the local above the stack pointer, the error location, the callbacks'     *)
+(* region, the output stuffer and its blob, the sequence numbers of the two  *)
+(* blocks of crypto parameters and the memory of AWS-LC) and keeps the       *)
+(* fields of the connection listed, among them the blob fields of out, which *)
+(* the heap part of the rest reads. The bytes that are neither in the        *)
+(* footprint nor in the carved regions are as before, and so are the live    *)
+(* blocks other than the carved ones; bl lists the carved blocks: the        *)
+(* connection and the blocks of the callee, which are live (carves_ok: not   *)
+(* empty, not wrapping around the address space; the pointers of the live    *)
+(* blocks are distinct by the allocator model). The blob of out is not NULL  *)
+(* (S2N_IMS_BLIND_K4 is the lemma for the first message), and the local      *)
+(* above the stack pointer is apart from the first page. Proved in           *)
+(* s2n_imw_ms_blind_proof.ml (the files of the cases need that file, whose   *)
+(* theorem replaces the assumed one).                                        *)
 let S2N_IMS_BLIND_STMT =
  `!(n:num) (cbw:num)
     (pc:num) (imp:string->int64) (hs12:num) (sm12:num) (sk:num)
@@ -430,6 +443,14 @@ let S2N_IMS_BLIND_STMT =
        scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
      heap_repr h s /\
+     ~(read (memory :> bytes64 (word_add conn (word 1752))) s = word 0) /\
+     ALL (nonoverlapping (word_add stackpointer (word 120),4))
+       [tlsb,libs2n_tls_size; blocked,4; eloc,4; ka,kl; io,iol;
+        word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+        word 0,4096; ea,el; word(pc + 1016080),205832; word 0,1] /\
+     ALL (nonoverlapping (word_add stackpointer (word 120),4)) regions /\
+     s2n_hsee_carves_ok bl /\ MEM (conn,s2n_connection_size) bl /\
+     ALL (\x. MEM x (live h)) bl /\
      s2n_drv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv
        P cfg conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
      (!a:int64.
@@ -480,7 +501,9 @@ let S2N_IMS_BLIND = assume_spec S2N_IMS_BLIND_STMT;;
 (* The blindness of the rest of the invariant to the message send that       *)
 (* allocates the output buffer, an assumed lemma for the owner of the        *)
 (* invariant: the out stuffer is empty at s and has the fresh block (ob,nb)  *)
-(* at s'.                                                                    *)
+(* at s' (nb is below 2 EXP 32: the size fields are 32 bits wide); the       *)
+(* premises about the local above the stack pointer and about the carved     *)
+(* blocks are those of S2N_IMS_BLIND.                                        *)
 let S2N_IMS_BLIND_K4_STMT =
  `!(n:num) (cbw:num)
     (pc:num) (imp:string->int64) (hs12:num) (sm12:num) (sk:num)
@@ -512,6 +535,13 @@ let S2N_IMS_BLIND_K4_STMT =
        scv mpc ksz sko SIGN dps xv xo dhv dho rko ro tl tt /\
      P = s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps /\
      heap_repr h s /\
+     ALL (nonoverlapping (word_add stackpointer (word 120),4))
+       [tlsb,libs2n_tls_size; blocked,4; eloc,4; ka,kl; io,iol;
+        word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
+        word 0,4096; ea,el; word(pc + 1016080),205832; word 0,1] /\
+     ALL (nonoverlapping (word_add stackpointer (word 120),4)) regions /\
+     s2n_hsee_carves_ok bl /\ MEM (conn,s2n_connection_size) bl /\
+     ALL (\x. MEM x (live h)) bl /\
      read (memory :> bytes64 (word_add conn (word 1752))) s = word 0 /\
      s2n_drv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv
        P cfg conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
@@ -540,7 +570,7 @@ let S2N_IMS_BLIND_K4_STMT =
      read (memory :> bytes32 conn) s' = read (memory :> bytes32 conn) s /\
      read (memory :> bytes8 (word_add conn (word 1858))) s' =
      read (memory :> bytes8 (word_add conn (word 1858))) s /\
-     ~(ob = word 0) /\ MEM (ob,nb) (live h') /\
+     ~(ob = word 0) /\ nb < 2 EXP 32 /\ MEM (ob,nb) (live h') /\
      ALL (nonoverlapping (ob,nb)) (live h) /\ heap_repr h' s' /\
      read (memory :> bytes64 (word_add conn (word 1752))) s' = ob /\
      read (memory :> bytes32 (word_add conn (word 1760))) s' = word nb /\

@@ -872,7 +872,7 @@ let S2N_IMW_MESSAGE_SEND_STMT =
      ALL (nonoverlapping (word_add stackpointer (word 120),4))
        [tlsb,libs2n_tls_size; blocked,4; eloc,4; ka,kl; io,iol;
         word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
-        word 0,1; ea,el] /\
+        word 0,4096; ea,el] /\
      ALL (nonoverlapping (word_add stackpointer (word 120),4)) regions
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\

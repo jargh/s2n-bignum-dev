@@ -112,9 +112,26 @@ let glue_use (th:thm) (ant_tac:tactic) (extra_tac:tactic) : tactic =
     MATCH_MP_TAC ENSURES_PRECONDITION_THM THEN EXISTS_TAC pre THEN
     CONJ_TAC THENL [extra_tac; ACCEPT_TAC th2]);;
 
+(* the first byte of the first page: the case statements have it besides
+   the page (the lift has the page only) *)
+let glue_nov_page1 = prove
+ (`!(x:int64#num). nonoverlapping x (word 0:int64,4096)
+                   ==> nonoverlapping x (word 0:int64,1)`,
+  GEN_TAC THEN DISCH_TAC THEN
+  ONCE_REWRITE_TAC[S2N_NEGW_NONOV_SYM] THEN
+  MATCH_MP_TAC CONTAINED_NONOVERLAPPING THEN
+  EXISTS_TAC `(word 0:int64,4096)` THEN CONJ_TAC THENL
+   [MP_TAC(ISPECL [`word 0:int64`; `0`; `1`; `4096`] S2N_NEGW_CONTAINED_OFF)
+     THEN
+    REWRITE_TAC[WORD_ADD_0] THEN CONV_TAC NUM_REDUCE_CONV;
+    FIRST_ASSUM ACCEPT_TAC]);;
+
 let glue_ant_tac =
   RULE_ASSUM_TAC(fun th ->
     if ims_has "ALL" th then REWRITE_RULE[ALL] th else th) THEN
+  SUBGOAL_THEN `nonoverlapping (word_add (stackpointer:int64) (word 120),4)
+    (word 0:int64,1)` ASSUME_TAC THENL
+   [MATCH_MP_TAC glue_nov_page1 THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
   REWRITE_TAC[ALL] THEN ASM_REWRITE_TAC[];;
 
 let glue_inv_tac =

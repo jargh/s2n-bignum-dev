@@ -20,6 +20,7 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_keep.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_blind_proof.ml";;
 
 let ims_vs_ccs, ims_steps_ccs, inst_ccs =
   ims_plan (inst [`:L`,`:K`]
@@ -634,6 +635,20 @@ let ims_ini_fam_tm = `!off. off = 0 \/ off = 8 \/ off = 16 \/ off = 24 \/ off =
 let ims_blind_inst = s2n_imw_spec S2N_IMS_BLIND ["P",imwP; "h'",`h:H`;
   "bl",ccs_bl];;
 
+(* the antecedent of the blindness lemma: each conjunct is a fact of the
+   context, the equation of the parameters, the monotonicity of the live
+   blocks for the same heap, the data pointer of out (through its ghost), the
+   connection among the carved blocks, or the carved blocks as live blocks *)
+let ccs_blind_ant_tac : tactic =
+  REPEAT CONJ_TAC THEN
+  FIRST [FIRST_ASSUM ACCEPT_TAC; REFL_TAC;
+         GEN_TAC THEN DISCH_THEN ACCEPT_TAC;
+         (fun g -> (REWRITE_TAC[ims_find `read (memory :> bytes64 (word_add
+            (conn:int64) (word 1752))) (s:armstate) = odata` g] THEN
+            FIRST_ASSUM ACCEPT_TAC) g);
+         REWRITE_TAC[MEM] THEN NO_TAC;
+         REWRITE_TAC[ALL] THEN REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC];;
+
 let S2N_IMS_READ_BYTES16 = prove
  (`!(a:int64) (s:armstate).
      read (memory :> bytes16 a) s = word(read (memory :> bytes(a,2)) s)`,
@@ -1106,16 +1121,7 @@ let ims_succ_tac = EVERY [
     0` g)));
   (* the blindness lemma: the rest of the invariant *)
   MP_TAC ims_blind_inst THEN ANTS_TAC THENL
-   [REPEAT CONJ_TAC THENL
-     [FIRST_ASSUM ACCEPT_TAC; REFL_TAC; FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM
-       ACCEPT_TAC;
-      FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
-      GEN_TAC THEN DISCH_THEN ACCEPT_TAC;
-      FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
-        FIRST_ASSUM ACCEPT_TAC;
-      FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
-        FIRST_ASSUM ACCEPT_TAC;
-      FIRST_ASSUM ACCEPT_TAC];
+   [ccs_blind_ant_tac;
     DISCH_THEN(LABEL_TAC "rest")];
   (* the abstract state after the record *)
   ims_dera(fun g ->
