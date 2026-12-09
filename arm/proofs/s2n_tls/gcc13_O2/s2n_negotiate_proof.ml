@@ -155,7 +155,10 @@ let negw_pick_esc = DISJ2_TAC THEN DISJ2_TAC THEN DISJ1_TAC;;
 let negw_pick_wfail = DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ1_TAC;;
 
 let negw_pick_wfail2 =
-  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC;;
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ1_TAC;;
+
+let negw_pick_ufail =
+  DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ2_TAC;;
 
 let negw_pick_ret = DISJ2_TAC THEN DISJ1_TAC;;
 
@@ -237,6 +240,11 @@ let negw_stage2_caseWfail =
    [negw_pick_wfail THEN FIRST_ASSUM ACCEPT_TAC;
     negw_impl_frame_tac NEGW_CC_IDEM];;
 
+let negw_stage2_caseUfail =
+  CONJ_TAC THENL
+   [negw_pick_ufail THEN FIRST_ASSUM ACCEPT_TAC;
+    negw_impl_frame_tac NEGW_CC_IDEM];;
+
 let negw_stage2_prem3 =
   REPEAT GEN_TAC THEN BETA_TAC THEN STRIP_TAC THEN
   (FIRST_ASSUM(fun th ->
@@ -244,7 +252,8 @@ let negw_stage2_prem3 =
        STRIP_ASSUME_TAC(REWRITE_RULE[s2n_negw_mid1] th)
      else NO_TAC)) THEN
   negw_stage2_common THENL
-   [negw_stage2_caseA; negw_stage2_caseEsc; negw_stage2_caseWfail];;
+   [negw_stage2_caseA; negw_stage2_caseEsc; negw_stage2_caseWfail;
+    negw_stage2_caseUfail];;
 
 let S2N_NEGW_STAGE2 = prove(S2N_NEGW_STAGE2_STMT,
   REPEAT GEN_TAC THEN STRIP_TAC THEN negw_flip_P_tac THEN
