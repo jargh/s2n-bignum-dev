@@ -408,6 +408,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extract_master_secret_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extract_early_secret_for_schedule_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_extract_secret_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_derive_secret_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_derive_secret_ext_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_secrets_get_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_tls13_secrets_clean_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ecc_evp_read_params_point_proof.ml";;

@@ -49,9 +49,11 @@
 (* receive handler (s2n_srv_inv_pend_in) without: the abstract part (it      *)
 (* reads no memory), the stuffers (s2n_int_bufs, s2n_int_shape,              *)
 (* s2n_int_blobs, the pending input s2n_srv_pending_in, the relation         *)
-(* s2n_srv_in_rel of the cursors of the stuffers and the position            *)
-(* s2n_srv_pos_ok (two fields of the connection: the head has it, D1b-vi),   *)
-(* the state of handshake.io s2n_srv_io_state and s2n_srv_hs_in, the record  *)
+(* s2n_srv_in_rel of the cursors of the stuffers, the position               *)
+(* s2n_srv_pos_ok (two fields of the connection: the head has it, D1b-vi)    *)
+(* and the status of the record s2n_srv_in_status (the field in_status, 0 at *)
+(* a head: D1b-xi, which also gives the head S = wire), the state of         *)
+(* handshake.io s2n_srv_io_state and s2n_srv_hs_in, the record               *)
 (* s2n_drv_in_rec and s2n_drv_buf_in). The split theorems below say that,    *)
 (* and are proved from the definitions.                                      *)
 (* ========================================================================= *)
@@ -233,20 +235,25 @@ let S2N_MP_HEAD_SPLIT = prove
     (live:H->(int64#num)list) (h:H) g s.
      s2n_drv_head pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P
        cfg conn recvf sendf rctx sctx io iol inpf outpf live h g s <=>
-     tls_g_fl g = [] /\
+     tls_g_fl g = [] /\ tls_g_S g = tls_g_wire P g /\
      tls_inv_abs P cfg g /\ tls_head_ok P cfg g /\
      s2n_mp_K pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
        conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
      s2n_srv_pending_in conn s = tls_g_rest g /\
      s2n_srv_in_rel conn s /\ s2n_srv_pos_ok conn s /\
+     s2n_srv_in_status conn s /\
      s2n_int_bufs conn live h s /\ s2n_int_shape conn s /\
      s2n_int_blobs conn live h s /\
      s2n_srv_io_state conn (tls_g_fl g) (tls_g_hb g) s`,
   REPEAT GEN_TAC THEN
   REWRITE_TAC[s2n_drv_head; s2n_drv_inv; s2n_drv_core; s2n_drv_mem;
               s2n_drv_int_core; S2N_MP_INT_HEAP_SPLIT; s2n_mp_K] THEN
-  EQ_TAC THEN DISCH_TAC THEN
-  ASM_REWRITE_TAC[NIL_NOT_CCS; S2N_SRV_FL_POS_NIL]);;
+  EQ_TAC THENL
+   [STRIP_TAC THEN
+    SUBGOAL_THEN `tls_g_S (g:tls_ghost) = tls_g_wire P g` ASSUME_TAC THENL
+     [FIRST_ASSUM MATCH_MP_TAC THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    ASM_REWRITE_TAC[NIL_NOT_CCS; S2N_SRV_FL_POS_NIL];
+    DISCH_TAC THEN ASM_REWRITE_TAC[NIL_NOT_CCS; S2N_SRV_FL_POS_NIL]]);;
 
 let S2N_MP_MID_SPLIT = prove
  (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
