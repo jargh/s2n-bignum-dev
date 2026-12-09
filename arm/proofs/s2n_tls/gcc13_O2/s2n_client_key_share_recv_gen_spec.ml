@@ -21,13 +21,14 @@
 (* the curve and KEM group kept so far, and the slots of the mutually        *)
 (* supported curves and hybrid groups); the structures reached through the   *)
 (* configuration (its security policy, the ECC and KEM preferences with the  *)
-(* curves and the groups) lie in the library's data or in the second region  *)
-(* (xa,xl) of the contract and have the contents that the environment        *)
-(* hypothesis gives in every state in which the image, the library's data,   *)
-(* (xa,xl) and the region (ea,el) have their contents, as for the send       *)
-(* callback of key_share (s2n_server_key_share_send_gen_spec.ml). The        *)
-(* contracts of AWS-LC, malloc and free are those of the theorem of the      *)
-(* function, with 3072 bytes of stack of the library.                        *)
+(* curves and the groups) lie in the image, in the library's data or in the  *)
+(* second region (xa,xl) of the contract and have the contents that the      *)
+(* environment hypothesis gives in every state in which the image, the       *)
+(* library's data, (xa,xl) and the region (ea,el) have their contents, as    *)
+(* for the send callback of key_share                                        *)
+(* (s2n_server_key_share_send_gen_spec.ml). The contracts of AWS-LC, malloc  *)
+(* and free are those of the theorem of the function, with 3072 bytes of     *)
+(* stack of the library.                                                     *)
 (*                                                                           *)
 (* The outcomes the contract allows are those of the theorem of the          *)
 (* function, with the library's verdict on each share left free:             *)
@@ -112,10 +113,13 @@ let s2n_cksg_det_gcc13_O2 = new_definition
               then S2N_ERR_STUFFER_OUT_OF_DATA else S2N_ERR_BAD_MESSAGE)
     else NONE`;;
 
-(* A structure lies in the library's data or in the second region            *)
+(* A structure lies in the image (the static objects of the library in its   *)
+(* read-only data, such as the null KEM and ECC preferences), in the         *)
+(* library's data or in the second region                                    *)
 
 let s2n_cksg_env_gcc13_O2 = new_definition
  `s2n_cksg_env_gcc13_O2 (pc:num) (xa:int64) (xl:num) (r:int64#num) <=>
+    contained r (word pc,libs2n_size) \/
     contained r (word(pc + libs2n_data),libs2n_data_size) \/
     contained r (xa,xl)`;;
 

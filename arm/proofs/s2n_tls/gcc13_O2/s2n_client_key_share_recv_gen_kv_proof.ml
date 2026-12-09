@@ -46,20 +46,24 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_recv_gen_kv_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_recv_gen_helpers.ml";;
 
 (* ------------------------------------------------------------------------- *)
-(* A structure of the library's data or of the second region is apart from   *)
-(* what these are apart from.                                                *)
+(* A structure of the image, of the library's data or of the second region   *)
+(* is apart from what these are apart from.                                  *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_CKSGK_APART_ENV = prove
  (`!pc (xa:int64) xl (conn:int64) (sp:int64) (tlsb:int64) (stuffer:int64)
     (ka:int64) kl (regions:(int64#num)list) (r:int64#num).
      s2n_cksg_env_gcc13_O2 pc xa xl r /\
+     ALL (nonoverlapping (word pc,libs2n_size))
+      [conn,s2n_connection_size; word_sub sp (word 3600),3600;
+       tlsb,libs2n_tls_size; stuffer,40; ka,kl] /\
      ALL (nonoverlapping (word(pc + libs2n_data),libs2n_data_size))
       [conn,s2n_connection_size; word_sub sp (word 3600),3600;
        tlsb,libs2n_tls_size; stuffer,40; ka,kl] /\
      ALL (nonoverlapping (xa,xl))
       [conn,s2n_connection_size; word_sub sp (word 3600),3600;
        tlsb,libs2n_tls_size; stuffer,40; ka,kl] /\
+     ALL (nonoverlapping (word pc,libs2n_size)) regions /\
      ALL (nonoverlapping (word(pc + libs2n_data),libs2n_data_size)) regions /\
      ALL (nonoverlapping (xa,xl)) regions
      ==> s2n_ks_recv_apart_gcc13_O2 conn sp tlsb stuffer ka kl regions r`,
@@ -67,6 +71,9 @@ let S2N_CKSGK_APART_ENV = prove
   REWRITE_TAC[s2n_ks_recv_apart_gcc13_O2; s2n_cksg_env_gcc13_O2] THEN
   STRIP_TAC THENL
    [CONJ_TAC THEN
+    S2N_ERGA_ALLC_TAC `word pc:int64` `(libs2n_size:num)` THEN
+    ASM_REWRITE_TAC[];
+    CONJ_TAC THEN
     S2N_ERGA_ALLC_TAC `word(pc + libs2n_data):int64`
                       `(libs2n_data_size:num)` THEN
     ASM_REWRITE_TAC[];
@@ -320,6 +327,12 @@ let S2N_CKSGK_REGIONS_TAC =
 
 let S2N_CKSGK_ENV_TAC =
   DISCH_TAC THEN
+  SUBGOAL_THEN
+   `ALL (nonoverlapping (word pc:int64,libs2n_size))
+     [(conn:int64),s2n_connection_size;
+      word_sub (stackpointer:int64) (word 3600),3600;
+      (tlsb:int64),libs2n_tls_size; (stuffer:int64),40; (ka:int64),kl]`
+   ASSUME_TAC THENL [S2N_CKSGK_NONOV_TAC; ALL_TAC] THEN
   SUBGOAL_THEN
    `ALL (nonoverlapping (word(pc + libs2n_data):int64,libs2n_data_size))
      [(conn:int64),s2n_connection_size;
