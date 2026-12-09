@@ -491,6 +491,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_early_data_validate_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_post_handshake_send_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extensions_server_key_share_select_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_process_client_hello_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_process_client_hello_gen_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_hello_recv_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_establish_session_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_es.ml";;
