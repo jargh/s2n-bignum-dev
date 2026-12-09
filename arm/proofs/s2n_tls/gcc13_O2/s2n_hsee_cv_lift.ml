@@ -1632,6 +1632,10 @@ let hsee_cv_success_tac =
   hsee_cv_kept64 1752 THEN hsee_cv_kept32 1760 THEN hsee_cv_kept32 1764 THEN
   hsee_cv_kept8 1768 THEN hsee_cv_kept32 1776 THEN hsee_cv_kept32 1780 THEN
   hsee_cv_kept32 1784 THEN hsee_cv_kept8 1788 THEN
+  hsee_cv_kept32 2028 THEN hsee_cv_kept32 2032 THEN hsee_cv_kept32 2060 THEN
+  hsee_cv_kept32 1660 THEN hsee_cv_kept64 1712 THEN hsee_cv_kept32 1736 THEN
+  hsee_cv_kept32 1740 THEN hsee_cv_kept32 1696 THEN hsee_cv_kept32 1792 THEN
+  hsee_cv_kept64 1672 THEN hsee_cv_kept32 1700 THEN
   DISJ2_TAC THEN CONJ_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
   CONJ_TAC THENL [hsee_keepo_tac; ALL_TAC] THEN
   EXISTS_TAC `ss:byte list` THEN

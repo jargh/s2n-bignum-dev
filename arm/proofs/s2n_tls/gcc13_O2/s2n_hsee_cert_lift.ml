@@ -1445,6 +1445,12 @@ let HSEE_CERT_POST_TAC =
   hsee_cert_kept32 1764 THEN hsee_cert_kept8 1768 THEN
   hsee_cert_kept32 1776 THEN hsee_cert_kept32 1780 THEN
   hsee_cert_kept32 1784 THEN hsee_cert_kept8 1788 THEN
+  hsee_cert_kept32 2028 THEN hsee_cert_kept32 2032 THEN
+  hsee_cert_kept32 2060 THEN hsee_cert_kept32 1660 THEN
+  hsee_cert_kept64 1712 THEN hsee_cert_kept32 1736 THEN
+  hsee_cert_kept32 1740 THEN hsee_cert_kept32 1696 THEN
+  hsee_cert_kept32 1792 THEN hsee_cert_kept64 1672 THEN
+  hsee_cert_kept32 1700 THEN
   hsee_cert_hdr_tac THEN
   HSEE_CERT_STRIP_TAC THEN HSEE_CERT_LEGAL_TAC THEN
   HSEE_CERT_INV_FACT_TAC THEN

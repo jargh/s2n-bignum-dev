@@ -2141,6 +2141,10 @@ let HSEE_EE_SUCCESS_TAC =
   hsee_kept64 1752 THEN hsee_kept32 1760 THEN hsee_kept32 1764 THEN
   hsee_kept8 1768 THEN hsee_kept32 1776 THEN hsee_kept32 1780 THEN
   hsee_kept32 1784 THEN hsee_kept8 1788 THEN
+  hsee_kept32 2028 THEN hsee_kept32 2032 THEN hsee_kept32 2060 THEN
+  hsee_kept32 1660 THEN hsee_kept64 1712 THEN hsee_kept32 1736 THEN
+  hsee_kept32 1740 THEN hsee_kept32 1696 THEN hsee_kept32 1792 THEN
+  hsee_kept64 1672 THEN hsee_kept32 1700 THEN
   hsee_hdr_tac THEN
   HSEE_EE_STRUCT_TAC THENL
    [REFL_TAC; hsee_io_tac; HSEE_EE_INV_TAC;
