@@ -138,6 +138,7 @@ let rrt_table = [
  "opf",rrt_imp "EVP_AEAD_CTX_open";
  "skh","sk"; "sk3","3072";
  "nsf",rrt_imp "nanosleep"; "rpf",rrt_imp "RAND_public_bytes";
+ "cgf",rrt_imp "clock_gettime";
  "cfgp",rrt_rd64 8;
  "clk","read (memory :> bytes64 (word_add cfgp (word 88))) s";
  "cctx","read (memory :> bytes64 (word_add cfgp (word 112))) s";
