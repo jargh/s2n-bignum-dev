@@ -585,6 +585,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsee_carve.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_carve_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_parts_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_parts_a_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_transport_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_kept_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_geom_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_skmono_proof.ml";;
