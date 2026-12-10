@@ -37,6 +37,7 @@
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_ok_extra_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_helpers.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_mp_kblind_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_rdok_lemmas.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* An address of the data segment of the image is not 0.                     *)
@@ -368,8 +369,64 @@ let S2N_RRT_OX_LOGIC = prove
                                   lhs(concl th) = `cp:int64`)) THEN
   ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[]);;
 
+
 (* ------------------------------------------------------------------------- *)
-(* The proof from the invariant: the premises are put among the assumptions  *)
+(* D1b-xv: no protected record is read before the server's Finished.         *)
+(*                                                                           *)
+(* s2n_int_misc has the last conjunct s2n_int_noprot g (the records read are *)
+(* plaintext while the trace has no Finished message). The record that the   *)
+(* call opens is protected only if the cipher of the parse block is not the  *)
+(* null cipher, and then a Finished message is in the trace: with none, the  *)
+(* client's block is the initial block (s2n_int_misc), whose suite is the    *)
+(* null suite (s2n_int_suite), whose record algorithm is the null one        *)
+(* (s2n_lib_init), whose cipher is the null cipher (the relocated slot of    *)
+(* the null record algorithm).                                               *)
+(* ------------------------------------------------------------------------- *)
+
+(* the cipher of the null record algorithm, from the relocations of the      *)
+(* loader                                                                    *)
+
+let S2N_RRT_OX_NULL_CIPHER = prove
+ (`!(pc:num) (imp:string->int64) (hs12:num) (sm12:num) (s:armstate).
+     s2n_srv_env pc imp hs12 sm12 s
+     ==> read (memory :> bytes64(word(pc + 1029728))) s =
+         word(pc + 1017784)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_srv_env] THEN STRIP_TAC THEN
+  FIRST_X_ASSUM(fun th ->
+    if rrt_ox_has_const "elf_relocated" (concl th) then
+      MP_TAC(end_itlist CONJ
+        (ELF_RELOCATED_SLOTS ~defs:[s2n_srv_env_relocated]
+           ~select:(elf_slots_at [0xfb660]) th))
+    else NO_TAC) THEN
+  REWRITE_TAC[WORD_ADD] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  MESON_TAC[]);;
+
+(* the predicate of the records read at the ghost state after a record       *)
+
+let S2N_RRT_OX_NOPROT_G1 = prove
+ (`!(g:tls_ghost) ty d (p:bool) k.
+     s2n_int_noprot g /\ (tls_nfin (tls_ev_msgs (tls_g_tr g)) = 0 ==> ~p)
+     ==> s2n_int_noprot (s2n_rio_g1 g ty d p k)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_int_noprot; S2N_RRT_G1_FIELDS; FILTER_APPEND] THEN
+  REWRITE_TAC[FILTER; tls_rec_prot] THEN
+  ASM_CASES_TAC `p:bool` THEN
+  ASM_REWRITE_TAC[APPEND_NIL; NOT_CONS_NIL; APPEND_EQ_NIL] THEN
+  CONV_TAC TAUT);;
+
+(* the parse block is the initial block when there is no Finished message *)
+
+let S2N_RRT_OX_LOGIC2 = prove
+ (`!(p:int64) (ip:int64) (cp:int64) (r168:int64) (r176:int64) (nf:bool).
+     (p = ip \/ p = cp) /\ ip = r168 /\ cp = (if nf then r176 else r168)
+     ==> ~nf ==> p = r168`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN ASM_CASES_TAC `nf:bool` THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th -> is_eq(concl th) &&
+                                  lhs(concl th) = `cp:int64`)) THEN
+  ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The proofs from the invariant: the premises are put among the assumptions *)
 (* (the head state is split by S2N_MP_HEAD_SPLIT), the parts that are used   *)
 (* are picked by their shapes and the lemmas are applied to them.            *)
 (* ------------------------------------------------------------------------- *)
@@ -394,10 +451,13 @@ let rrt_ox_setup : tactic =
     MAP_EVERY ASSUME_TAC ([hy; mid] @ rrt_pq_flatc mid @ rrt_pq_flatc defs @
                           rrt_pq_flatc t2h @ rrt_pq_flatc side));;
 
-let rrt_ox_main : tactic = W(fun (asl,w) ->
+(* the facts of the premises that the proofs use, by name: the parts of the  *)
+(* head invariant at the entry state, the definitions of the ghosts of the   *)
+(* parse (p, ip, cp, mode, cs, ra, c)                                        *)
+
+let rrt_ox_facts (asl:(string*thm) list) : (string*thm) list =
   let ths = map snd asl in
   let nmx n f = rrt_ox_nm n f in
-  (* the head invariant at the entry state, split *)
   let head = nmx "head" (fun () -> find (rrt_ox_is_app "s2n_drv_head") ths) in
   let hpts = rrt_pq_flatc
     (MP (fst(EQ_IMP_RULE (SPEC_ALL S2N_MP_HEAD_SPLIT))) head) in
@@ -406,12 +466,18 @@ let rrt_ox_main : tactic = W(fun (asl,w) ->
   let k = nmx "k" (fun () -> find (rrt_ox_is_app "s2n_mp_K") hpts) in
   let kparts = rrt_pq_flatc (REWRITE_RULE [s2n_mp_K] k) in
   let pick nm = nmx nm (fun () -> find (rrt_ox_is_app nm) kparts) in
-  let envparts = rrt_pq_flatc
-    (REWRITE_RULE [s2n_srv_env] (pick "s2n_srv_env")) in
+  let env = pick "s2n_srv_env" in
+  let envparts = rrt_pq_flatc (REWRITE_RULE [s2n_srv_env] env) in
   let tab = nmx "tab" (fun () ->
     find (rrt_ox_is_app "s2n_lib_static_tab") envparts) in
   let init = nmx "init" (fun () ->
     find (rrt_ox_is_app "s2n_lib_init") envparts) in
+  let initparts = rrt_pq_flatc (REWRITE_RULE [s2n_lib_init] init) in
+  let null_ra = nmx "null_ra" (fun () -> find (fun th ->
+    aconv (concl th)
+     `read (memory :> bytes64 (word (pc + 1067208 + 48))) (s:armstate) =
+      word (pc + 1029728)`) initparts) in
+  let slot = MATCH_MP S2N_RRT_OX_NULL_CIPHER env in
   let misc_l = MATCH_MP S2N_RRT_OX_MISC (pick "s2n_int_misc") in
   let mode0 = CONJUNCT1 (REWRITE_RULE [s2n_srv_fields_in; LET_DEF; LET_END_DEF]
                            (pick "s2n_srv_fields_in")) in
@@ -422,37 +488,54 @@ let rrt_ox_main : tactic = W(fun (asl,w) ->
   let ex = nmx "ex" (fun () -> find (rrt_ox_is_app "EX") suite) in
   let cont2 = nmx "cont2" (fun () ->
     el 1 (filter (rrt_ox_is_app "contained") suite)) in
+  let suite_null = nmx "suite_null" (fun () -> find (fun th ->
+    aconv (concl th)
+     `read (memory :> bytes64 (read (memory :> bytes64
+        (word_add conn (word 168))) (s:armstate))) s = word (pc + 1067208)`)
+    suite) in
   let range = nmx "range" (fun () -> find (fun th ->
     aconv (concl th) `pc + libs2n_data + libs2n_data_size <= 2 EXP 64`)
     (rrt_pq_flatc (REWRITE_RULE [s2n_srv_env_hyp; s2n_srv_env_lib]
                      (CONJUNCT1 !rrt_ox_hy)))) in
-  (* the definitions of the ghosts *)
   let dfn n = nmx ("def " ^ n) (fun () -> find (fun th ->
     is_eq(concl th) && is_var(lhs(concl th)) &&
     fst(dest_var(lhs(concl th))) = n && is_comb(rhs(concl th))) ths) in
-  let dp = dfn "p" and dip = dfn "ip" and dcp = dfn "cp"
-  and dmode = dfn "mode" and dcs = dfn "cs" and dra = dfn "ra"
-  and dc = dfn "c" in
-  (* the parse block is the initial block or the client's block *)
-  let mode0' = TRANS dmode mode0 in
+  ["fl",fl; "tab",tab; "init",init; "null_ra",null_ra; "slot",slot;
+   "misc_l",misc_l; "mode0",mode0; "choice",choice; "ex",ex; "cont2",cont2;
+   "suite_null",suite_null; "range",range;
+   "dp",dfn "p"; "dip",dfn "ip"; "dcp",dfn "cp"; "dmode",dfn "mode";
+   "dcs",dfn "cs"; "dra",dfn "ra"; "dc",dfn "c"];;
+
+(* the parse block is the initial block or the client's block: p = ip \/     *)
+(* p = cp, and the client's block as a function of the Finished messages     *)
+
+let rrt_ox_parse (f:string->thm) : thm * thm * term list =
+  let dp = f "dp" in
+  let mode0' = TRANS (f "dmode") (f "mode0") in
   let (_,args) = strip_comb (rhs (concl dp)) in
   let [apv;t;hc;_;ip;cp;spp] = args in
   let dp0 = REWRITE_RULE [mode0'] dp in
   let pp = REWRITE_RULE [SYM dp0]
     (SPECL [apv;t;hc;ip;cp;spp] S2N_RRT_OX_PARSE) in
-  let cp_if = TRANS dcp misc_l in
+  let cp_if = TRANS (f "dcp") (f "misc_l") in
+  (pp,cp_if,[lhs (concl dp); ip; cp]);;
+
+let rrt_ox_main : tactic = W(fun (asl,w) ->
+  let fs = rrt_ox_facts asl in
+  let f n = assoc n fs in
+  let (pp,cp_if,[p;ip;cp]) = rrt_ox_parse f in
+  let dip = f "dip" and dcs = f "dcs" and dra = f "dra" and dc = f "dc" in
   (* with a Finished message the client's block is the secure block, and the *)
   (* cipher of its record algorithm is not the null cipher                   *)
   let nf_tm = `1 <= tls_nfin (tls_ev_msgs (tls_g_tr (g:tls_ghost)))` in
   let sec =
     `read (memory :> bytes64 (word_add conn (word 176))) (s:armstate)` in
-  let p = lhs (concl dp) in
   let hp_tm = mk_eq(p,sec) in
   let nf_th = ASSUME nf_tm in
-  let ms_ne = REWRITE_RULE [fl; APPEND_NIL]
+  let ms_ne = REWRITE_RULE [f "fl"; APPEND_NIL]
     (MP (ISPEC `tls_ev_msgs (tls_g_tr (g:tls_ghost))` S2N_RRT_OX_NFIN)
         nf_th) in
-  let choice' = REWRITE_RULE [fl; APPEND_NIL] choice in
+  let choice' = REWRITE_RULE [f "fl"; APPEND_NIL] (f "choice") in
   let suite_ne = MP (SPECL [`cfg:tls_cfg`; `conn:int64`;
       `tls_ev_msgs (tls_g_tr (g:tls_ghost))`; `s:armstate`] S2N_RRT_OX_CHOICE)
     (CONJ ms_ne choice') in
@@ -461,7 +544,8 @@ let rrt_ox_main : tactic = W(fun (asl,w) ->
   let c = lhs (concl dc) and cs = lhs (concl dcs) and ra = lhs (concl dra) in
   let glue = MP (SPECL [`pc:num`; `s:armstate`; sec; p; cs; ra; c]
                        S2N_RRT_OX_GLUE)
-    (end_itlist CONJ [hp_th; dcs; dra; dc; ex; cont2; tab; init; be; range]) in
+    (end_itlist CONJ [hp_th; dcs; dra; dc; f "ex"; f "cont2"; f "tab";
+                      f "init"; be; f "range"]) in
   let g_th = DISCH nf_tm (DISCH hp_tm glue) in
   let r168 =
     `read (memory :> bytes64 (word_add conn (word 168))) (s:armstate)` in
@@ -472,3 +556,45 @@ let rrt_ox_main : tactic = W(fun (asl,w) ->
 
 let S2N_RRT_OK_EXTRA = prove(S2N_RRT_OK_EXTRA_STMT,
   rrt_ox_setup THEN rrt_ox_main);;
+
+(* ------------------------------------------------------------------------- *)
+(* D1b-xv: with the null cipher no Finished message is needed; a protected   *)
+(* record (a cipher other than the null cipher) has one in the trace.        *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_RRT_OK_NOPROT_STMT =
+  let body = mk_imp(list_mk_conj rrt_common_prem,
+    rrt_parse "~(c = word (pc + 1017784)) ==> \
+               ~(tls_nfin (tls_ev_msgs (tls_g_tr g)) = 0)") in
+  list_mk_forall(frees body,body);;
+
+let () =
+  if frees S2N_RRT_OK_NOPROT_STMT <> [] then
+    failwith "s2n_rrt_ok_extra_proof: frees";;
+
+let rrt_ox_main2 : tactic = W(fun (asl,w) ->
+  let fs = rrt_ox_facts asl in
+  let f n = assoc n fs in
+  let (pp,cp_if,[p;ip;cp]) = rrt_ox_parse f in
+  let dip = f "dip" and dcs = f "dcs" and dra = f "dra" and dc = f "dc" in
+  let nf_tm = `1 <= tls_nfin (tls_ev_msgs (tls_g_tr (g:tls_ghost)))` in
+  let nf0_tm = `tls_nfin (tls_ev_msgs (tls_g_tr (g:tls_ghost))) = 0` in
+  let nf0 = ASSUME nf0_tm in
+  let not_nf = rrt_pq_prove [("a",nf0)] (mk_neg nf_tm) ASM_ARITH_TAC in
+  let sec =
+    `read (memory :> bytes64 (word_add conn (word 176))) (s:armstate)` in
+  let r168 =
+    `read (memory :> bytes64 (word_add conn (word 168))) (s:armstate)` in
+  (* the parse block is the initial block, with the null suite, the null     *)
+  (* record algorithm and the null cipher                                    *)
+  let h_p = MP (MP (SPECL [p; ip; cp; r168; sec; nf_tm] S2N_RRT_OX_LOGIC2)
+                   (CONJ pp (CONJ dip cp_if))) not_nf in
+  let h_cs = TRANS (REWRITE_RULE [h_p] dcs) (f "suite_null") in
+  let h_ra = TRANS (REWRITE_RULE [h_cs; S2N_RRT_OX_WADD] dra) (f "null_ra") in
+  let h_c = TRANS (REWRITE_RULE [h_ra] dc) (f "slot") in
+  let th = DISCH nf0_tm h_c in
+  let (a,b) = dest_imp (concl th) in
+  ACCEPT_TAC (EQ_MP (SYM (SPECL [b; a] CONTRAPOS_THM)) th));;
+
+let S2N_RRT_OK_NOPROT = prove(S2N_RRT_OK_NOPROT_STMT,
+  rrt_ox_setup THEN rrt_ox_main2);;

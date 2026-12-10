@@ -30,6 +30,9 @@
 (* sk of the driver is the generic one: skh).                                *)
 (* ========================================================================= *)
 
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_parse_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsee_carve.ml";;
+
 (* identifiers that are variables of the list env get their type; text in   *)
 (* string literals and identifiers already followed by a type are kept      *)
 

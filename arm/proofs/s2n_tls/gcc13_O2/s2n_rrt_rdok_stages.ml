@@ -978,12 +978,22 @@ let rrt_ok_x2 () : thm =
          n "tls_g_S g = tls_g_wire P g";
          n "~(tls_x14 P cfg (tls_g_R g) (tls_g_S g))"]);;
 
+(* the facts of the extra premises in the table: x1 (S2N_RRT_OK_EXTRA), x5   *)
+(* (S2N_RRT_OK_NOPROT of D1b-xv: a record opened with a cipher other than    *)
+(* the null cipher has a Finished message in the trace, which the third part *)
+(* of s2n_int_misc, s2n_int_noprot, needs at the state after the record),    *)
+(* x2, x4a and x4b                                                           *)
+
 let rrt_ok_extra () : unit =
   let vs = fst(strip_forall S2N_RRT_OK_EXTRA_STMT) in
   let inst = SPECL vs S2N_RRT_OK_EXTRA in
   let (ante,_) = dest_imp (concl inst) in
   let th = MP inst (rrt_rf_pc ante) in
   rrt_rf_put "x1" th;
+  let vs5 = fst(strip_forall S2N_RRT_OK_NOPROT_STMT) in
+  let inst5 = SPECL vs5 S2N_RRT_OK_NOPROT in
+  let (ante5,_) = dest_imp (concl inst5) in
+  rrt_rf_put "x5" (MP inst5 (rrt_rf_pc ante5));
   rrt_rf_put "x2" (rrt_ok_x2 ());
   rrt_rf_put "x4a" (rrt_ok_x4a ());
   rrt_rf_put "x4b" (rrt_ok_x4b ());;

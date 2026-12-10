@@ -128,7 +128,8 @@ let rrt_ok_wire_plain (acc:thm) (opf:thm list) : thm =
 
 let rrt_ok_gen (bz:bool) (w:term) (hp:term) (g1:term) (ty:term) (d:term)
                (p:term) (post:thm list) (wle:thm) (lenle:thm) (lenlt:thm)
-               (kam':thm) (kr:thm) (tie:thm) (wire_fn:thm -> thm) : thm =
+               (kam':thm) (kr:thm) (tie:thm) (nop:thm)
+               (wire_fn:thm -> thm) : thm =
   let n x = rrt_rf_gets x in
   let eqv x = rrt_rf_eqv x in
   let g1f = map snd (filter (fun (nm,_) -> nm = "g1") !rrt_rf_f) in
@@ -199,16 +200,22 @@ let rrt_ok_gen (bz:bool) (w:term) (hp:term) (g1:term) (ty:term) (d:term)
       S2N_MP_INT_HEAP_SPLIT))
     (end_itlist CONJ [el 0 ex; el 1 ex; el 1 kxf]) in
   let wb = rrt_ok_wb g1 in
+  (* D1b-xv: the third part of s2n_int_misc, s2n_int_noprot, at the ghost    *)
+  (* state with the record read: from that of the entry state and the        *)
+  (* premise nop (tls_nfin = 0 ==> ~p)                                       *)
+  let noprot_old = find (rrt_rf_is_app "s2n_int_noprot") (rrt_ok_k_entry ()) in
+  let noprot = MP (SPECL [`g:tls_ghost`; ty; d; p; `m:num`]
+                     S2N_RRT_OX_NOPROT_G1) (CONJ noprot_old nop) in
   let misc = EQ_MP (SYM (SPECL [`conn:int64`; g1; `s':armstate`]
                            S2N_RIO_MISC_SPLIT))
-    (CONJ wb (find (rrt_rf_is_app "s2n_rio_misc_rest") knf)) in
+    (CONJ wb (CONJ (find (rrt_rf_is_app "s2n_rio_misc_rest") knf) noprot)) in
   let g1flds = rrt_pq_flatc (SPECL [`g:tls_ghost`; ty; d; p; `m:num`]
                                S2N_RRT_G1_FIELDS) in
   let recx = MP (SPECL [`conn:int64`; `live:H->(int64#num)list`; hp; g1;
                         `s':armstate`] S2N_RIO_RECX_OF_PARTS)
     (end_itlist CONJ [el 0 ex; el 1 ex; misc; el 2 g1flds]) in
   let facts0 = knf @ kxf @ rrt_pq_flatc kam' @ [kr] @ ex @
-               [wb; hbg; inp_tie; out_tie; m_pos; ssl2; rtb; bufin;
+               [wb; noprot; hbg; inp_tie; out_tie; m_pos; ssl2; rtb; bufin;
                 inreco; tie; step; int_heap; misc; recx;
                 CONJUNCT1 (rrt_rf_th "carved_repr");
                 CONJUNCT1 (rrt_rf_th "mem_hp"); rrt_rf_th "m_le"; f1736] in
@@ -260,8 +267,11 @@ let rrt_ok_plain_thm (bz:bool) (w:term) : thm =
       (SUB_LIST (5,val len) (APPEND hb (APPEND ub (inp st)))) F m")
     (REWRITE_TAC[s2n_rio_tie] THEN EXISTS_TAC `v:int16` THEN
      ASM_REWRITE_TAC[]) in
+  let nop = rrt_pq_prove []
+    (rrt_parse "tls_nfin (tls_ev_msgs (tls_g_tr g)) = 0 ==> ~F")
+    (REWRITE_TAC[]) in
   rrt_ok_gen bz w hp g1 ty d p
-    [el 1 a0f; el 2 a0f; el 3 a0f; el 4 a0f] wle lenle lenlt kam' kr tie
+    [el 1 a0f; el 2 a0f; el 3 a0f; el 4 a0f] wle lenle lenlt kam' kr tie nop
     (fun acc -> rrt_ok_wire_plain acc opf);;
 
 (* the wire part for the protected record *)
@@ -326,5 +336,10 @@ let rrt_ok_aead_thm (bz:bool) (w:term) : thm =
   let tie = rrt_pq_prove [("u",unprot)]
     (rrt_parse "s2n_rio_tie P g ty0 cn T m")
     (REWRITE_TAC[s2n_rio_tie] THEN ASM_REWRITE_TAC[]) in
+  (* a protected record: the cipher is not the null cipher, so a Finished   *)
+  (* message is in the trace (S2N_RRT_OK_NOPROT)                             *)
+  let nop = rrt_pq_prove [("x5",rrt_rf_th "x5"); ("c",case)]
+    (rrt_parse "tls_nfin (tls_ev_msgs (tls_g_tr g)) = 0 ==> ~T")
+    (ASM_MESON_TAC[]) in
   rrt_ok_gen bz w hp g1 ty0 cn p [rtq; f1736; f1740; fbl] wle lenle lenlt
-    kam' kr tie (fun acc -> rrt_ok_wire_aead acc unprot);;
+    kam' kr tie nop (fun acc -> rrt_ok_wire_aead acc unprot);;
