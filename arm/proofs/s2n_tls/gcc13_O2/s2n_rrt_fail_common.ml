@@ -186,8 +186,8 @@ let rrt_fc_feq_prem () : int -> int -> thm =
 (* the instance of the blindness lemma Kx for the partition of the call and  *)
 (* feq k bits the equation s' = s of a kept field (as for rrt_fc_parts)      *)
 
-let rrt_fc_heap_view (bz:bool) (hp:term) (a4:thm) (iflv:term) (nbit:thm)
-    (kxl:thm) (feq:int -> int -> thm) : thm =
+let rrt_fc_heap_parts (bz:bool) (hp:term) (a4:thm) (iflv:term) (nbit:thm)
+    (kxl:thm) (feq:int -> int -> thm) : thm * thm * thm list =
   let n x = rrt_rf_gets x in
   let eqv x = rrt_rf_eqv x in
   rrt_ok_stage_c ();
@@ -304,7 +304,14 @@ let rrt_fc_heap_view (bz:bool) (hp:term) (a4:thm) (iflv:term) (nbit:thm)
   (* the owned blocks: the blindness lemma Kx *)
   let kx = rrt_ok_kapply kxl g1 hp
              (fun p -> find (fun th -> aconv (concl th) p) js) in
-  let kxf = rrt_pq_flatc kx in
+  (shape',blobs',rrt_pq_flatc kx);;
+
+(* the same, as the part s2n_int_heap of the invariant *)
+
+let rrt_fc_heap_view (bz:bool) (hp:term) (a4:thm) (iflv:term) (nbit:thm)
+    (kxl:thm) (feq:int -> int -> thm) : thm =
+  let (shape',blobs',kxf) = rrt_fc_heap_parts bz hp a4 iflv nbit kxl feq in
+  let g1 = `s2n_rio_gf (g:tls_ghost) m` in
   let ms = mk_comb(`tls_ev_msgs`,
              mk_comb(mk_comb(`APPEND:tls_ev list->tls_ev list->tls_ev list`,
                              mk_comb(`tls_g_tr`,g1)),

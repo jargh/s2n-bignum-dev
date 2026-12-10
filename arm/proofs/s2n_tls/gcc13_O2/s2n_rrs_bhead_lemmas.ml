@@ -441,8 +441,13 @@ let S2N_RRS_BUFS5 = prove
   REWRITE_TAC rrs_bh5_field_eqs THEN
   rrs_bh5_close);;
 
+(* D1b-xiv (D-U): while the header is incomplete the read cursor of          *)
+(* buffer_in is the write cursor of header_in: the new cursors are equal     *)
+(* (w = n1)                                                                  *)
+
 let S2N_RRS_INREL5 = prove
- (rrs_bh5_stmt (rrs_bh5_common @ [`s2n_srv_in_rel (conn:int64) (s:armstate)`])
+ (rrs_bh5_stmt (rrs_bh5_common @
+    [`w:num = n1`; `s2n_srv_in_rel (conn:int64) (s:armstate)`])
     `s2n_srv_in_rel (conn:int64) (s':armstate)`,
   rrs_bh5_setup [s2n_srv_in_rel] THEN
   rrs_bh5_val_facts THEN
@@ -460,7 +465,7 @@ let S2N_RRS_INREL5 = prove
   rrs_bh5_close THEN
   REPEAT CONJ_TAC THEN
   DISCH_THEN(fun th ->
-    rrs_bh5_use `n1 < 5` THEN
+    rrs_bh5_use `n1 < 5` THEN TRY(rrs_bh5_use `w:num = n1`) THEN
     MP_TAC(if is_conj(concl th) then CONJUNCT2 th else th) THEN
     ARITH_TAC));;
 

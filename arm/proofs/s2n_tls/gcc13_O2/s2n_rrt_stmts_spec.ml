@@ -85,7 +85,9 @@ let () = List.iter (fun v ->
 (* definitions of the ghosts.                                                *)
 (* ------------------------------------------------------------------------- *)
 
-let rrt_extra_tm = `~(s2n_rio_cond_ssl2 g) /\ ~(s2n_rio_cond_x11 g)`;;
+let rrt_extra_tm =
+ `~(s2n_rio_cond_ssl2 g) /\ ~(s2n_rio_cond_x11 g) /\
+  ~(tls_x14 P cfg (tls_g_R g) (tls_g_S g))`;;
 let rrt_mid_tm = mk_conj(s2n_rrs_mid_t,rrt_extra_tm);;
 let rrt_defs_conj =
   list_mk_conj (map (fun (n,t) -> mk_eq(rrt_t2v n,t)) rrt_tbl_terms);;
@@ -193,10 +195,16 @@ let rrt_he_aead_ctx =
      (aeadv:num->int64->(num#byte list)option) (am:num) (actx:int64) =
        SOME (a:num,k:byte list) /\ ~(a = 0)`;;
 
+(* the block that the first receive allocates for buffer_in (T2: a          *)
+(* hypothesis of the allocator, until the allocator model has the clause     *)
+(* that a live block does not end at 2^64) does not end at 2^64              *)
+
+let rrt_he_pb = `val (pb:int64) + 16384 < 2 EXP 64`;;
+
 let rrt_he_facts : term list =
   [rrt_he_ktls; rrt_he_hwcbrc; rrt_he_hdr; rrt_he_cs; rrt_he_ra; rrt_he_c;
    rrt_he_nullty; rrt_he_apv; rrt_he_keyed; rrt_he_aead_obj;
-   rrt_he_aead_ctx];;
+   rrt_he_aead_ctx; rrt_he_pb];;
 
 (* some of them are conjuncts of T2 *)
 
@@ -204,7 +212,7 @@ let () = List.iter (fun t ->
   if not (mem t (rrt_hyp_cs @ rrt_pre_cs))
   then failwith "s2n_rrt_stmts_spec: a fact of HEAD_EXTRA is not a conjunct")
   [rrt_he_ktls; rrt_he_hwcbrc; rrt_he_nullty; rrt_he_keyed;
-   rrt_he_aead_obj];;
+   rrt_he_aead_obj; rrt_he_pb];;
 
 let rrt_he_body = list_mk_conj rrt_he_facts;;
 

@@ -42,6 +42,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_stmts_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_lemmas.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_pure.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_assumed_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_env_clock_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_pure.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_glue_lemmas.ml";;
 
@@ -586,11 +587,15 @@ let rrt_ant_leaves (rrt_asl:(string*thm) list) : (term * thm) list =
                                "s2n_drv_mem"] rrt_headh in
   let rrt_srv_env_th = find (fun th -> rrt_has_head "s2n_srv_env" th)
                             rrt_head1 in
-  let rrt_gots = MATCH_MP S2N_RRT_ENV_GOTS rrt_srv_env_th in
+  let rrt_gots = CONJUNCTS (MATCH_MP S2N_RRT_ENV_GOTS rrt_srv_env_th) @
+                 [MATCH_MP S2N_RRT_ENV_GOT_CLOCK rrt_srv_env_th] in
   let rrt_got_tac = ASM_REWRITE_TAC[] THEN
-    FIRST (map (fun th -> ACCEPT_TAC th) (CONJUNCTS rrt_gots)) in
+    FIRST (map (fun th -> ACCEPT_TAC th) rrt_gots) in
   let () = List.iter (fun i -> rrt_reg (Printf.sprintf "P%d" i) rrt_got_tac)
-    [73;74;75;76;77;78;79;80;81;82;83;84;85;93;94] in
+    [73;74;75;76;77;78;79;80;81;82;83;84;85;86;94;95] in
+  let () = rrt_reg "P98"
+    (ASM_REWRITE_TAC[] THEN
+     ACCEPT_TAC (MATCH_MP S2N_RRT_ENV_INIT rrt_srv_env_th)) in
   let rrt_statics = MATCH_MP S2N_RRT_ENV_STATICS rrt_srv_env_th in
   let rrt_stat_tac = ASM_REWRITE_TAC[] THEN
     FIRST (map (fun th -> ACCEPT_TAC th) (CONJUNCTS rrt_statics)) in
@@ -1063,7 +1068,7 @@ let rrt_ant_leaves (rrt_asl:(string*thm) list) : (term * thm) list =
     rrt_all_goal_tac in
   let () = rrt_reg "H64" rrt_reg2_tac in
   let () = rrt_reg "H65" rrt_reg2_tac in
-  let () = rrt_reg "P99"
+  let () = rrt_reg "P100"
     (REWRITE_TAC[rrt_def "cont"] THEN CONV_TAC(DEPTH_CONV BETA_CONV) THEN
      REWRITE_TAC[S2N_RRT_ALL_TRUE]) in
 
@@ -1099,7 +1104,7 @@ let rrt_ant_leaves (rrt_asl:(string*thm) list) : (term * thm) list =
     REPEAT CONJ_TAC THENL
      [ACCEPT_TAC rrt_mem_conn; ACCEPT_TAC rrt_mem_cfgv;
       ACCEPT_TAC rrt_p_mem]) in
-  let () = rrt_reg "P98"
+  let () = rrt_reg "P99"
     (REWRITE_TAC[rrt_def "heap_repr2"] THEN ACCEPT_TAC rrt_p98) in
 
   (* the block of buffer_in is apart from the other three, and the live    *)
@@ -1274,7 +1279,8 @@ let rrt_ant_leaves (rrt_asl:(string*thm) list) : (term * thm) list =
          Some tac ->
            (try rrt_prove rrt_asl c tac with Failure _ ->
             (* the tactic of another conjunct: a position that has moved *)
-            tryfind (fun (_,tac) -> rrt_prove rrt_asl c tac) !rrt_tacs)
+            (try rrt_generic c with Failure _ ->
+             tryfind (fun (_,tac) -> rrt_prove rrt_asl c tac) !rrt_tacs))
        | None ->
            (try rrt_generic c with Failure _ ->
             tryfind (fun (_,tac) -> rrt_prove rrt_asl c tac) !rrt_tacs))

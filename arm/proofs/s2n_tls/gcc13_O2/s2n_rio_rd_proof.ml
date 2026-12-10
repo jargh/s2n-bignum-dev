@@ -6,14 +6,16 @@
 (* ========================================================================= *)
 (* The call of s2n_read_full_record of s2n_handshake_read_io (RD) from its   *)
 (* two parts: the streams that start with a byte of 128 or more or whose    *)
-(* header has a length above 16384 (RD_SPECIAL), and the others (RD_TLS).    *)
+(* header has a length above 16384, and the ghost states in the class X14    *)
+(* (RD_SPECIAL), and the others (RD_TLS).                                    *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_stmts_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_lemmas.ml";;
 
 let S2N_RIO_RD =
-  let c = `\s:armstate. s2n_rio_cond_ssl2 g \/ s2n_rio_cond_x11 g` in
+  let c = `\s:armstate. s2n_rio_cond_ssl2 g \/ s2n_rio_cond_x11 g \/
+                        tls_x14 P cfg (tls_g_R g) (tls_g_S g)` in
   prove
    (S2N_RIO_RD_STMT,
     REPEAT GEN_TAC THEN DISCH_TAC THEN

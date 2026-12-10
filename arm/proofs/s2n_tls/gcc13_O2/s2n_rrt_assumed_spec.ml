@@ -25,10 +25,10 @@
 (*    touch them): until the tie has them (the change of the environment of  *)
 (*    the windows), this is the consequence of the ties that the record      *)
 (*    layer needs to keep the configuration after a protected record.        *)
-(*  - S2N_RRT_ENV_CLOCK: the contract of the default clock for the clock     *)
-(*    callback of the configuration, at the environment of the driver: a     *)
-(*    stopgap that goes away with the repair of the clock contract (its      *)
-(*    GOT slot as a state fact of the precondition), see the report.         *)
+(*  - the contract of the default clock for the clock callback of the       *)
+(*    configuration, at the environment of the driver, is not assumed any    *)
+(*    more: with the repaired clock contract (its GOT slot cgf as a state    *)
+(*    fact of the precondition) it is a lemma of s2n_rrt_env_clock_proof.ml. *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rio_stmts_spec.ml";;
@@ -39,10 +39,10 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_parse_aead_spec.ml";;
 
 let S2N_RRT_BLINDING_EK_STMT =
  `!pc tga msf nsf rpf tlsb ea el ev conn cfg clk ctx fr frl ka kl
-    (ko:num->R).
+    (ko:num->R) cgf.
      s2n_blinding_contract_ek_gcc13_O2
       (word(pc + s2n_connection_apply_error_blinding)) pc tga msf nsf rpf
-      tlsb ea el ev conn cfg clk ctx fr frl ka kl ko`;;
+      tlsb ea el ev conn cfg clk ctx fr frl ka kl ko cgf`;;
 
 let S2N_RRT_AEAD_AESGCM_STMT =
  `!pc tga opf sk tlsb ea el ev ka kl
@@ -78,15 +78,7 @@ let S2N_RRT_AEAD_KEEPS_STMT =
     ==> !m1 m2. ao m1 = ao m2
                 ==> pkv m1 = pkv m2 /\ scv m1 = scv m2 /\ sko m1 = sko m2`;;
 
-let S2N_RRT_ENV_CLOCK_STMT =
-  let env_hyp = hd (conjuncts s2n_rio_hyps) in
-  let body = mk_imp(env_hyp,
-    `!ctx:int64. s2n_timer_clock_contract_gcc13_O2
-      (word(pc + s2n_default_monotonic_clock)) 256 pc ea el ev eloc 4 ctx`) in
-  list_mk_forall(frees body,body);;
-
 let S2N_RRT_BLINDING_EK = assume_spec S2N_RRT_BLINDING_EK_STMT;;
 let S2N_RRT_AEAD_AESGCM = assume_spec S2N_RRT_AEAD_AESGCM_STMT;;
 let S2N_RRT_AEAD_CHACHA = assume_spec S2N_RRT_AEAD_CHACHA_STMT;;
 let S2N_RRT_AEAD_KEEPS = assume_spec S2N_RRT_AEAD_KEEPS_STMT;;
-let S2N_RRT_ENV_CLOCK = assume_spec S2N_RRT_ENV_CLOCK_STMT;;

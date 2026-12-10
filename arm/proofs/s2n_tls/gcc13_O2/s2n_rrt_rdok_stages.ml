@@ -898,17 +898,95 @@ let rrt_ok_ties () : thm =
 
 (* the three facts of S2N_RRT_OK_EXTRA at the state of the call *)
 
+(* the facts of the entry state that the fragment has room and that the     *)
+(* view of in is at the offset 5, from the invariant (D1b-xiv: s2n_srv_in_  *)
+(* rel has irc = 0 and brc = 5 + iwc for a complete header, s2n_int_bufs    *)
+(* has the size 16384 for a block) and the exit class X11                    *)
+
+let rrt_ok_head_parts () : thm list =
+  let head = rrt_rf_get
+    (parse_term "s2n_drv_head pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv \
+       (cipv:num->int64->C option) kv P cfg conn recvf sendf rctx sctx io \
+       iol inpf outpf (live:H->(int64#num)list) (h:H) (g:tls_ghost) \
+       (s:armstate)") in
+  rrt_pq_flatc (MP (fst(EQ_IMP_RULE (SPEC_ALL S2N_MP_HEAD_SPLIT))) head);;
+
+let rrt_ok_x4b () : thm =
+  let eqv x = rrt_rf_eqv x in
+  let hpts = rrt_ok_head_parts () in
+  let rev_eqs = map (fun x -> SYM (eqv x))
+                  ["hwc"; "brc"; "iw"; "ir"; "idata"] in
+  let inrel = rrt_pq_flatc
+    (REWRITE_RULE rev_eqs
+       (CONV_RULE (rrs_bh_pred_conv [s2n_srv_in_rel])
+          (find (fun th -> rrt_rf_is_app "s2n_srv_in_rel" th) hpts))) in
+  let pick tm = find (fun th -> aconv (concl th) tm) inrel in
+  let i1 = pick (rrt_parse "~(idata = word 0) /\\ val hwc = 5 ==> \
+                            val brc = 5 + val iw") in
+  let i5 = pick (rrt_parse "val hwc = 5 ==> ~(idata = word 0) /\\ \
+                            val ir = 0") in
+  rrt_pq_prove [("i1",i1); ("i5",i5)]
+    (rrt_parse "val hwc = 5 ==> val brc - (val iw - val ir) = 5")
+    (DISCH_THEN(fun h5 ->
+       let c = MP i5 h5 in
+       let b = MP i1 (CONJ (CONJUNCT1 c) h5) in
+       MP_TAC b THEN MP_TAC (CONJUNCT2 c) THEN ARITH_TAC));;
+
+let rrt_ok_x4a () : thm =
+  let n x = rrt_rf_gets x in
+  let eqv x = rrt_rf_eqv x in
+  let hpts = rrt_ok_head_parts () in
+  let rev_eqs = [SYM (rrt_rf_def "bdata"); SYM (rrt_rf_def "bsize")] in
+  let bl = rrt_pq_flatc
+    (REWRITE_RULE rev_eqs
+       (CONV_RULE(DEPTH_CONV NUM_ADD_CONV)
+          (REWRITE_RULE [s2n_int_bufs; s2n_int_stuffer; ALL; LET_DEF;
+                         LET_END_DEF; S2N_RRT_WORD_NEST]
+             (find (fun th -> rrt_rf_is_app "s2n_int_bufs" th) hpts)))) in
+  let bsz16 = find (fun th -> aconv (concl th)
+    (rrt_parse "~(bdata = word 0) ==> val bsize = 16384")) bl in
+  let stream_eq = rrt_rf_stream_eq () in
+  let x11 = n "~(s2n_rio_cond_x11 g)" in
+  let x11u = REWRITE_RULE [GSYM stream_eq]
+    (REWRITE_RULE [s2n_rio_cond_x11; s2n_rio_stream; DE_MORGAN_THM; NOT_LE;
+                   tls_rec_cap] x11) in
+  let len_le = rrt_pq_prove [("x",x11u); ("len",eqv "len")]
+    (rrt_parse "5 + val len <= 16384")
+    (REWRITE_TAC[eqv "len"] THEN COND_CASES_TAC THENL
+      [REWRITE_TAC[S2N_RRT_VAL_U16] THEN
+       FIRST_X_ASSUM(DISJ_CASES_THEN MP_TAC o
+         check (fun th -> is_disj(concl th))) THEN ASM_ARITH_TAC;
+       REWRITE_TAC[VAL_WORD_0] THEN ARITH_TAC]) in
+  let bs1 = rrt_pq_prove [("b",bsz16); ("d",eqv "bsize1")]
+    (rrt_parse "val bsize1 = 16384")
+    (REWRITE_TAC[eqv "bsize1"] THEN COND_CASES_TAC THENL
+      [REWRITE_TAC[rrs_val16384]; ASM_MESON_TAC[]]) in
+  rrt_pq_prove [("a",len_le); ("b",bs1)]
+    (rrt_parse "5 + val len <= val bsize1") ASM_ARITH_TAC;;
+
+(* the fact of S2N_RRT_OK_EXTRA at the instance of the state, and the facts  *)
+(* that the invariant gives (the number of the protected records read: from  *)
+(* the absence of the exit class X14; the other, x3, is derived when the     *)
+(* null cipher needs it: s2n_rrt_rdok_ka.ml)                                 *)
+
+let rrt_ok_x2 () : thm =
+  let n x = rrt_rf_gets x in
+  MP (SPECL [`P:tls_prims`; `cfg:tls_cfg`; `g:tls_ghost`]
+            S2N_RRT_NPROT_OF_NOT_X14)
+     (end_itlist CONJ
+        [n "tls_srv_reads P cfg g"; n "tls_inv_abs P cfg g";
+         n "tls_g_S g = tls_g_wire P g";
+         n "~(tls_x14 P cfg (tls_g_R g) (tls_g_S g))"]);;
+
 let rrt_ok_extra () : unit =
   let vs = fst(strip_forall S2N_RRT_OK_EXTRA_STMT) in
   let inst = SPECL vs S2N_RRT_OK_EXTRA in
   let (ante,_) = dest_imp (concl inst) in
   let th = MP inst (rrt_rf_pc ante) in
-  let fs = rrt_pq_flatc th in
-  rrt_rf_put "x1" (el 0 fs);
-  rrt_rf_put "x2" (el 1 fs);
-  rrt_rf_put "x4a" (el 2 fs);
-  rrt_rf_put "x4b" (el 3 fs);
-  rrt_rf_put "x3" (el 4 fs);;
+  rrt_rf_put "x1" th;
+  rrt_rf_put "x2" (rrt_ok_x2 ());
+  rrt_rf_put "x4a" (rrt_ok_x4a ());
+  rrt_rf_put "x4b" (rrt_ok_x4b ());;
 
 (* the block of buffer_in is not a block of 952 bytes: the size of its      *)
 (* allocation is 0 (no block) or at least 16384                             *)

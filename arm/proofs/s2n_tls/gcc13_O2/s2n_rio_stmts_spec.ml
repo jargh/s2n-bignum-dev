@@ -33,16 +33,18 @@
 (*                                                                           *)
 (* RD: the call of s2n_read_full_record(conn, &type, &sslv2) with the type   *)
 (* at stackpointer - 37 and the flag isSSLv2 at stackpointer - 36 (both 0)   *)
-(* from the head invariant. The postcondition is the escape (the classes X0 *)
-(* and X11: the first byte of the bytes read is 128 or more; the length      *)
-(* field of a record is above 16384), or the state at +0x20c, after the      *)
-(* call: with the result -1 and s2n_rio_rdf (the read is blocked: the head   *)
+(* from the head invariant. The postcondition is the escape (the classes    *)
+(* X0, X11 and X14: the first byte of the bytes read is 128 or more; the     *)
+(* length field of a record is above 16384; 2^64 protected records have been *)
+(* read), or the state at +0x20c, after the call: with the result -1 and     *)
+(* s2n_rio_rdf (the read is blocked: the head                                *)
 (* invariant at the new ghost state; or it failed with an error that is not  *)
 (* of the type blocked), or with the result 0 and s2n_rio_rdok (a record is  *)
 (* in `in`, the invariant at the ghost state with the record in ri when the  *)
 (* wire accepts it). Its two parts, RD_SPECIAL (the stream starts with a     *)
-(* byte of 128 or more, or has the header of a record longer than 16384:     *)
-(* the statements of s2n_read_full_record_sslv2_spec.ml and                  *)
+(* byte of 128 or more, or has the header of a record longer than 16384, or  *)
+(* the ghost state is in X14: the statements of                              *)
+(* s2n_read_full_record_sslv2_spec.ml and                                    *)
 (* s2n_read_full_record_prefix_spec.ml) and RD_TLS (any other stream:        *)
 (* s2n_read_full_record_heap_spec.ml), give RD (s2n_rio_rd_proof.ml).        *)
 (*                                                                           *)
@@ -171,23 +173,28 @@ let s2n_rio_escape_txt =
   "s2n_drv_escape P cfg fair_r fair_w io iol inpf outpf g s";;
 
 (* the TLS part: any stream but those that start with a byte of 128 or more *)
-(* and those with the header of a record longer than 16384                  *)
+(* and those with the header of a record longer than 16384, at a ghost state *)
+(* that is not in the class X14 (2^64 protected records read: the sequence   *)
+(* number of the library is a 64-bit counter, the model counts them as a     *)
+(* number: tls_x14 of common/tls13_server_machine.ml)                        *)
 
 let s2n_rio_rd_tls_stmt =
   s2n_rio_mk_stmt []
     (mk_conj(s2n_rio_rd_pre_t,
-       parse_term "~(s2n_rio_cond_ssl2 g) /\\ ~(s2n_rio_cond_x11 g)"))
+       parse_term "~(s2n_rio_cond_ssl2 g) /\\ ~(s2n_rio_cond_x11 g) /\\ \
+                   ~(tls_x14 P cfg (tls_g_R g) (tls_g_S g))"))
     (parse_term
       ("(" ^ s2n_rio_rd_after_txt ^ " /\\ (" ^ s2n_rio_rd_fail_txt ^
        " \\/ " ^ s2n_rio_rd_ok_txt ^ "))"));;
 
-(* the special part: the escape (X0, X11) or a read that does not complete  *)
-(* the first 5 bytes of the stream                                           *)
+(* the special part: the escape (X0, X11, and X14 at the entry state) or a  *)
+(* read that does not complete the first 5 bytes of the stream               *)
 
 let s2n_rio_rd_special_stmt =
   s2n_rio_mk_stmt []
     (mk_conj(s2n_rio_rd_pre_t,
-       parse_term "s2n_rio_cond_ssl2 g \\/ s2n_rio_cond_x11 g"))
+       parse_term "s2n_rio_cond_ssl2 g \\/ s2n_rio_cond_x11 g \\/ \
+                   tls_x14 P cfg (tls_g_R g) (tls_g_S g)"))
     (parse_term
       (s2n_rio_escape_txt ^ " \\/ (" ^ s2n_rio_rd_after_txt ^ " /\\ " ^
        s2n_rio_rd_fail_txt ^ ")"));;

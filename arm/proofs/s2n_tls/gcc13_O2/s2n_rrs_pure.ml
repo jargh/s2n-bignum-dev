@@ -359,6 +359,63 @@ let S2N_RRS_ESCAPE0 = prove
     ANTS_TAC THENL [ASM_REWRITE_TAC[LE_0; ADD_0]; ALL_TAC] THEN
     REWRITE_TAC[SUB_LIST_CLAUSES; APPEND_NIL] THEN ASM_REWRITE_TAC[]]);;
 
+(* the escape at the entry when the ghost state is in the class X14 (2^64   *)
+(* protected records read): no byte needs to be read, the exit class holds   *)
+(* of the bytes read so far                                                  *)
+
+let S2N_RRS_ESCAPE_X14 = prove
+ (`!P cfg fr fw io iol (inpf:num->byte list) (outpf:num->byte list)
+    (g:tls_ghost) (s:armstate).
+     tls_srv_reads P cfg g /\ tls_inv_abs P cfg g /\
+     tls_g_S g = tls_g_wire P g /\
+     tls_x14 P cfg (tls_g_R g) (tls_g_S g) /\
+     inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g /\
+     outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g
+     ==> s2n_drv_escape P cfg fr fw io iol inpf outpf g s`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+  MATCH_MP_TAC S2N_RRS_ESCAPE THEN
+  MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `g:tls_ghost`]
+              S2N_RRS_FL_NIL) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN DISCH_TAC THEN
+  EXISTS_TAC `0` THEN
+  REWRITE_TAC[LE_0; SUB_LIST_CLAUSES; APPEND_NIL; SUB_0] THEN
+  MP_TAC(ISPECL [`tls_g_inp g`; `0`] SUB_LIST_TOPSPLIT) THEN
+  REWRITE_TAC[SUB_LIST_CLAUSES; APPEND; SUB_0] THEN DISCH_TAC THEN
+  ASM_REWRITE_TAC[] THEN
+  UNDISCH_TAC `tls_x14 P cfg (tls_g_R g) (tls_g_S g)` THEN
+  ASM_REWRITE_TAC[tls_srv_exit] THEN CONV_TAC TAUT);;
+
+(* the escape at the entry in the three cases of the special part           *)
+
+let S2N_RRS_ESCAPE_E0 = prove
+ (`!P cfg fr fw io iol (inpf:num->byte list) (outpf:num->byte list)
+    (g:tls_ghost) (s:armstate).
+     tls_srv_reads P cfg g /\ tls_inv_abs P cfg g /\
+     tls_g_S g = tls_g_wire P g /\
+     (s2n_rio_cond_ssl2 g /\ ~(tls_g_rest g = []) \/
+      s2n_rio_cond_x11 g /\ 5 <= LENGTH (tls_g_rest g) \/
+      tls_x14 P cfg (tls_g_R g) (tls_g_S g)) /\
+     inpf (read (memory :> bytes(io,iol)) s) = tls_g_inp g /\
+     outpf (read (memory :> bytes(io,iol)) s) = tls_g_S g
+     ==> s2n_drv_escape P cfg fr fw io iol inpf outpf g s`,
+  REPEAT GEN_TAC THEN DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+  ASM_CASES_TAC `tls_x14 P cfg (tls_g_R g) (tls_g_S g)` THENL
+   [MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `fr:bool`; `fw:bool`;
+                  `io:int64`; `iol:num`; `inpf:num->byte list`;
+                  `outpf:num->byte list`; `g:tls_ghost`; `s:armstate`]
+                 S2N_RRS_ESCAPE_X14) THEN
+    ASM_REWRITE_TAC[];
+    MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `fr:bool`; `fw:bool`;
+                  `io:int64`; `iol:num`; `inpf:num->byte list`;
+                  `outpf:num->byte list`; `g:tls_ghost`; `s:armstate`]
+                 S2N_RRS_ESCAPE0) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN
+      FIRST_X_ASSUM(MP_TAC o check (fun th -> is_disj(concl th))) THEN
+      ASM_REWRITE_TAC[];
+      DISCH_THEN ACCEPT_TAC]]);;
+
 (* the conjuncts of a theorem, as a list *)
 
 let rec s2n_rrs_flat th =

@@ -162,6 +162,38 @@ let S2N_RRT_NPROT_FILTER = prove
   REWRITE_TAC[s2n_rio_nprot; tls_rec_prot] THEN
   COND_CASES_TAC THEN ASM_REWRITE_TAC[LENGTH] THEN ARITH_TAC);;
 
+(* the number of protected records read is below 2^64 outside the class X14 *)
+(* (tls_n_prot is the count of s2n_rio_nprot)                                *)
+
+let S2N_RRT_NPROT_TLS = prove
+ (`!ri:tls_rec list. tls_n_prot ri = s2n_rio_nprot ri`,
+  LIST_INDUCT_TAC THEN REWRITE_TAC[tls_n_prot; s2n_rio_nprot] THEN
+  STRUCT_CASES_TAC(SPEC `h:tls_rec` (cases "tls_rec")) THEN
+  REWRITE_TAC[tls_n_prot; s2n_rio_nprot] THEN ASM_REWRITE_TAC[]);;
+
+let S2N_RRT_NPROT_OF_NOT_X14 = prove
+ (`!P cfg (g:tls_ghost).
+     tls_srv_reads P cfg g /\ tls_inv_abs P cfg g /\
+     tls_g_S g = tls_g_wire P g /\
+     ~(tls_x14 P cfg (tls_g_R g) (tls_g_S g))
+     ==> s2n_rio_nprot (tls_g_ri g) < 2 EXP 64`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `g:tls_ghost`] S2N_RRS_HD) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  DISCH_THEN(X_CHOOSE_THEN `st:tls_server_state` STRIP_ASSUME_TAC) THEN
+  REWRITE_TAC[GSYM NOT_LE] THEN DISCH_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th -> is_neg(concl th) &&
+    can (find_term (fun t -> is_const t && fst(dest_const t) = "tls_x14"))
+        (concl th))) THEN
+  REWRITE_TAC[tls_x14] THEN
+  MAP_EVERY EXISTS_TAC [`tls_g_ss g`; `tls_g_tr g`; `tls_g_ri g`;
+    `tls_g_ro g`; `tls_g_rest g`; `st:tls_server_state`; `tls_g_S g`] THEN
+  MP_TAC(SPECL [`P:tls_prims`; `cfg:tls_cfg`; `g:tls_ghost`]
+              S2N_RRS_FL_NIL) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN DISCH_TAC THEN
+  ASM_REWRITE_TAC[S2N_RRS_IS_PREFIX_REFL; S2N_RRT_NPROT_TLS; tls_g_wire;
+                  APPEND_NIL]);;
+
 let S2N_RRT_EPOCHS_APPEND = prove
  (`!(sh:bool) (ri:tls_rec list) ty d p.
      tls_ri_epochs sh ri /\ (p ==> sh) /\ (ty = word 21 ==> sh)

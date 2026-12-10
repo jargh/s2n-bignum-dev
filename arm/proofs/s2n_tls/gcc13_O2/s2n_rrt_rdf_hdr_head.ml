@@ -171,6 +171,42 @@ let rrt_hb_case (bz:bool) (hp:term) : thm =
       (DISJ2_TAC THEN ASM_REWRITE_TAC[])
   end;;
 
+(* D1b-xiv (s2n_srv_in_rel): while the header is incomplete the read cursor  *)
+(* of buffer_in is the write cursor of header_in and the stuffer `in` has    *)
+(* nothing unread, so that the new cursor w of buffer_in (T2: w = bwc + m)   *)
+(* is the new count of the bytes of the header, hwc + ucnt + m              *)
+
+let rrt_hb_weq () : thm =
+  let n x = rrt_rf_gets x in
+  let eqv x = rrt_rf_eqv x in
+  let head = rrt_rf_get (rrs_h5_head "h" "g" "s") in
+  let hpts = rrt_pq_flatc
+    (MP (fst(EQ_IMP_RULE (SPEC_ALL S2N_MP_HEAD_SPLIT))) head) in
+  let find_pt name = find (fun th -> rrt_rf_is_app name th) hpts in
+  let rev_eqs = map (fun x -> SYM (eqv x)) ["hwc"; "brc"; "bwc"; "iw"; "ir"] in
+  let g th = REWRITE_RULE rev_eqs th in
+  let inrel = rrt_pq_flatc
+    (g (CONV_RULE (rrs_bh_pred_conv [s2n_srv_in_rel])
+                  (find_pt "s2n_srv_in_rel"))) in
+  let bufs = rrt_pq_flatc
+    (g (CONV_RULE (rrs_bh_pred_conv [s2n_int_bufs; s2n_int_stuffer; ALL])
+                  (find_pt "s2n_int_bufs"))) in
+  let pick tm l = find (fun th -> aconv (concl th) tm) l in
+  let i2 = pick (rrt_parse "val hwc < 5 ==> val ir = val iw") inrel in
+  let i4 = pick (rrt_parse "val hwc < 5 ==> val brc = val hwc") inrel in
+  let le = pick (rrt_parse "val brc <= val bwc") bufs in
+  rrt_pq_prove
+    [("w",n "w = val bwc + m"); ("c1",rrt_rf_get rrt_c1);
+     ("u",eqv "ucnt"); ("i2",i2); ("i4",i4); ("b",le)]
+    (rrt_parse "w = val hwc + ucnt + m")
+    (SUBGOAL_THEN `val (hwc:int32) < 5` ASSUME_TAC THENL
+      [ASM_ARITH_TAC; ALL_TAC] THEN
+     SUBGOAL_THEN `val (ir:int32) = val (iw:int32)` ASSUME_TAC THENL
+      [ASM_MESON_TAC[]; ALL_TAC] THEN
+     SUBGOAL_THEN `val (brc:int32) = val (hwc:int32)` ASSUME_TAC THENL
+      [ASM_MESON_TAC[]; ALL_TAC] THEN
+     ASM_ARITH_TAC);;
+
 (* the head invariant at the state after the call *)
 
 let rrt_hb_head (bz:bool) (hp:term) : thm =
@@ -215,7 +251,7 @@ let rrt_hb_head (bz:bool) (hp:term) : thm =
      rrt_rf_th "hrepr"; rrt_rf_th "live_mono";
      n "tls_srv_reads P cfg g"; m_le; le5;
      rrt_hb_agr (); rrt_hb_premise (); f1708; rrt_hb_case bz hp;
-     hwc_le; pend_post; wb; inp_tie; out_post] in
+     hwc_le; pend_post; wb; inp_tie; out_post; rrt_hb_weq ()] in
   let args = s2n_rio_vars @ [hp; `s:armstate`; `s':armstate`; `m:num`;
     `pb:int64`; rrt_parse "val hwc + ucnt + m"; `hh:num`;
     `w:num`; `hq:num`] in

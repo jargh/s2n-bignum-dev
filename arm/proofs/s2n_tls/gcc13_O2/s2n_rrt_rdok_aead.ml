@@ -122,6 +122,7 @@ let rrt_ok_macat_aead (kam:thm) (fs:thm list) : thm =
     `read (memory :> bytes(ka,kl)) (s':armstate)`; st;
     `ictx0:int64`; `ikctx0:int64`; `octx0:int64`; `okctx0:int64`; `0`;
     `mkey0:byte list`; `s:armstate`; `s':armstate`] S2N_RRT_HMAC_KEPT in
+  let ptrs = rrt_ok_hs_ptrs () in
   rrt_pq_prove ([("m",mdr_eq); ("f",fk)] @ map (fun th -> ("k",th)) k168)
     mac_at
     (REWRITE_TAC[LET_DEF; LET_END_DEF; S2N_RRT_WORD_NEST] THEN
@@ -129,11 +130,16 @@ let rrt_ok_macat_aead (kam:thm) (fs:thm list) : thm =
      REWRITE_TAC k168 THEN
      (X_CHOOSE_THEN `ictx0:int64` (X_CHOOSE_THEN `ikctx0:int64`
        (X_CHOOSE_THEN `octx0:int64` (X_CHOOSE_THEN `okctx0:int64`
-         (X_CHOOSE_THEN `mkey0:byte list` ASSUME_TAC)))) keyed_s) THEN
-     MAP_EVERY EXISTS_TAC [`ictx0:int64`; `ikctx0:int64`; `octx0:int64`;
-                           `okctx0:int64`; `mkey0:byte list`] THEN
-     FIRST_ASSUM(fun kk ->
-       ACCEPT_TAC (MP inst (CONJ fk (CONJ mdr_eq kk)))));;
+         (X_CHOOSE_THEN `mkey0:byte list` (fun kb ->
+            let keyed0 = CONJUNCT1 kb in
+            let b2_s = CONV_RULE rrt_ok_b2_conv (CONJUNCT2 kb) in
+            MAP_EVERY EXISTS_TAC [`ictx0:int64`; `ikctx0:int64`;
+                                  `octx0:int64`; `okctx0:int64`;
+                                  `mkey0:byte list`] THEN
+            CONJ_TAC THENL
+             [ACCEPT_TAC (MP inst (CONJ fk (CONJ mdr_eq keyed0)));
+              CONV_TAC rrt_ok_b2_conv THEN REWRITE_TAC ptrs THEN
+              ACCEPT_TAC b2_s]))))) keyed_s));;
 
 (* the sequence numbers of the record layer after the protected record: the *)
 (* callee wrote the client's sequence number of the secure block (the parse *)

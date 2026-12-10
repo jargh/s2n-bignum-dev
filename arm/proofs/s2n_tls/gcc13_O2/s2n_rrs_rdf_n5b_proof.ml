@@ -86,6 +86,39 @@ let rrs_n5b_case (bz:bool) (hp:term) : thm =
       (DISJ2_TAC THEN ASM_REWRITE_TAC[])
   end;;
 
+(* D1b-xiv (s2n_srv_in_rel): while the header is incomplete the read cursor  *)
+(* of buffer_in is the write cursor of header_in, so that the new cursor w   *)
+(* of buffer_in (the callee: w = bwc + m) is the new count of the bytes of  *)
+(* the header                                                                *)
+
+let rrs_n5b_weq () : thm =
+  let n x = rrs_rf_gets x in
+  let eqv x = rrs_rf_eqv x in
+  let head = rrs_rf_get (rrs_h5_head "h" "g" "s") in
+  let hpts = rrs_pq_flatc
+    (MP (fst(EQ_IMP_RULE (SPEC_ALL S2N_MP_HEAD_SPLIT))) head) in
+  let find_pt name = find (fun th -> rrs_rf_is_app name th) hpts in
+  let rev_eqs = map (fun x -> SYM (eqv x)) ["hwc"; "brc"; "bwc"] in
+  let g th = REWRITE_RULE rev_eqs th in
+  let inrel = rrs_pq_flatc
+    (g (CONV_RULE (rrs_bh_pred_conv [s2n_srv_in_rel])
+                  (find_pt "s2n_srv_in_rel"))) in
+  let bufs = rrs_pq_flatc
+    (g (CONV_RULE (rrs_bh_pred_conv [s2n_int_bufs; s2n_int_stuffer; ALL])
+                  (find_pt "s2n_int_bufs"))) in
+  let pick tm l = find (fun th -> aconv (concl th) tm) l in
+  let i4 = pick (rrs_parse "val hwc < 5 ==> val brc = val hwc") inrel in
+  let le = pick (rrs_parse "val brc <= val bwc") bufs in
+  rrs_pq_prove
+    [("w",n "w = val bwc + m");
+     ("c5",n "val hwc + val bwc - val brc + m < 5"); ("i4",i4); ("b",le)]
+    (rrs_parse "w = val hwc + val bwc - val brc + m")
+    (SUBGOAL_THEN `val (hwc:int32) < 5` ASSUME_TAC THENL
+      [ASM_ARITH_TAC; ALL_TAC] THEN
+     SUBGOAL_THEN `val (brc:int32) = val (hwc:int32)` ASSUME_TAC THENL
+      [ASM_MESON_TAC[]; ALL_TAC] THEN
+     ASM_ARITH_TAC);;
+
 (* the facts and the arguments of the instances of the lemmas of the head   *)
 (* invariant at the state after the call                                    *)
 
@@ -137,7 +170,7 @@ let rrs_n5b_hfacts (bz:bool) (hp:term) : thm list * term list =
      rrs_rf_th "hrepr"; rrs_rf_th "live_mono";
      n "tls_srv_reads P cfg g"; m_le; le5;
      rrs_n5b_agr (); rrs_n5b_premise (); f1708; rrs_n5b_case bz hp;
-     hwc_le; pend_post; wb; inp_tie; out_post] in
+     hwc_le; pend_post; wb; inp_tie; out_post; rrs_n5b_weq ()] in
   let args = s2n_rio_vars @ [hp; `s:armstate`; `s':armstate`; `m:num`;
     `pb:int64`; rrs_parse "val hwc + val bwc - val brc + m"; `hh:num`;
     `w:num`; `hq:num`] in

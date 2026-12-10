@@ -74,7 +74,7 @@ let S2N_RRS_HEAD5_STMT =
         `m <= LENGTH (tls_g_inp (g:tls_ghost)) /\
          LENGTH (tls_g_rest g) + m < 5`;
         rrs_agr_tm; rrs_bh5_premise; rrs_bh5_f1708; rrs_h5_caseab] @
-       rrs_bh5_curs @ [hd rrs_bh5_arith] @ rrs_h5_post),
+       rrs_bh5_curs @ [hd rrs_bh5_arith; `w:num = n1`] @ rrs_h5_post),
      rrs_h5_head "h'" "s2n_rio_gf g m" "s'"));;
 
 let () = if frees S2N_RRS_HEAD5_STMT <> [] then
@@ -193,7 +193,8 @@ let rrs_h5_proof (th:thm) : thm =
   let shape' = part S2N_RRS_SHAPE5 shape
   and blobs' = part S2N_RRS_BLOBS5 mono_blobs
   and bufs' = part S2N_RRS_BUFS5 mono_bufs
-  and inrel' = part S2N_RRS_INREL5 inrel
+  and inrel' = MP (inst S2N_RRS_INREL5)
+    (end_itlist CONJ (common @ [rrs_kbf_get rest `w:num = n1`; inrel]))
   and posok' = part S2N_RRS_POSOK5 posok
   and status' = part S2N_RRS_STATUS5 status in
   (* the bits of the version byte that the read keeps *)
