@@ -1117,7 +1117,7 @@ let ri_is_memfact c =
 
 let ri_keep_offsets =
   map layout ["got_tls_get_addr"; "got_memmove"; "got_memset";
-              "got_nanosleep"; "got_RAND_public_bytes";
+              "got_nanosleep"; "got_RAND_public_bytes"; "got_clock_gettime";
               "data_s_s2n_stack_traces_enabled"];;
 
 let ri_mem_needed c =

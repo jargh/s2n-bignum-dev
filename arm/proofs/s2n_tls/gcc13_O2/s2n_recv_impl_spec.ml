@@ -201,7 +201,8 @@ let () = List.iter (fun n -> ignore(layout n))
    "S2N_ERR_SAFETY"; "S2N_ERR_CLOSED"; "S2N_ERR_UNSUPPORTED_WITH_QUIC";
    "S2N_ERR_EARLY_DATA_NOT_ALLOWED"; "s2n_read_full_record";
    "s2n_public_random"; "got_nanosleep"; "got_RAND_public_bytes";
-   "s2n_config__monotonic_clock"; "s2n_config__monotonic_clock_ctx"];;
+   "got_clock_gettime"; "s2n_config__monotonic_clock";
+   "s2n_config__monotonic_clock_ctx"];;
 
 (* ------------------------------------------------------------------------- *)
 (* The statement.                                                            *)
@@ -219,7 +220,7 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    (OPEN:num->byte list->byte list->byte list->byte list->
          (byte list)option)
    am ka kl nsf rpf clk cctx ihwm pc returnaddress stackpointer tga errf
-   eloc mmf msf opf tlsb ea el ev io iol st inp intr.
+   eloc mmf msf opf tlsb ea el ev io iol st inp intr cgf.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
@@ -228,14 +229,14 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      (~(recvf = word 0)
       ==> s2n_connection_recv_stuffer_recv_contract_gcc13_O2 recvf 256 pc
            tga tlsb ea el ev eloc ctx io iol inp intr) /\
-     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx cgf /\
      nanosleep_contract nsf ea el ev 4016 /\
      rand_public_bytes_contract rpf ea el ev 3904 ka kl rko /\
      s2n_public_random_contract_gcc13_O2 (word(pc + s2n_public_random)) pc
       tga rpf 3904 ka kl rko tlsb ea el ev /\
      s2n_blinding_contract_gcc13_O2
       (word(pc + s2n_connection_apply_error_blinding)) pc tga msf nsf rpf
-      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko /\
+      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko cgf /\
      s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga opf
       tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
      (bit 3 fflags /\ ~(sidlen = word 0)
@@ -512,6 +513,8 @@ let S2N_RECV_IMPL_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes64(word(pc + got_nanosleep))) s = nsf /\
                read (memory :> bytes64(word(pc + got_RAND_public_bytes))) s =
                rpf /\
+               read (memory :> bytes64(word(pc + got_clock_gettime))) s =
+               cgf /\
                read (memory :> bytes64(word(pc + got_EVP_AEAD_CTX_open))) s =
                opf /\
                read (memory :> bytes8

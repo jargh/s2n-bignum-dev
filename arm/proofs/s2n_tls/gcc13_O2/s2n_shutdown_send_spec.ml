@@ -93,7 +93,8 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__wire_bytes_out"; "s2n_connection__write_closed";
    "s2n_config__monotonic_clock"; "s2n_config__monotonic_clock_ctx";
    "libs2n_data"; "libs2n_data_size"; "got_errno_location"; "got_memmove";
-   "got_memset"; "TLS_ALERT"; "S2N_ERR_NULL"; "S2N_ERR_CANCELLED";
+   "got_memset"; "got_clock_gettime"; "TLS_ALERT"; "S2N_ERR_NULL";
+   "S2N_ERR_CANCELLED";
    "S2N_ERR_SHUTDOWN_PAUSED"];;
 
 (* ------------------------------------------------------------------------- *)
@@ -140,7 +141,7 @@ let S2N_SHUTDOWN_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    (blkv:num->int64->num option) (cipv:num->int64->C option) (ko:num->K)
    (SEAL:num->byte list->byte list->byte list->byte list->byte list)
    pc returnaddress stackpointer tga errf eloc mmf slf tlsb ea el ev io iol
-   outp intr.
+   outp intr cgf.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\ 4320 <= val stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
@@ -154,7 +155,7 @@ let S2N_SHUTDOWN_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
       aeadv blkv cipv ko SEAL conn (word TLS_ALERT) cfg ovr mfl htype mode
       spv ip cp spp cpar cs ra c flg cty fiv riv tag ivp ivb keyp actx encf a k
       cv1 mx rcd nxt sa sl /\
-     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx cgf /\
      ALL (nonoverlapping (word_sub stackpointer (word 4320),4320))
          [word pc,libs2n_size; word(pc + libs2n_data),libs2n_data_size;
           ea,el; tlsb,libs2n_tls_size] /\
@@ -301,6 +302,8 @@ let S2N_SHUTDOWN_SEND_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes64(word(pc + got_errno_location))) s =
                errf /\
                read (memory :> bytes64(word(pc + got_memmove))) s = mmf /\
+               read (memory :> bytes64(word(pc + got_clock_gettime))) s =
+               cgf /\
                read (memory :> bytes8
                       (word(pc + data_s_s2n_stack_traces_enabled))) s =
                word 0 /\

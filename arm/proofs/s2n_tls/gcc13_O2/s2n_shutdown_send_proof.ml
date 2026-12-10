@@ -252,7 +252,8 @@ let S2N_SS_TIMER_TAC k =
     S2N_TIMER_ELAPSED_GCC13_O2_IMAGE_SUBROUTINE_CORRECT)
    [`read X0 s`; `read X1 s`; `read X2 s`; `clk:int64`; `cctx:int64`;
     `time0:int64`; `pc:num`; `read X30 s`; `read SP s`; `tga:int64`;
-    `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `fr:int64`; `frl:num`] k;;
+    `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `fr:int64`; `frl:num`;
+    `cgf:int64`] k;;
 
 (* Simulation of a path, resolving at most n branches; at the comparison of *)
 (* the elapsed time e with the delay, split on val e < val delay (with the   *)

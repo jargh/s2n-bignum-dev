@@ -889,7 +889,7 @@ let S2N_SD_LOOP_STMT =
    am ka kl cr0 cr1 cr2 cr3 cr4 cr5 cr6 cr7 cr8 cr9 tl rst pc
    stackpointer tga errf eloc mmf msf mdf szf fnf xff cpf duf opf nsf rpf
    clk cctx ihwm tlsb ea el ev rio riol inp rintr x29v x30v x19v x20v x21v
-   x22v x23v.
+   x22v x23v cgf.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
@@ -898,14 +898,14 @@ let S2N_SD_LOOP_STMT =
      (~(recvf = word 0)
       ==> s2n_connection_recv_stuffer_recv_contract_gcc13_O2 recvf 256 pc
            tga tlsb ea el ev eloc rctx rio riol inp rintr) /\
-     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx cgf /\
      nanosleep_contract nsf ea el ev 4016 /\
      rand_public_bytes_contract rpf ea el ev 3904 ka kl rko /\
      s2n_public_random_contract_gcc13_O2 (word(pc + s2n_public_random)) pc
       tga rpf 3904 ka kl rko tlsb ea el ev /\
      s2n_blinding_contract_gcc13_O2
       (word(pc + s2n_connection_apply_error_blinding)) pc tga msf nsf rpf
-      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko /\
+      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko cgf /\
      s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga opf
       tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
      (bit 3 fflags /\ ~(sidlen = word 0)
@@ -1225,6 +1225,8 @@ let S2N_SD_LOOP_STMT =
                read (memory :> bytes64(word(pc + got_nanosleep))) s = nsf /\
                read (memory :> bytes64(word(pc + got_RAND_public_bytes))) s =
                rpf /\
+               read (memory :> bytes64(word(pc + got_clock_gettime))) s =
+               cgf /\
                read (memory :> bytes64(word(pc + got_EVP_MD_CTX_md))) s =
                mdf /\
                read (memory :> bytes64(word(pc + got_EVP_MD_CTX_size))) s =

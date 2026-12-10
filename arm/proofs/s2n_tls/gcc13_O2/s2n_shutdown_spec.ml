@@ -191,7 +191,7 @@ let () = List.iter (fun n -> ignore(layout n))
    "s2n_connection__header_in__alloced";
    "s2n_connection__buffer_in__alloced"; "s2n_connection__initial";
    "s2n_connection__in__high_water_mark"; "got_nanosleep";
-   "got_RAND_public_bytes"; "s2n_public_random";
+   "got_RAND_public_bytes"; "got_clock_gettime"; "s2n_public_random";
    "s2n_connection__client"; "s2n_connection__server";
    "s2n_connection__client_protocol_version";
    "s2n_connection__server_protocol_version";
@@ -257,7 +257,7 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    (SEAL:num->byte list->byte list->byte list->byte list->byte list)
    am ka kl recs tl rst pc returnaddress stackpointer tga errf eloc mmf msf
    slf mdf szf fnf xff cpf duf opf nsf rpf ihwm tlsb ea el ev io iol outp
-   intr rio riol inp rintr.
+   intr rio riol inp rintr cgf.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\ 4704 <= val stackpointer /\
      tls_get_addr_contract tga ea el ev (s2n_tls_vars_gcc13_O2 pc tlsb) /\
@@ -273,15 +273,15 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
       aeadv blkv cipv ko SEAL conn (word TLS_ALERT) cfg ovr mfl htype mode
       spv ip cp spp prm cs ra c flg (word 2) (word 12) (word 0) (word 16)
       ivp_o ivb_o key_o actx_o encf_o a_o k_o cv1 mx rcd nxt sa sl /\
-     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx /\
-     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx cgf /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev eloc 4 cctx cgf /\
      nanosleep_contract nsf ea el ev 4016 /\
      rand_public_bytes_contract rpf ea el ev 3904 ka kl rko /\
      s2n_public_random_contract_gcc13_O2 (word(pc + s2n_public_random)) pc
       tga rpf 3904 ka kl rko tlsb ea el ev /\
      s2n_blinding_contract_gcc13_O2
       (word(pc + s2n_connection_apply_error_blinding)) pc tga msf nsf rpf
-      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko /\
+      tlsb ea el ev conn cfg clk cctx eloc 4 ka kl rko cgf /\
      s2n_record_parse_aead_decrypt_contract_gcc13_O2 decf 4096 pc tga opf
       tlsb ea el ev ka kl aeadv blkv cipv ko OPEN /\
      (bit 3 fflags /\ ~(sidlen = word 0)
@@ -643,6 +643,8 @@ let S2N_SHUTDOWN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes64(word(pc + got_nanosleep))) s = nsf /\
                read (memory :> bytes64(word(pc + got_RAND_public_bytes))) s =
                rpf /\
+               read (memory :> bytes64(word(pc + got_clock_gettime))) s =
+               cgf /\
                read (memory :> bytes64(word(pc + got_EVP_AEAD_CTX_seal))) s =
                slf /\
                read (memory :> bytes64(word(pc + got_EVP_MD_CTX_md))) s =

@@ -649,7 +649,7 @@ let S2N_CN_PHASE_STMT =
    (aeadv:num->int64->(num#byte list)option) (blkv:num->int64->num option)
    (cipv:num->int64->C option) (ao:num->L) (xv:num->int64->x509_obj option)
    (xo:num->K) (kv:num->int64->kex_obj option) (dhv:num->int64->bool)
-   (dho:num->K) tlsb ea el ev (kko:num->K).
+   (dho:num->K) tlsb ea el ev (kko:num->K) cgf.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      allocator_model regions align heap_repr live alloc free /\
@@ -680,7 +680,7 @@ let S2N_CN_PHASE_STMT =
      openssl_sk_pop_free_ex_contract xpf ea el ev sk ka kl xv xo pc x9f /\
      evp_pkey_free_contract pkf ea el ev sk ka kl kv kko /\
      dh_free_contract dff ea el ev sk ka kl dhv dho /\
-     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx cgf /\
      (!m1 m2. ko m1 = ko m2
               ==> xv m1 = xv m2 /\ dhv m1 = dhv m2 /\
                   aeadv m1 = aeadv m2 /\ blkv m1 = blkv m2 /\
@@ -802,6 +802,8 @@ let S2N_CN_PHASE_STMT =
                read (memory :> bytes64(word(pc + got_EVP_PKEY_free))) s =
                pkf /\
                read (memory :> bytes64(word(pc + got_DH_free))) s = dff /\
+               read (memory :> bytes64(word(pc + got_clock_gettime))) s =
+               cgf /\
                read (memory :> bytes64(word(pc + got_s2n_null_cipher_suite)))
                  s = word(pc + data_s2n_null_cipher_suite) /\
                read (memory :> bytes8
@@ -1525,7 +1527,7 @@ let S2N_CN_TS_TAC k =
    [`cfg:int64`; `word_add conn (word 104):int64`; `clk:int64`; `cctx:int64`;
     `pc:num`; `word(pc + 0x5de70):int64`;
     `word_add stackpointer (word 1664):int64`; `tga:int64`; `tlsb:int64`;
-    `ea:int64`; `el:num`; `ev:num`; `fr:int64`; `frl:num`] k;;
+    `ea:int64`; `el:num`; `ev:num`; `fr:int64`; `frl:num`; `cgf:int64`] k;;
 
 let S2N_CN_WIPE_TH = CONV_RULE(DEPTH_CONV NUM_ADD_CONV) S2N_CN_WIPE_FRESH;;
 

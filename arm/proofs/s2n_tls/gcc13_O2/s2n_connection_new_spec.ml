@@ -48,7 +48,10 @@
 (* utils/alloc_inblock.ml, since the connection is a live block that the     *)
 (* callees write: the proof sees the allocator with the block carved out);   *)
 (* alloc h 4280 = (p,h1) is the allocation of the connection. The functions  *)
-(* of the C library, of AWS-LC and the clock callback have contracts. The    *)
+(* of the C library, of AWS-LC and the clock callback have contracts (that   *)
+(* of the clock has the slot of clock_gettime in the GOT, which holds cgf    *)
+(* and which the default clock reads, as a fact of its precondition, as the  *)
+(* statement). The                                                           *)
 (* decoders of AWS-LC's region (ka,kl) are tied as in the specs of the       *)
 (* callees (s2n_connection_free_spec.ml): each group of contracts has an     *)
 (* other-decoder, which its calls keep, and the tie of each says which of    *)
@@ -142,7 +145,8 @@ let () = List.iter (fun n -> ignore(layout n))
    "got_EVP_AEAD_CTX_free"; "got_X509_STORE_CTX_new";
    "got_X509_STORE_CTX_free"; "got_OPENSSL_sk_new_null";
    "got_OPENSSL_sk_pop_free_ex"; "got_globdat_X509_free";
-   "got_EVP_PKEY_free"; "got_DH_free"; "got_s2n_null_cipher_suite";
+   "got_EVP_PKEY_free"; "got_DH_free"; "got_clock_gettime";
+   "got_s2n_null_cipher_suite";
    "data_s2n_null_cipher_suite"; "libs2n_data"; "libs2n_data_size";
    "libs2n_size"; "libs2n_tls_size"; "tls_s2n_errno"];;
 
@@ -673,7 +677,7 @@ let S2N_CONNECTION_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
    (aeadv:num->int64->(num#byte list)option) (blkv:num->int64->num option)
    (cipv:num->int64->C option) (ao:num->L) (xv:num->int64->x509_obj option)
    (xo:num->K) (kv:num->int64->kex_obj option) (dhv:num->int64->bool)
-   (dho:num->K) tlsb ea el ev (kko:num->K).
+   (dho:num->K) tlsb ea el ev (kko:num->K) cgf.
      aligned 4096 (word pc:int64) /\ pc + libs2n_size <= 2 EXP 64 /\
      aligned 16 stackpointer /\
      allocator_model regions align heap_repr live alloc free /\
@@ -704,7 +708,7 @@ let S2N_CONNECTION_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
      openssl_sk_pop_free_ex_contract xpf ea el ev sk ka kl xv xo pc x9f /\
      evp_pkey_free_contract pkf ea el ev sk ka kl kv kko /\
      dh_free_contract dff ea el ev sk ka kl dhv dho /\
-     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx /\
+     s2n_timer_clock_contract_gcc13_O2 clk 256 pc ea el ev fr frl cctx cgf /\
      (!m1 m2. ko m1 = ko m2
               ==> xv m1 = xv m2 /\ dhv m1 = dhv m2 /\
                   aeadv m1 = aeadv m2 /\ blkv m1 = blkv m2 /\
@@ -807,6 +811,8 @@ let S2N_CONNECTION_NEW_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
                read (memory :> bytes64(word(pc + got_EVP_PKEY_free))) s =
                pkf /\
                read (memory :> bytes64(word(pc + got_DH_free))) s = dff /\
+               read (memory :> bytes64(word(pc + got_clock_gettime))) s =
+               cgf /\
                read (memory :> bytes64(word(pc + got_s2n_null_cipher_suite)))
                  s = word(pc + data_s2n_null_cipher_suite) /\
                read (memory :> bytes8

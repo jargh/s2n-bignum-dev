@@ -1078,7 +1078,8 @@ let S2N_SVO_TIMER k =
    [`cfg:int64`; `word_add conn (word 104):int64`;
     `word_add (read SP s) (word 136):int64`; `clk:int64`; `cctx:int64`;
     `time0:int64`; `pc:num`; `read X30 s`; `read SP s`; `tga:int64`;
-    `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `fr:int64`; `frl:num`] k;;
+    `tlsb:int64`; `ea:int64`; `el:num`; `ev:num`; `fr:int64`; `frl:num`;
+    `cgf:int64`] k;;
 
 (* ------------------------------------------------------------------------- *)
 (* The run of the code: from the current state to a branch that the facts do *)
@@ -1449,6 +1450,7 @@ let svo_env_facts =
   ["read (memory :> bytes64(word(pc + got_tls_get_addr))) s = tga";
    "read (memory :> bytes64(word(pc + got_errno_location))) s = errf";
    "read (memory :> bytes64(word(pc + got_memmove))) s = mmf";
+   "read (memory :> bytes64(word(pc + got_clock_gettime))) s = cgf";
    "read (memory :> bytes8" ^
    "(word(pc + data_s_s2n_stack_traces_enabled))) s = word 0";
    "read (memory :> bytes(ea,el)) s = ev";
