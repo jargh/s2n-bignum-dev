@@ -21,6 +21,7 @@
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_lift.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_msg.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_nocookie.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* The message types as bytes are pairwise different; the events that the    *)

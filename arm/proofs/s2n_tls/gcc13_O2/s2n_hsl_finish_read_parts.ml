@@ -746,8 +746,8 @@ let s2n_hfr_fields_stmt =
 
 let S2N_HFR_FIELDS = prove(s2n_hfr_fields_stmt,
   REPEAT GEN_TAC THEN
-  REWRITE_TAC[s2n_srv_fields_in; s2n_srv_fl_pos; s2n_srv_pos_ok; LET_DEF;
-              LET_END_DEF] THEN
+  REWRITE_TAC[s2n_srv_fields_in; s2n_srv_fl_pos; s2n_srv_fl_nc;
+              s2n_srv_pos_ok; LET_DEF; LET_END_DEF] THEN
   CONV_TAC(DEPTH_CONV BETA_CONV) THEN
   DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
   ABBREV_TAC `sm0 = val(read (memory :> bytes32 (word_add conn

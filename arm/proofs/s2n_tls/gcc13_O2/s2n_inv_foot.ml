@@ -635,6 +635,7 @@ let S2N_AGREE_ENV = prove
               s2n_static_ras_gcc13_O2] THEN
   REWRITE_TAC S2N_RD_NORM THEN
   RULE_ASSUM_TAC(REWRITE_RULE S2N_RD_NORM) THEN
+  CONV_TAC(DEPTH_CONV LENGTH_CONV) THEN
   S2N_ENV_EQNS_TAC THEN ASM_REWRITE_TAC[] THEN ASM_SIMP_TAC[]);;
 
 (* ----------------------------------------------------------------------- *)

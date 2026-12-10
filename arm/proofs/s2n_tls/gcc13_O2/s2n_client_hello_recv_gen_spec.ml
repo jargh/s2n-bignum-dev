@@ -311,7 +311,8 @@ let S2N_CHV2_PARSED = define
      int32 = word n /\
     bit 0 (word(s2n_elp_bytes_gcc13_O2 c0
                  (s2n_connection__client_hello + 16) 1):byte) /\
-    S2N_CHV2_IN c0 s2n_connection__client_hello md n`;;
+    S2N_CHV2_IN c0 s2n_connection__client_hello md n /\
+    ~(md = word 0)`;;
 
 (* the data of the extension of type t in the extensions es of the hello     *)
 (* (the first one of that type), empty if there is none                      *)

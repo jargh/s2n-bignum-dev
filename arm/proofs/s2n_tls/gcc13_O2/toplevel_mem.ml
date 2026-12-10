@@ -16,6 +16,7 @@
 (* (TOPLEVEL_DESIGN.md, 1.6).                                                *)
 (* ========================================================================= *)
 
+needs "common/tls13_hkdf.ml";;
 needs "common/tls13_server_machine.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/tls13_tables_rfc.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_connection_recv_stuffer_spec.ml";;
@@ -140,6 +141,17 @@ let () = List.iter (fun n -> ignore(layout n))
    "data_s2n_tls13_label_resumption_master_secret";
    "data_s2n_tls13_label_traffic_secret_key";
    "data_s2n_tls13_label_traffic_secret_iv";
+   "data_s2n_tls13_label_client_early_traffic_secret_data";
+   "data_s2n_tls13_label_client_handshake_traffic_secret_data";
+   "data_s2n_tls13_label_server_handshake_traffic_secret_data";
+   "data_s2n_tls13_label_client_application_traffic_secret_data";
+   "data_s2n_tls13_label_server_application_traffic_secret_data";
+   "data_s2n_tls13_label_finished_data";
+   "data_s2n_tls13_label_exporter_master_secret_data";
+   "data_s2n_tls13_label_resumption_master_secret_data";
+   "data_s2n_tls13_label_traffic_secret_key_data";
+   "data_s2n_tls13_label_traffic_secret_iv_data";
+   "data_sha256_empty_digest"; "data_sha384_empty_digest";
    "data_s2n_ecc_curve_x25519"; "data_s2n_ecc_curve_secp256r1";
    "data_s2n_ecc_curve_secp384r1"; "data_s2n_ecc_curve_secp521r1";
    "s2n_connection__ktls_recv_enabled";
@@ -857,10 +869,11 @@ let s2n_pol_ecc_le4 = new_definition
 (* of the Certificate and CertificateVerify messages read: the default       *)
 (* certificate of type 3 (ML-DSA) is NULL, the flag verify_after_sign is     *)
 (* off, no asynchronous operation is in progress (async_state 0), the        *)
-(* parameters of the KEM groups of the server and of the client, and the key *)
-(* object of the curve of the server's group (the slot evp_pkey at 760,      *)
-(* which the handler of the key shares leaves alone), are NULL (the policy   *)
-(* has no KEM group), the maximum fragment length is not                     *)
+(* parameters of the KEM groups of the server and of the client are NULL    *)
+(* (the policy has no KEM group; the key object of the curve of the server's *)
+(* group, the slot evp_pkey at 760, is not here since D1b-xv: s2n_int_fresh  *)
+(* gives it at the entries of the two hellos and s2n_int_kex while a hello   *)
+(* is pending), the maximum fragment length is not                           *)
 (* accepted (accept_mfl off), the send buffer has no size override, the     *)
 (* connection does not send several records at once (multirecord_send) or   *)
 (* through the kernel (kTLS), has no warning alert to send (reader_warning_  *)
@@ -1008,8 +1021,7 @@ let s2n_cfg_ok = new_definition
          s2n_connection__kex_params__server_kem_group_params__ecc_params;
          s2n_connection__kex_params__client_kem_group_params;
          s2n_connection__kex_params__client_kem_group_params__kem_params;
-         s2n_connection__kex_params__client_kem_group_params__ecc_params;
-         s2n_kem_srv_pkey] /\
+         s2n_connection__kex_params__client_kem_group_params__ecc_params] /\
     ~bit s2n_config__accept_mfl_bit
        (read (memory :> bytes8
          (word_add config (word s2n_config__accept_mfl))) s) /\
@@ -1397,6 +1409,28 @@ let s2n_srv_io_state = new_definition
     (fl = [] ==> s2n_srv_hs_in conn hb s) /\
     (!m. fl = [EvMsg F m] ==> s2n_srv_io_sending conn m s)`;;
 
+(* D1b-xv (a247, a203): the clause on the HelloRetryRequest that a sender    *)
+(* hands to the write pass. A message that the server sends and that is the *)
+(* second message of the trace is a HelloRetryRequest without a cookie when *)
+(* it is one at all (tls_hrr_nocookie of the trace with the message): the    *)
+(* machine allows the optional cookie extension, the image never sends it    *)
+(* (the HelloRetryRequest sender writes the two extensions supported_       *)
+(* versions and key_share). The clause is a pure fact of the trace and of    *)
+(* the flight (no read of the state), only for the flight of one message of  *)
+(* the server: the received messages and the records of change_cipher_spec   *)
+(* have nothing to say, so that it reduces to T for them by rewriting with   *)
+(* the definition. It is the second conjunct of the consequent of            *)
+(* s2n_srv_fl_pos below, so that s2n_drv_inv carries it from the sender to   *)
+(* the end of the iteration of the write pass, where the message joins the   *)
+(* trace and s2n_srv_fields_in says tls_hrr_nocookie of the trace.           *)
+
+let s2n_srv_fl_nc = define
+ `(s2n_srv_fl_nc (tr:tls_ev list) ([]:tls_ev list) <=> T) /\
+  (s2n_srv_fl_nc tr (CONS (EvMsg b m) rest) <=>
+     (b = F /\ rest = []
+      ==> tls_hrr_nocookie (tls_ev_msgs (APPEND tr [EvMsg b m])))) /\
+  (s2n_srv_fl_nc tr (CONS (EvCcs b) rest) <=> T)`;;
+
 (* The position of the handshake at a boundary with an event in flight: the  *)
 (* image advances the message number after the message (or the change_cipher *)
 (* _spec record) has been written, so while the event is in flight the      *)
@@ -1410,7 +1444,8 @@ let s2n_srv_io_state = new_definition
 (* handshake.io: without this clause an event in flight that the table does  *)
 (* not have at that position would let the pass step over an entry whose     *)
 (* event was never appended (found by the proof of the write pass). With     *)
-(* nothing in flight there is nothing to say (S2N_SRV_FL_POS_NIL).           *)
+(* nothing in flight there is nothing to say (S2N_SRV_FL_POS_NIL). D1b-xv:   *)
+(* the consequent has the second conjunct s2n_srv_fl_nc tr fl (above).       *)
 
 let s2n_srv_fl_pos = new_definition
  `s2n_srv_fl_pos (conn:int64) (tr:tls_ev list) (fl:tls_ev list)
@@ -1425,7 +1460,8 @@ let s2n_srv_fl_pos = new_definition
          and mn = val(read (memory :> bytes32
                 (word_add conn
                   (word s2n_connection__handshake__message_number))) s) in
-         s2n_rel_progress sm t (mn + 1) (APPEND tr fl))`;;
+         s2n_rel_progress sm t (mn + 1) (APPEND tr fl) /\
+         s2n_srv_fl_nc tr fl)`;;
 
 let S2N_SRV_FL_POS_NIL = prove
  (`!(conn:int64) (tr:tls_ev list) (s:armstate). s2n_srv_fl_pos conn tr [] s`,
@@ -1593,6 +1629,11 @@ let s2n_rel_rec = new_definition
 (* string, and the byte key_material_size (at the offset 48) of the three    *)
 (* ciphers of TLS 1.3 is the key size: 16 for AES-128-GCM, 32 for AES-256-   *)
 (* GCM and ChaCha20-Poly1305.                                                *)
+(* D1b-xv (a205): after them, ten more last conjuncts: the bytes of the     *)
+(* strings of the labels (the data pointer of each blob is a relocated slot  *)
+(* of the environment): the string without its final 0 byte is tls_ascii of  *)
+(* the label of RFC 8446 ("c e traffic", ..., "key", "iv"; the strings lie   *)
+(* in the initialised part of the writable data, each followed by 0 bytes).  *)
 
 let s2n_lib_static = new_definition
  `s2n_lib_static (pc:num) (s:armstate) <=>
@@ -1834,7 +1875,65 @@ let s2n_lib_static = new_definition
     read (memory :> bytes8(word(pc + data_s2n_tls13_aes256_gcm +
           48))) s = word 32 /\
     read (memory :> bytes8(word(pc + data_s2n_chacha20_poly1305 +
-          48))) s = word 32`;;
+          48))) s = word 32 /\
+    read (memory :> bytelist
+      (word(pc + data_s2n_tls13_label_client_early_traffic_secret_data),
+       LENGTH "c e traffic")) s = tls_ascii "c e traffic" /\
+    read (memory :> bytelist
+      (word(pc + data_s2n_tls13_label_client_handshake_traffic_secret_data),
+       LENGTH "c hs traffic")) s = tls_ascii "c hs traffic" /\
+    read (memory :> bytelist
+      (word(pc + data_s2n_tls13_label_server_handshake_traffic_secret_data),
+       LENGTH "s hs traffic")) s = tls_ascii "s hs traffic" /\
+    read (memory :> bytelist
+      (word(pc + data_s2n_tls13_label_client_application_traffic_secret_data),
+       LENGTH "c ap traffic")) s = tls_ascii "c ap traffic" /\
+    read (memory :> bytelist
+      (word(pc + data_s2n_tls13_label_server_application_traffic_secret_data),
+       LENGTH "s ap traffic")) s = tls_ascii "s ap traffic" /\
+    read (memory :> bytelist
+      (word(pc + data_s2n_tls13_label_finished_data),
+       LENGTH "finished")) s = tls_ascii "finished" /\
+    read (memory :> bytelist
+      (word(pc + data_s2n_tls13_label_exporter_master_secret_data),
+       LENGTH "exp master")) s = tls_ascii "exp master" /\
+    read (memory :> bytelist
+      (word(pc + data_s2n_tls13_label_resumption_master_secret_data),
+       LENGTH "res master")) s = tls_ascii "res master" /\
+    read (memory :> bytelist
+      (word(pc + data_s2n_tls13_label_traffic_secret_key_data),
+       LENGTH "key")) s = tls_ascii "key" /\
+    read (memory :> bytelist
+      (word(pc + data_s2n_tls13_label_traffic_secret_iv_data),
+       LENGTH "iv")) s = tls_ascii "iv"`;;
+
+(* D1b-xv (a205): the hashes of the empty string, SHA-256 and SHA-384 (the  *)
+(* algorithms 4 and 5 of s2n_hash_algorithm), as bytes: s2n_init computes    *)
+(* them with the library and stores them (data_sha256_empty_digest and       *)
+(* data_sha384_empty_digest, in the part of the writable data that the       *)
+(* loader zeroes): the last two conjuncts of s2n_lib_init; the environment   *)
+(* says that the hash function H of the library has them (s2n_hfr_empty_     *)
+(* digests, toplevel_env.ml).                                                *)
+
+let s2n_empty_digest_sha256 = new_definition
+ `s2n_empty_digest_sha256 : byte list =
+   [word 0xe3:byte; word 0xb0; word 0xc4; word 0x42; word 0x98; word 0xfc;
+    word 0x1c; word 0x14; word 0x9a; word 0xfb; word 0xf4; word 0xc8;
+    word 0x99; word 0x6f; word 0xb9; word 0x24; word 0x27; word 0xae;
+    word 0x41; word 0xe4; word 0x64; word 0x9b; word 0x93; word 0x4c;
+    word 0xa4; word 0x95; word 0x99; word 0x1b; word 0x78; word 0x52;
+    word 0xb8; word 0x55]`;;
+
+let s2n_empty_digest_sha384 = new_definition
+ `s2n_empty_digest_sha384 : byte list =
+   [word 0x38:byte; word 0xb0; word 0x60; word 0xa7; word 0x51; word 0xac;
+    word 0x96; word 0x38; word 0x4c; word 0xd9; word 0x32; word 0x7e;
+    word 0xb1; word 0xb1; word 0xe3; word 0x6a; word 0x21; word 0xfd;
+    word 0xb7; word 0x11; word 0x14; word 0xbe; word 0x07; word 0x43;
+    word 0x4c; word 0x0c; word 0xc7; word 0xbf; word 0x63; word 0xf6;
+    word 0xe1; word 0xda; word 0x27; word 0x4e; word 0xde; word 0xbf;
+    word 0xe7; word 0x6f; word 0x65; word 0xfb; word 0xd5; word 0x1a;
+    word 0xd2; word 0xf1; word 0x48; word 0x98; word 0xb9; word 0x5b]`;;
 
 (* D1b-xiv (a228): the last conjunct of s2n_lib_init: no static suite other  *)
 (* than the null suite has the null record algorithm (the field record_alg   *)
@@ -1883,7 +1982,11 @@ let s2n_lib_init = new_definition
              ==> ~(read (memory :> bytes64(word(pc + FST t +
                           s2n_cipher_suite__record_alg))) s =
                    word(pc + data_s2n_record_alg_null)))
-        s2n_static_suites_gcc13_O2`;;
+        s2n_static_suites_gcc13_O2 /\
+    read (memory :> bytelist(word(pc + data_sha256_empty_digest),32)) s =
+    s2n_empty_digest_sha256 /\
+    read (memory :> bytelist(word(pc + data_sha384_empty_digest),48)) s =
+    s2n_empty_digest_sha384`;;
 
 (* The types of the extensions of the ClientHello (list 0 of the extension   *)
 (* lists, 20 types, in the data of the image): the IANA value, whether the   *)

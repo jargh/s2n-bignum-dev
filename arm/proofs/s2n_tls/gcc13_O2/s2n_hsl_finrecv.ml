@@ -899,7 +899,8 @@ let HSL_FINR_POSKEEP_TAC =
 (* premise of the contract on the entry of the tables give the relation      *)
 
 let HSL_FINR_POS_TAC =
-  REWRITE_TAC[s2n_srv_fl_pos; LET_DEF; LET_END_DEF; NOT_CONS_NIL] THEN
+  REWRITE_TAC[s2n_srv_fl_pos; s2n_srv_fl_nc; LET_DEF; LET_END_DEF;
+              NOT_CONS_NIL] THEN
   hsl_with_asms
    [`read (memory :> bytes32 (word_add (conn:int64) (word 2028))) s' =
      read (memory :> bytes32 (word_add conn (word 2028))) s`;

@@ -846,6 +846,24 @@ let S2N_IMY_NFIN_TAC =
   SUBGOAL_THEN `~(tls_nfin (tls_ev_msgs (tls_g_tr g1)) = 2)` ASSUME_TAC THENL
    [ASM_REWRITE_TAC[]; ALL_TAC];;
 
+(* D1b-xv: the trace with the message in flight has no HelloRetryRequest     *)
+(* with a cookie: the conjunct F5 of the post of the contract of the sender  *)
+let S2N_IMY_NC_TAC =
+  SUBGOAL_THEN
+   `tls_hrr_nocookie (tls_ev_msgs (APPEND (tls_g_tr g1) (tls_g_fl g1)))`
+   ASSUME_TAC THENL
+   [FIRST_ASSUM(fun th ->
+      if concl th = `tls_g_tr g1 = tls_g_tr gF` then
+        FIRST_ASSUM(fun th2 ->
+          if concl th2 = `tls_g_fl g1 = [EvMsg F (tls_handshake (mt,body))]`
+          then REWRITE_TAC[th; th2] else NO_TAC)
+      else NO_TAC) THEN
+    FIRST_ASSUM(fun th ->
+      if concl th = `tls_hrr_nocookie (tls_ev_msgs (APPEND (tls_g_tr gF)
+                      [EvMsg F (tls_handshake (mt,body))]))`
+      then ACCEPT_TAC th else NO_TAC);
+    ALL_TAC];;
+
 (* what is carried from the entry of the pass to the facts of L848:          *)
 (* the relation of the ghost states, the position of the event in flight in  *)
 (* the tables (the entry of the table at the position has the event of the   *)
@@ -862,7 +880,7 @@ let s2n_imy_l848_il =
     "m0",`m0:num`];;
 let S2N_IMY_FACTS848_TAC =
   S2N_IMY_MIDG_TAC THEN S2N_IMY_POSF_TAC THEN S2N_IMY_NFIN_TAC THEN
-  S2N_IMY_MEAS22_TAC;;
+  S2N_IMY_NC_TAC THEN S2N_IMY_MEAS22_TAC;;
 
 let S2N_IMY_PENDING_TAC =
   W(fun (asl,w) ->

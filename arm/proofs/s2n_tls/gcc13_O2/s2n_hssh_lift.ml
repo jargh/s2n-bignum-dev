@@ -1315,6 +1315,23 @@ let HSSH_HRR_ANT_TAC =
     HSSH_HRR_G17; HSSH_HRR_G17; HSSH_HRR_G17;
     HSSH_HRR_G17; HSSH_HRR_G17; HSSH_HRR_G17];;
 
+(* D1b-xv: the key object of the curve of the server's KEM group is NULL    *)
+(* once a hello is the last message and no ServerHello is sent (the pending  *)
+(* clause of s2n_int_kex); the s2n_int_fresh of the trace with the           *)
+(* HelloRetryRequest has it as a conclusion (premise true there)             *)
+let S2N_HSSH_KEX_760 = prove
+ (`!(P:tls_prims) (ka:int64) (kl:num) (kv:num->int64->kex_obj option)
+    (conn:int64) (m1:byte list) (ss:byte list) (s:armstate).
+     s2n_int_kex P ka kl kv conn [m1] [] ss s /\
+     ~(m1 = []) /\ HD m1 = tls_msg_client_hello /\ ~tls_sent_sh [m1]
+     ==> read (memory :> bytes64 (word_add conn (word s2n_kem_srv_pkey))) s =
+         word 0`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_int_kex; s2n_fl_msg; LET_DEF; LET_END_DEF; TLS_DEC_TYPED_NIL;
+              tls_opt_all; NOT_CLAUSES; LAST; NOT_CONS_NIL] THEN
+  CONV_TAC(DEPTH_CONV NUM_RED_CONV) THEN
+  MESON_TAC[]);;
+
 let S2N_HSSH_CORE_HRR = prove
  (`!(pc:num) (ka:int64) (kl:num) (blkv:num->int64->num option)
     (aeadv:num->int64->(num#byte list)option) (cipv:num->int64->C option)
@@ -1386,6 +1403,15 @@ let S2N_HSSH_CORE_HRR = prove
                   `hrr:byte list`; `sh:tls_server_hello`; `s:armstate`]
                  S2N_HSSH_CHOICE_HRR) THEN
     ASM_REWRITE_TAC[APPEND; NOT_CONS_NIL]; ALL_TAC] THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes64 (word_add (conn:int64) (word s2n_kem_srv_pkey)))
+         (s:armstate) = word 0` ASSUME_TAC THENL
+   [MP_TAC(SPECL [`P:tls_prims`; `ka:int64`; `kl:num`;
+                  `kv:num->int64->kex_obj option`; `conn:int64`;
+                  `m1:byte list`; `ss:byte list`; `s:armstate`]
+                 S2N_HSSH_KEX_760) THEN
+    ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
   SUBGOAL_THEN `s2n_int_fresh (conn:int64) [m1;hrr] (s:armstate)`
    ASSUME_TAC THENL
    [MATCH_MP_TAC S2N_HSSH_FRESH_HRR THEN EXISTS_TAC `sh:tls_server_hello` THEN
@@ -3422,6 +3448,15 @@ let HSSH_HRR_AF_FINAL_TAC =
   REWRITE_TAC[S2N_HSL_INV_SPLIT; S2N_HSSH_REST_SPLIT; tls_g_tr; tls_g_fl] THEN
   REPEAT CONJ_TAC THEN
   FIRST [FIRST_ASSUM ACCEPT_TAC;
+         (* F5 (D1b-xv): the trace with the HelloRetryRequest has no        *)
+         (* HelloRetryRequest with a cookie: the sender writes the two      *)
+         (* extensions                                                      *)
+         (fun (asl,w) ->
+            if has_const_named "tls_hrr_nocookie" w then
+              (REWRITE_TAC[S2N_NC_MSGS_APPEND] THEN
+               MATCH_MP_TAC S2N_HSSH_HRR_NOCOOKIE THEN CONJ_TAC THENL
+                [FIRST_ASSUM ACCEPT_TAC; S2N_NC_ENTRY_TAC]) (asl,w)
+            else NO_TAC (asl,w));
          (* F4 (D1b-vi): the event of the message in flight is the event of *)
          (* the sender                                                      *)
          REWRITE_TAC[tls_ev_event; tls_opt_map; s2n_hsl_send_ev] THEN

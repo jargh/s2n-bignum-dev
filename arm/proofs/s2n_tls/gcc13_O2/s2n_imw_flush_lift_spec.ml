@@ -111,7 +111,8 @@ let s2n_iwf_misc = new_definition
           (word_add conn
             (word s2n_connection__actual_protocol_version_established))) s =
        word 0)
-     ==> tls_sent_sh mp)`;;
+     ==> tls_sent_sh mp) /\
+    s2n_int_noprot g`;;
 
 let S2N_IWF_MISC_SPLIT = prove
  (`!(conn:int64) (g:tls_ghost) (s:armstate).

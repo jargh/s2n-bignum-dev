@@ -210,6 +210,7 @@ let S2N_HSL_INT_CORE_NOHIO_CCS = prove
               tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp; APPEND_NIL;
               TLS_EV_MSGS_APPEND_CCS; tls_g_out; tls_g_wire] THEN
   REWRITE_TAC[tls_srv_wire; TLS_EV_MSGS_APPEND_CCS; s2n_int_misc;
+              s2n_int_noprot;
               s2n_int_out; s2n_int_hashes; s2n_int_kex; s2n_rel_hash_fl;
               S2N_ABSORBED_CCS; tls_ev_msgs;
               S2N_ABSORBED_NIL; s2n_fl_msg; tls_g_tr; tls_g_fl; tls_g_ss;
@@ -755,7 +756,13 @@ let s2n_hsl_keepv = new_definition
 (* ServerHello or the HelloRetryRequest for the type 2 according to sh, and *)
 (* the event of the type for the others (s2n_hsl_send_ev mt sh): the         *)
 (* position of the event in the tables (s2n_srv_fl_pos) is that of its entry *)
-(* only if the entry has this event.                                         *)
+(* only if the entry has this event. D1b-xv (a247): one more last conjunct,  *)
+(* F5: the trace with the message has no HelloRetryRequest with a cookie     *)
+(* (tls_hrr_nocookie of its messages: the HelloRetryRequest sender writes    *)
+(* the two extensions supported_versions and key_share, every other sender   *)
+(* sends a message that is not a HelloRetryRequest). It gives the clause     *)
+(* s2n_srv_fl_nc of s2n_srv_fl_pos, which the write pass carries to the end  *)
+(* of its iteration.                                                         *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_hs_send_contract_rep = new_definition
@@ -824,7 +831,11 @@ let s2n_hs_send_contract_rep = new_definition
                                    (tls_g_rest g) (tls_g_S g) (tls_g_inp g))
                          s /\
                        tls_ev_event (EvMsg F (tls_handshake (mt,body))) =
-                       SOME (s2n_hsl_send_ev mt sh)))
+                       SOME (s2n_hsl_send_ev mt sh) /\
+                       tls_hrr_nocookie
+                         (tls_ev_msgs
+                           (APPEND (tls_g_tr g)
+                                   [EvMsg F (tls_handshake (mt,body))]))))
           (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,, MAYCHANGE [X18] ,,
            MAYCHANGE [memory :> bytes(word_sub stackpointer (word(sk + n)),
                                       sk + n);

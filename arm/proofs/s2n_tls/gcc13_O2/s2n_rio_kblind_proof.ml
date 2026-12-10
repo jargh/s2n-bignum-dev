@@ -167,6 +167,10 @@ let S2N_RKZ_PART_TAC : tactic = fun (asl,w) ->
        REPEAT CONJ_TAC THENL
         [FIRST_ASSUM ACCEPT_TAC; FIRST_ASSUM ACCEPT_TAC;
          FIRST_ASSUM ACCEPT_TAC; S2N_RKZ_XFER_ANY_TAC]
+   | "s2n_int_noprot" ->
+       (* D1b-xv (a249): a pure predicate of the trace and the records read *)
+       MATCH_MP_TAC S2N_RKZ_NOPROT_G THEN EXISTS_TAC `g:tls_ghost` THEN
+       REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC
    | _ -> S2N_RKZ_XFER_ANY_TAC) (asl,w);;
 
 (* ------------------------------------------------------------------------- *)

@@ -306,7 +306,8 @@ let S2N_HCPA_FL_POS_STMT =
 (* protocol, the slots of the KEM groups and the three flags that only a     *)
 (* client or the early data set: the conjuncts S2N_HCP_CFG_T of s2n_cfg_ok   *)
 (* that read bytes that the chain writes. The slot at 760 (s2n_kem_srv_pkey) *)
-(* is the entry's (the callbacks keep it).                                   *)
+(* is not one of them since D1b-xv: it is a conclusion of s2n_int_fresh at   *)
+(* the entries of the two hellos (the callbacks keep it).                    *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_HCPA_CFG_OK_T_STMT =

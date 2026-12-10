@@ -175,6 +175,20 @@ let s2n_hfr_hlaw = new_definition
  `s2n_hfr_hlaw (H:tls_hashf) (HL:num->num) <=>
     !a x. 1 <= a /\ a <= 7 ==> LENGTH (H a x) = HL a`;;
 
+(* D1b-xv (a205): the hash function of the library has the digests of the   *)
+(* empty string at the algorithms 4 (SHA-256) and 5 (SHA-384) of             *)
+(* s2n_hash_algorithm: the bytes that s2n_init stores in the data of the     *)
+(* image (s2n_lib_init, toplevel_mem.ml) are those digests, so that          *)
+(* s2n_tls13_empty_digests_gcc13_O2 (the hypothesis of the key schedule      *)
+(* functions that derive a secret without context) follows from the          *)
+(* environment and the state. The fact is about the function H alone (the    *)
+(* environment of the library has no state); the memory fact is in the       *)
+(* state part of the environment.                                            *)
+
+let s2n_hfr_empty_digests = new_definition
+ `s2n_hfr_empty_digests (H:tls_hashf) <=>
+    H 4 [] = s2n_empty_digest_sha256 /\ H 5 [] = s2n_empty_digest_sha384`;;
+
 (* ------------------------------------------------------------------------- *)
 (* The contracts of the digest group, for the imports at imp "NAME".         *)
 (* ------------------------------------------------------------------------- *)
@@ -841,6 +855,7 @@ let s2n_srv_env_lib = new_definition
       sko SIGN dps xv xo dhv dho rko ro tl tt /\
     ALL (\(a:int64,n:num). val a + n < 2 EXP 64) regions /\
     s2n_aead_len_law SEAL /\ s2n_hash_sizes_law HL /\ s2n_hfr_hlaw H HL /\
+    s2n_hfr_empty_digests H /\
     (~(recvf = word 0)
      ==> s2n_recv_contract_of1 fair_r recvf cbw pc (imp "__tls_get_addr")
            tlsb ea el ev eloc rctx io iol inpf outpf intr) /\

@@ -301,7 +301,16 @@ let S2N_IMW_FLPOS_FACTS = prove
                  1)
                (APPEND tr fl)`,
   REPEAT GEN_TAC THEN REWRITE_TAC[s2n_srv_fl_pos; LET_DEF; LET_END_DEF] THEN
-  DISCH_THEN MATCH_ACCEPT_TAC);;
+  DISCH_THEN(fun th -> DISCH_THEN(fun h -> ACCEPT_TAC(CONJUNCT1(MP th h)))));;
+
+(* D1b-xv: the second clause of s2n_srv_fl_pos, the HelloRetryRequest        *)
+(* without cookie of the message in flight                                   *)
+let S2N_IMW_FLPOS_NC = prove
+ (`!conn tr fl s.
+     s2n_srv_fl_pos conn tr fl s
+     ==> ~(fl = []) ==> s2n_srv_fl_nc tr fl`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_srv_fl_pos; LET_DEF; LET_END_DEF] THEN
+  DISCH_THEN(fun th -> DISCH_THEN(fun h -> ACCEPT_TAC(CONJUNCT2(MP th h)))));;
 
 let S2N_IMW_CFG_FACTS = prove
  (`!pc conn s.

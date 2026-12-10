@@ -1456,4 +1456,8 @@ let HSEE_CERT_POST_TAC =
   HSEE_CERT_INV_FACT_TAC THEN
   HSEE_CERT_STRUCT_TAC THENL
    [REFL_TAC; hsee_cert_post_io_tac; HSEE_CERT_INV_TAC;
-    REWRITE_TAC[S2N_HSEE_SEND_EV_CERT] THEN FIRST_ASSUM ACCEPT_TAC];;
+    REWRITE_TAC[S2N_HSEE_SEND_EV_CERT] THEN FIRST_ASSUM ACCEPT_TAC;
+    (* F5 (D1b-xv): the trace with the message has no HelloRetryRequest     *)
+    (* with a cookie                                                        *)
+    S2N_NC_NOTSH_TAC
+      (REWRITE_TAC[S2N_HSEE_SEND_EV_CERT] THEN FIRST_ASSUM ACCEPT_TAC)];;

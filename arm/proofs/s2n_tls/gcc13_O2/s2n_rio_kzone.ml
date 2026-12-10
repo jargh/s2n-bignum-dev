@@ -1147,7 +1147,8 @@ let s2n_rkz_fpl_fresh_c = new_definition
      word_add conn
        (word (s2n_connection__kex_params__client_kem_group_params + 16)),72;
      word_add conn
-       (word (s2n_connection__kex_params__client_kem_group_params + 96)),8]`;;
+       (word (s2n_connection__kex_params__client_kem_group_params + 96)),8;
+     word_add conn (word s2n_kem_srv_pkey),8]`;;
 
 let s2n_rkz_fpl_fresh = new_definition
  `s2n_rkz_fpl_fresh (conn:int64) (s:armstate) : (int64#num)list =
@@ -2025,6 +2026,18 @@ let S2N_RKZ_MISC_REST_G = prove
      ==> s2n_rio_misc_rest conn g' s`,
   REPEAT GEN_TAC THEN REWRITE_TAC[s2n_rio_misc_rest; LET_DEF; LET_END_DEF] THEN
   STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+
+(* D1b-xv (a249): the pure last conjunct of s2n_int_misc, which is part of   *)
+(* the record relation Kr of the blindness lemma S2N_RIO_KBLIND_F (the same  *)
+(* records read), not of the part Kn of S2N_RIO_KBLIND_N (which lets the     *)
+(* records read differ)                                                      *)
+let S2N_RKZ_NOPROT_G = prove
+ (`!(g:tls_ghost) (g':tls_ghost).
+     tls_g_tr g' = tls_g_tr g /\ tls_g_ri g' = tls_g_ri g /\
+     s2n_int_noprot g
+     ==> s2n_int_noprot g'`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_int_noprot] THEN STRIP_TAC THEN
+  ASM_REWRITE_TAC[]);;
 
 let S2N_RKZ_XF_FRESH = prove
  (`!pc ka kl io iol (conn:int64) (L:(int64#num)list) (W:(int64#num)list)

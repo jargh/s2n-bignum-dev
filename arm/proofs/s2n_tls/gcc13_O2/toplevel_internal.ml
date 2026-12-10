@@ -757,6 +757,21 @@ let s2n_int_aead = new_definition
 (* ServerHello is in the trace or in flight, as the handler of the           *)
 (* ServerHello send sets it.                                                 *)
 
+(* D1b-xv (a249): the records read are all plaintext while the server has   *)
+(* not sent its Finished: the client's read parameters are the initial ones  *)
+(* (the null cipher) until then (s2n_int_misc: client = initial), and a      *)
+(* record of the type 23 with the null cipher is the failure DECRYPT of the  *)
+(* record layer, never a record read. The counter of the sequence number of  *)
+(* the client's handshake key (s2n_rel_rec, cseq at nfin = 1: the number of  *)
+(* protected records read) starts at 0 at the server's Finished, so the      *)
+(* invariant is inductive across that step only with this fact. A pure       *)
+(* predicate of the ghost state (no read of the memory).                     *)
+
+let s2n_int_noprot = new_definition
+ `s2n_int_noprot (g:tls_ghost) <=>
+    tls_nfin (tls_ev_msgs (tls_g_tr g)) = 0
+    ==> FILTER tls_rec_prot (tls_g_ri g) = []`;;
+
 let s2n_int_misc = new_definition
  `s2n_int_misc (conn:int64) (g:tls_ghost) (s:armstate) <=>
     let ms = tls_ev_msgs (tls_g_tr g)
@@ -784,7 +799,8 @@ let s2n_int_misc = new_definition
           (word_add conn
             (word s2n_connection__actual_protocol_version_established))) s =
        word 0)
-     ==> tls_sent_sh mp)`;;
+     ==> tls_sent_sh mp) /\
+    s2n_int_noprot g`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The key objects of the ephemeral key exchange: the private key of a key   *)
@@ -964,6 +980,16 @@ let s2n_sni_ptr = new_definition
 (* of a hello prove of that region only the pointers at 768, 776 and 856 and *)
 (* that the slot at 864 holds a key or NULL (the key share callback).        *)
 
+(* D1b-xv (a198, a210): the last conclusion of the conjunct of the entries   *)
+(* of the two hellos (no ClientHello yet, or the HelloRetryRequest pending): *)
+(* the key object of the curve of the server's KEM group (the slot evp_pkey  *)
+(* at conn + 760) is NULL. It was a conjunct of s2n_cfg_ok (every state)     *)
+(* until D1b-xiv: the hello handlers keep it and need it at the entry; the   *)
+(* ServerHello handler may write it (the hybrid branch of the key share),    *)
+(* which the foot of that handler could not keep; after a hello and before   *)
+(* the ServerHello the pending clause of s2n_int_kex gives it, and the       *)
+(* premise is false from the ServerHello on.                                 *)
+
 let s2n_int_fresh = new_definition
  `s2n_int_fresh (conn:int64) (ms:(byte list)list) (s:armstate) <=>
     let chs = FILTER (\m. ~(m = []) /\ HD m = tls_msg_client_hello) ms in
@@ -1035,7 +1061,9 @@ let s2n_int_fresh = new_definition
          ~bit s2n_connection__handshake__renegotiation_bit
            (read (memory :> bytes8
              (word_add conn
-               (word s2n_connection__handshake__renegotiation))) s)) /\
+               (word s2n_connection__handshake__renegotiation))) s) /\
+         read (memory :> bytes64
+           (word_add conn (word s2n_kem_srv_pkey))) s = word 0) /\
     (~(chs = [])
      ==> (let msc = s2n_connection__kex_params__mutually_supported_curves in
           ALL (\j. let p = read (memory :> bytes64

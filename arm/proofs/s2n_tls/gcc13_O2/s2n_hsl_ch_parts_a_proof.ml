@@ -1903,22 +1903,12 @@ let s2n_hcpa_cfgt_derive (hs:thm list) : thm =
   let t768 = s2n_hcpa_kem pcs cn1 768 e_ckg z_ckg in
   let t776 = s2n_hcpa_kem pcs cn1 776 e_ckm z_ckm in
   let t856 = s2n_hcpa_kem pcs cn1 856 e_ckc z_ckc in
-  (* the slot 760 is kept: it is the entry's, which is NULL *)
-  let r760 = s2n_hcpa_pc_rd pcs 8 760 in
-  let n760 = s2n_hcpa_num_rd c0e 8 760 in
-  let z760 = find (fun th -> try lhs(concl th) = rd "s0" 760 64 with _ ->
-    false)
-    (CONJUNCTS(CONV_RULE(REWRITE_CONV[ALL] THENC DEPTH_CONV BETA_CONV)
-      (find (fun th -> try fst(dest_const(rator(rator(concl th)))) = "ALL"
-                       with _ -> false) cok_c))) in
-  let t760 = REWRITE_RULE[s2n_hcpa_cn1_ccp cn1 760 8; s2n_hcpa_ccp_ccx kps 760
-    8;
-                          s2n_hcpa_ccx_c0e pk cci ccx 760 8; SYM n760; z760]
-               r760 in
+  (* D1b-xv: the slot 760 is no longer a conjunct of s2n_cfg_ok (it is a   *)
+  (* conclusion of s2n_int_fresh at the entries of the two hellos)          *)
   let all_t = `ALL (\off. read (memory :> bytes64 (word_add conn (word off)))
-    s1 = word 0) [664; 672; 752; 768; 776; 856; 760]` in
+    s1 = word 0) [664; 672; 752; 768; 776; 856]` in
   let all_th = EQT_ELIM((REWRITE_CONV[ALL] THENC DEPTH_CONV BETA_CONV THENC
-     REWRITE_CONV[t664;t672;t752;t768;t776;t856;t760]) all_t) in
+     REWRITE_CONV[t664;t672;t752;t768;t776;t856]) all_t) in
   MP (SPECL [`pc:num`;`conn:int64`;`s0:armstate`;`s1:armstate`]
     S2N_HCP_CFG_OK_T)
      (CONJ cok (CONJ agr (CONJ mask_th (CONJ b2056 (CONJ b2088

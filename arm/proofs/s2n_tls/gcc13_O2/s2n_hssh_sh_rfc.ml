@@ -723,9 +723,9 @@ let S2N_HSSH_MISC_SH = prove
             (TlsGhost ss' tr [EvMsg F msg] ri ro R rest S inp) s <=>
           s2n_hssh_misc_nl conn (TlsGhost ss tr [] ri ro R rest S inp) s)`,
   REPEAT STRIP_TAC THEN
-  REWRITE_TAC[s2n_hssh_misc_nl; tls_g_tr; tls_g_fl; tls_g_ss; tls_g_ri;
-              tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp; APPEND_NIL;
-              TLS_EV_MSGS_APPEND_MSG; LET_DEF; LET_END_DEF] THEN
+  REWRITE_TAC[s2n_hssh_misc_nl; s2n_int_noprot; tls_g_tr; tls_g_fl; tls_g_ss;
+              tls_g_ri; tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp;
+              APPEND_NIL; TLS_EV_MSGS_APPEND_MSG; LET_DEF; LET_END_DEF] THEN
   ASM_REWRITE_TAC[APPEND_EQ_NIL; NOT_CONS_NIL]);;
 
 let S2N_HSSH_ABS_EQ = prove

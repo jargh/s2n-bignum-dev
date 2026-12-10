@@ -787,6 +787,7 @@ let S2N_IMW_FINISH_HEADER_STMT =
      tls_g_fl g = [EvMsg F (tls_handshake (mt,body))] /\
      s2n_rel_progress (val sm) (val ht) (val mn + 1)
        (APPEND (tls_g_tr g) (tls_g_fl g)) /\
+     tls_hrr_nocookie (tls_ev_msgs (APPEND (tls_g_tr g) (tls_g_fl g))) /\
      208 <= sk + n
      ==> ensures arm
           (\s. aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
@@ -1192,7 +1193,9 @@ let S2N_IMW_L1320 = assume_spec S2N_IMW_L1320_STMT;;
 (* of the checkpoint, s2n_handshake_finish_header. The conjunct with         *)
 (* s2n_rel_progress is the position of the event in flight in the tables     *)
 (* (the clause of s2n_srv_fl_pos, which the invariant without the flight     *)
-(* does not have)                                                            *)
+(* does not have); D1b-xv: and the conjunct tls_hrr_nocookie of the trace    *)
+(* with the message in flight (the second clause of s2n_srv_fl_pos, s2n_srv_ *)
+(* fl_nc: it is the post F5 of the sender, s2n_hs_send_contract_rep).        *)
 let S2N_IMW_L848_STMT =
  `!pc imp hs12 sm12 sk cbw stackpointer returnaddress tlsb ea el ev ka kl
    conn blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr
@@ -1237,6 +1240,7 @@ let S2N_IMW_L848_STMT =
      ~(tls_nfin (tls_ev_msgs (tls_g_tr g1)) = 2) /\
      s2n_rel_progress 2 t0 (m0 + 1)
        (APPEND (tls_g_tr g1) (tls_g_fl g1)) /\
+     tls_hrr_nocookie (tls_ev_msgs (APPEND (tls_g_tr g1) (tls_g_fl g1))) /\
      EL 4 kepto = 0 /\ EL 5 kepto = 0
      ==> ensures arm
           (\s. s2n_imw_regs pc conn blocked tlsb eloc stackpointer

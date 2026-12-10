@@ -2126,6 +2126,14 @@ let HSEE_EE_INV_TAC =
     hsee_stuffer_tac;
     HSEE_HIO_KEEP_TAC hsee_flags_tac];;
 
+(* the event of the message in flight (F4) *)
+let hsee_ee_ev_tac =
+  REWRITE_TAC[S2N_HSEE_SEND_EV_EE; tls_encrypted_extensions] THEN
+  FIRST_ASSUM(fun th ->
+    if hsl_is_app "tls_ev_event" th
+    then ACCEPT_TAC(REWRITE_RULE[tls_encrypted_extensions] th)
+    else NO_TAC);;
+
 let HSEE_EE_SUCCESS_TAC =
   FIRST_X_ASSUM(X_CHOOSE_THEN `d:num->byte list` STRIP_ASSUME_TAC) THEN
   hsl_with_asm (hsl_is_app "s2n_hsl_int_core_nohio") (fun th ->
@@ -2147,12 +2155,10 @@ let HSEE_EE_SUCCESS_TAC =
   hsee_kept64 1672 THEN hsee_kept32 1700 THEN
   hsee_hdr_tac THEN
   HSEE_EE_STRUCT_TAC THENL
-   [REFL_TAC; hsee_io_tac; HSEE_EE_INV_TAC;
-    REWRITE_TAC[S2N_HSEE_SEND_EV_EE; tls_encrypted_extensions] THEN
-    FIRST_ASSUM(fun th ->
-      if hsl_is_app "tls_ev_event" th
-      then ACCEPT_TAC(REWRITE_RULE[tls_encrypted_extensions] th)
-      else NO_TAC)];;
+   [REFL_TAC; hsee_io_tac; HSEE_EE_INV_TAC; hsee_ee_ev_tac;
+    (* F5 (D1b-xv): the trace with the message has no HelloRetryRequest     *)
+    (* with a cookie                                                        *)
+    S2N_NC_NOTSH_TAC hsee_ee_ev_tac];;
 
 (* the postcondition and the frame of the contract from those of the theorem *)
 

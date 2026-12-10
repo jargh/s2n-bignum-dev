@@ -29,6 +29,8 @@
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_tail_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_lib.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ccs.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_msg.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_fin.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_keep.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ikh_iwf.ml";;
 needs "common/tls13_server_nfin.ml";;

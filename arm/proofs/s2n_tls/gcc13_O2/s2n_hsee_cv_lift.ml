@@ -1650,7 +1650,11 @@ let hsee_cv_success_tac =
       hsee_cv_rest_tac;
       hsee_cv_stuffer_tac;
       hsee_cv_hio_tac];
-    REWRITE_TAC[S2N_HSEE_SEND_EV_CV] THEN FIRST_ASSUM ACCEPT_TAC];;
+    REWRITE_TAC[S2N_HSEE_SEND_EV_CV] THEN FIRST_ASSUM ACCEPT_TAC;
+    (* F5 (D1b-xv): the trace with the message has no HelloRetryRequest     *)
+    (* with a cookie                                                        *)
+    S2N_NC_NOTSH_TAC
+      (REWRITE_TAC[S2N_HSEE_SEND_EV_CV] THEN FIRST_ASSUM ACCEPT_TAC)];;
 
 let HSEE_CV_POST_TAC =
   MAP_EVERY X_GEN_TAC [`s:armstate`; `s':armstate`] THEN

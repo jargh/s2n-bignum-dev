@@ -153,8 +153,8 @@ let S2N_IWF_REST_WITH_S = prove
      s2n_iwf_rest pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
        conn recvf sendf rctx sctx live h g s`,
   REPEAT GEN_TAC THEN
-  REWRITE_TAC[s2n_iwf_rest; s2n_iwf_misc; s2n_srv_io_ro; tls_g_hb;
-              S2N_IMW_WITH_S_FIELDS]);;
+  REWRITE_TAC[s2n_iwf_rest; s2n_iwf_misc; s2n_int_noprot; s2n_srv_io_ro;
+              tls_g_hb; S2N_IMW_WITH_S_FIELDS]);;
 
 let S2N_IWF_PARTIAL_STEPS = prove
  (`!P cfg fr fw g (out:byte list) m.

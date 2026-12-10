@@ -36,6 +36,7 @@
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ccs.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_fin.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_nocookie.ml";;
 
 (* bytes of a list that a frame does not touch, and appended lists *)
 
@@ -941,7 +942,11 @@ let HSL_FIN_SUCC_TAC =
         CONJ_TAC THENL
          [HSL_FIN_REST_TAC;
           CONJ_TAC THENL [HSL_FIN_STUFFER_TAC; HSL_HIO_KEEP_TAC]]];
-      HSL_FIN_EV_TAC]];;
+      CONJ_TAC THENL
+       [HSL_FIN_EV_TAC;
+        (* F5 (D1b-xv): the trace with the message has no HelloRetryRequest *)
+        (* with a cookie                                                    *)
+        S2N_NC_NOTSH_TAC HSL_FIN_EV_TAC]]];;
 
 let HSL_FIN_AFTER_TAC =
   HSL_FIN_AFTER_INTRO_TAC THENL

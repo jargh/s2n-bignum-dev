@@ -35,6 +35,10 @@ let S2N_IMX_C_BRIDGE_TAC =
    `s2n_srv_fl_pos conn (tls_g_tr g1) (tls_g_fl g1) (s0:armstate)`
    ASSUME_TAC THENL
    [REWRITE_TAC[s2n_srv_fl_pos; LET_DEF; LET_END_DEF] THEN DISCH_TAC THEN
+    CONJ_TAC THENL
+     [ALL_TAC;
+      FIRST_ASSUM(fun th -> if concl th = `tls_g_fl g1 = [EvCcs F]` then
+                  REWRITE_TAC[th; s2n_srv_fl_nc] else NO_TAC)] THEN
     W(fun (asl,w) ->
       let lt v = snd(find (fun (_,th) ->
         concl th = mk_binop `(<):num->num->bool` v `4294967296`) asl) in

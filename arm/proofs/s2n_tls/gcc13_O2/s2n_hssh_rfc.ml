@@ -37,6 +37,7 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_msg.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_nocookie.ml";;
 
 let S2N_HSSH_MSG_CH = prove
  (`!(m:byte list) ch. tls_msg_ch m = SOME ch
@@ -380,6 +381,43 @@ let S2N_HSSH_HRR_FACTS = prove
   ASM_REWRITE_TAC[tls_sh_is_hrr; tls_server_hello_random; tls_handshake;
                   NOT_CONS_NIL]);;
 
+(* D1b-xv (a247): the HelloRetryRequest of the image has no cookie: its      *)
+(* extensions are supported_versions (43) and key_share (51). With it the    *)
+(* trace of the messages has no HelloRetryRequest with a cookie              *)
+(* (tls_hrr_nocookie), the conjunct F5 of the contract of the sender.        *)
+let S2N_HSSH_HRR_COOKIE_NONE = prove
+ (`!(sid:byte list) (c:int16) (g:int16).
+     tls_hrr_cookie (s2n_hssh_hrr_sh sid c g) = NONE`,
+  REWRITE_TAC[tls_hrr_cookie; s2n_hssh_hrr_sh; tls_sh_exts; tls_find_ext;
+              tls_ext_cookie] THEN
+  CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN REWRITE_TAC[]);;
+
+let S2N_HSSH_HRR_NOCOOKIE = prove
+ (`!(ms:(byte list)list) (sid:byte list) (c:int16) (g:int16).
+     LENGTH sid <= 32 /\ tls_hrr_nocookie ms
+     ==> tls_hrr_nocookie
+           (APPEND ms [tls_handshake (tls_msg_server_hello,
+                         tls_server_hello (s2n_hssh_hrr_sh sid c g))])`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  ASM_CASES_TAC `2 <= LENGTH (ms:(byte list)list)` THENL
+   [MP_TAC(SPECL [`ms:(byte list)list`;
+      `tls_handshake (tls_msg_server_hello,
+         tls_server_hello (s2n_hssh_hrr_sh sid c g))`] S2N_NC_LONG) THEN
+    ASM_REWRITE_TAC[];
+    UNDISCH_TAC `~(2 <= LENGTH (ms:(byte list)list))` THEN
+    STRUCT_CASES_TAC(ISPEC `ms:(byte list)list` list_CASES) THENL
+     [DISCH_TAC THEN
+      REWRITE_TAC[tls_hrr_nocookie; tls_has_hrr; APPEND; LENGTH; ARITH];
+      STRUCT_CASES_TAC(ISPEC `t:(byte list)list` list_CASES) THENL
+       [DISCH_TAC THEN
+        MP_TAC(SPECL [`sid:byte list`; `c:int16`; `g:int16`]
+                 S2N_HSSH_HRR_FACTS) THEN
+        ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+        REWRITE_TAC[tls_hrr_nocookie; tls_has_hrr; APPEND; LENGTH; ARITH] THEN
+        REWRITE_TAC[num_CONV `1`; EL; HD; TL] THEN
+        ASM_REWRITE_TAC[tls_opt_all; S2N_HSSH_HRR_COOKIE_NONE];
+        REWRITE_TAC[LENGTH; ARITH_RULE `!n. 2 <= SUC (SUC n)`]]]]);;
+
 let S2N_HSSH_INV_ABS_HRR = prove
  (`!P cfg ss m1 ri ro R rest S inp ch (sid:byte list) (c:int16) (g:int16).
      tls_inv_abs P cfg (TlsGhost ss [EvMsg T m1] [] ri ro R rest S inp) /\
@@ -524,9 +562,9 @@ let S2N_HSSH_MISC_HRR = prove
             (TlsGhost ss tr [EvMsg F hrr] ri ro R rest S inp) s <=>
           s2n_int_misc conn (TlsGhost ss tr [] ri ro R rest S inp) s)`,
   REPEAT STRIP_TAC THEN
-  REWRITE_TAC[s2n_int_misc; tls_g_tr; tls_g_fl; tls_g_ss; tls_g_ri;
-              tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp; APPEND_NIL;
-              TLS_EV_MSGS_APPEND_MSG; LET_DEF; LET_END_DEF] THEN
+  REWRITE_TAC[s2n_int_misc; s2n_int_noprot; tls_g_tr; tls_g_fl; tls_g_ss;
+              tls_g_ri; tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp;
+              APPEND_NIL; TLS_EV_MSGS_APPEND_MSG; LET_DEF; LET_END_DEF] THEN
   ASM_REWRITE_TAC[APPEND_EQ_NIL; NOT_CONS_NIL]);;
 
 let S2N_HSSH_REL_CHOICE_HRR = prove
@@ -651,6 +689,8 @@ let S2N_HSSH_FRESH_HRR = prove
      ~bit s2n_connection__handshake__renegotiation_bit
        (read (memory :> bytes8 (word_add conn
          (word s2n_connection__handshake__renegotiation))) s) /\
+     read (memory :> bytes64 (word_add conn (word s2n_kem_srv_pkey))) s =
+     word 0 /\
      s2n_int_fresh conn [m1] s
      ==> s2n_int_fresh conn [m1;hrr] s`,
   REPEAT STRIP_TAC THEN

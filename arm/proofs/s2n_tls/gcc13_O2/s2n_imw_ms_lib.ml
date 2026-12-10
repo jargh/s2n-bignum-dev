@@ -20,6 +20,7 @@
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_lib.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_msg.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_finsend.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_abs.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsee_carve.ml";;
 
@@ -1419,7 +1420,7 @@ let S2N_IMS_REST_WITH = prove
        rctx sctx live h (s2n_ims_with g ro' S') s <=>
      s2n_ims_rest pc imp hs12 sm12 pkv ka kl mds mdr kv P cfg conn recvf sendf
        rctx sctx live h g s`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_ims_rest; s2n_ims_misc;
+  REPEAT GEN_TAC THEN REWRITE_TAC[s2n_ims_rest; s2n_ims_misc; s2n_int_noprot;
     S2N_IMS_WITH_FIELDS]);;
 
 let S2N_IMS_EX_APPEND = prove

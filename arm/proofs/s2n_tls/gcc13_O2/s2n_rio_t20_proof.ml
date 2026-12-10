@@ -2942,6 +2942,16 @@ let S2N_RT20_GQ_FIELDS = prove
   REWRITE_TAC[s2n_rt20_gq; tls_g_ss; tls_g_tr; tls_g_fl; tls_g_ri; tls_g_ro;
               tls_g_R; tls_g_rest; tls_g_S; tls_g_inp]);;
 
+(* the new last conjunct of s2n_int_misc (D1b-xv, a249) reads only the     *)
+(* messages of the trace and the records read: the event of the record of  *)
+(* the client appended to the trace changes neither                        *)
+let S2N_RT20_NOPROT_CCS = prove
+ (`!(ss:byte list) (tr:tls_ev list) (ri:tls_rec list) (ro:tls_rec list)
+    (R:byte list) (rest:byte list) (S:byte list) (inp:byte list).
+     s2n_int_noprot (TlsGhost ss (APPEND tr [EvCcs T]) [] ri ro R rest S inp)
+     <=> s2n_int_noprot (TlsGhost ss tr [] ri ro R rest S inp)`,
+  REWRITE_TAC[s2n_int_noprot; tls_g_tr; tls_g_ri; TLS_EV_MSGS_APPEND_CCS]);;
+
 (* K without the message number is the same for a trace with the event of  *)
 (* the record of the client appended: it reads only the messages and the   *)
 (* bytes sent (the events that are no messages do not count)               *)
@@ -2960,7 +2970,7 @@ let S2N_RT20_K_GHOST = prove
               s2n_int_out; tls_g_out; tls_g_wire; tls_g_ss; tls_g_tr;
               tls_g_fl; tls_g_ri; tls_g_ro; tls_g_R; tls_g_rest; tls_g_S;
               tls_g_inp; APPEND_NIL; S2N_RT20_WIRE_CCS; TLS_EV_MSGS_APPEND_CCS;
-              LET_DEF; LET_END_DEF] THEN
+              S2N_RT20_NOPROT_CCS; LET_DEF; LET_END_DEF] THEN
   DISCH_TAC THEN ASM_REWRITE_TAC[]);;
 
 let S2N_RT20_HB_GQ = prove

@@ -794,6 +794,7 @@ let S2N_CHRG_PARSED_OF_PARSE_STMT =
     (hv:int16) (hr:byte list) (hsid:byte list) (hcs:int16 list)
     (hcm:byte list) (hes:tls_exts option) (hrest:byte list) (l:byte list)
     (s:armstate).
+     ~(p = word 0) /\
      read (memory :> bytes(conn,4280)) s = c1 /\
      s2n_elp_bytes_gcc13_O2 c1 0 128 = s2n_elp_bytes_gcc13_O2 c0e 0 128 /\
      s2n_elp_bytes_gcc13_O2 c1 162 1734 = s2n_elp_bytes_gcc13_O2 c0e 162 1734
@@ -5877,8 +5878,9 @@ let S2N_CHRG_POST_CASE rws =
 
 let S2N_CHRG_SUCC_PREFIX =
   S2N_CHRG_SUCC_X0 THEN S2N_CHRG_G7 THEN S2N_CHRG_SUCC_HELLO THEN
-  S2N_CHRG_SUCC_PARSED THEN S2N_CHRG_SUCC_PARSED2 THEN
-  S2N_CHRG_SUCC_NEQ THEN S2N_CHRG_SUCC_RETRY THEN S2N_CHRG_SUCC_PBYTES THEN
+  S2N_CHRG_SUCC_PARSED THEN S2N_CHRG_SUCC_NEQ THEN
+  S2N_CHRG_SUCC_PARSED2 THEN S2N_CHRG_SUCC_RETRY THEN
+  S2N_CHRG_SUCC_PBYTES THEN
   S2N_CHRG_SUCC_PARTS THEN S2N_CHRG_SPLIT_PCHCONN THEN
   S2N_CHRG_SUCC_PNONOV THEN S2N_CHRG_SUCC_WNONOV;;
 

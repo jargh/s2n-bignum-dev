@@ -753,7 +753,15 @@ let S2N_IFH_FLPOS_TAC =
    `read (memory :> bytes32 (word_add (conn:int64) (word 2032))) s' = mn`
    then REWRITE_TAC[th] else NO_TAC) THEN
   DISCH_THEN(K ALL_TAC) THEN
-  hsl_with_asm (hsl_is_app "s2n_rel_progress") (fun th -> ACCEPT_TAC th);;
+  CONJ_TAC THENL
+   [hsl_with_asm (hsl_is_app "s2n_rel_progress") (fun th -> ACCEPT_TAC th);
+    (* D1b-xv: the second clause of s2n_srv_fl_pos, the HelloRetryRequest   *)
+    (* without cookie of the message in flight (the antecedent of the lemma) *)
+    FIRST_ASSUM(fun fl ->
+      if concl fl = `tls_g_fl g = [EvMsg F (tls_handshake (mt,body))]` then
+        hsl_with_asm (hsl_is_app "tls_hrr_nocookie") (fun nc ->
+          REWRITE_TAC[fl; s2n_srv_fl_nc] THEN ACCEPT_TAC(REWRITE_RULE[fl] nc))
+      else NO_TAC)];;
 
 let S2N_IFH_DRV_TAC =
   MATCH_MP_TAC S2N_IMX_SINV_DRV THEN REPEAT CONJ_TAC THENL

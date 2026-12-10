@@ -165,7 +165,8 @@ let s2n_fpl_fresh_c = new_definition
      word_add conn
        (word (s2n_connection__kex_params__client_kem_group_params + 16)),72;
      word_add conn
-       (word (s2n_connection__kex_params__client_kem_group_params + 96)),8]`;;
+       (word (s2n_connection__kex_params__client_kem_group_params + 96)),8;
+     word_add conn (word s2n_kem_srv_pkey),8]`;;
 
 let s2n_fpl_fresh_sni = new_definition
  `s2n_fpl_fresh_sni (conn:int64) (s:armstate) : (int64#num)list =
@@ -369,8 +370,7 @@ let s2n_fpl_cfgok_c = new_definition
      word_add conn (word s2n_connection__early_data_expected),1;
      word_add conn (word s2n_connection__handshake__renegotiation),1;
      word_add conn (word s2n_connection__cookie__data),8;
-     word_add conn (word s2n_connection__cookie__size),4;
-     word_add conn (word s2n_kem_srv_pkey),8]`;;
+     word_add conn (word s2n_connection__cookie__size),4]`;;
 
 (* the fields of a default certificate (a chain-and-key struct) that       *)
 (* s2n_cfg_ok reads, and what it says about them                           *)

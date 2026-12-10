@@ -55,7 +55,7 @@ let env_sat_unfold_defs =
    s2n_lib_aead; s2n_lib_kex; s2n_lib_sign; s2n_lib_misc; s2n_lib_libc;
    s2n_lib_small; s2n_lib_ks; s2n_lib_vcs; s2n_lib_vc; s2n_lib_rng;
    s2n_lib_ties; s2n_srv_apart_fixed; s2n_srv_apart_stack;
-   s2n_hash_sizes_law; s2n_hfr_hlaw];;
+   s2n_hash_sizes_law; s2n_hfr_hlaw; s2n_hfr_empty_digests];;
 
 let env_sat_bundle_th =
   REWRITE_RULE (env_sat_unfold_defs @ [ALLPAIRS; ALL; ALL_APPEND])
@@ -135,8 +135,10 @@ let S2N_ENV_SAT_TERM =
     (\(h:H) (p:int64). h)
     (\(m:num) (p:int64) (a:num) (bs:byte list). F) (\(m:num). @x:K. T)
     (\(a:num). word 0:int64)
-    (\(a:num) (m:byte list). REPLICATE (EL a s2n_hash_digest_sizes_gcc13_O2)
-                                       (word 0:byte))
+    (\(a:num) (m:byte list).
+       if a = 4 /\ m = [] then s2n_empty_digest_sha256
+       else if a = 5 /\ m = [] then s2n_empty_digest_sha384
+       else REPLICATE (EL a s2n_hash_digest_sizes_gcc13_O2) (word 0:byte))
     (\(a:num). EL a s2n_hash_digest_sizes_gcc13_O2)
     (\(m:num) (p:int64). NONE:(num#byte list)option)
     (\(m:num) (p:int64). NONE:num option)
@@ -198,6 +200,31 @@ let env_sat_model_tac =
 let env_sat_len_law_tac =
   REWRITE_TAC[s2n_aead_len_law; LENGTH_APPEND; LENGTH_REPLICATE];;
 
+(* D1b-xv: the witness of H gives the digests of the empty string at the     *)
+(* algorithms 4 and 5 and zero bytes elsewhere: the length law (the digests  *)
+(* have 32 and 48 bytes, the sizes of the table) and the two digests         *)
+let env_sat_len256 = prove
+ (`LENGTH s2n_empty_digest_sha256 = 32`,
+  REWRITE_TAC[s2n_empty_digest_sha256; LENGTH] THEN CONV_TAC NUM_REDUCE_CONV);;
+
+let env_sat_len384 = prove
+ (`LENGTH s2n_empty_digest_sha384 = 48`,
+  REWRITE_TAC[s2n_empty_digest_sha384; LENGTH] THEN CONV_TAC NUM_REDUCE_CONV);;
+
+let env_sat_hash_tac =
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  COND_CASES_TAC THENL
+   [ASM_REWRITE_TAC[env_sat_len256] THEN
+    CONV_TAC(RAND_CONV(REWRITE_CONV[s2n_hash_digest_sizes_gcc13_O2] THENC
+                       env_sat_el_conv)) THEN REFL_TAC;
+    COND_CASES_TAC THENL
+     [ASM_REWRITE_TAC[env_sat_len384] THEN
+      CONV_TAC(RAND_CONV(REWRITE_CONV[s2n_hash_digest_sizes_gcc13_O2] THENC
+                         env_sat_el_conv)) THEN REFL_TAC;
+      REWRITE_TAC[LENGTH_REPLICATE]]];;
+
+let env_sat_dig_tac = CONV_TAC(DEPTH_CONV NUM_RED_CONV) THEN REWRITE_TAC[];;
+
 let env_sat_el_tac =
   CONV_TAC(LAND_CONV(REWRITE_CONV[s2n_hash_digest_sizes_gcc13_O2] THENC
                      env_sat_el_conv)) THEN REFL_TAC;;
@@ -216,6 +243,8 @@ let env_sat_sat_unfold =
 
 let env_sat_solve_atom =
   FIRST (map (fun tac -> tac THEN NO_TAC) [
+    env_sat_hash_tac;
+    env_sat_dig_tac;
     env_sat_vac_tac;
     env_sat_vac2_tac;
     env_sat_aligned_tac;

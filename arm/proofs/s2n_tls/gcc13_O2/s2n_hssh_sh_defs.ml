@@ -176,7 +176,8 @@ let s2n_hssh_pkv_kv = new_definition
     !m q. ~(pkv m q = NONE) ==> ~(q = word 0) /\ ~(kv m q = NONE)`;;
 
 (* ------------------------------------------------------------------------- *)
-(* s2n_int_misc without its last conjunct (D1b-xii, a231): the byte          *)
+(* s2n_int_misc without its implication conjunct (D1b-xii, a231; the new     *)
+(* last conjunct s2n_int_noprot of D1b-xv stays in the copy): the byte       *)
 (* actual_protocol_version_established is not 0 only once a ServerHello is   *)
 (* in the trace or in flight. The handler sets the byte (it is in the        *)
 (* regions that it writes), so the clause cannot be part of the blindness of *)
@@ -207,7 +208,8 @@ let s2n_hssh_misc_nl = new_definition
     (if tls_sent_sh ms then sec else ini) /\
     read (memory :> bytes64
       (word_add conn (word s2n_connection__client))) s =
-    (if 1 <= tls_nfin ms then sec else ini)`;;
+    (if 1 <= tls_nfin ms then sec else ini) /\
+    s2n_int_noprot g`;;
 
 let S2N_HSSH_MISC_SPLIT = prove
  (`!(conn:int64) (g:tls_ghost) (s:armstate).

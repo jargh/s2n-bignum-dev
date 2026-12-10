@@ -1187,8 +1187,8 @@ let hfr_derive_tac (is_cf:bool) : tactic =
       try snd (find (fun (_,t) -> p (concl t)) asl)
       with Failure _ -> failwith ("hfr_derive: no assumption " ^ name) in
     let flpos = step "flpos" (fun () ->
-      REWRITE_RULE (geqs @ [s2n_srv_fl_pos; NOT_CONS_NIL; LET_DEF;
-        LET_END_DEF])
+      REWRITE_RULE (geqs @ [s2n_srv_fl_pos; s2n_srv_fl_nc; NOT_CONS_NIL;
+        LET_DEF; LET_END_DEF])
         (fnd "flpos" (hfr_is_app "s2n_srv_fl_pos"))) in
     let sm2 = step "sm2" (fun () -> MATCH_MP S2N_HFR_SM2 flpos) in
     let smw2 = step "smw2" (fun () -> MATCH_MP S2N_HFR_VAL2 sm2) in

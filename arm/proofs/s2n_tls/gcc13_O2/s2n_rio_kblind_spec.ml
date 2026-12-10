@@ -34,7 +34,8 @@
 (*    the allocation of the block of buffer_in);                             *)
 (*  - s2n_rio_Kr: s2n_rel_rec (the sequence numbers and the implicit IVs of  *)
 (*    the record layer: the sequence number changes when a record has been   *)
-(*    opened);                                                               *)
+(*    opened) and s2n_int_noprot (no protected record read before the        *)
+(*    server's Finished: a predicate of the trace and the records read);     *)
 (*  - s2n_rio_Ka: the conjuncts that read AWS-LC's region (ka,kl) through    *)
 (*    the decoders (the configuration's keys, the hashes, the AEAD contexts, *)
 (*    the key exchange objects);                                             *)
@@ -108,10 +109,16 @@ let s2n_rio_misc_rest = new_definition
        word 0)
      ==> tls_sent_sh mp)`;;
 
+(* D1b-xv (a249): the last conjunct of s2n_int_misc, s2n_int_noprot g, is a  *)
+(* pure predicate of the ghost state (the trace and the records read): it    *)
+(* is the third part of the split, with the record relation (s2n_rio_Kr)     *)
+(* and not in Kn, which the blindness lemma S2N_RIO_KBLIND_N claims for      *)
+(* ghost states that differ in the records read                              *)
 let S2N_RIO_MISC_SPLIT = prove
  (`!conn g s.
      s2n_int_misc conn g s <=>
-     s2n_rio_misc_wb conn g s /\ s2n_rio_misc_rest conn g s`,
+     s2n_rio_misc_wb conn g s /\ s2n_rio_misc_rest conn g s /\
+     s2n_int_noprot g`,
   REPEAT GEN_TAC THEN
   REWRITE_TAC[s2n_int_misc; s2n_rio_misc_wb; s2n_rio_misc_rest; LET_DEF;
               LET_END_DEF] THEN
@@ -144,7 +151,8 @@ let s2n_rio_Kn = new_definition
 let s2n_rio_Kr = new_definition
  `s2n_rio_Kr (P:tls_prims) (conn:int64) (g:tls_ghost) (s:armstate) <=>
     s2n_rel_rec P conn (tls_g_tr g) (tls_g_ri g) (tls_g_ro g) (tls_g_ss g)
-      s`;;
+      s /\
+    s2n_int_noprot g`;;
 
 let s2n_rio_Ka = new_definition
  `s2n_rio_Ka (pc:num) (pkv:num->int64->num option) (ka:int64) (kl:num)

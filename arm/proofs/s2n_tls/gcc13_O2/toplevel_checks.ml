@@ -662,7 +662,9 @@ t159_check "3.10"
             ~bit s2n_connection__handshake__renegotiation_bit
               (read (memory :> bytes8
                 (word_add conn
-                  (word s2n_connection__handshake__renegotiation))) s)` &&
+                  (word s2n_connection__handshake__renegotiation))) s) /\
+            read (memory :> bytes64
+              (word_add conn (word s2n_kem_srv_pkey))) s = word 0` &&
      has_sub (def_rhs s2n_int_fresh)
        `~((chs:(byte list)list) = []) ==> ~bit 2 (fl:byte) /\ ~bit 5 fl` &&
      has_sub (def_rhs s2n_int_fresh)
@@ -1123,9 +1125,10 @@ t159_check "3.28"
   "true";;
 
 t159_check "3.29"
-  "the slot of the key object of the curve of the server's KEM group of the \
-   connection (760) is in the list of the slots that s2n_cfg_ok pins to \
-   NULL, with the six slots of the parameters of the KEM groups"
+  "the list of the slots that s2n_cfg_ok pins to NULL has the six slots of \
+   the parameters of the KEM groups and no longer the slot of the key \
+   object of the curve of the server's KEM group (760: D1b-xv, a conclusion \
+   of s2n_int_fresh at the entries of the two hellos, T159 3.71)"
   (string_of_bool(
      has_sub (def_rhs s2n_cfg_ok)
        `ALL (\off. read (memory :> bytes64
@@ -1135,8 +1138,10 @@ t159_check "3.29"
              s2n_connection__kex_params__server_kem_group_params__ecc_params;
              s2n_connection__kex_params__client_kem_group_params;
              s2n_connection__kex_params__client_kem_group_params__kem_params;
-             s2n_connection__kex_params__client_kem_group_params__ecc_params;
-             s2n_kem_srv_pkey]` &&
+             s2n_connection__kex_params__client_kem_group_params__ecc_params]`
+     && not(can (find_term (fun t -> is_const t &&
+                  fst(dest_const t) = "s2n_kem_srv_pkey"))
+                (def_rhs s2n_cfg_ok)) &&
      layout "s2n_kem_srv_pkey" = 760))
   "true";;
 
@@ -1372,9 +1377,10 @@ t159_check "3.41"
    has the type 0, the three AEAD ciphers of TLS 1.3 have the type 2, the \
    IV size 12, the byte 0 at 9 and the tag size 16, and the three record \
    algorithms of TLS 1.3 have the flag bit 2 and not the flag bit 0: the \
-   last conjuncts of s2n_lib_static"
+   conjuncts of s2n_lib_static before the last ten (3.72)"
   (string_of_bool(
-     let l = conjuncts(def_rhs s2n_lib_static) in
+     let l0 = conjuncts(def_rhs s2n_lib_static) in
+     let l = fst(chop_list (length l0 - 10) l0) in
      let n = length l in
      n >= 39 &&
      aconv (el (n - 39) l)
@@ -1455,12 +1461,13 @@ t159_check "3.45"
    initial parameters have the null suite (last conjunct of s2n_int_suite, \
    D1b-xii, a228)"
   (string_of_bool(
-     aconv (last(conjuncts(t159_let_body(def_rhs s2n_int_misc))))
+     (let l = conjuncts(t159_let_body(def_rhs s2n_int_misc)) in
+      aconv (el (length l - 2) l)
        `~(read (memory :> bytes8
             (word_add (conn:int64)
               (word s2n_connection__actual_protocol_version_established)))
             (s:armstate) = word 0)
-        ==> tls_sent_sh mp` &&
+        ==> tls_sent_sh mp`) &&
      aconv (last(conjuncts(t159_let_body(def_rhs s2n_int_suite))))
        `read (memory :> bytes64
           (word_add (read (memory :> bytes64
@@ -1546,11 +1553,14 @@ t159_check "3.51"
    (D16, a207): the last seven conjuncts of s2n_lib_static (the byte of \
    s2n_unknown_protocol_version is 0; the HMAC algorithm 0 and the flags \
    word 4 of the three record algorithms of TLS 1.3) and the last three of \
-   s2n_lib_init but one (the record_alg of the three suites of TLS 1.3)"
+   s2n_lib_init but one (the record_alg of the three suites of TLS 1.3), \
+   both before the last ten (3.72) and the last two (3.73) that D1b-xv adds"
   (string_of_bool(
-     let l = conjuncts(def_rhs s2n_lib_static) in
+     let l0 = conjuncts(def_rhs s2n_lib_static) in
+     let l = fst(chop_list (length l0 - 10) l0) in
      let n = length l in
-     let m = conjuncts(def_rhs s2n_lib_init) in
+     let m0 = conjuncts(def_rhs s2n_lib_init) in
+     let m = fst(chop_list (length m0 - 2) m0) in
      let k = length m in
      n >= 20 && k >= 3 &&
      aconv (el (n - 20) l)
@@ -1683,8 +1693,8 @@ t159_check "3.56"
 
 t159_check "3.57"
   "the sizes of the blobs of the TLS 1.3 labels and the key sizes of the \
-   three ciphers of TLS 1.3 (D1b-xiv, a205): the last thirteen conjuncts of \
-   s2n_lib_static"
+   three ciphers of TLS 1.3 (D1b-xiv, a205): the thirteen conjuncts of \
+   s2n_lib_static before the last ten (3.72)"
   (string_of_bool(
      let l = conjuncts(def_rhs s2n_lib_static) in
      let n = length l in
@@ -1705,8 +1715,8 @@ t159_check "3.57"
      let kms_tm (nm,v) = parse_term
         ("read (memory :> bytes8(word(pc + " ^ nm ^ " + 48))) " ^
          "(s:armstate) = word " ^ string_of_int v) in
-     n >= 13 &&
-     forall (fun (i,tm) -> aconv (el (n - 13 + i) l) tm)
+     n >= 23 &&
+     forall (fun (i,tm) -> aconv (el (n - 23 + i) l) tm)
        (zip (0--12) (map lab_tm labs @ map kms_tm kms)) &&
      hyp s2n_lib_static = [] && frees(concl s2n_lib_static) = []))
   "true";;
@@ -1799,14 +1809,15 @@ t159_check "3.63"
 
 t159_check "3.64"
   "the null record algorithm belongs to the null suite only (D1b-xiv, \
-   a228): the last conjunct of s2n_lib_init"
+   a228): the conjunct of s2n_lib_init before the last two (3.73)"
   (string_of_bool(
-     aconv (last(conjuncts(def_rhs s2n_lib_init)))
+     (let m0 = conjuncts(def_rhs s2n_lib_init) in
+      aconv (el (length m0 - 3) m0)
        `ALL (\t. ~(FST t = data_s2n_null_cipher_suite)
                  ==> ~(read (memory :> bytes64(word(pc + FST t +
                               s2n_cipher_suite__record_alg))) (s:armstate) =
                        word(pc + data_s2n_record_alg_null)))
-            s2n_static_suites_gcc13_O2` &&
+            s2n_static_suites_gcc13_O2`) &&
      hyp s2n_lib_init = [] && frees(concl s2n_lib_init) = []))
   "true";;
 
@@ -1932,6 +1943,147 @@ t159_check "3.70"
      layout "s2n_connection__kex_params__client_kem_group_params" + 96 =
        layout ("s2n_connection__kex_params__client_kem_group_params__" ^
                "ecc_params__evp_pkey")))
+  "true";;
+
+
+t159_check "3.71"
+  "the key object of the curve of the server's KEM group (conn + 760) is NULL \
+   at the entries of the two hellos (D1b-xv, a198 and a210): the last \
+   conclusion of the conjunct of s2n_int_fresh that has the bit \
+   client_hello_received clear, and the slot is in the read set of s2n_int_\
+   fresh and no longer in that of s2n_cfg_ok"
+  (string_of_bool(
+     has_sub (def_rhs s2n_int_fresh)
+       `~bit s2n_connection__handshake__renegotiation_bit
+          (read (memory :> bytes8
+            (word_add (conn:int64)
+              (word s2n_connection__handshake__renegotiation))) (s:armstate))
+        /\ read (memory :> bytes64
+                  (word_add conn (word s2n_kem_srv_pkey))) s = word 0` &&
+     t159_count `read (memory :> bytes64
+                  (word_add (conn:int64) (word s2n_kem_srv_pkey)))
+                  (s:armstate) = word 0` (def_rhs s2n_int_fresh) = 1 &&
+     hyp s2n_int_fresh = [] && frees(concl s2n_int_fresh) = []))
+  "true";;
+
+t159_check "3.72"
+  "the bytes of the strings of the ten labels of TLS 1.3 (D1b-xv, a205): \
+   the last ten conjuncts of s2n_lib_static"
+  (string_of_bool(
+     let l = conjuncts(def_rhs s2n_lib_static) in
+     let n = length l in
+     let labs = ["client_early_traffic_secret","c e traffic";
+                 "client_handshake_traffic_secret","c hs traffic";
+                 "server_handshake_traffic_secret","s hs traffic";
+                 "client_application_traffic_secret","c ap traffic";
+                 "server_application_traffic_secret","s ap traffic";
+                 "finished","finished"; "exporter_master_secret","exp master";
+                 "resumption_master_secret","res master";
+                 "traffic_secret_key","key"; "traffic_secret_iv","iv"] in
+     let str_tm (nm,st) = parse_term
+        ("read (memory :> bytelist(word(pc + data_s2n_tls13_label_" ^ nm ^
+         "_data),LENGTH \"" ^ st ^ "\")) (s:armstate) = tls_ascii \"" ^
+         st ^ "\"") in
+     n >= 10 &&
+     forall (fun (i,tm) -> aconv (el (n - 10 + i) l) tm)
+       (zip (0--9) (map str_tm labs)) &&
+     hyp s2n_lib_static = [] && frees(concl s2n_lib_static) = []))
+  "true";;
+
+t159_check "3.73"
+  "the digests of the empty string in the data of the image after s2n_init \
+   (D1b-xv, a205): the last two conjuncts of s2n_lib_init, with the \
+   constants of 32 and 48 bytes; the environment says that H has them at \
+   the algorithms 4 and 5 (s2n_hfr_empty_digests, the conjunct of \
+   s2n_srv_env_lib after s2n_hfr_hlaw)"
+  (string_of_bool(
+     (let l = conjuncts(def_rhs s2n_lib_init) in
+      let n = length l in
+      n >= 2 &&
+      aconv (el (n - 2) l)
+       `read (memory :> bytelist(word(pc + data_sha256_empty_digest),32))
+          (s:armstate) = s2n_empty_digest_sha256` &&
+      aconv (el (n - 1) l)
+       `read (memory :> bytelist(word(pc + data_sha384_empty_digest),48))
+          (s:armstate) = s2n_empty_digest_sha384`) &&
+     can prove(`LENGTH s2n_empty_digest_sha256 = 32`,
+               REWRITE_TAC[s2n_empty_digest_sha256; LENGTH] THEN
+               CONV_TAC NUM_REDUCE_CONV) &&
+     can prove(`LENGTH s2n_empty_digest_sha384 = 48`,
+               REWRITE_TAC[s2n_empty_digest_sha384; LENGTH] THEN
+               CONV_TAC NUM_REDUCE_CONV) &&
+     (let l = conjuncts(def_rhs s2n_srv_env_lib) in
+      exists (fun (a,b) ->
+               aconv a `s2n_hfr_hlaw (H:tls_hashf) (HL:num->num)` &&
+               aconv b `s2n_hfr_empty_digests (H:tls_hashf)`)
+             (zip (butlast l) (tl l))) &&
+     aconv (def_rhs s2n_hfr_empty_digests)
+       `(H:tls_hashf) 4 [] = s2n_empty_digest_sha256 /\
+        H 5 [] = s2n_empty_digest_sha384` &&
+     hyp s2n_lib_init = [] && frees(concl s2n_lib_init) = [] &&
+     hyp s2n_hfr_empty_digests = [] &&
+     frees(concl s2n_hfr_empty_digests) = []))
+  "true";;
+
+t159_check "3.74"
+  "the clause on the HelloRetryRequest of the flight (D1b-xv, a247): \
+   s2n_srv_fl_nc has the three clauses (nothing in flight, a message of the \
+   server: no cookie in the trace with it if it is the only event, a \
+   record of change_cipher_spec: nothing) and is the second conjunct of \
+   the consequent of s2n_srv_fl_pos (not a conjunct of s2n_srv_inv_send_in)"
+  (string_of_bool(
+     (let cs = map (snd o strip_forall) (conjuncts(concl s2n_srv_fl_nc)) in
+      length cs = 3 &&
+      aconv (el 0 cs) `s2n_srv_fl_nc (tr:tls_ev list) ([]:tls_ev list) <=> T`
+      && aconv (el 1 cs)
+       `s2n_srv_fl_nc (tr:tls_ev list) (CONS (EvMsg b m) rest) <=>
+        (b = F /\ rest = []
+         ==> tls_hrr_nocookie (tls_ev_msgs (APPEND tr [EvMsg b m])))` &&
+      aconv (el 2 cs)
+       `s2n_srv_fl_nc (tr:tls_ev list) (CONS (EvCcs b) rest) <=> T`) &&
+     has_sub (def_rhs s2n_srv_fl_pos)
+       `s2n_rel_progress (sm:num) (t:num) ((mn:num) + 1)
+          (APPEND (tr:tls_ev list) (fl:tls_ev list)) /\
+        s2n_srv_fl_nc tr fl` &&
+     t159_count `s2n_srv_fl_nc` (def_rhs s2n_srv_fl_pos) = 1 &&
+     not(has_sub (def_rhs s2n_srv_inv_send_in)
+           `s2n_srv_fl_nc (tr:tls_ev list) (fl:tls_ev list)`) &&
+     hyp s2n_srv_fl_nc = [] &&
+     hyp s2n_srv_fl_pos = [] && frees(concl s2n_srv_fl_pos) = [] &&
+     hyp S2N_SRV_FL_POS_NIL = [] && frees(concl S2N_SRV_FL_POS_NIL) = []))
+  "true";;
+
+t159_check "3.75"
+  "the success part of the send contract of a handler ends with F5 (D1b-xv, \
+   a247): the trace with the message in flight has no HelloRetryRequest \
+   with a cookie, right after the event of the sender (F4); the receive \
+   contract has no such conjunct"
+  (string_of_bool(
+     has_sub (def_rhs s2n_hs_send_contract_rep)
+       `tls_ev_event (EvMsg F (tls_handshake (mt:byte,body:byte list))) =
+        SOME (s2n_hsl_send_ev mt (sh:bool)) /\
+        tls_hrr_nocookie
+          (tls_ev_msgs (APPEND (tls_g_tr (g:tls_ghost))
+                               [EvMsg F (tls_handshake (mt,body))]))` &&
+     t159_count `tls_hrr_nocookie` (def_rhs s2n_hs_send_contract_rep) = 1 &&
+     t159_count `tls_hrr_nocookie` (def_rhs s2n_hs_recv_contract_rep) = 0 &&
+     hyp s2n_hs_send_contract_rep = [] &&
+     frees(concl s2n_hs_send_contract_rep) = []))
+  "true";;
+
+t159_check "3.76"
+  "no protected record is among the records read while the trace has no \
+   Finished message (D1b-xv, a249): the new predicate s2n_int_noprot, a pure \
+   predicate of the ghost state, is the last conjunct of s2n_int_misc"
+  (string_of_bool(
+     aconv (def_rhs s2n_int_noprot)
+       `tls_nfin (tls_ev_msgs (tls_g_tr (g:tls_ghost))) = 0
+        ==> FILTER tls_rec_prot (tls_g_ri g) = []` &&
+     aconv (last(conjuncts(t159_let_body(def_rhs s2n_int_misc))))
+       `s2n_int_noprot (g:tls_ghost)` &&
+     t159_count `s2n_int_noprot` (def_rhs s2n_int_misc) = 1 &&
+     hyp s2n_int_noprot = [] && frees(concl s2n_int_noprot) = [] &&
+     hyp s2n_int_misc = [] && frees(concl s2n_int_misc) = []))
   "true";;
 
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;

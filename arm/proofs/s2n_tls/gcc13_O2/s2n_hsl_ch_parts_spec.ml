@@ -873,8 +873,7 @@ let S2N_HCP_CFG_T = new_definition
          s2n_connection__kex_params__server_kem_group_params__ecc_params;
          s2n_connection__kex_params__client_kem_group_params;
          s2n_connection__kex_params__client_kem_group_params__kem_params;
-         s2n_connection__kex_params__client_kem_group_params__ecc_params;
-         s2n_kem_srv_pkey] /\
+         s2n_connection__kex_params__client_kem_group_params__ecc_params] /\
     ~bit s2n_connection__ktls_recv_enabled_bit
        (read (memory :> bytes8
          (word_add conn (word s2n_connection__ktls_recv_enabled))) s) /\
@@ -911,8 +910,7 @@ let S2N_HCP_CFG_OK_T_STMT =
          s2n_connection__kex_params__server_kem_group_params__ecc_params;
          s2n_connection__kex_params__client_kem_group_params;
          s2n_connection__kex_params__client_kem_group_params__kem_params;
-         s2n_connection__kex_params__client_kem_group_params__ecc_params;
-         s2n_kem_srv_pkey]
+         s2n_connection__kex_params__client_kem_group_params__ecc_params]
     ==> S2N_HCP_CFG_T conn s1`;;
 
 let S2N_HCP_INT_BUFS_STMT =

@@ -374,13 +374,24 @@ let S2N_HCP_EV_MSGS_APPEND = prove
   STRUCT_CASES_TAC(ISPEC `h:tls_ev` (cases "tls_ev")) THEN
   ASM_REWRITE_TAC[APPEND; tls_ev_msgs]);;
 
+(* the new last conjunct of s2n_int_misc (D1b-xv, a249) does not depend on   *)
+(* the flight: the ghost state at the end has the trace and the records      *)
+(* read of the state at the entry                                            *)
+let S2N_HCP_NOPROT_FL = prove
+ (`!(ss:byte list) (tr:tls_ev list) (ri:tls_rec list) (ro:tls_rec list)
+    (R:byte list) (rest:byte list) (S:byte list) (inp:byte list)
+    (m:byte list).
+     s2n_int_noprot (TlsGhost ss tr [EvMsg T m] ri ro R rest S inp) <=>
+     s2n_int_noprot (TlsGhost ss tr [] ri ro R rest S inp)`,
+  REWRITE_TAC[s2n_int_noprot; tls_g_tr; tls_g_ri]);;
+
 let S2N_HCP_INT_MISC = prove
  (S2N_HCP_INT_MISC_STMT,
   REPEAT GEN_TAC THEN
   REWRITE_TAC[s2n_int_misc; tls_g_tr; tls_g_fl; tls_g_ss; tls_g_ri;
               tls_g_ro; tls_g_R; tls_g_rest; tls_g_S; tls_g_inp; APPEND_NIL;
               S2N_HCP_EV_MSGS_APPEND; APPEND_EQ_NIL; NOT_CONS_NIL; LET_DEF;
-              LET_END_DEF; COND_CLAUSES] THEN
+              LET_END_DEF; COND_CLAUSES; S2N_HCP_NOPROT_FL] THEN
   STRIP_TAC THEN
   SUBGOAL_THEN
    `read (memory :> bytes8 (word_add conn
@@ -902,8 +913,8 @@ let S2N_HCP_FL_POS = prove
     let ag_mn = s2n_hcp_agree_eq hag
       `read (memory :> bytes32 (word_add conn
          (word s2n_connection__handshake__message_number))) s1` in
-    REWRITE_TAC[s2n_srv_fl_pos; LET_DEF; LET_END_DEF; NOT_CONS_NIL;
-                hsm; hty; ag_mn] THEN
+    REWRITE_TAC[s2n_srv_fl_pos; s2n_srv_fl_nc; LET_DEF; LET_END_DEF;
+                NOT_CONS_NIL; hsm; hty; ag_mn] THEN
     SUBGOAL_THEN `val (word 2:int32) = 2` ASSUME_TAC THENL
      [REWRITE_TAC[VAL_WORD; DIMINDEX_32] THEN CONV_TAC NUM_REDUCE_CONV;
       ALL_TAC] THEN

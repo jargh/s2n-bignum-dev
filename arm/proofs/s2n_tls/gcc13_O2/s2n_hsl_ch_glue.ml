@@ -996,6 +996,47 @@ let S2N_HCD_FRESH_FLAGS = prove
                         (ms:(byte list)list) = []` THEN
   ASM_MESON_TAC[]);;
 
+(* D1b-xv: the key object of the curve of the server's KEM group (conn +    *)
+(* 760) is NULL at the entries of the two hellos: the G2 conjunct of         *)
+(* s2n_int_fresh (it was a conjunct of s2n_cfg_ok until D1b-xiv); its       *)
+(* premise holds for the two shapes of the trace at a ClientHello            *)
+let S2N_HCD_HRR_HD = prove
+ (`!h. tls_hello_retry_request h
+        ==> ~(h = []) /\ ~(HD h = tls_msg_client_hello)`,
+  GEN_TAC THEN REWRITE_TAC[tls_hello_retry_request] THEN
+  DISCH_THEN(X_CHOOSE_THEN `sh:tls_server_hello` STRIP_ASSUME_TAC) THEN
+  ASM_REWRITE_TAC[tls_handshake; HD; NOT_CONS_NIL; tls_msg_client_hello;
+                  tls_msg_server_hello] THEN
+  CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN REWRITE_TAC[]);;
+
+let S2N_HCD_FRESH_KEM = prove
+ (`!(conn:int64) (ms:(byte list)list) (s:armstate).
+     s2n_int_fresh conn ms s /\ S2N_HCP_MS_SHAPE ms
+     ==> read (memory :> bytes64 (word_add conn (word s2n_kem_srv_pkey))) s =
+         word 0`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN
+   `FILTER (\m. ~(m = []) /\ HD m = tls_msg_client_hello)
+           (ms:(byte list)list) = [] \/
+    tls_has_hrr ms /\
+    LENGTH (FILTER (\m. ~(m = []) /\ HD m = tls_msg_client_hello) ms) = 1`
+   ASSUME_TAC THENL
+   [UNDISCH_TAC `S2N_HCP_MS_SHAPE (ms:(byte list)list)` THEN
+    REWRITE_TAC[S2N_HCP_MS_SHAPE] THEN
+    DISCH_THEN(DISJ_CASES_THEN2 SUBST_ALL_TAC
+      (X_CHOOSE_THEN `c:byte list` (X_CHOOSE_THEN `h:byte list`
+        STRIP_ASSUME_TAC))) THENL
+     [REWRITE_TAC[FILTER];
+      FIRST_X_ASSUM SUBST_ALL_TAC THEN
+      MP_TAC(SPEC `h:byte list` S2N_HCD_HRR_HD) THEN ASM_REWRITE_TAC[] THEN
+      STRIP_TAC THEN DISJ2_TAC THEN
+      ASM_REWRITE_TAC[tls_has_hrr; LENGTH; FILTER; num_CONV `1`; EL; HD; TL;
+                      NOT_CONS_NIL; ARITH]];
+    ALL_TAC] THEN
+  UNDISCH_TAC `s2n_int_fresh conn (ms:(byte list)list) s` THEN
+  REWRITE_TAC[s2n_int_fresh; LET_DEF; LET_END_DEF] THEN
+  ASM_MESON_TAC[]);;
+
 (* the initial crypto parameters are a live block *)
 let S2N_HCD_HEAP_INI = prove
  (`!(conn:int64) (live:H->(int64#num)list) (h:H) (s:armstate).
@@ -5498,7 +5539,10 @@ let hcd_derived_late (pool:thm list) : thm list =
        BETA_RULE (MP (ISPECL [l; p; n; rhs (concl e); pr] S2N_HCD_NB_FINAL)
                     (CONJ e th))) lens)
     with Failure s -> (msg "NEWBLOCK" s; []) in
-  memlen @ nb;;
+  let kem = (try [hcd_match_inst S2N_HCD_FRESH_KEM pool]
+             with Failure s -> (msg "FRESH_KEM" s; [])) in
+  let kem = kem @ map (PURE_REWRITE_RULE[ARITH_RULE `760 = 752 + 8`]) kem in
+  memlen @ nb @ kem;;
 
 (* the facts rewritten with the ghost equations  T = v  of the states of the
    chain (v a variable, T a term of the bytes of a state): both forms of a

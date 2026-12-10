@@ -2919,6 +2919,17 @@ let HSSH_SH_AF_FINAL_TAC =
   REPEAT CONJ_TAC THEN
   FIRST [FIRST_ASSUM ACCEPT_TAC;
          DISCH_THEN(K ALL_TAC) THEN FIRST_ASSUM ACCEPT_TAC;
+         (* F5 (D1b-xv): the trace [m1; ServerHello] has no HelloRetry-     *)
+         (* Request with a cookie: the ServerHello is not a HelloRetry-     *)
+         (* Request (its event is SendServerHello)                          *)
+         (fun (asl,w) ->
+            if has_const_named "tls_hrr_nocookie" w then
+              (MATCH_MP_TAC S2N_NC_PAIR THEN
+               MATCH_MP_TAC S2N_NC_NONHRR_OF_EV THEN
+               EXISTS_TAC `SendServerHello` THEN CONJ_TAC THENL
+                [FIRST [FIRST_ASSUM ACCEPT_TAC; ASM_REWRITE_TAC[]];
+                 REWRITE_TAC[distinctness "tls_server_event"]]) (asl,w)
+            else NO_TAC (asl,w));
          (* F4 (D1b-vi): the event of the message in flight is the event of *)
          (* the sender                                                      *)
          REWRITE_TAC[tls_ev_event; tls_opt_map; s2n_hsl_send_ev] THEN
