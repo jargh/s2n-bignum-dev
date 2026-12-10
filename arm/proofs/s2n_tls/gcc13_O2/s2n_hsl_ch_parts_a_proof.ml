@@ -2309,7 +2309,7 @@ let S2N_HCPA_VAL_BYTE_LE = prove
 let s2n_hcpa_fresh_derive (hs:thm list) : thm =
   let [ent;agr;shp;c0e;parsed;chain;pcs;fl8d;nb2;nb5;ccic;a163;av34;snl1;snl2;
        sni;g1e;ed2a;ed2n;atm_eds;atm_async;async_th;curv;sniptr;sniz;snii;
-       msgch;pc912;assle;ass1412;last2383] = hs in
+       msgch;pc912;assle;ass1412;last2383;kem784;kem864] = hs in
   let (pk,cci,ccx,kps,c2eq,cn1,cn2) = s2n_hcpa_chain8 chain in
   let pcs_ = s2n_hcpa_parsed_cs parsed in
   let ent_c = CONJUNCTS(REWRITE_RULE[s2n_int_fresh; LET_DEF; LET_END_DEF] ent)
@@ -2399,11 +2399,22 @@ let s2n_hcpa_fresh_derive (hs:thm list) : thm =
   let r2383 = REWRITE_RULE[s2n_hcpa_cn2_ccp c2eq cn2 2383 1; last2383]
                 (s2n_hcpa_pc_rd pcs 1 2383) in
   let b12 = REWRITE_RULE[SYM(NUM_ADD_CONV `2128 + 255`)] r2383 in
+  (* D1b-xv, item 4: the blobs of the client's KEM parameters (784) and the *)
+  (* key slot of its group (864) are zero at the exit: ccp has them zero and *)
+  (* the first piece of the late writes copies them from ccp                 *)
+  let rb784 = MP (SPECL [`conn:int64`;`cn:num`;`s1:armstate`;`784`;`72`]
+                    S2N_HCPA_PIECE_BYTES)
+                 (CONJ pcs (s2n_hcpa_es_cover 784 72)) in
+  let k784 = PURE_REWRITE_RULE[ARITH_RULE `784 = 768 + 16`]
+               (REWRITE_RULE[s2n_hcpa_cn1_ccp cn1 784 72; kem784] rb784) in
+  let k864 = PURE_REWRITE_RULE[ARITH_RULE `864 = 768 + 96`]
+               (REWRITE_RULE[s2n_hcpa_cn1_ccp cn1 864 8; kem864]
+                 (s2n_hcpa_pc_rd pcs 8 864)) in
   let b = SPECL [`conn:int64`;`tr:tls_ev list`;`body:byte list`;
                  `ch:tls_client_hello`;`s0:armstate`;`s1:armstate`]
                 S2N_HCP_INT_FRESH in
   MP b (end_itlist CONJ [ent;agr;shp;b3;b4;curv;b6;b7;b8;b9;sniptr;sniz;snii;
-                         msgch;b11;b12]);;
+                         msgch;b11;b12;k784;k864]);;
 
 
 

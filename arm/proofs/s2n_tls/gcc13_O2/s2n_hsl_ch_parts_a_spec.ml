@@ -631,6 +631,11 @@ let S2N_HCPA_KEX_STMT =
 (* of early data, the curve slots and the matches of the server name (the    *)
 (* last two groups are hypotheses here, from the choice of the group and     *)
 (* from S2N_HCPA_SNI).                                                       *)
+(*                                                                           *)
+(* D1b-xv, item 4: the last conjunct of s2n_int_fresh needs the client's     *)
+(* KEM blobs (784, 72 bytes) and the key slot of its group (864) of the      *)
+(* state after the callbacks (ccp) to be zero: hypotheses here, from the     *)
+(* entry and S2N_HSL_CH_KEMB (the callbacks keep them).                      *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_HCPA_FRESH_STMT =
@@ -718,7 +723,9 @@ let S2N_HCPA_FRESH_STMT =
         [1116,4,e1; 1148,4,f1; 3208,4,g1]) 0 504 /\
     LENGTH ass <= 128 /\
     s2n_elp_bytes_gcc13_O2 ccp 1412 1 = LENGTH ass /\
-    s2n_elp_bytes_gcc13_O2 ccp 2383 1 = 0
+    s2n_elp_bytes_gcc13_O2 ccp 2383 1 = 0 /\
+    s2n_elp_bytes_gcc13_O2 ccp 784 72 = 0 /\
+    s2n_elp_bytes_gcc13_O2 ccp 864 8 = 0
     ==> s2n_int_fresh conn
           (tls_ev_msgs
             (APPEND tr [EvMsg T (tls_handshake (word 1:byte,body))]))

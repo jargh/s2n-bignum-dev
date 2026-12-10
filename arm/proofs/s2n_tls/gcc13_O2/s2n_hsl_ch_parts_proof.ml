@@ -1722,6 +1722,71 @@ let S2N_HCP_LAST_FILTER_CH = prove
               tls_msg_client_hello;
               tls_handshake; HD; NOT_CONS_NIL; S2N_HCP_LAST_APPEND1]);;
 
+(* D1b-xv, item 4: the conjunct of s2n_int_fresh about the KEM blobs and    *)
+(* the key slots has the premise that the messages of the trace, without    *)
+(* the last one, have no ServerHello (the trace at the entry of a hello is  *)
+(* empty or CH1, HRR; with the new hello it is CH, or CH1, HRR, CH2).       *)
+let S2N_HCP_BUTLAST_APPEND1 = prove
+ (`!(l:A list) (x:A). BUTLAST (APPEND l [x]) = l`,
+  LIST_INDUCT_TAC THEN
+  ASM_REWRITE_TAC[APPEND; BUTLAST; APPEND_EQ_NIL; NOT_CONS_NIL]);;
+
+let S2N_HCP_DEC_SH_CH = prove
+ (`!c:byte list. ~(c = []) /\ HD c = tls_msg_client_hello
+     ==> tls_dec_typed tls_msg_server_hello tls_get_server_hello c = NONE`,
+  GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[tls_dec_typed] THEN
+  MP_TAC(ISPEC `tls_decode tls_get_handshake c` (cases "option")) THEN
+  DISCH_THEN(DISJ_CASES_THEN2 ASSUME_TAC
+    (X_CHOOSE_THEN `x:byte#byte list` ASSUME_TAC)) THENL
+   [ASM_REWRITE_TAC[tls_dec_typed_aux];
+    ASM_REWRITE_TAC[] THEN
+    MP_TAC(ISPEC `x:byte#byte list` PAIR_SURJECTIVE) THEN
+    DISCH_THEN(X_CHOOSE_THEN `u:byte`
+      (X_CHOOSE_THEN `body:byte list` SUBST_ALL_TAC)) THEN
+    UNDISCH_TAC `tls_decode tls_get_handshake c = SOME (u,body)` THEN
+    REWRITE_TAC[HS_DEC] THEN STRIP_TAC THEN
+    UNDISCH_TAC `HD (c:byte list) = tls_msg_client_hello` THEN
+    ASM_REWRITE_TAC[tls_handshake; HD] THEN DISCH_TAC THEN
+    ASM_REWRITE_TAC[tls_dec_typed_aux; tls_msg_client_hello;
+                    tls_msg_server_hello] THEN
+    CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN REWRITE_TAC[]]);;
+
+let S2N_HCP_SENT_SH_SHAPE = prove
+ (`!ms:(byte list)list. S2N_HCP_MS_SHAPE ms ==> ~tls_sent_sh ms`,
+  GEN_TAC THEN REWRITE_TAC[S2N_HCP_MS_SHAPE] THEN
+  DISCH_THEN(DISJ_CASES_THEN2 SUBST_ALL_TAC
+    (X_CHOOSE_THEN `c:byte list` (X_CHOOSE_THEN `h:byte list`
+      STRIP_ASSUME_TAC))) THENL
+   [REWRITE_TAC[tls_sent_sh; tls_ms_sh; tls_last_dec; option_DISTINCT];
+    FIRST_X_ASSUM SUBST_ALL_TAC THEN
+    FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      can (find_term (fun t -> t = `tls_hello_retry_request`))
+          (concl th))) THEN
+    REWRITE_TAC[TLS_HRR_EVAL] THEN
+    MP_TAC(ISPEC `tls_dec_typed tls_msg_server_hello tls_get_server_hello h`
+           (cases "option")) THEN
+    STRIP_TAC THEN ASM_REWRITE_TAC[tls_opt_all] THEN
+    REWRITE_TAC[tls_sent_sh; tls_ms_sh; tls_last_dec; tls_orelse;
+                tls_sh_is_hrr] THEN
+    ASM_REWRITE_TAC[tls_orelse; option_INJ] THEN
+    MESON_TAC[]]);;
+
+let S2N_HCP_SENT_SH_BUTLAST = prove
+ (`!ms:(byte list)list. S2N_HCP_MS_SHAPE ms ==> ~tls_sent_sh (BUTLAST ms)`,
+  GEN_TAC THEN REWRITE_TAC[S2N_HCP_MS_SHAPE] THEN
+  DISCH_THEN(DISJ_CASES_THEN2 SUBST_ALL_TAC
+    (X_CHOOSE_THEN `c:byte list` (X_CHOOSE_THEN `h:byte list`
+      STRIP_ASSUME_TAC))) THENL
+   [REWRITE_TAC[BUTLAST; tls_sent_sh; tls_ms_sh; tls_last_dec;
+                option_DISTINCT];
+    FIRST_X_ASSUM(SUBST_ALL_TAC o check (fun th ->
+      try fst(dest_var(lhs(concl th))) = "ms" with _ -> false)) THEN
+    REWRITE_TAC[BUTLAST_CLAUSES] THEN
+    MP_TAC(SPEC `c:byte list` S2N_HCP_DEC_SH_CH) THEN
+    ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+    REWRITE_TAC[tls_sent_sh; tls_ms_sh; tls_last_dec; tls_orelse] THEN
+    ASM_REWRITE_TAC[tls_orelse; option_DISTINCT]]);;
+
 let S2N_HCP_INT_FRESH = prove
  (S2N_HCP_INT_FRESH_STMT,
   REPEAT GEN_TAC THEN
@@ -1734,14 +1799,30 @@ let S2N_HCP_INT_FRESH = prove
     let hsni = REWRITE_RULE[s2n_hcp_agree_eq hag
       `read (memory :> bytes64 (word_add conn (word 8))) s1`] (el 10 hs) in
     let hent' = REWRITE_RULE[s2n_int_fresh; LET_DEF; LET_END_DEF] hent in
+    (* the four KEM facts of the entry: the premise of the last conjunct   *)
+    (* holds for the two shapes of the trace                               *)
+    let kem0 = MP (find (fun th -> is_imp(concl th) &&
+                  can (find_term (fun t -> is_const t &&
+                         fst(dest_const t) = "BUTLAST")) (concl th))
+                (CONJUNCTS hent'))
+              (MP (SPEC `tls_ev_msgs tr` S2N_HCP_SENT_SH_BUTLAST) hshape) in
+    (* the server's KEM blobs (conn + 680) lie in a gap of the agreement *)
+    let ag680 = PURE_REWRITE_RULE[ARITH_RULE `680 = 664 + 16`]
+      (s2n_hcp_agree_eq hag
+        `read (memory :> bytes (word_add conn (word 680),72)) s1`) in
     MAP_EVERY ASSUME_TAC
       [hag; el 3 hs; el 4 hs; hcur; el 6 hs; el 7 hs; el 8 hs; el 9 hs;
-       hsni; hent'; el 11 hs; el 12 hs; hch; el 14 hs; el 15 hs] THEN
+       hsni; hent'; el 11 hs; el 12 hs; hch; el 14 hs; el 15 hs;
+       el 16 hs; el 17 hs; ag680; kem0] THEN
     ASSUME_TAC(EQF_INTRO(MP (SPECL [`tls_ev_msgs tr`; `body:byte list`]
-                               S2N_HCP_NO_HRR_FIRST) hshape))) THEN
+                               S2N_HCP_NO_HRR_FIRST) hshape)) THEN
+    ASSUME_TAC(EQF_INTRO(MP (SPEC `tls_ev_msgs tr` S2N_HCP_SENT_SH_SHAPE)
+                               hshape)) THEN
+    ASSUME_TAC(EQF_INTRO(MP (SPEC `tls_ev_msgs tr` S2N_HCP_SENT_SH_BUTLAST)
+                               hshape))) THEN
   REWRITE_TAC[s2n_int_fresh; LET_DEF; LET_END_DEF; S2N_HCP_EV_MSGS_APPEND;
               S2N_HCP_FILTER_CH_APPEND; S2N_HCP_LAST_FILTER_CH;
-              S2N_HCP_MS_CH_APPEND] THEN
+              S2N_HCP_MS_CH_APPEND; S2N_HCP_BUTLAST_APPEND1] THEN
   S2N_HCP_KEEP_TAC THEN
   ASM_REWRITE_TAC[tls_orelse; tls_opt_all]);;
 

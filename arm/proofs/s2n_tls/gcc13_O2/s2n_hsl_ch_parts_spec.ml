@@ -638,6 +638,14 @@ let S2N_HCP_INT_HEAP_STMT =
 (* SNI state (D1b-v): the flags of a match are clear when the server name is *)
 (* empty, and a name that is not empty comes from a server_name extension    *)
 (* with data in the hello.                                                   *)
+(*                                                                           *)
+(* D1b-xv, item 4: the last conjunct of s2n_int_fresh (the blobs and the     *)
+(* key slots of the KEM parameters are zero while the trace without its      *)
+(* last message has no ServerHello) holds after the hello: the server's      *)
+(* blobs (conn + 680) and slot (conn + 760) are kept by the agreement (they  *)
+(* lie in its gaps) and are zero at the entry; the last two hypotheses are   *)
+(* the client's blobs (conn + 784) and the key slot of its group (conn +     *)
+(* 864) in s1, which the callbacks keep (S2N_HSL_CH_KEMB).                   *)
 (* ------------------------------------------------------------------------- *)
 
 let S2N_HCP_INT_FRESH_STMT =
@@ -710,7 +718,15 @@ let S2N_HCP_INT_FRESH_STMT =
         (word s2n_connection__handshake_params__peer_sig_scheme_list__len)))
       s1) <= 128 /\
     read (memory :> bytes8
-      (word_add conn (word(s2n_connection__server_name + 255)))) s1 = word 0
+      (word_add conn (word(s2n_connection__server_name + 255)))) s1 = word 0 /\
+    read (memory :> bytes
+      (word_add conn
+        (word (s2n_connection__kex_params__client_kem_group_params + 16)),
+       72)) s1 = 0 /\
+    read (memory :> bytes64
+      (word_add conn
+        (word (s2n_connection__kex_params__client_kem_group_params + 96))))
+      s1 = word 0
     ==> s2n_int_fresh conn
           (tls_ev_msgs
             (APPEND tr [EvMsg T (tls_handshake (word 1:byte,body))]))

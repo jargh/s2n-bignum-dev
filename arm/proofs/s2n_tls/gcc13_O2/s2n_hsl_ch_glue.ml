@@ -41,6 +41,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_hrr_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_kt_rs2_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_kt_inst_rs2_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_ghosts_rs2_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_kemb_spec.ml";;
 
 let hcd_short (n:int) (s:string) : string =
   if String.length s > n then String.sub s 0 n ^ "..." else s;;
@@ -996,18 +997,48 @@ let S2N_HCD_FRESH_FLAGS = prove
                         (ms:(byte list)list) = []` THEN
   ASM_MESON_TAC[]);;
 
-(* D1b-xv: the key object of the curve of the server's KEM group (conn +    *)
-(* 760) is NULL at the entries of the two hellos: the G2 conjunct of         *)
-(* s2n_int_fresh (it was a conjunct of s2n_cfg_ok until D1b-xiv); its       *)
-(* premise holds for the two shapes of the trace at a ClientHello            *)
-let S2N_HCD_HRR_HD = prove
- (`!h. tls_hello_retry_request h
-        ==> ~(h = []) /\ ~(HD h = tls_msg_client_hello)`,
-  GEN_TAC THEN REWRITE_TAC[tls_hello_retry_request] THEN
-  DISCH_THEN(X_CHOOSE_THEN `sh:tls_server_hello` STRIP_ASSUME_TAC) THEN
-  ASM_REWRITE_TAC[tls_handshake; HD; NOT_CONS_NIL; tls_msg_client_hello;
-                  tls_msg_server_hello] THEN
-  CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN REWRITE_TAC[]);;
+(* D1b-xv, item 4: the blobs of the client's KEM groups (conn + 784) and the *)
+(* key slot of its group (conn + 864) are zero at the entry of the two      *)
+(* hellos, and so is the key object of the curve of the server's KEM group   *)
+(* (conn + 760): the premise of the last conjunct of s2n_int_fresh, that the *)
+(* messages of the trace without the last one have no ServerHello, holds     *)
+(* for the two shapes of the trace (empty, or ClientHello and HelloRetry    *)
+(* Request)                                                                  *)
+let S2N_HCD_DEC_SH_CH = prove
+ (`!c:byte list. ~(c = []) /\ HD c = tls_msg_client_hello
+     ==> tls_dec_typed tls_msg_server_hello tls_get_server_hello c = NONE`,
+  GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[tls_dec_typed] THEN
+  MP_TAC(ISPEC `tls_decode tls_get_handshake c` (cases "option")) THEN
+  DISCH_THEN(DISJ_CASES_THEN2 ASSUME_TAC
+    (X_CHOOSE_THEN `x:byte#byte list` ASSUME_TAC)) THENL
+   [ASM_REWRITE_TAC[tls_dec_typed_aux];
+    ASM_REWRITE_TAC[] THEN
+    MP_TAC(ISPEC `x:byte#byte list` PAIR_SURJECTIVE) THEN
+    DISCH_THEN(X_CHOOSE_THEN `u:byte`
+      (X_CHOOSE_THEN `body:byte list` SUBST_ALL_TAC)) THEN
+    UNDISCH_TAC `tls_decode tls_get_handshake c = SOME (u,body)` THEN
+    REWRITE_TAC[HS_DEC] THEN STRIP_TAC THEN
+    UNDISCH_TAC `HD (c:byte list) = tls_msg_client_hello` THEN
+    ASM_REWRITE_TAC[tls_handshake; HD] THEN DISCH_TAC THEN
+    ASM_REWRITE_TAC[tls_dec_typed_aux; tls_msg_client_hello;
+                    tls_msg_server_hello] THEN
+    CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN REWRITE_TAC[]]);;
+
+let S2N_HCD_SENT_SH_BUTLAST = prove
+ (`!ms:(byte list)list. S2N_HCP_MS_SHAPE ms ==> ~tls_sent_sh (BUTLAST ms)`,
+  GEN_TAC THEN REWRITE_TAC[S2N_HCP_MS_SHAPE] THEN
+  DISCH_THEN(DISJ_CASES_THEN2 SUBST_ALL_TAC
+    (X_CHOOSE_THEN `c:byte list` (X_CHOOSE_THEN `h:byte list`
+      STRIP_ASSUME_TAC))) THENL
+   [REWRITE_TAC[BUTLAST; tls_sent_sh; tls_ms_sh; tls_last_dec;
+                option_DISTINCT];
+    FIRST_X_ASSUM(SUBST_ALL_TAC o check (fun th ->
+      try fst(dest_var(lhs(concl th))) = "ms" with _ -> false)) THEN
+    REWRITE_TAC[BUTLAST_CLAUSES] THEN
+    MP_TAC(SPEC `c:byte list` S2N_HCD_DEC_SH_CH) THEN
+    ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+    REWRITE_TAC[tls_sent_sh; tls_ms_sh; tls_last_dec; tls_orelse] THEN
+    ASM_REWRITE_TAC[tls_orelse; option_DISTINCT]]);;
 
 let S2N_HCD_FRESH_KEM = prove
  (`!(conn:int64) (ms:(byte list)list) (s:armstate).
@@ -1015,26 +1046,24 @@ let S2N_HCD_FRESH_KEM = prove
      ==> read (memory :> bytes64 (word_add conn (word s2n_kem_srv_pkey))) s =
          word 0`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
-  SUBGOAL_THEN
-   `FILTER (\m. ~(m = []) /\ HD m = tls_msg_client_hello)
-           (ms:(byte list)list) = [] \/
-    tls_has_hrr ms /\
-    LENGTH (FILTER (\m. ~(m = []) /\ HD m = tls_msg_client_hello) ms) = 1`
-   ASSUME_TAC THENL
-   [UNDISCH_TAC `S2N_HCP_MS_SHAPE (ms:(byte list)list)` THEN
-    REWRITE_TAC[S2N_HCP_MS_SHAPE] THEN
-    DISCH_THEN(DISJ_CASES_THEN2 SUBST_ALL_TAC
-      (X_CHOOSE_THEN `c:byte list` (X_CHOOSE_THEN `h:byte list`
-        STRIP_ASSUME_TAC))) THENL
-     [REWRITE_TAC[FILTER];
-      FIRST_X_ASSUM SUBST_ALL_TAC THEN
-      MP_TAC(SPEC `h:byte list` S2N_HCD_HRR_HD) THEN ASM_REWRITE_TAC[] THEN
-      STRIP_TAC THEN DISJ2_TAC THEN
-      ASM_REWRITE_TAC[tls_has_hrr; LENGTH; FILTER; num_CONV `1`; EL; HD; TL;
-                      NOT_CONS_NIL; ARITH]];
-    ALL_TAC] THEN
+  MP_TAC(SPEC `ms:(byte list)list` S2N_HCD_SENT_SH_BUTLAST) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
   UNDISCH_TAC `s2n_int_fresh conn (ms:(byte list)list) s` THEN
   REWRITE_TAC[s2n_int_fresh; LET_DEF; LET_END_DEF] THEN
+  CONV_TAC(DEPTH_CONV NUM_ADD_CONV) THEN
+  ASM_MESON_TAC[]);;
+
+let S2N_HCD_FRESH_KEMB = prove
+ (`!(conn:int64) (ms:(byte list)list) (s:armstate).
+     s2n_int_fresh conn ms s /\ S2N_HCP_MS_SHAPE ms
+     ==> read (memory :> bytes (word_add conn (word 784),72)) s = 0 /\
+         read (memory :> bytes64 (word_add conn (word 864))) s = word 0`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPEC `ms:(byte list)list` S2N_HCD_SENT_SH_BUTLAST) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  UNDISCH_TAC `s2n_int_fresh conn (ms:(byte list)list) s` THEN
+  REWRITE_TAC[s2n_int_fresh; LET_DEF; LET_END_DEF] THEN
+  CONV_TAC(DEPTH_CONV NUM_ADD_CONV) THEN
   ASM_MESON_TAC[]);;
 
 (* the initial crypto parameters are a live block *)
@@ -2851,6 +2880,35 @@ let S2N_HCD_EQ_SUB = prove
     p <= k /\ k + l <= p + m
     ==> s2n_elp_bytes_gcc13_O2 x k l = s2n_elp_bytes_gcc13_O2 y k l`,
   REWRITE_TAC[GSYM S2N_HCD_ELP_EQ; S2N_HCK_EQ_SUB]);;
+
+(* the bytes of the entry state at 784 and 864 as numbers *)
+let S2N_HCD_WORD64_ZERO = prove
+ (`!x. x < 2 EXP 64 /\ word x = word 0:int64 ==> x = 0`,
+  REPEAT STRIP_TAC THEN
+  FIRST_ASSUM(MP_TAC o AP_TERM `val:int64->num`) THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
+  ASM_SIMP_TAC[MOD_LT] THEN
+  SIMP_TAC[MOD_0; EXP_EQ_0; ARITH_EQ]);;
+
+let S2N_HCD_KEMB_ENTRY = prove
+ (`!(conn:int64) (c0e:num) (s:armstate).
+    read (memory :> bytes(conn,4280)) s = c0e /\
+    read (memory :> bytes (word_add conn (word 784),72)) s = 0 /\
+    read (memory :> bytes64 (word_add conn (word 864))) s = word 0
+    ==> s2n_elp_bytes_gcc13_O2 c0e 784 72 = 0 /\
+        s2n_elp_bytes_gcc13_O2 c0e 864 8 = 0`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN CONJ_TAC THENL
+   [MP_TAC(ISPECL [`conn:int64`; `c0e:num`; `s:armstate`; `784`; `72`]
+                  S2N_HCD_ENTRY_SUB) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ARITH_TAC; ALL_TAC] THEN
+    DISCH_THEN(fun th -> REWRITE_TAC[GSYM th]) THEN ASM_REWRITE_TAC[];
+    MP_TAC(ISPECL [`conn:int64`; `4280`; `c0e:num`; `864`; `s:armstate`]
+                  S2N_HCD_ELP64) THEN
+    ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ARITH_TAC; ALL_TAC] THEN
+    ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+    MATCH_MP_TAC S2N_HCD_WORD64_ZERO THEN ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[s2n_elp_bytes_gcc13_O2; ARITH_RULE `8 * 8 = 64`] THEN
+    REWRITE_TAC[MOD_LT_EQ_LT] THEN CONV_TAC NUM_REDUCE_CONV]);;
 
 let S2N_HCD_HT_PURE = prove
  (`!(e:num) (g:num) (r:int32) (h:int32).
@@ -7577,6 +7635,28 @@ let hcd_sni_a (pool:thm list) : thm list =
     [true; false];;
 
 (* ------------------------------------------------------------------------- *)
+(* D1b-xv, item 4: the blobs of the client's KEM groups (784, 72 bytes) and  *)
+(* the key slot of its group (864) after the callbacks, for FRESH: zero at   *)
+(* the entry (S2N_HCD_FRESH_KEMB, S2N_HCD_KEMB_ENTRY), equal in the state    *)
+(* ccx at which the loop starts (the parse and the setting of the first      *)
+(* curve write elsewhere), and zero in every state that the loop reaches     *)
+(* (S2N_HSL_CH_KEMB of s2n_hsl_ch_kemb_spec.ml), for each copy of the       *)
+(* witnesses.                                                                *)
+(* ------------------------------------------------------------------------- *)
+
+let hcd_kemb (pool:thm list) : thm list =
+  let k0 = hcd_match_inst S2N_HCD_FRESH_KEMB pool in
+  let ent = hcd_match_inst S2N_HCD_KEMB_ENTRY (hcd_adds pool k0) in
+  let ents = CONJUNCTS ent in
+  flat (mapfilter (fun primed ->
+    let pp = hcd_copy_pool pool primed in
+    let ccx_all = hcd_match_inst S2N_HCD_CCX_C0E pp in
+    let zs = map2 (fun (k,l) z -> TRANS (hcd_range_eq ccx_all k l) z)
+                  [(784,72); (864,8)] ents in
+    let fin = hcd_match_inst S2N_HSL_CH_KEMB (pp @ zs) in
+    zs @ [fin]) [true; false]);;
+
+(* ------------------------------------------------------------------------- *)
 (* The dispatch fact of the FL_POS lemma: the entry of the table at the      *)
 (* handshake type and the message number of the entry state has the message  *)
 (* type of the message (the precondition of the handler contract), and the   *)
@@ -7721,7 +7801,12 @@ let hcd_chain (b:thm list) : thm list =
   let p5 = hcd_step "STATIC"
     (hcd_fix (hcd_fxs S2N_HCC_STATIC) ["ms",hcd_msapp]) p4 in
   let p6 = hcd_step "HEAP" (hcd_fxs S2N_HCPA_HEAP) p5 in
-  let p7 = hcd_step "FRESH" (hcd_fxs S2N_HCPA_FRESH) p6 in
+  let kb = (try hcd_kemb p6 with Failure s ->
+              (Printf.printf "KEMB FAIL %s\n%!" (hcd_short 300 (hcd_flat s));
+               [])) in
+  Printf.printf "ST KEMB %d\n%!" (length kb);
+  let p6k = List.fold_left hcd_adds p6 kb in
+  let p7 = hcd_step "FRESH" (hcd_fxs S2N_HCPA_FRESH) p6k in
   let same = hcd_match_inst
     (hcd_fix (hcd_fxs S2N_HCC_SAME) ["ms",hcd_msent]) p7 in
   let p8 = hcd_adds p7 same in

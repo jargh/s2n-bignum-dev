@@ -24,6 +24,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_decode.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_suite.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_group.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_ch_bridge_cert.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_msg.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* The messages with a hello appended.                                       *)
