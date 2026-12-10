@@ -30,7 +30,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_rdn_common.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_ok_lemmas.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_rdok_lemmas.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_kb_inst.ml";;
-needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_ok_extra_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_ok_extra_proof.ml";;
 
 (* ===== the facts of the stream and of the length of the record (stage M) *)
 
