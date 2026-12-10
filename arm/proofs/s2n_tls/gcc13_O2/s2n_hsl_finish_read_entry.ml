@@ -1169,6 +1169,53 @@ let S2N_HFR_CH_NOSH = prove(S2N_HFR_CH_NOSH_STMT,
            S2N_HCP_SHAPE) THEN
   ASM_REWRITE_TAC[]);;
 
+(* the messages of the trace without the last one (the premise of the last  *)
+(* conjunct of s2n_int_fresh) have no ServerHello either: they are none or   *)
+(* the ClientHello before the HelloRetryRequest                              *)
+
+let S2N_HFR_MS_SHAPE_BUTLAST = prove
+ (`!ms:(byte list)list. S2N_HCP_MS_SHAPE ms ==> ~tls_sent_sh (BUTLAST ms)`,
+  GEN_TAC THEN REWRITE_TAC[S2N_HCP_MS_SHAPE] THEN STRIP_TAC THEN
+  ASM_REWRITE_TAC[BUTLAST; NOT_CONS_NIL] THENL
+   [REWRITE_TAC[tls_sent_sh; tls_ms_sh; tls_last_dec; option_DISTINCT;
+                NOT_EXISTS_THM];
+    MP_TAC(SPECL [`[]:(byte list)list`; `c:byte list`]
+             S2N_HFR_SENT_SH_APPEND) THEN
+    ASM_REWRITE_TAC[APPEND] THEN
+    ANTS_TAC THENL
+     [FIRST_X_ASSUM(MP_TAC o check (fun th ->
+        concl th = `HD (c:byte list) = tls_msg_client_hello`)) THEN
+      DISCH_THEN SUBST1_TAC THEN
+      REWRITE_TAC[tls_msg_client_hello; tls_msg_server_hello] THEN
+      CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN REWRITE_TAC[];
+      DISCH_THEN SUBST1_TAC THEN
+      REWRITE_TAC[tls_sent_sh; tls_ms_sh; tls_last_dec; option_DISTINCT;
+                  NOT_EXISTS_THM]]]);;
+
+let S2N_HFR_CH_NOSH_BL_STMT =
+ `!t0 mn (tr:tls_ev list) (st:tls_server_state).
+    ~(tls13_handshake_gcc13_O2 t0 = []) /\
+    ODD(t0 DIV FULL_HANDSHAKE) /\ ODD(t0 DIV MIDDLEBOX_COMPAT) /\
+    mn < LENGTH(tls13_handshake_gcc13_O2 t0) /\
+    s2n_rel_progress 2 t0 mn tr /\
+    tls_srv_order tr st /\
+    tls_srv_next_event tr (HandshakeEvent RecvClientHello)
+    ==> ~tls_sent_sh (BUTLAST (tls_ev_msgs tr))`;;
+
+let S2N_HFR_CH_NOSH_BL = prove(S2N_HFR_CH_NOSH_BL_STMT,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MATCH_MP_TAC S2N_HFR_MS_SHAPE_BUTLAST THEN
+  MP_TAC(SPECL [`t0:num`; `mn:num`; `tr:tls_ev list`; `st:tls_server_state`]
+           S2N_HCP_SHAPE) THEN
+  ASM_REWRITE_TAC[] THEN STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+
+(* the trace with a message appended, without its last message *)
+let S2N_HFR_BUTLAST_MSGS = prove
+ (`!(tr:tls_ev list) b (m:byte list).
+     BUTLAST (tls_ev_msgs (APPEND tr [EvMsg b m])) = tls_ev_msgs tr`,
+  REWRITE_TAC[TLS_EV_MSGS_APPEND_MSG; BUTLAST_APPEND; BUTLAST; NOT_CONS_NIL;
+              APPEND_NIL]);;
+
 (* ------------------------------------------------------------------------- *)
 (* The facts derived at the entry state: the position in the table (the      *)
 (* state machine, the type, the entry), the kind of the message (the first   *)
@@ -1282,7 +1329,12 @@ let hfr_ch_kind_tac : tactic =
                          S2N_HFR_CH_NOSH)
        (CONJ ne (CONJ odd1 (CONJ odd2 (CONJ lt (CONJ prog (CONJ ord nx1))))))
          in
-    (hfr_rewrite_with [nfin0; nosh]) (asl,w);;
+    let nosh_bl = MP (SPECL [`val (htype:int32)`; `val (mn:int32)`;
+                             `tr:tls_ev list`; `st:tls_server_state`]
+                            S2N_HFR_CH_NOSH_BL)
+       (CONJ ne (CONJ odd1 (CONJ odd2 (CONJ lt (CONJ prog (CONJ ord nx1))))))
+         in
+    (hfr_rewrite_with [nfin0; nosh; nosh_bl]) (asl,w);;
 
 (* the low byte of the flags word, and its bits *)
 let hfr_flags_tac : tactic =

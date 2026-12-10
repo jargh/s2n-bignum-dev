@@ -1168,12 +1168,34 @@ let hfr_suite_eq_tac (flem:thm) : tactic = fun (asl,w) ->
   ASSUME_TAC th (asl,w);;
 
 (* ------------------------------------------------------------------------- *)
+(* The last conjunct of s2n_int_misc at the final state: no protected record *)
+(* is read before the server's Finished. With no Finished in the trace with  *)
+(* the message (the ClientHello) it is the clause of the entry state; with   *)
+(* the client's Finished in it the premise is false.                         *)
+(* ------------------------------------------------------------------------- *)
+
+let hfr_cl_noprot (facts:thm list) : tactic = fun (asl,w) ->
+  let is_np t =
+    (try fst(dest_const(fst(strip_comb t))) = "s2n_int_noprot"
+     with Failure _ -> false) in
+  if not (is_np w) then failwith "hfr_cl_noprot: not the clause" else
+  let unfold = [s2n_int_noprot; tls_g_tr; tls_g_ri] in
+  let ent = REWRITE_RULE unfold
+    (snd (find (fun (_,th) -> is_np (concl th)) asl)) in
+  (REWRITE_TAC unfold THEN hfr_triv_tac facts THEN
+   (fun (asl1,w1) ->
+      let nf0 = snd (find (fun (_,th) ->
+        concl th = `tls_nfin (tls_ev_msgs (tr:tls_ev list)) = 0`) asl1) in
+      ACCEPT_TAC (REWRITE_RULE [nf0] ent) (asl1,w1))) (asl,w);;
+
+(* ------------------------------------------------------------------------- *)
 (* The dispatcher of the atoms of the invariant at the final state (kind CH).*)
 (* ------------------------------------------------------------------------- *)
 
 let hfr_atom_all (flem:thm) (facts:thm list) : tactic = fun g ->
   FIRST
    [FIRST_ASSUM ACCEPT_TAC;
+    hfr_cl_noprot facts;
     hfr_cl_incomplete;
     hfr_cl_view;
     hfr_atom_generic0 flem facts;
@@ -1319,12 +1341,15 @@ let hfr_hashes_facts_tac (flem:thm) (facts:thm list) : tactic =
 let hfr_trace_facts_of (asl:(string*thm) list) : thm list =
   map snd (filter (fun (_,th) ->
     concl th = `~tls_sent_sh (tls_ev_msgs (APPEND tr [EvMsg true m]))` ||
-    concl th = `tls_nfin (tls_ev_msgs (APPEND tr [EvMsg true m])) = 0`) asl);;
+    concl th = `tls_nfin (tls_ev_msgs (APPEND tr [EvMsg true m])) = 0`) asl)
+  @ [S2N_HFR_BUTLAST_MSGS];;
 
 let hfr_trace_facts_of_cf (asl:(string*thm) list) : thm list =
   map snd (filter (fun (_,th) ->
     concl th = `tls_sent_sh (tls_ev_msgs (APPEND tr [EvMsg true m]))` ||
-    concl th = `tls_nfin (tls_ev_msgs (APPEND tr [EvMsg true m])) = 2`) asl);;
+    concl th = `tls_nfin (tls_ev_msgs (APPEND tr [EvMsg true m])) = 2` ||
+    concl th = `tls_sent_sh (tls_ev_msgs (tr:tls_ev list))`) asl)
+  @ [S2N_HFR_BUTLAST_MSGS];;
 
 let S2N_HFR_NFIN1_NONEMPTY = prove
  (`!(ms:(byte list)list). tls_nfin ms = 1 ==> ~(ms = [])`,
