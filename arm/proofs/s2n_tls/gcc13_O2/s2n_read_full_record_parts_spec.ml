@@ -525,7 +525,8 @@ let S2N_RFV_TAIL_STMT =
           (word s2n_connection__in))) s = (pd:int64) /\
     read (memory :> bytes32(word_add conn
           (word s2n_connection__in__blob__size))) s = word_zx(len:int16) /\
-    (read PC s = word(pc + 514296)
+    (read PC s = word(pc + 514296) /\
+     read SP s = word_sub stackpointer (word 96)
      ==> ~s2n_blinding_ignored_gcc13_O2
            (read (memory :> bytes32(word_add tlsb (word tls_s2n_errno))) s)) /\
     read (memory :> bytes64(word_add conn
@@ -1072,7 +1073,8 @@ let S2N_RFH_BODY2_STMT0 =
 let S2N_RFH_TAIL_POST_NI =
   let sv,bd = dest_abs S2N_RFK_TAIL_POST in
   mk_abs(sv,mk_conj(bd,vsubst [sv,`s:armstate`]
-   `(read PC s = word(pc + 514296)
+   `(read PC s = word(pc + 514296) /\
+     read SP s = word_sub stackpointer (word 96)
      ==> ~s2n_blinding_ignored_gcc13_O2
            (read (memory :> bytes32(word_add tlsb (word tls_s2n_errno))) s)) /\
     read (memory :> bytes64(word_add (conn:int64)
