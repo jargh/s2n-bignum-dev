@@ -18,12 +18,14 @@
 (* primitives P of the model.                                                *)
 (*                                                                           *)
 (* WHAT THIS FILE STATES. S2N_KT_RS2 is S2N_KT_RS with one more parameter    *)
-(* P:tls_prims (after ptf) and three clauses changed. Type 2: the shares ks  *)
+(* P:tls_prims (after ptf) and four clauses changed. Type 2: the shares ks   *)
 (* of the hello are those of its extension, and the curve of the client is   *)
 (* the fold with the verdicts MAP (\(g,k). tls_p_ptv P (tls_group_nid g) k)  *)
-(* ks. Type 3 (signature_algorithms): the callback succeeds only if the list *)
-(* decodes or is ignored, ~(s2n_get_sig_scheme_list (d 3) = NONE) (a list of *)
-(* more than 128 schemes does not decode and the callback fails). Type 4     *)
+(* ks; the KEM blobs of the client (784..855) and the slot of its KEM key    *)
+(* (864) are not changed (in scope the policy has no KEM group). Type 3      *)
+(* (signature_algorithms): the callback succeeds only if the list decodes or *)
+(* is ignored, ~(s2n_get_sig_scheme_list (d 3) = NONE) (a list of more than  *)
+(* 128 schemes does not decode and the callback fails). Type 4               *)
 (* (server_name): the callback sets the name only if it is empty: if the     *)
 (* first byte of the name at the entry is 0 it is afterwards the first byte  *)
 (* of the name of the hello (when that decodes to a name that is not empty), *)
@@ -98,7 +100,11 @@ let S2N_KT_RS2 = new_definition
                       (word 16))) /\
          (~(s2n_elp_bytes_gcc13_O2 c 4120 4 = 1)
           ==> s2n_elp_bytes_gcc13_O2 c' 4120 4 =
-              s2n_elp_bytes_gcc13_O2 c 4120 4)) /\
+              s2n_elp_bytes_gcc13_O2 c 4120 4) /\
+         s2n_elp_bytes_gcc13_O2 c' 784 72 =
+         s2n_elp_bytes_gcc13_O2 c 784 72 /\
+         s2n_elp_bytes_gcc13_O2 c' 864 8 =
+         s2n_elp_bytes_gcc13_O2 c 864 8) /\
     (j = 3
      ==> (s2n_elp_bytes_gcc13_O2 c 1412 1 <= 128
           ==> s2n_elp_bytes_gcc13_O2 c' 1412 1 <= 128) /\
