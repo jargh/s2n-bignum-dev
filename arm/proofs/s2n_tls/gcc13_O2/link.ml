@@ -702,6 +702,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_l176_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_l944_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_l308_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_glue_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_is_complete_x67_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_l1040_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_l1360_proof.ml";;
