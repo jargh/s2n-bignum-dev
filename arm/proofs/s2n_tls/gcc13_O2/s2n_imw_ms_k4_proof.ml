@@ -20,6 +20,7 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_keep.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_ms_blind_k4_proof.ml";;
 
 let k4_bl = `[conn:int64,4280; ip:int64,952; iodata:int64,val(ihsz:int32);
               cfgp:int64,552]`;;
