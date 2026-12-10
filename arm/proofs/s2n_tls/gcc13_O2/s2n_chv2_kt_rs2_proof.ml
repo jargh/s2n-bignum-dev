@@ -1006,3 +1006,79 @@ let S2N_KT_KEMB_ALL = prove
                   `minv:num->int16`; `i:num`; `m:num`; `c:num`; `m':num`;
                   `c':num`] S2N_KT_KEMB_STEP_ALL) THEN
     ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_THEN ACCEPT_TAC]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The four KEM regions of the connection: the three blobs and the key       *)
+(* slot of the server's KEM group (680..751 and 760) and of the client's     *)
+(* (784..855 and 864) are zero in every state of the loop if they are zero   *)
+(* at its entry: the client's by S2N_KT_KEMB_ALL, the server's because they  *)
+(* are outside the ranges that the loop writes (S2N_KT_WALL).                *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_KT_KEM4_DISJ_WALL = prove
+ (`S2N_KT_DISJ (680,72) S2N_KT_WALL /\ S2N_KT_DISJ (760,8) S2N_KT_WALL`,
+  S2N_KT_EVAL_TAC [S2N_KT_DISJ; S2N_KT_WALL]);;
+
+let S2N_KT_KEM4_SAME = prove
+ (`!w c c'.
+     S2N_KT_SAME w c c' /\ S2N_KT_DISJ (680,72) w /\ S2N_KT_DISJ (760,8) w /\
+     s2n_elp_bytes_gcc13_O2 c 680 72 = 0 /\ s2n_elp_bytes_gcc13_O2 c 760 8 = 0
+     ==> s2n_elp_bytes_gcc13_O2 c' 680 72 = 0 /\
+         s2n_elp_bytes_gcc13_O2 c' 760 8 = 0`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN CONJ_TAC THENL
+   [MP_TAC(SPECL [`72`; `w:(num#num)list`; `c:num`; `c':num`; `680`]
+      S2N_KT_BYTES_FROM_SAME) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV;
+      DISCH_THEN SUBST1_TAC THEN ASM_REWRITE_TAC[]];
+    MP_TAC(SPECL [`8`; `w:(num#num)list`; `c:num`; `c':num`; `760`]
+      S2N_KT_BYTES_FROM_SAME) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV;
+      DISCH_THEN SUBST1_TAC THEN ASM_REWRITE_TAC[]]]);;
+
+let S2N_KT_KEM4_ALL = prove
+ (`!(mdr:num->int64->num->(byte)list->bool) (d:num->byte list) ccx nc
+    (cp:num->int64) (cid:num->int16) (csz:num->byte) (cnid:num->int32)
+    (kv:num->int64->kex_obj option) (ptf:num->byte list->byte list)
+    (P:tls_prims) pt n (iana:num->int16) (resp:num->byte) (minv:num->int16)
+    m0 i m' c'.
+     S2N_KT_HYP n iana resp minv d pt ccx nc cp cid /\ i <= 20 /\
+     s2n_elp_bytes_gcc13_O2 ccx 680 72 = 0 /\
+     s2n_elp_bytes_gcc13_O2 ccx 760 8 = 0 /\
+     s2n_elp_bytes_gcc13_O2 ccx 784 72 = 0 /\
+     s2n_elp_bytes_gcc13_O2 ccx 864 8 = 0 /\
+     s2n_elg_reach_gcc13_O2 T iana resp minv S2N_KT_WO S2N_KT_WL S2N_KT_MW
+      S2N_KT_MB (S2N_KT_RS2 mdr d nc cp cid csz cnid kv ptf P) pt ccx m0 i m'
+      c'
+     ==> s2n_elp_bytes_gcc13_O2 c' 680 72 = 0 /\
+         s2n_elp_bytes_gcc13_O2 c' 760 8 = 0 /\
+         s2n_elp_bytes_gcc13_O2 c' 784 72 = 0 /\
+         s2n_elp_bytes_gcc13_O2 c' 864 8 = 0`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPECL [`mdr:num->int64->num->(byte)list->bool`; `d:num->byte list`;
+                `ccx:num`; `nc:num`; `cp:num->int64`; `cid:num->int16`;
+                `csz:num->byte`; `cnid:num->int32`;
+                `kv:num->int64->kex_obj option`;
+                `ptf:num->byte list->byte list`; `P:tls_prims`; `pt:num`;
+                `n:num`; `iana:num->int16`; `resp:num->byte`;
+                `minv:num->int16`; `m0:num`; `i:num`; `m':num`; `c':num`]
+               S2N_KT_KEMB_ALL) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; STRIP_TAC] THEN
+  MP_TAC(SPECL [`mdr:num->int64->num->(byte)list->bool`; `d:num->byte list`;
+                `ccx:num`; `nc:num`; `cp:num->int64`; `cid:num->int16`;
+                `csz:num->byte`; `cnid:num->int32`;
+                `kv:num->int64->kex_obj option`;
+                `ptf:num->byte list->byte list`; `P:tls_prims`; `pt:num`;
+                `n:num`; `iana:num->int16`; `resp:num->byte`;
+                `minv:num->int16`; `i:num`; `m0:num`; `m':num`; `c':num`]
+               S2N_KT_REACH2) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  DISCH_THEN(MP_TAC o CONJUNCT1) THEN REWRITE_TAC[S2N_KT_INV2] THEN
+  DISCH_THEN(MP_TAC o CONJUNCT1) THEN REWRITE_TAC[S2N_KT_INV02] THEN
+  DISCH_THEN(MP_TAC o CONJUNCT1) THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`S2N_KT_WALL`; `ccx:num`; `c':num`] S2N_KT_KEM4_SAME) THEN
+  ANTS_TAC THENL
+   [ASM_REWRITE_TAC[] THEN MP_TAC S2N_KT_KEM4_DISJ_WALL THEN REWRITE_TAC[];
+    STRIP_TAC] THEN
+  ASM_REWRITE_TAC[]);;
