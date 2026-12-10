@@ -33,8 +33,11 @@
 (* s2n_tls13_secrets_get_proof.ml (the same statement).                      *)
 (*                                                                           *)
 (* The statement S2N_HFR_LABELS_STMT of s2n_hsl_finish_read_static_spec.ml   *)
-(* is not discharged here: it needs the facts of the environment about the   *)
-(* labels of the secrets, which the invariant does not have yet.             *)
+(* is not discharged here yet: it needs the bytes of the ten label strings   *)
+(* as facts of the environment, which the invariant does not have yet. The   *)
+(* lemma S2N_HFR_LABELS_FROM_BYTES is the statement with those bytes as a    *)
+(* further antecedent (the slots, the data pointers and the sizes follow     *)
+(* from the environment).                                                    *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_mem.ml";;
@@ -89,3 +92,63 @@ let () =
 let S2N_HFR_SECRETS_GET_PROVED = prove
  (S2N_HFR_SECRETS_GET_STMT,
   ACCEPT_TAC S2N_TLS13_SECRETS_GET_GCC13_O2_CONTRACT);;
+
+(* ------------------------------------------------------------------------- *)
+(* The labels of the secrets (S2N_HFR_LABELS_STMT of the static spec). The   *)
+(* GOT slot of each label blob and the data pointer in the blob are          *)
+(* relocated slots of the environment, the size field of the blob is one of  *)
+(* the static facts, and the bytes of the string are the one fact that the   *)
+(* environment does not have yet: the lemma takes them as an antecedent, so  *)
+(* that the statement follows when the environment has them.                 *)
+(* ------------------------------------------------------------------------- *)
+
+let hfr_label_defs =
+ ["client_early_traffic_secret", "c e traffic";
+  "client_handshake_traffic_secret", "c hs traffic";
+  "server_handshake_traffic_secret", "s hs traffic";
+  "client_application_traffic_secret", "c ap traffic";
+  "server_application_traffic_secret", "s ap traffic";
+  "finished", "finished";
+  "exporter_master_secret", "exp master";
+  "resumption_master_secret", "res master";
+  "traffic_secret_key", "key";
+  "traffic_secret_iv", "iv"];;
+
+(* the bytes of the ten strings, as the statement reads them *)
+let hfr_label_bytes_tm =
+  list_mk_conj (map (fun (n,str) ->
+    parse_term ("read (memory :> bytelist(word(pc + data_s2n_tls13_label_" ^
+                n ^ "_data),LENGTH \"" ^ str ^ "\")) s = tls_ascii \"" ^
+                str ^ "\"")) hfr_label_defs);;
+
+let S2N_HFR_LABELS_FROM_BYTES_STMT =
+  let vs,body = strip_forall S2N_HFR_LABELS_STMT in
+  let ant,con = dest_imp body in
+  list_mk_forall(vs,mk_imp(mk_conj(ant,hfr_label_bytes_tm),con));;
+
+let hfr_label_slot_offsets =
+  List.concat (map (fun (n,_) ->
+    [layout ("got_s2n_tls13_label_" ^ n);
+     layout ("data_s2n_tls13_label_" ^ n)]) hfr_label_defs);;
+
+let S2N_HFR_LABELS_FROM_BYTES = prove
+ (S2N_HFR_LABELS_FROM_BYTES_STMT,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[s2n_tls13_label_gcc13_O2] THEN
+  FIRST_X_ASSUM(fun th ->
+    if (try fst(dest_const(fst(strip_comb (concl th)))) = "s2n_srv_env"
+        with Failure _ -> false) then MP_TAC th else NO_TAC) THEN
+  REWRITE_TAC[s2n_srv_env] THEN STRIP_TAC THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[s2n_lib_static]) THEN
+  POP_ASSUM_LIST(fun ths ->
+    MAP_EVERY ASSUME_TAC (List.concat (map hfr_kms_conjs ths))) THEN
+  ELF_RELOCATED_TAC ~defs:[s2n_srv_env_relocated]
+    ~select:(elf_slots_at hfr_label_slot_offsets) THEN
+  RULE_ASSUM_TAC(fun th ->
+    if can (find_term (fun t ->
+         try let (a,b) = dest_binary "word_add" t in
+             a = `word pc:int64` && is_comb b && is_numeral (rand b)
+         with Failure _ -> false)) (concl th)
+    then REWRITE_RULE[GSYM WORD_ADD] th else th) THEN
+  REWRITE_TAC[GSYM WORD_ADD; GSYM ADD_ASSOC] THEN
+  REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC);;
