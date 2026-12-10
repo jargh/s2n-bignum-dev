@@ -759,6 +759,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_codes_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_header_parse_vb_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_hdr2_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_tailvb_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_prefix_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_iow_writev_alloc_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_iow.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_fl_proof.ml";;
