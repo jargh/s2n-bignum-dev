@@ -61,3 +61,47 @@ let S2N_HFR_LABELS_OF_ENV = prove
       ~select:(elf_slots_at (s2n_hfl_pc_offsets w))) THEN
   RULE_ASSUM_TAC s2n_hfl_slot_norm THEN
   ASM_REWRITE_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
+(* D1b-xv-b (a249, a258): the label "derived" and the zero bytes that the    *)
+(* secrets update of the tails L972 reads. The GOT slot and the data pointer *)
+(* of the blob of the label are relocated slots of the environment, the size *)
+(* field of the blob, the bytes of the string and the 48 zero bytes at       *)
+(* data_zero_value_bytes are the last three conjuncts of s2n_lib_static      *)
+(* (toplevel_mem.ml): the statics of the derivation of a secret without a    *)
+(* context follow from the environment, as the ten labels above.             *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_L972_DERIVED_STMT =
+ `!(pc:num) (imp:string->int64) (hs12:num) (sm12:num) (s:armstate).
+    aligned_bytes_loaded s (word pc) s2n_tls_libs2n_gcc13_O2_mc /\
+    s2n_srv_env pc imp hs12 sm12 s
+    ==> s2n_tls13_label_gcc13_O2 pc got_s2n_tls13_label_derived_secret
+          data_s2n_tls13_label_derived_secret
+          data_s2n_tls13_label_derived_secret_data "derived" s /\
+        read (memory :> bytes(word(pc + data_zero_value_bytes),48)) s = 0`;;
+
+let () = if frees S2N_L972_DERIVED_STMT <> [] then
+  failwith "S2N_L972_DERIVED_STMT: free variables";;
+
+let S2N_L972_DERIVED_OF_ENV = prove
+ (S2N_L972_DERIVED_STMT,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_tls13_label_gcc13_O2] THEN
+  STRIP_TAC THEN
+  FIRST_X_ASSUM(fun th ->
+    if (try fst(dest_const(fst(strip_comb(concl th)))) = "s2n_srv_env"
+        with Failure _ -> false)
+    then MAP_EVERY ASSUME_TAC
+          (CONJUNCTS(REWRITE_RULE[s2n_srv_env; s2n_lib_static; LET_DEF;
+                                  LET_END_DEF] th))
+    else NO_TAC) THEN
+  REWRITE_TAC[GSYM WORD_ADD; ADD_ASSOC] THEN
+  CONV_TAC(DEPTH_CONV NUM_ADD_CONV) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[ADD_ASSOC]) THEN
+  RULE_ASSUM_TAC(CONV_RULE(DEPTH_CONV NUM_ADD_CONV)) THEN
+  W(fun (asl,w) ->
+    ELF_RELOCATED_TAC ~defs:[s2n_srv_env_relocated]
+      ~select:(elf_slots_at (s2n_hfl_pc_offsets w))) THEN
+  RULE_ASSUM_TAC s2n_hfl_slot_norm THEN
+  ASM_REWRITE_TAC[]);;

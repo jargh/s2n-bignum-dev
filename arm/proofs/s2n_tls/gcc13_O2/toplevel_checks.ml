@@ -1377,10 +1377,10 @@ t159_check "3.41"
    has the type 0, the three AEAD ciphers of TLS 1.3 have the type 2, the \
    IV size 12, the byte 0 at 9 and the tag size 16, and the three record \
    algorithms of TLS 1.3 have the flag bit 2 and not the flag bit 0: the \
-   conjuncts of s2n_lib_static before the last ten (3.72)"
+   conjuncts of s2n_lib_static before the last thirteen (3.72, 3.77)"
   (string_of_bool(
      let l0 = conjuncts(def_rhs s2n_lib_static) in
-     let l = fst(chop_list (length l0 - 10) l0) in
+     let l = fst(chop_list (length l0 - 13) l0) in
      let n = length l in
      n >= 39 &&
      aconv (el (n - 39) l)
@@ -1554,10 +1554,11 @@ t159_check "3.51"
    s2n_unknown_protocol_version is 0; the HMAC algorithm 0 and the flags \
    word 4 of the three record algorithms of TLS 1.3) and the last three of \
    s2n_lib_init but one (the record_alg of the three suites of TLS 1.3), \
-   both before the last ten (3.72) and the last two (3.73) that D1b-xv adds"
+   both before the last thirteen (3.72, 3.77) and the last two (3.73) that \
+   D1b-xv adds"
   (string_of_bool(
      let l0 = conjuncts(def_rhs s2n_lib_static) in
-     let l = fst(chop_list (length l0 - 10) l0) in
+     let l = fst(chop_list (length l0 - 13) l0) in
      let n = length l in
      let m0 = conjuncts(def_rhs s2n_lib_init) in
      let m = fst(chop_list (length m0 - 2) m0) in
@@ -1694,10 +1695,10 @@ t159_check "3.56"
 t159_check "3.57"
   "the sizes of the blobs of the TLS 1.3 labels and the key sizes of the \
    three ciphers of TLS 1.3 (D1b-xiv, a205): the thirteen conjuncts of \
-   s2n_lib_static before the last ten (3.72)"
+   s2n_lib_static before the last thirteen (3.72, 3.77)"
   (string_of_bool(
      let l = conjuncts(def_rhs s2n_lib_static) in
-     let n = length l in
+     let n = length l - 3 in
      let labs = ["client_early_traffic_secret","c e traffic";
                  "client_handshake_traffic_secret","c hs traffic";
                  "server_handshake_traffic_secret","s hs traffic";
@@ -1982,10 +1983,10 @@ t159_check "3.71"
 
 t159_check "3.72"
   "the bytes of the strings of the ten labels of TLS 1.3 (D1b-xv, a205): \
-   the last ten conjuncts of s2n_lib_static"
+   the ten conjuncts of s2n_lib_static before the last three (3.77)"
   (string_of_bool(
      let l = conjuncts(def_rhs s2n_lib_static) in
-     let n = length l in
+     let n = length l - 3 in
      let labs = ["client_early_traffic_secret","c e traffic";
                  "client_handshake_traffic_secret","c hs traffic";
                  "server_handshake_traffic_secret","s hs traffic";
@@ -2098,6 +2099,29 @@ t159_check "3.76"
      t159_count `s2n_int_noprot` (def_rhs s2n_int_misc) = 1 &&
      hyp s2n_int_noprot = [] && frees(concl s2n_int_noprot) = [] &&
      hyp s2n_int_misc = [] && frees(concl s2n_int_misc) = []))
+  "true";;
+
+t159_check "3.77"
+  "the label derived and the zero bytes of the library (D1b-xv-b, a249, \
+   a258): the last three conjuncts of s2n_lib_static: the size of the blob \
+   of the label (7), its string, and the 48 bytes of zero_value_bytes, \
+   which the secrets update reads"
+  (string_of_bool(
+     let l = conjuncts(def_rhs s2n_lib_static) in
+     let n = length l in
+     n >= 3 &&
+     aconv (el (n - 3) l)
+       `read (memory :> bytes32(word(pc +
+          data_s2n_tls13_label_derived_secret + s2n_blob__size)))
+          (s:armstate) = word(LENGTH "derived")` &&
+     aconv (el (n - 2) l)
+       `read (memory :> bytelist(word(pc +
+          data_s2n_tls13_label_derived_secret_data),LENGTH "derived"))
+          (s:armstate) = tls_ascii "derived"` &&
+     aconv (el (n - 1) l)
+       `read (memory :> bytes(word(pc + data_zero_value_bytes),48))
+          (s:armstate) = 0` &&
+     hyp s2n_lib_static = [] && frees(concl s2n_lib_static) = []))
   "true";;
 
 Printf.printf "TOPLEVEL CHECKS DONE\n%!";;

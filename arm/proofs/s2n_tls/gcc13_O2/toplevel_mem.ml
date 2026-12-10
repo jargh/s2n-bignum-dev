@@ -151,6 +151,8 @@ let () = List.iter (fun n -> ignore(layout n))
    "data_s2n_tls13_label_resumption_master_secret_data";
    "data_s2n_tls13_label_traffic_secret_key_data";
    "data_s2n_tls13_label_traffic_secret_iv_data";
+   "data_s2n_tls13_label_derived_secret";
+   "data_s2n_tls13_label_derived_secret_data"; "data_zero_value_bytes";
    "data_sha256_empty_digest"; "data_sha384_empty_digest";
    "data_s2n_ecc_curve_x25519"; "data_s2n_ecc_curve_secp256r1";
    "data_s2n_ecc_curve_secp384r1"; "data_s2n_ecc_curve_secp521r1";
@@ -1634,6 +1636,12 @@ let s2n_rel_rec = new_definition
 (* of the environment): the string without its final 0 byte is tls_ascii of  *)
 (* the label of RFC 8446 ("c e traffic", ..., "key", "iv"; the strings lie   *)
 (* in the initialised part of the writable data, each followed by 0 bytes).  *)
+(* D1b-xv-b (a249, a258): after them, three more last conjuncts for the     *)
+(* secrets update that follows the ServerHello: the size field of the blob   *)
+(* of the label "derived" (7), the bytes of its string, and the 48 bytes of  *)
+(* the constant zero_value_bytes of the library (the zero input of the       *)
+(* extraction of the early and the master secret, in the part of the data    *)
+(* that the loader zeroes and nothing writes).                               *)
 
 let s2n_lib_static = new_definition
  `s2n_lib_static (pc:num) (s:armstate) <=>
@@ -1905,7 +1913,14 @@ let s2n_lib_static = new_definition
        LENGTH "key")) s = tls_ascii "key" /\
     read (memory :> bytelist
       (word(pc + data_s2n_tls13_label_traffic_secret_iv_data),
-       LENGTH "iv")) s = tls_ascii "iv"`;;
+       LENGTH "iv")) s = tls_ascii "iv" /\
+    read (memory :> bytes32(word(pc +
+          data_s2n_tls13_label_derived_secret +
+          s2n_blob__size))) s = word(LENGTH "derived") /\
+    read (memory :> bytelist
+      (word(pc + data_s2n_tls13_label_derived_secret_data),
+       LENGTH "derived")) s = tls_ascii "derived" /\
+    read (memory :> bytes(word(pc + data_zero_value_bytes),48)) s = 0`;;
 
 (* D1b-xv (a205): the hashes of the empty string, SHA-256 and SHA-384 (the  *)
 (* algorithms 4 and 5 of s2n_hash_algorithm), as bytes: s2n_init computes    *)
