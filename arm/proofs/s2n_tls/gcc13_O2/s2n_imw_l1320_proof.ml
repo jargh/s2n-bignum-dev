@@ -459,6 +459,22 @@ let S2N_IMY_GUARDS_TAC =
     ALL_TAC] THEN
   SUBGOAL_THEN
    `!s':armstate.
+      s2n_hsl_keepo conn s' = kepto ==> s2n_srv_in_status conn s'`
+   ASSUME_TAC THENL
+   [X_GEN_TAC `s':armstate` THEN DISCH_TAC THEN
+    SUBGOAL_THEN `s2n_hsl_keepo conn s' = s2n_hsl_keepo conn s0` ASSUME_TAC
+      THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+    MP_TAC(SPECL [`conn:int64`; `s0:armstate`; `s':armstate`]
+                 S2N_HSL_KEEPO_IN_STATUS) THEN
+    ASM_REWRITE_TAC[] THEN
+    FIRST_ASSUM(fun th ->
+      if concl th = `s2n_imw_drvonly (s2n_prims_of H SEAL OPEN pub pt dh ptv
+                       SIGN dps) cfg conn gF s0`
+      then MP_TAC(REWRITE_RULE[s2n_imw_drvonly] th) else NO_TAC) THEN
+    STRIP_TAC THEN REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `!s':armstate.
       s2n_hsl_keepo conn s' = kepto /\
       s2n_srv_pending_in_h conn (tls_g_ri gF) (tls_g_rest gF) s'
       ==> s2n_srv_pending_in conn s' = tls_g_rest gF`
@@ -648,9 +664,16 @@ let S2N_IMY_FOOT_TAC =
      [REPEAT CONJ_TAC THEN FIRST [FIRST_ASSUM ACCEPT_TAC; REFL_TAC];
       DISCH_THEN ASSUME_TAC]);;
 
+(* the bounds of the callback window as the context has them: the            *)
+(* conjunction of the statement or its two parts (the environment gives      *)
+(* 256 <= cbw)                                                               *)
+let S2N_IMY_CBW_TAC =
+  FIRST [S2N_IMW_ARITH_FROM [`(256 <= cbw /\ cbw <= 120000)`];
+         S2N_IMW_ARITH_FROM [`256 <= cbw`; `cbw <= 120000`]];;
+
 let S2N_IMY_CALL_SETUP_TAC =
   SUBGOAL_THEN `cbw <= 130624` ASSUME_TAC THENL
-   [S2N_IMW_ARITH_FROM [`(256 <= cbw /\ cbw <= 120000)`]; ALL_TAC] THEN
+   [S2N_IMY_CBW_TAC; ALL_TAC] THEN
   SUBGOAL_THEN `130624 + 128 <= 130960` ASSUME_TAC THENL
    [ARITH_TAC; ALL_TAC] THEN
   S2N_IMW_ENV_AT 130624 128 THEN
@@ -721,7 +744,14 @@ let S2N_IMY_POS_AFTER_TAC =
         is_imp b && has_const_named "s2n_srv_pos_ok" (rand b))
     then MP_TAC(SPEC `s22:armstate` th) else NO_TAC) THEN
   ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
-  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th));;
+  DISCH_THEN(fun th -> MAP_EVERY ASSUME_TAC (CONJUNCTS th)) THEN
+  FIRST_ASSUM(fun th ->
+    if is_forall(concl th) &&
+       (let b = snd(dest_forall(concl th)) in
+        is_imp b && has_const_named "s2n_srv_in_status" (rand b))
+    then MP_TAC(SPEC `s22:armstate` th) else NO_TAC) THEN
+  ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISCH_THEN ASSUME_TAC;;
 
 let S2N_IMY_G1_TAC =
   ABBREV_TAC
@@ -856,6 +886,70 @@ let S2N_IMY_PENDING_TAC =
      [CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;
       ASM_REWRITE_TAC[]];
     ALL_TAC];;
+(* the records written (D13, s2n_srv_io_ro) after the handler: the message  *)
+(* in flight is in handshake.io with the read cursor 0, so the records       *)
+(* carry the trace of the entry, which the invariant inside the call says    *)
+(* at the entry (nothing in flight there); an item of an empty message is    *)
+(* no item                                                                   *)
+let S2N_IMY_RO_OF_SINV = prove
+ (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
+    kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
+    (live:H->(int64#num)list) (h:H) g s.
+     s2n_srv_inv_send_in pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv
+       kv P cfg conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
+     tls_g_fl g = []
+     ==> tls_ro_ok F (tls_items T [] (tls_g_tr g)) (tls_g_ro g)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_srv_inv_send_in; tls_inv_abs; tls_inv_st; tls_srv_view] THEN
+  STRIP_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o
+    check (fun th -> has_const_named "tls_ro_ok" (concl th))) THEN
+  ASM_REWRITE_TAC[APPEND_NIL]);;
+
+let S2N_IMY_ITEMS_EMPTY_MSG = prove
+ (`!tr b d. tls_items b d (APPEND tr [EvMsg F []]) = tls_items b d tr`,
+  LIST_INDUCT_TAC THENL
+   [REWRITE_TAC[APPEND; tls_items; tls_flush; APPEND_NIL] THEN
+    REPEAT GEN_TAC THEN ASM_CASES_TAC `d:byte list = []` THEN
+    ASM_REWRITE_TAC[COND_ID];
+    STRUCT_CASES_TAC(ISPEC `h:tls_ev` (cases "tls_ev")) THEN
+    REWRITE_TAC[APPEND; tls_items] THEN ASM_REWRITE_TAC[]]);;
+
+let S2N_IMY_IO_RO_AFTER = prove
+ (`!conn (g:tls_ghost) (gF:tls_ghost) (mt:byte) (body:byte list)
+    (s:armstate).
+     tls_g_fl g = [EvMsg F (tls_handshake (mt,body))] /\
+     tls_g_tr g = tls_g_tr gF /\ tls_g_ro g = tls_g_ro gF /\
+     tls_ro_ok F (tls_items T [] (tls_g_tr gF)) (tls_g_ro gF) /\
+     s2n_srv_io_hmsg conn mt body s
+     ==> s2n_srv_io_ro conn g s`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  FIRST_ASSUM(MP_TAC o CONJUNCT1 o
+    REWRITE_RULE[s2n_srv_io_hmsg; s2n_srv_io_msg] o
+    check (fun th -> has_const_named "s2n_srv_io_hmsg" (concl th))) THEN
+  DISCH_TAC THEN
+  REWRITE_TAC[s2n_srv_io_ro; LET_DEF; LET_END_DEF] THEN
+  ASM_REWRITE_TAC[CONS_11; injectivity "tls_ev"; distinctness "tls_ev";
+                  VAL_WORD_0; SUB_LIST_CLAUSES; S2N_IMY_ITEMS_EMPTY_MSG] THEN
+  ASM_MESON_TAC[]);;
+
+(* the facts for s2n_srv_io_ro of the ghost state after the handler *)
+let S2N_IMY_IO_RO_TAC =
+  W(fun (asl,w) ->
+    let find_c tm = snd(find (fun (_,th) -> concl th = tm) asl) in
+    let sinv = snd(find (fun (_,th) ->
+      (try fst(dest_const(fst(strip_comb(concl th)))) = "s2n_srv_inv_send_in"
+       with Failure _ -> false) &&
+      rand(concl th) = `s0:armstate`) asl) in
+    let ro0 = MATCH_MP S2N_IMY_RO_OF_SINV
+                (CONJ sinv (find_c `tls_g_fl gF = []`)) in
+    ASSUME_TAC(MATCH_MP S2N_IMY_IO_RO_AFTER
+      (end_itlist CONJ
+        [find_c `tls_g_fl g1 = [EvMsg F (tls_handshake (mt,body))]`;
+         find_c `tls_g_tr g1 = tls_g_tr gF`;
+         find_c `tls_g_ro g1 = tls_g_ro gF`; ro0;
+         find_c `s2n_srv_io_hmsg conn mt body (s22:armstate)`])));;
+
 let S2N_IMY_DRVONLY_TAC =
   SUBGOAL_THEN
    `tls_head_ok (s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps) cfg g1`
@@ -869,12 +963,16 @@ let S2N_IMY_DRVONLY_TAC =
        [REWRITE_TAC[tls_g_hb] THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
       ASM_REWRITE_TAC[]];
     ALL_TAC] THEN
-  S2N_IMY_PENDING_TAC THEN
+  S2N_IMY_PENDING_TAC THEN S2N_IMY_IO_RO_TAC THEN
   SUBGOAL_THEN
    `s2n_imw_drvonly (s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps) cfg conn
       g1 (s22:armstate)` ASSUME_TAC THENL
    [REWRITE_TAC[s2n_imw_drvonly] THEN REPEAT CONJ_TAC THEN
-    FIRST_ASSUM ACCEPT_TAC;
+    FIRST [FIRST_ASSUM ACCEPT_TAC;
+           (* nothing in flight is false: the message is in flight *)
+           FIRST_ASSUM(fun th ->
+             if concl th = `tls_g_fl g1 = [EvMsg F (tls_handshake (mt,body))]`
+             then REWRITE_TAC[th; NOT_CONS_NIL] else NO_TAC)];
     ALL_TAC];;
 
 (* ---- the generic statement: the handler is a parameter ---- *)

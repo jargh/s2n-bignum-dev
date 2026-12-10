@@ -304,6 +304,24 @@ let S2N_IMW_L176_DRVONLY_OF_INV = prove
   REWRITE_TAC[s2n_drv_inv; s2n_drv_core; s2n_drv_mem; s2n_imw_drvonly] THEN
   STRIP_TAC THEN ASM_REWRITE_TAC[]);;
 
+(* the records written carry the trace when nothing is in flight (the       *)
+(* change_cipher_spec record that the handler makes is not written yet)      *)
+let S2N_IMW_L176_RO_OF_INV = prove
+ (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
+    kv P cfg conn recvf sendf rctx sctx io iol inpf outpf
+    (live:H->(int64#num)list) (h:H) g s.
+     s2n_drv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv P cfg
+       conn recvf sendf rctx sctx io iol inpf outpf live h g s /\
+     tls_g_fl g = []
+     ==> tls_ro_ok F (tls_items T [] (tls_g_tr g)) (tls_g_ro g)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_drv_inv; s2n_drv_core; tls_inv_abs; tls_inv_st;
+              tls_srv_view] THEN
+  STRIP_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o
+    check (fun th -> has_const_named "tls_ro_ok" (concl th))) THEN
+  ASM_REWRITE_TAC[APPEND_NIL]);;
+
 (* the pending input of the invariant inside a call *)
 let S2N_IMW_L176_SINV_PENDING = prove
  (`!pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv (cipv:num->int64->C option)
@@ -813,6 +831,14 @@ let s2n_imw_wh_lits =
     (tlsb:int64),libs2n_tls_size]`;;
 
 (* the call of s2n_handshake_write_header (offset 1316) *)
+
+(* the bounds of the callback window as the context has them: the            *)
+(* conjunction of the statement or its two parts (the environment gives      *)
+(* 256 <= cbw)                                                               *)
+let S2N_IMW_L176_CBW_TAC =
+  FIRST [S2N_IMW_ARITH_FROM [`(256 <= cbw /\ cbw <= 120000)`];
+         S2N_IMW_ARITH_FROM [`256 <= cbw`; `cbw <= 120000`]];;
+
 let S2N_IMW_L176_WH_TAC =
   S2N_IMW_L176_SM_AT `s52:armstate` THEN
   ARM_STEPS_TAC ex (53--54) THEN ARM_STEPS_TAC ex [55] THEN
@@ -838,9 +864,9 @@ let S2N_IMW_L176_WH_TAC =
     ASM_REWRITE_TAC[VAL_WORD_0];
     ALL_TAC] THEN
   SUBGOAL_THEN `cbw <= 130832` ASSUME_TAC THENL
-   [S2N_IMW_ARITH_FROM [`(256 <= cbw /\ cbw <= 120000)`]; ALL_TAC] THEN
+   [S2N_IMW_L176_CBW_TAC; ALL_TAC] THEN
   SUBGOAL_THEN `128 + cbw <= 130832` ASSUME_TAC THENL
-   [S2N_IMW_ARITH_FROM [`(256 <= cbw /\ cbw <= 120000)`]; ALL_TAC] THEN
+   [S2N_IMW_L176_CBW_TAC; ALL_TAC] THEN
   SUBGOAL_THEN `208 <= sk + 130832` ASSUME_TAC THENL
    [ARITH_TAC; ALL_TAC] THEN
   S2N_IMW_ENV_AT 130832 128 THEN
@@ -989,7 +1015,7 @@ let S2N_IMW_L176_C_CALL_TAC =
     DISCH_THEN ACCEPT_TAC;
     ALL_TAC] THEN
   SUBGOAL_THEN `cbw <= 130624` ASSUME_TAC THENL
-   [S2N_IMW_ARITH_FROM [`(256 <= cbw /\ cbw <= 120000)`]; ALL_TAC] THEN
+   [S2N_IMW_L176_CBW_TAC; ALL_TAC] THEN
   SUBGOAL_THEN `130624 + 128 <= 130960` ASSUME_TAC THENL
    [ARITH_TAC; ALL_TAC] THEN
   S2N_IMW_ENV_AT 130624 128 THEN
@@ -1159,7 +1185,22 @@ let S2N_IMW_L176_C_OK_TAC =
 
 (* D9: the fields after the handler (named hypotheses until the contracts   *)
 (* keep them), the cursors of out, the measure of the new ghost state       *)
+(* the message [1] in handshake.io (the post of the contract of the handler *)
+(* of the change_cipher_spec record) is the byte in flight                   *)
+let S2N_IMW_L176_MSG_CCS = prove
+ (`!conn (s:armstate).
+     s2n_srv_io_msg conn [word 1:byte] s ==> s2n_srv_io_ccs conn s`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[s2n_srv_io_msg; s2n_srv_io_ccs; s2n_srv_io_sending; LET_DEF;
+              LET_END_DEF; LENGTH] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN STRIP_TAC THEN
+  ASM_REWRITE_TAC[VAL_WORD_0; LE_0; VAL_WORD; DIMINDEX_32] THEN
+  CONV_TAC NUM_REDUCE_CONV);;
+
 let S2N_IMW_L176_C_TAIL_TAC =
+  SUBGOAL_THEN `s2n_srv_io_ccs conn s68` ASSUME_TAC THENL
+   [MATCH_MP_TAC S2N_IMW_L176_MSG_CCS THEN FIRST_ASSUM ACCEPT_TAC;
+    ALL_TAC] THEN
   (* the three words after the handler, and the parts of the invariant of    *)
   (* the drivers that the invariant inside a call does not have (D9, D10)   *)
   W(fun (asl,w) ->
@@ -1187,6 +1228,18 @@ let S2N_IMW_L176_C_TAIL_TAC =
                               rand c = `s68:armstate`)
     and hbnil = find (fun c -> c = `tls_g_hb gF = []`)
     and flnil = find (fun c -> c = `tls_g_fl gF = []`) in
+    let inv0 = find (fun c ->
+      (try fst(dest_const(fst(strip_comb c))) = "s2n_drv_inv"
+       with Failure _ -> false) && rand c = `s0:armstate`) in
+    let ro_ok = MATCH_MP S2N_IMW_L176_RO_OF_INV (CONJ inv0 flnil) in
+    (* the read cursor of handshake.io is 0 after the handler (the contract) *)
+    let rc0 =
+      (try find (fun c -> c = `read (memory :> bytes32 (word_add conn
+                (word s2n_connection__handshake__io__read_cursor))) s68 =
+                word 0`)
+       with Failure _ ->
+         CONJUNCT1(REWRITE_RULE[s2n_srv_io_msg]
+           (find (fun c -> c = `s2n_srv_io_msg conn [word 1:byte] s68`)))) in
     let words = MP (SPEC `s68:armstate` g0) kepost in
     let pendh = REWRITE_RULE[tls_g_ri; tls_g_rest]
                   (MATCH_MP S2N_IMW_L176_SINV_PENDING sinv) in
@@ -1206,7 +1259,13 @@ let S2N_IMW_L176_C_TAIL_TAC =
       REPEAT CONJ_TAC THENL
        [ACCEPT_TAC head; ACCEPT_TAC pend; ACCEPT_TAC inrel;
         ACCEPT_TAC posok; ACCEPT_TAC instat;
-        REWRITE_TAC[tls_g_fl; NOT_CONS_NIL]];
+        REWRITE_TAC[tls_g_fl; NOT_CONS_NIL];
+        (* the tie of the records written to the part of the ccs sent: the *)
+        (* read cursor is 0 and the records carry the trace                *)
+        REWRITE_TAC[s2n_srv_io_ro; LET_DEF; LET_END_DEF; tls_g_fl; tls_g_tr;
+                    tls_g_ro; CONS_11; distinctness "tls_ev"] THEN
+        REWRITE_TAC[rc0; VAL_WORD_0; COND_CLAUSES] THEN
+        ACCEPT_TAC ro_ok];
       ALL_TAC]) THEN
   SUBGOAL_THEN
    (mk_eq(list_mk_comb(`s2n_drv_measure`,

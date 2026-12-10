@@ -28,12 +28,27 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_write_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_lib.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_event_checkpoint_send_spec.ml";;
 
+(* the cursors of handshake.io are equal at the entry (the precondition of   *)
+(* the label 972 has it): a ghost for their value, so that the two reads are *)
+(* kept by the call of the checkpoint as reads of the same value             *)
+let S2N_IMW_L944_CURSORS_TAC =
+  SUBGOAL_THEN
+   `?w:int32. read (memory :> bytes32 (word_add (conn:int64) (word 1896)))
+                (s0:armstate) = w /\
+              read (memory :> bytes32 (word_add conn (word 1900))) s0 = w`
+   (X_CHOOSE_THEN `wcv:int32` STRIP_ASSUME_TAC) THENL
+   [EXISTS_TAC `read (memory :> bytes32 (word_add (conn:int64) (word 1900)))
+                  (s0:armstate)` THEN
+    ASM_REWRITE_TAC[] THEN NO_TAC;
+    ALL_TAC];;
+
 (* the start: the facts of the invariant, the configuration pointer          *)
 (* (abbreviated: the facts about it do not depend on the state), the table   *)
 (* of imports and the contract of the clock, the blindness of the invariant  *)
 (* and of the environment at the entry, the measure in numeric form          *)
 let S2N_IMW_L944_PRE_TAC =
-  S2N_IMW_LAB_START_TAC THEN S2N_IMW_FACTS_TAC THEN S2N_IMW_CONFIG_TAC THEN
+  S2N_IMW_LAB_START_TAC THEN S2N_IMW_FACTS_TAC THEN
+  S2N_IMW_L944_CURSORS_TAC THEN S2N_IMW_CONFIG_TAC THEN
   ABBREV_TAC
    `cfgp:int64 = read (memory :> bytes64 (word_add conn (word 8))) s0` THEN
   S2N_IMW_GOT_CLOCK_TAC THEN S2N_IMW_CLOCK_TAC THEN S2N_IMW_APART_TAC THEN
@@ -206,6 +221,11 @@ let S2N_IMW_L944_TAIL_TAC =
    [REPEAT CONJ_TAC THENL
      [FIRST_ASSUM ACCEPT_TAC; REFL_TAC; FIRST_ASSUM ACCEPT_TAC];
     DISCH_THEN(LABEL_TAC "blind_env8")] THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes32 (word_add (conn:int64) (word 1896)))
+      (s8:armstate) =
+    read (memory :> bytes32 (word_add conn (word 1900))) s8`
+   ASSUME_TAC THENL [ASM_REWRITE_TAC[] THEN NO_TAC; ALL_TAC] THEN
   S2N_IMW_T_CONT_TAC (ex,S2N_IMW_L972) s2n_imw_l944_l972_il 9 THEN
   (FIRST_X_ASSUM(STRIP_ASSUME_TAC o check (fun th ->
      has_const_named "s2n_drv_blocked_type" (concl th) && is_conj(concl th) &&

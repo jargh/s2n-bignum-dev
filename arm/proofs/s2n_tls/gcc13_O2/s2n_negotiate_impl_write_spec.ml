@@ -918,6 +918,12 @@ let S2N_IMW_MESSAGE_SEND_STMT =
                          read (memory :> bytes32 (word_add conn
                            (word s2n_connection__handshake__state_machine))) s
                              = sm /\
+                         read (memory :> bytes32 (word_add conn
+                           (word s2n_connection__handshake__io__read_cursor)))
+                           s =
+                         read (memory :> bytes32 (word_add conn
+                           (word s2n_connection__handshake__io__write_cursor)))
+                           s /\
                          s2n_drv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv
                            aeadv cipv kv
                            P cfg conn recvf sendf rctx sctx io iol inpf outpf
@@ -1529,7 +1535,11 @@ let S2N_IMW_L944_STMT =
                  kv
                  P cfg conn recvf sendf rctx sctx io iol inpf outpf
                  live h1 gS s /\
-               s2n_drv_measure conn gS s = n)
+               s2n_drv_measure conn gS s = n /\
+               read (memory :> bytes32 (word_add conn
+                 (word s2n_connection__handshake__io__read_cursor))) s =
+               read (memory :> bytes32 (word_add conn
+                 (word s2n_connection__handshake__io__write_cursor))) s)
           (\s. s2n_imw_post pc imp hs12 sm12 stackpointer returnaddress tlsb
             ea el ev ka kl conn blocked io iol eloc fair_r fair_w recvf sendf
             rctx sctx inpf outpf heap_repr live mdr mds aeadv blkv cipv kv pkv
@@ -1620,7 +1630,11 @@ let S2N_IMW_L972_STMT =
                  kv
                  P cfg conn recvf sendf rctx sctx io iol inpf outpf
                  live h1 gS s /\
-               s2n_drv_measure conn gS s = n)
+               s2n_drv_measure conn gS s = n /\
+               read (memory :> bytes32 (word_add conn
+                 (word s2n_connection__handshake__io__read_cursor))) s =
+               read (memory :> bytes32 (word_add conn
+                 (word s2n_connection__handshake__io__write_cursor))) s)
           (\s. read (memory :> bytes(ea,el)) s = ev /\
                (read PC s = word(pc + s2n_negotiate_impl + 308) /\
                 s2n_imw_regs pc conn blocked tlsb eloc stackpointer

@@ -1147,6 +1147,12 @@ let ims_succ_tac = EVERY [
     (conn:int64) (word 1896))) (s':armstate) = iwc` g) (SYM (ims_find `read
     (memory :> bytes32 (word_add (conn:int64) (word 1900))) (s:armstate) = iwc`
     g)));
+  (* the cursors of handshake.io are equal after the call *)
+  ims_derive(fun g -> TRANS (ims_find `read (memory :> bytes32 (word_add
+    (conn:int64) (word 1896))) (s':armstate) = read (memory :> bytes32
+    (word_add conn (word 1900))) (s:armstate)` g) (SYM (ims_find `read (memory
+    :> bytes32 (word_add (conn:int64) (word 1900))) (s':armstate) = read
+    (memory :> bytes32 (word_add conn (word 1900))) (s:armstate)` g)));
   ims_derive(fun g -> REWRITE_RULE[GSYM (ims_find `read (memory :> bytes8
     (word_add (conn:int64) (word 1908))) (s:armstate) = iofl` g)] (ims_find
     `read (memory :> bytes8 (word_add (conn:int64) (word 1908))) (s':armstate)

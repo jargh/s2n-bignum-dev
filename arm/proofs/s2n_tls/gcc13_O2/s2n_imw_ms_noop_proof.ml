@@ -196,6 +196,12 @@ let ims_noop_after_tac =
   ims_derive(ims_noop_conn_unch 2028 4) THEN
   ims_derive(ims_noop_conn_unch 2032 4) THEN
   ims_derive(ims_noop_conn_unch 2060 4) THEN
+  (* the cursors of handshake.io are equal after the call, as before *)
+  ims_derive(ims_noop_conn_unch 1896 4) THEN
+  ims_derive(ims_noop_conn_unch 1900 4) THEN
+  SUBGOAL_THEN `read (memory :> bytes32 (word_add (conn:int64) (word 1896)))
+    (s':armstate) = read (memory :> bytes32 (word_add conn (word 1900)))
+    (s':armstate)` ASSUME_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
   (* the local above the stack pointer *)
   ims_derive(fun g ->
     let nv0 = MP (SPECL [`stackpointer:int64`; `96`; `120`]

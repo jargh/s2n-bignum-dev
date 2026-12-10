@@ -686,7 +686,8 @@ let S2N_IFH_SENDIN_TAC =
 
 (* s2n_imw_drvonly at s': the parts that the call keeps (the status of the  *)
 (* record is a field of the list keepo; the clause of the wire is vacuous    *)
-(* as the message is in flight)                                              *)
+(* as the message is in flight; the tie of the records written to the        *)
+(* message sent has the read cursor 0 at both states)                        *)
 let S2N_IFH_DRVONLY_POST_TAC =
   REWRITE_TAC[s2n_imw_drvonly] THEN REPEAT CONJ_TAC THENL
    [FIRST_ASSUM ACCEPT_TAC;
@@ -709,7 +710,14 @@ let S2N_IFH_DRVONLY_POST_TAC =
     FIRST_ASSUM ACCEPT_TAC;
     FIRST_ASSUM(fun th -> if concl th =
       `tls_g_fl g = [EvMsg F (tls_handshake (mt,body))]` then
-      REWRITE_TAC[th; NOT_CONS_NIL] else NO_TAC)];;
+      REWRITE_TAC[th; NOT_CONS_NIL] else NO_TAC);
+    (* the tie of the records written to the part of the message sent: the  *)
+    (* read cursor is 0 at both states                                      *)
+    FIRST_ASSUM(fun th -> if hsl_is_app "s2n_srv_io_ro" th &&
+                               rand(concl th) = `s:armstate`
+                          then MP_TAC th else NO_TAC) THEN
+    REWRITE_TAC[s2n_srv_io_ro; LET_DEF; LET_END_DEF] THEN
+    ASM_REWRITE_TAC[VAL_WORD_0]];;
 
 (* the message in flight is what handshake.io holds at s' *)
 let S2N_IFH_SENDING_TAC =
