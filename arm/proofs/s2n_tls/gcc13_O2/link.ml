@@ -776,6 +776,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_buffer_in_heap_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_recv_buffer_in_heap_cbw_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_codes_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_header_parse_vb_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_parse_aead_vb_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_record_parse_stream_vb_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_hdr2_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_tailvb_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_read_full_record_prefix_proof.ml";;
