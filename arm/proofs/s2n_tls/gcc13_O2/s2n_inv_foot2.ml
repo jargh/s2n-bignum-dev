@@ -166,7 +166,9 @@ let s2n_fpl_fresh_c = new_definition
        (word (s2n_connection__kex_params__client_kem_group_params + 16)),72;
      word_add conn
        (word (s2n_connection__kex_params__client_kem_group_params + 96)),8;
-     word_add conn (word s2n_kem_srv_pkey),8]`;;
+     word_add conn (word s2n_kem_srv_pkey),8;
+     word_add conn
+       (word (s2n_connection__kex_params__server_kem_group_params + 16)),72]`;;
 
 let s2n_fpl_fresh_sni = new_definition
  `s2n_fpl_fresh_sni (conn:int64) (s:armstate) : (int64#num)list =

@@ -776,9 +776,8 @@ let HSL_FINR_REST_TAC =
                  (SPEC `body:byte list` TLS_NONHELLO_FINISHED)
       and nc = REWRITE_RULE[tls_msg_finished]
                  (SPEC `body:byte list` TLS_NONCERT_FINISHED) in
-      REWRITE_TAC[MATCH_MP S2N_HSL_REST_RECV
-                    (CONJ nh (CONJ pl (CONJ sent nc)))] THEN
-      ACCEPT_TAC old))));;
+      ACCEPT_TAC (MATCH_MP (MATCH_MP S2N_HSL_REST_RECV
+                    (CONJ nh (CONJ pl (CONJ sent nc)))) old)))));;
 
 let HSL_FINR_STUFFER_TAC =
   (* the values of the new read cursor *)

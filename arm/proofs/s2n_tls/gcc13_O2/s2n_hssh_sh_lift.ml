@@ -13,14 +13,17 @@
 (* The theorem of the handler is the fair key-carrying statement of          *)
 (* s2n_hssh_sh_fair_spec.ml (the statement of                                *)
 (* s2n_hssh_server_hello_send_kx_spec.ml with the random generator fair, see *)
-(* its header), for the callbacks of the list of the ServerHello in          *)
-(* s2n_hssh_server_hello_send_kx_callbacks_spec.ml; the allocator model of   *)
-(* the contract has the blocks of the connection and of its handshake buffer *)
-(* carved out (s2n_hsee_carve.ml), since the handler allocates and frees     *)
-(* only objects of AWS-LC's region. It is instantiated at the ghosts that    *)
-(* the invariant fixes (the connection, the secure parameters, the suite,    *)
-(* the stuffer handshake.io, the tables of the image), and HSL_LIFT_TAC      *)
-(* (s2n_hsl_lift.ml) leaves two goals:                                       *)
+(* its header), for the callbacks of the list of the ServerHello with the    *)
+(* KEM parameters of the connection kept (S2N_HSSH_SH_KEM_KEEP of            *)
+(* s2n_hssh_sh_kem_keep_spec.ml: the lemma of                                *)
+(* s2n_hssh_server_hello_send_kx_callbacks_spec.ml with the clause of        *)
+(* s2n_hssh_kem_kept in the relation of the callbacks); the allocator model  *)
+(* of the contract has the blocks of the connection and of its handshake     *)
+(* buffer carved out (s2n_hsee_carve.ml), since the handler allocates and    *)
+(* frees only objects of AWS-LC's region. It is instantiated at the ghosts   *)
+(* that the invariant fixes (the connection, the secure parameters, the      *)
+(* suite, the stuffer handshake.io, the tables of the image), and            *)
+(* HSL_LIFT_TAC (s2n_hsl_lift.ml) leaves two goals:                          *)
 (*                                                                           *)
 (*  - the antecedent (HSSH_SH_ANT_TAC): the precondition of the contract     *)
 (*    gives that of the theorem: the callbacks (HSSH_SH_CB_TAC), the facts   *)
@@ -54,6 +57,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hssh_sh_defs.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hssh_lift.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hssh_sh_fair_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hssh_server_hello_send_kx_callbacks_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hssh_sh_kem_keep_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsee_carve.ml";;
 
 
@@ -270,7 +274,7 @@ let hssh_sh_thm =
             cpkdata cpksz hcurve) j`;
     `\j. s2n_shsc_l_gcc13_O2 cc ccs j`;
     `\j. s2n_shsc_d_gcc13_O2 cc ciana cnid ccs pub j`;
-    `s2n_shkx_J_gcc13_O2 kv pkv pub ciana cnid ccs`;
+    `s2n_shkx_JK_gcc13_O2 kv pkv pub ciana cnid ccs`;
     `rcv:num`; `snt:num`; `h:H`;
     `s2n_hsee_carves_live (live:H->(int64#num)list)
       [conn:int64,s2n_connection_size;
@@ -797,7 +801,7 @@ let hssh_sh_cb_args =
    "pkv:num->int64->num option"];;
 
 let hssh_sh_cb_inst () =
-  ISPECL (map parse_term hssh_sh_cb_args) S2N_SHKX_TLS13_KXCALLBACKS_GCC13_O2;;
+  ISPECL (map parse_term hssh_sh_cb_args) S2N_HSSH_SH_KEM_KEEP;;
 
 (* facts before the instance: the key exchange contracts, the curve *)
 let HSSH_SH_CB_PRE_TAC =
@@ -1326,25 +1330,31 @@ let S2N_HSSH_SH_FLAGS = prove
   REWRITE_TAC[s2n_els_sent_gcc13_O2] THEN
   CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN ASM_REWRITE_TAC[ARITH]);;
 
+let S2N_HSSH_KEM_KEPT_REFL = prove
+ (`!kx. s2n_hssh_kem_kept kx kx`,
+  REWRITE_TAC[s2n_hssh_kem_kept]);;
+
 let S2N_HSSH_ELSJ_SH = prove
  (`!kv pkv pub ciana cnid ccs d (b:num->bool) av rcv kx m kx' m'.
      s2n_els_sent_gcc13_O2 (word 43) (word 1) (word 0) (b 0) av rcv /\
      s2n_els_sent_gcc13_O2 (word 51) (word 1) (word 34) (b 1) av rcv /\
      ~s2n_els_sent_gcc13_O2 (word 41) (word 1) (word 34) (b 2) av rcv
-     ==> (s2n_elsj_gcc13_O2 (s2n_shkx_J_gcc13_O2 kv pkv pub ciana cnid ccs)
+     ==> (s2n_elsj_gcc13_O2 (s2n_shkx_JK_gcc13_O2 kv pkv pub ciana cnid ccs)
             (\j. EL j [word 43; word 51; word 41])
             (\j. EL j [word 1; word 1; word 1])
             (\j. EL j [word 0; word 34; word 34]) b d av rcv 3 kx m kx' m' <=>
-          s2n_hssh_jks kv pkv pub ciana cnid ccs (d 1) kx kx' m m')`,
+          s2n_hssh_jks kv pkv pub ciana cnid ccs (d 1) kx kx' m m' /\
+          s2n_hssh_kem_kept kx kx')`,
   REPEAT GEN_TAC THEN STRIP_TAC THEN
   RULE_ASSUM_TAC(REWRITE_RULE[num_CONV `2`; num_CONV `1`]) THEN
   REWRITE_TAC[num_CONV `3`; num_CONV `2`; num_CONV `1`;
               s2n_elsj_gcc13_O2] THEN
   CONV_TAC(DEPTH_CONV BETA_CONV) THEN
   REWRITE_TAC[EL; HD; TL] THEN
-  ASM_REWRITE_TAC[s2n_shkx_J_gcc13_O2; NOT_SUC; SUC_INJ; ARITH] THEN
+  ASM_REWRITE_TAC[s2n_shkx_JK_gcc13_O2; s2n_shkx_J_gcc13_O2; NOT_SUC;
+                  SUC_INJ; ARITH] THEN
   REWRITE_TAC[NOT_SUC; SUC_INJ] THEN
-  MESON_TAC[]);;
+  MESON_TAC[S2N_HSSH_KEM_KEPT_REFL]);;
 
 let S2N_HSSH_SH_EXTS = prove
  (`!d (b:num->bool) (av:byte) rcv.
@@ -1475,6 +1485,45 @@ let S2N_HSSH_KX_SLOT = prove
   SUBGOAL_THEN `MIN (440 - (off - 592)) 8 = 8` SUBST1_TAC THENL
    [REWRITE_TAC[MIN] THEN COND_CASES_TAC THEN ASM_ARITH_TAC; ALL_TAC] THEN
   REWRITE_TAC[ARITH_RULE `MIN 8 8 = 8`]);;
+
+(* D1b-xv (item 4): the ranges of the key exchange region (the 72 bytes of  *)
+(* the blobs of the KEM parameters) at the state after the handler and at    *)
+(* the entry                                                                 *)
+let S2N_HSSH_KX_RANGE = prove
+ (`!(conn:int64) (kx:num) off n (s:armstate).
+     read (memory :> bytes(word_add conn (word 592),440)) s = kx /\
+     592 <= off /\ off + n <= 592 + 440
+     ==> s2n_hssh_range kx off n =
+         read (memory :> bytes (word_add conn (word off),n)) s`,
+  REPEAT STRIP_TAC THEN
+  FIRST_X_ASSUM(SUBST1_TAC o SYM o check (fun th ->
+    is_eq(concl th) && rand(concl th) = `kx:num`)) THEN
+  REWRITE_TAC[s2n_hssh_range; READ_COMPONENT_COMPOSE; READ_BYTES_DIV;
+              READ_BYTES_MOD] THEN
+  SUBGOAL_THEN `word_add (word_add conn (word 592)) (word(off - 592)):int64 =
+                word_add conn (word off)` SUBST1_TAC THENL
+   [REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THEN
+    AP_TERM_TAC THEN AP_TERM_TAC THEN ASM_ARITH_TAC;
+    ALL_TAC] THEN
+  SUBGOAL_THEN `MIN (440 - (off - 592)) n = n` SUBST1_TAC THENL
+   [REWRITE_TAC[MIN] THEN COND_CASES_TAC THEN ASM_ARITH_TAC; REFL_TAC]);;
+
+let S2N_HSSH_CC_RANGE = prove
+ (`!(conn:int64) (cc:num) off n (v:num) (s:armstate).
+     read (memory :> bytes(conn,4280)) s = cc /\
+     592 <= off /\ off + n <= 592 + 440 /\
+     read (memory :> bytes (word_add conn (word off),n)) s = v
+     ==> s2n_hssh_range (s2n_extension_send_bytes_gcc13_O2 cc 592 440) off n =
+         v`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`conn:int64`; `cc:num`; `592`; `440`; `s:armstate`]
+               S2N_HSSH_CC_SLICE) THEN
+  ASM_REWRITE_TAC[] THEN
+  ANTS_TAC THENL [ARITH_TAC; ALL_TAC] THEN
+  DISCH_THEN(SUBST1_TAC o SYM) THEN
+  FIRST_X_ASSUM(SUBST1_TAC o SYM o check (fun th ->
+    is_eq(concl th) && rand(concl th) = `v:num`)) THEN
+  MATCH_MP_TAC S2N_HSSH_KX_RANGE THEN ASM_REWRITE_TAC[]);;
 
 (* agreement outside the footprint, for the reads of the live blocks *)
 let S2N_HSSH_AGREE_LIVE_BYTES = prove
@@ -1861,7 +1910,7 @@ let HSSH_SH_AF_JKS_TAC =
                   `d:num->byte list`;
                   `\j. s2n_shsc_b_gcc13_O2 cc j`; `word 34:byte`;
                   `rcv:num`] S2N_HSSH_ELSJ_SH)) in
-        ASSUME_TAC(REWRITE_RULE[MP inst flags] th)
+        STRIP_ASSUME_TAC(REWRITE_RULE[MP inst flags] th)
       else NO_TAC));;
 
 (* the heap after the handler: the carved blocks are live again *)
@@ -1996,12 +2045,15 @@ let HSSH_SH_AF_JKS2_TAC =
   FIRST_ASSUM(fun th -> if concl th =
      `read (memory :> bytes (word_add conn (word 592),440)) s' = kx'` then
        RULE_ASSUM_TAC(fun th2 ->
-         if hsl_is_app "s2n_hssh_jks" th2 then REWRITE_RULE[th] th2 else th2)
+         if hsl_is_app "s2n_hssh_jks" th2 || hsl_is_app "s2n_hssh_kem_kept" th2
+         then REWRITE_RULE[th] th2 else th2)
      else NO_TAC) THEN
   FIRST_X_ASSUM(fun th -> if hsl_is_app "s2n_hssh_jks" th then
     X_CHOOSE_THEN `k:num` STRIP_ASSUME_TAC
       (REWRITE_RULE[s2n_hssh_jks; LET_DEF; LET_END_DEF] th)
     else NO_TAC) THEN
+  FIRST_X_ASSUM(fun th -> if hsl_is_app "s2n_hssh_kem_kept" th then
+    STRIP_ASSUME_TAC(REWRITE_RULE[s2n_hssh_kem_kept] th) else NO_TAC) THEN
   HSSH_SH_KXS_TAC "600" THEN HSSH_SH_KXS_TAC "648" THEN
   HSSH_SH_KXS_TAC "656" THEN HSSH_SH_KXS_TAC "608" THEN
   HSSH_SH_CCS_TAC "600" "curve:int64" THEN
@@ -2063,6 +2115,59 @@ let HSSH_SH_KEPT_NEW off =
     let c = hssh_find (hssh_sh_slot_eq off) asl in
     ASSUME_TAC(TRANS (SYM a) (TRANS c b)));;
 
+(* the range of the key exchange region (D1b-xv, item 4) *)
+let HSSH_SH_KXR_TAC off n =
+  SUBGOAL_THEN
+   (parse_term ("s2n_hssh_range kx' " ^ off ^ " " ^ n ^ " =
+     read (memory :> bytes (word_add conn (word " ^ off ^ ")," ^ n ^ ")) s'"))
+   ASSUME_TAC THENL
+   [MP_TAC(SPECL [`conn:int64`; `kx':num`; parse_term off; parse_term n;
+                  `s':armstate`] S2N_HSSH_KX_RANGE) THEN
+    ANTS_TAC THENL
+     [CONJ_TAC THENL
+       [FIRST_ASSUM(fun th -> if concl th =
+          `read (memory :> bytes (word_add conn (word 592),440)) s' = kx'`
+          then ACCEPT_TAC th else NO_TAC);
+        CONJ_TAC THENL [ARITH_TAC; ARITH_TAC]];
+      DISCH_THEN ACCEPT_TAC];
+    ALL_TAC];;
+
+let HSSH_SH_CCR_RANGE_TAC off n =
+  let v = "read (memory :> bytes (word_add (conn:int64) (word " ^ off ^ ")," ^
+          n ^ ")) s" in
+  SUBGOAL_THEN
+   (parse_term ("s2n_hssh_range (s2n_extension_send_bytes_gcc13_O2 cc 592 \
+440) " ^ off ^ " " ^ n ^ " = " ^ v))
+   ASSUME_TAC THENL
+   [MP_TAC(SPECL [`conn:int64`; `cc:num`; parse_term off; parse_term n;
+                  parse_term v; `s:armstate`] S2N_HSSH_CC_RANGE) THEN
+    ANTS_TAC THENL
+     [CONJ_TAC THENL
+       [FIRST_ASSUM(fun th -> if concl th = hssh_cc_fact then ACCEPT_TAC th
+                              else NO_TAC);
+        CONJ_TAC THENL [ARITH_TAC; CONJ_TAC THENL [ARITH_TAC; REFL_TAC]]];
+      DISCH_THEN ACCEPT_TAC];
+    ALL_TAC];;
+
+let hssh_sh_range_eq off n th =
+  try let c = concl th in
+      is_eq c && lhs c = parse_term ("s2n_hssh_range kx' " ^ off ^ " " ^ n) &&
+      has_const_named "s2n_hssh_range" (rhs c)
+  with Failure _ -> false;;
+
+let HSSH_SH_KEPT_RANGE off n =
+  HSSH_SH_KXR_TAC off n THEN HSSH_SH_CCR_RANGE_TAC off n THEN
+  W(fun (asl,_) ->
+    let a = hssh_find_exact asl
+      (parse_term ("s2n_hssh_range kx' " ^ off ^ " " ^ n ^ " = read (memory \
+:> bytes (word_add (conn:int64) (word " ^ off ^ ")," ^ n ^ ")) s'")) in
+    let b = hssh_find_exact asl
+      (parse_term ("s2n_hssh_range (s2n_extension_send_bytes_gcc13_O2 cc 592 \
+440) " ^ off ^ " " ^ n ^ " = read (memory :> bytes (word_add (conn:int64) \
+(word " ^ off ^ ")," ^ n ^ ")) s")) in
+    let c = hssh_find (hssh_sh_range_eq off n) asl in
+    ASSUME_TAC(TRANS (SYM a) (TRANS c b)));;
+
 let HSSH_SH_KEPT_OLD off v =
   W(fun (asl,_) ->
     let a = hssh_find_exact asl
@@ -2081,7 +2186,9 @@ let HSSH_SH_AF_KEPT_TAC =
   HSSH_SH_KEPT_NEW "632" THEN HSSH_SH_KEPT_NEW "640" THEN
   HSSH_SH_KEPT_NEW "664" THEN HSSH_SH_KEPT_NEW "672" THEN
   HSSH_SH_KEPT_NEW "752" THEN HSSH_SH_KEPT_NEW "768" THEN
-  HSSH_SH_KEPT_NEW "776" THEN HSSH_SH_KEPT_NEW "856";;
+  HSSH_SH_KEPT_NEW "776" THEN HSSH_SH_KEPT_NEW "856" THEN
+  HSSH_SH_KEPT_NEW "760" THEN HSSH_SH_KEPT_NEW "864" THEN
+  HSSH_SH_KEPT_RANGE "680" "72" THEN HSSH_SH_KEPT_RANGE "784" "72";;
 
 (* the part of the invariant that the handler does not describe, at s' *)
 let HSSH_SH_AF_BLIND_TAC =

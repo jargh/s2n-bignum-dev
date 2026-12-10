@@ -703,13 +703,16 @@ let S2N_INT_CH_APPEND = prove
 
 (* what a ClientHello handler finds in the connection depends on the         *)
 (* messages through the ClientHellos, the HelloRetryRequest and the          *)
-(* ServerHello                                                               *)
+(* ServerHello. D1b-xv (item 4): the last conjunct of s2n_int_fresh has the  *)
+(* premise ~tls_sent_sh (BUTLAST ms), which a message appended after the    *)
+(* ServerHello makes false (the ServerHello is then no more the last         *)
+(* message): the invariant with a message appended follows from the one      *)
+(* without it, not the other way round.                                      *)
 
 let S2N_INT_FRESH_APPEND = prove
  (`!(conn:int64) ms m (s:armstate).
-     tls_nonhello_msg m
-     ==> (s2n_int_fresh conn (APPEND ms [m]) s <=>
-          s2n_int_fresh conn ms s)`,
+     tls_nonhello_msg m /\ tls_sent_sh ms
+     ==> (s2n_int_fresh conn ms s ==> s2n_int_fresh conn (APPEND ms [m]) s)`,
   REPEAT STRIP_TAC THEN
   SUBGOAL_THEN
    `FILTER (\m:byte list. ~(m = []) /\ HD m = tls_msg_client_hello)
@@ -722,6 +725,10 @@ let S2N_INT_FRESH_APPEND = prove
     ALL_TAC] THEN
   SUBGOAL_THEN `tls_ms_ch (APPEND ms [m]) = tls_ms_ch ms` ASSUME_TAC THENL
    [MATCH_MP_TAC TLS_MS_CH_APPEND THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `BUTLAST (APPEND (ms:(byte list)list) [m]) = ms` ASSUME_TAC
+  THENL [REWRITE_TAC[BUTLAST_APPEND; BUTLAST; NOT_CONS_NIL; APPEND_NIL];
+         ALL_TAC] THEN
+  UNDISCH_TAC `s2n_int_fresh conn ms s` THEN
   REWRITE_TAC[s2n_int_fresh; LET_DEF; LET_END_DEF] THEN
   ASM_SIMP_TAC[TLS_HAS_HRR_APPEND; TLS_SENT_SH_APPEND]);;
 
@@ -812,15 +819,28 @@ let S2N_HSL_REST_MSG_STMT =
      tls_sent_sh (tls_ev_msgs tr) /\ ~(HD m = tls_msg_certificate)
      ==> (s2n_hsl_rest pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv
             P cfg conn recvf sendf rctx sctx io iol inpf outpf live h
-            (TlsGhost ss tr [EvMsg F m] ri ro R rest S inp) s <=>
-          s2n_hsl_rest pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv kv
+            (TlsGhost ss tr [] ri ro R rest S inp) s
+          ==> s2n_hsl_rest pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv
+            cipv kv
             P cfg conn recvf sendf rctx sctx io iol inpf outpf live h
-            (TlsGhost ss tr [] ri ro R rest S inp) s)`;;
+            (TlsGhost ss tr [EvMsg F m] ri ro R rest S inp) s)`;;
+
+(* D1b-xv (item 4): an implication from the rest without the message in      *)
+(* flight to the rest with it (it was an equivalence: the last conjunct of   *)
+(* s2n_int_fresh has the premise ~tls_sent_sh (BUTLAST ms), which the        *)
+(* message in flight after the ServerHello makes false)                      *)
 
 let S2N_HSL_REST_MSG = prove
  (S2N_HSL_REST_MSG_STMT,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REPEAT GEN_TAC THEN STRIP_TAC THEN DISCH_TAC THEN
   FIRST_ASSUM(ASSUME_TAC o MATCH_MP TLS_MS_NONNIL_OF_SENT_SH) THEN
+  FIRST_X_ASSUM(fun th ->
+    if has_const_named "s2n_hsl_rest" (concl th) then
+      MAP_EVERY ASSUME_TAC (CONJUNCTS(REWRITE_RULE[s2n_hsl_rest;
+        s2n_hsl_int_core_nohio; s2n_int_out; tls_g_tr; tls_g_ri; tls_g_rest;
+        tls_g_inp; tls_g_S; tls_g_fl; tls_g_ss; tls_g_ro; tls_g_R; APPEND_NIL;
+        tls_g_out; tls_g_wire] th))
+    else NO_TAC) THEN
   REWRITE_TAC[s2n_hsl_rest; s2n_hsl_int_core_nohio; s2n_int_out; tls_g_tr;
               tls_g_ri; tls_g_rest; tls_g_inp; tls_g_S; tls_g_fl; tls_g_ss;
               tls_g_ro; tls_g_R; APPEND_NIL; TLS_EV_MSGS_APPEND_MSG;

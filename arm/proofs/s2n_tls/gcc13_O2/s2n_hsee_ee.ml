@@ -2071,7 +2071,7 @@ let hsee_rest_tac =
                          `rest:byte list`; `S:byte list`;
                          `inp:byte list`; m; `s':armstate`] S2N_HSL_REST_MSG)
                 (end_itlist CONJ [nonh; plen; ssh; notc]) in
-    REWRITE_TAC[iff] THEN ACCEPT_TAC rest_s')))))));;
+    ACCEPT_TAC (MP iff rest_s'))))))));;
 
 (* ------------------------------------------------------------------------- *)
 (* The tactics of the lift.                                                  *)

@@ -158,6 +158,13 @@ let S2N_HSSH_SENT_SH_NO_SH = prove
     MP_TAC S2N_HSSH_SH_NE_CH THEN MESON_TAC[];
     REWRITE_TAC[option_DISTINCT]]);;
 
+(* D1b-xv (item 4): the premise of the last conjunct of s2n_int_fresh is on  *)
+(* the messages without the last one, which are none for a single message    *)
+
+let S2N_HSSH_SENT_SH_NIL = prove
+ (`~tls_sent_sh ([]:(byte list)list)`,
+  REWRITE_TAC[tls_sent_sh; tls_ms_sh; tls_last_dec; option_DISTINCT]);;
+
 let S2N_HSSH_SENT_SH_HRR = prove
  (`!(m1:byte list) (hrr:byte list) sh.
      tls_dec_typed tls_msg_server_hello tls_get_server_hello hrr = SOME sh /\
@@ -718,8 +725,10 @@ let S2N_HSSH_FRESH_HRR = prove
     ALL_TAC] THEN
   SUBGOAL_THEN `~tls_has_hrr [m1:byte list]` ASSUME_TAC THENL
    [REWRITE_TAC[tls_has_hrr; LENGTH; ARITH]; ALL_TAC] THEN
+  SUBGOAL_THEN `~tls_sent_sh ([]:(byte list)list)` ASSUME_TAC THENL
+   [ACCEPT_TAC S2N_HSSH_SENT_SH_NIL; ALL_TAC] THEN
   UNDISCH_TAC `s2n_int_fresh conn [m1:byte list] s` THEN
   REWRITE_TAC[s2n_int_fresh; LET_DEF; LET_END_DEF] THEN
   ASM_REWRITE_TAC[] THEN
-  REWRITE_TAC[FILTER; NOT_CONS_NIL; LENGTH] THEN
+  REWRITE_TAC[FILTER; NOT_CONS_NIL; LENGTH; BUTLAST] THEN
   ASM_REWRITE_TAC[] THEN CONV_TAC TAUT);;

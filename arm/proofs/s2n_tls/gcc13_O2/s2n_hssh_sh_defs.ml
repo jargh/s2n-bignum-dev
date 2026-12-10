@@ -325,8 +325,13 @@ let S2N_HSSH_REST_NH_KEX = prove
 (* groups, which are NULL in every state (664, 672, 752, 768, 776, 856:      *)
 (* s2n_cfg_ok). The state s' has the same pointers as s. The regions that    *)
 (* the handler writes in the kex_params are the key of the server (608),     *)
-(* that of the hybrid curve (760, which only the pending clause of           *)
-(* s2n_int_kex reads) and 24 bytes at 832.                                   *)
+(* that of the hybrid curve (760) and 24 bytes at 832. D1b-xv (item 4): the  *)
+(* last conjunct of s2n_int_fresh reads the key slots of the two KEM groups  *)
+(* (760 and 864) and the 72 bytes of the blobs of their KEM parameters (680  *)
+(* and 784), which are zero while no ServerHello is in the trace without its *)
+(* last message, and the handler leaves them as they were (the clause of     *)
+(* s2n_hssh_kem_kept of s2n_hssh_sh_kem_keep_spec.ml): they are part of the  *)
+(* condition K.                                                              *)
 
 let () = assert (layout "s2n_ecdhe_server_curve" = 600 &&
                  layout "s2n_connection__kex_params__mutually_supported_curves"
@@ -338,7 +343,11 @@ let s2n_hssh_sh_slots = new_definition
  `s2n_hssh_sh_slots (conn:int64) (s:armstate) (s':armstate) <=>
     ALL (\off. read (memory :> bytes64 (word_add conn (word off))) s' =
                read (memory :> bytes64 (word_add conn (word off))) s)
-        [600; 616; 624; 632; 640; 648; 656; 664; 672; 752; 768; 776; 856]`;;
+        [600; 616; 624; 632; 640; 648; 656; 664; 672; 752; 760; 768; 776; 856;
+         864] /\
+    ALL (\off. read (memory :> bytes (word_add conn (word off),72)) s' =
+               read (memory :> bytes (word_add conn (word off),72)) s)
+        [680; 784]`;;
 
 (* J holds at every state that agrees with s outside the regions W of the    *)
 (* footprint and outside the free space of the allocator (the bytes of its   *)

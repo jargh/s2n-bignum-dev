@@ -828,9 +828,8 @@ let HSL_FIN_REST_TAC =
                  (SPEC `body:byte list` TLS_NONHELLO_FINISHED)
       and nc = REWRITE_RULE[tls_msg_finished]
                  (SPEC `body:byte list` TLS_NONCERT_FINISHED) in
-      REWRITE_TAC[MATCH_MP S2N_HSL_REST_MSG
-                    (CONJ nh (CONJ pl (CONJ sent nc)))] THEN
-      ACCEPT_TAC old))));;
+      ACCEPT_TAC (MATCH_MP (MATCH_MP S2N_HSL_REST_MSG
+                    (CONJ nh (CONJ pl (CONJ sent nc)))) old)))));;
 
 let hsl_max_le = prove
  (`!a b c:num. MAX a b <= c <=> a <= c /\ b <= c`,

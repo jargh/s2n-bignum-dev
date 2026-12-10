@@ -1292,10 +1292,10 @@ t159_check "3.35"
 t159_check "3.36"
   "the byte count of the signature schemes of the client (conn + 1412) is at \
    most 128 and the last byte of the server name (conn + 2383) is 0: the \
-   last two conjuncts of s2n_int_fresh, in every state"
+   two conjuncts of s2n_int_fresh before the last one (3.70), in every state"
   (string_of_bool(
      let l = conjuncts(t159_let_body(def_rhs s2n_int_fresh)) in
-     let n = length l in
+     let n = length l - 1 in
      aconv (el (n - 2) l)
        `val(read (memory :> bytes8 (word_add (conn:int64)
           (word s2n_connection__handshake_params__peer_sig_scheme_list__len)))
@@ -1907,24 +1907,38 @@ let rec t159_unlet tm =
   with Failure _ -> tm;;
 
 t159_check "3.70"
-  "the client KEM blobs and the key of its group are zero before the first \
-   hello (D1b-xiv, a238): the last two items of the first conjunct of \
-   s2n_int_fresh (the premise: no ClientHello in the trace), which occur \
-   nowhere else"
+  "the KEM blobs of the server and of the client and the key slots of the \
+   curves of the two KEM groups (conn + 760 and conn + 864) are zero while \
+   no ServerHello is in the trace (D1b-xv, a238, a204, a258; before: the \
+   client's blobs and slot while no ClientHello is): the four conclusions \
+   of the last conjunct of s2n_int_fresh, whose premise is ~tls_sent_sh \
+   (BUTLAST ms): the message in flight, a ServerHello, is not in the trace; \
+   the blobs and the client's slot occur nowhere else"
   (string_of_bool(
-     (let c0 = el 0 (conjuncts(t159_unlet(def_rhs s2n_int_fresh))) in
-      let its = conjuncts(rand c0) in
-      let n = length its in
-      aconv (el (n - 1) its)
-       `read (memory :> bytes64
+     (let c0 = last(conjuncts(t159_unlet(def_rhs s2n_int_fresh))) in
+      let (pr,cn) = dest_imp c0 in
+      aconv pr `~tls_sent_sh (BUTLAST (ms:(byte list)list))` &&
+      let its = conjuncts cn in
+      length its = 4 &&
+      aconv (el 0 its)
+       `read (memory :> bytes
           (word_add (conn:int64)
-            (word (s2n_connection__kex_params__client_kem_group_params +
-                   96)))) (s:armstate) = word 0` &&
-      aconv (el (n - 2) its)
+            (word (s2n_connection__kex_params__server_kem_group_params +
+                   16)),72)) (s:armstate) = 0` &&
+      aconv (el 1 its)
+       `read (memory :> bytes64
+          (word_add (conn:int64) (word s2n_kem_srv_pkey))) (s:armstate) =
+        word 0` &&
+      aconv (el 2 its)
        `read (memory :> bytes
           (word_add (conn:int64)
             (word (s2n_connection__kex_params__client_kem_group_params +
-                   16)),72)) (s:armstate) = 0`) &&
+                   16)),72)) (s:armstate) = 0` &&
+      aconv (el 3 its)
+       `read (memory :> bytes64
+          (word_add (conn:int64)
+            (word (s2n_connection__kex_params__client_kem_group_params +
+                   96)))) (s:armstate) = word 0`) &&
      t159_count
        `read (memory :> bytes64
           (word_add (conn:int64)
@@ -1962,7 +1976,7 @@ t159_check "3.71"
                   (word_add conn (word s2n_kem_srv_pkey))) s = word 0` &&
      t159_count `read (memory :> bytes64
                   (word_add (conn:int64) (word s2n_kem_srv_pkey)))
-                  (s:armstate) = word 0` (def_rhs s2n_int_fresh) = 1 &&
+                  (s:armstate) = word 0` (def_rhs s2n_int_fresh) = 2 &&
      hyp s2n_int_fresh = [] && frees(concl s2n_int_fresh) = []))
   "true";;
 

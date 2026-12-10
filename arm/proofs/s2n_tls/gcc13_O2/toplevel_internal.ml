@@ -972,13 +972,24 @@ let s2n_sni_ptr = new_definition
         (word(s2n_connection__handshake_params__exact_sni_matches +
               8 * k)))) s`;;
 
-(* D1b-xiv (a238): the last two items of the first conjunct (before the     *)
-(* first hello): the 72 bytes of the three blobs of the client's KEM         *)
-(* parameters (conn + 784) and the key slot of the curve of its KEM group    *)
-(* (conn + 864) are zero (the connection is new or wiped, and the policy has *)
-(* no KEM group). They are NOT claimed after the first hello: the callbacks  *)
-(* of a hello prove of that region only the pointers at 768, 776 and 856 and *)
-(* that the slot at 864 holds a key or NULL (the key share callback).        *)
+(* D1b-xiv (a238), moved by D1b-xv (a238, a204, a258): the 72 bytes of the   *)
+(* three blobs of the server's KEM parameters (conn + 680) and the 72 bytes  *)
+(* of those of the client (conn + 784), and the key slots of the curves of   *)
+(* the two KEM groups (conn + 760 and conn + 864), are zero (the connection  *)
+(* is new or wiped, and the policy has no KEM group) while no ServerHello is *)
+(* in the trace: the LAST conjunct of s2n_int_fresh, whose premise           *)
+(* ~tls_sent_sh (BUTLAST ms) says that the messages of the trace and the     *)
+(* flight, without the last one, have no ServerHello. The last one is the    *)
+(* message in flight when there is one: a ServerHello in flight is covered   *)
+(* (the secrets update that follows its sender frees these blobs), and the   *)
+(* state right after it joined the trace too (the secrets update leaves the  *)
+(* blobs zero). Until D1b-xiv the client's blobs were a clause of the first  *)
+(* conjunct (premise: no ClientHello yet), so the second hello after a       *)
+(* HelloRetryRequest could not rely on them. The callbacks of a hello keep   *)
+(* the region (the relation RS2 of the callbacks has the clause that, if the *)
+(* policy has no hybrid group, the blobs and the slot are unchanged,         *)
+(* S2N_KT_KEMB_ALL, and the key share callback gives it for the slot). The   *)
+(* ServerHello handler keeps them in its branch without a hybrid group.      *)
 
 (* D1b-xv (a198, a210): the last conclusion of the conjunct of the entries   *)
 (* of the two hellos (no ClientHello yet, or the HelloRetryRequest pending): *)
@@ -1031,15 +1042,7 @@ let s2n_int_fresh = new_definition
            (word_add conn (word s2n_connection__client_hello),832)) s = 0 /\
          read (memory :> bytes8
            (word_add conn
-             (word s2n_connection__actual_protocol_version))) s = word 0 /\
-         read (memory :> bytes
-           (word_add conn
-             (word (s2n_connection__kex_params__client_kem_group_params +
-                    16)),72)) s = 0 /\
-         read (memory :> bytes64
-           (word_add conn
-             (word (s2n_connection__kex_params__client_kem_group_params +
-                    96)))) s = word 0) /\
+             (word s2n_connection__actual_protocol_version))) s = word 0) /\
     (~(chs = []) ==> ~bit 2 fl /\ ~bit 5 fl) /\
     (tls_has_hrr ms /\ LENGTH chs = 1
      ==> ~bit 4 fl /\
@@ -1129,7 +1132,22 @@ let s2n_int_fresh = new_definition
       s) <= 128 /\
     read (memory :> bytes8
       (word_add conn (word(s2n_connection__server_name + 255)))) s =
-    word 0`;;
+    word 0 /\
+    (~tls_sent_sh (BUTLAST ms)
+     ==> read (memory :> bytes
+           (word_add conn
+             (word (s2n_connection__kex_params__server_kem_group_params +
+                    16)),72)) s = 0 /\
+         read (memory :> bytes64
+           (word_add conn (word s2n_kem_srv_pkey))) s = word 0 /\
+         read (memory :> bytes
+           (word_add conn
+             (word (s2n_connection__kex_params__client_kem_group_params +
+                    16)),72)) s = 0 /\
+         read (memory :> bytes64
+           (word_add conn
+             (word (s2n_connection__kex_params__client_kem_group_params +
+                    96)))) s = word 0)`;;
 
 (* ------------------------------------------------------------------------- *)
 (* The output buffer `out` and the first send. The stuffer has the flags     *)

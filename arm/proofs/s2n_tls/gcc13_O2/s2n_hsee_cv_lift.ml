@@ -1573,7 +1573,7 @@ let hsee_cv_rest_tac =
                    subst [hsee_cv_m,`MM:byte list`]
                      `TlsGhost ss tr [EvMsg F MM] ri ro R rest S inp`;
                    `s':armstate`]) S2N_HSEE_REST_LIVE) me in
-    REWRITE_TAC[lv; iff] THEN ACCEPT_TAC j))));;
+    REWRITE_TAC[lv] THEN ACCEPT_TAC (MP iff j)))));;
 
 (* ----------------------------------------------------------------------- *)
 (* The antecedent and the postcondition of the lift.                       *)
