@@ -728,6 +728,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_ccs_glue_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_fin_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_kept_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_kept_cfg_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_blind1_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_blind1_cfg_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972cc_blind_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_handshake_is_complete_x67_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_l1040_proof.ml";;
