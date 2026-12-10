@@ -557,6 +557,8 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_finish_read_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_finish_read_glue_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_finish_read_kept_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_finish_read_kept_cfg_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_finish_read_lift.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_hsfr.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hfr_transcript_bound_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_blob_validate_ek_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_add_overflow_ek_proof.ml";;
