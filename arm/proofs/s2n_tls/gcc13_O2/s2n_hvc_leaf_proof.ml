@@ -22,10 +22,13 @@
 (*  2. THE FACTS OF THE ENTRY that the hypotheses need, as ghost extraction  *)
 (*     lemmas: the contracts of AWS-LC and of the allocator of the model     *)
 (*     with the message carved out, the GOT slots, the curves of the         *)
-(*     preferences, the ties of the decoders. Two gaps of the invariant that *)
-(*     the landing D1b-xiv closes are proved here from it (S2N_HVC_GAP_VC:   *)
-(*     the conjunct s2n_lib_vcs, S2N_HVC_GAP_SSZ: the share sizes of the     *)
-(*     curves); the other gaps of s2n_hvc_leaf_spec.ml stay assumed.         *)
+(*     preferences, the ties of the decoders. Three facts that the landings  *)
+(*     D1b-xiv and D1b-xv added to the invariant are proved here from it     *)
+(*     (S2N_HVC_GAP_VC: the conjunct s2n_lib_vcs, S2N_HVC_GAP_SSZ: the share *)
+(*     sizes of the curves, S2N_HVC_GAP_KEMB: the client's KEM blobs and key *)
+(*     slot, the last conjunct of s2n_int_fresh and the shape of the trace   *)
+(*     at a ClientHello); the block of the message is not NULL by the last   *)
+(*     conjunct of S2N_CHV2_PARSED, which the leaf has as a hypothesis.      *)
 (*  3. THE STAGES of the leaves of s2n_chv2_cbl_rs2_proof.ml (the reachable  *)
 (*     states of RS2) for the statement with the type i = 2 as a hypothesis. *)
 (*  4. THE CASE of the type 2: the instance lemma at the context of the      *)
@@ -42,6 +45,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_recv_gen_hvc_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_cbl_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_kw_rs2_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_carve_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_ch_parts_proof.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* The generalized contract is monotone in the decoder: a decoder that is a  *)
@@ -475,6 +479,146 @@ let S2N_HVC_GAP_SSZ =
   fun () -> th;;
 
 (* ------------------------------------------------------------------------- *)
+(* S2N_HVC_GAP_KEMB (D1b-xv, item 4): the client's KEM blobs and KEM key     *)
+(* slot are zero at the entry of the handler. The last conjunct of           *)
+(* s2n_int_fresh has them zero if the messages of the trace and the flight,  *)
+(* without the last one, have no ServerHello; at the entry of a ClientHello  *)
+(* the flight is empty and the trace has the shape S2N_HCP_MS_SHAPE (empty,  *)
+(* or a ClientHello and a HelloRetryRequest), from the view of the trace,    *)
+(* the fields of the state and the next event (S2N_HCP_SHAPE_FIELDS of      *)
+(* s2n_hsl_ch_parts_proof.ml).                                               *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_HVC_RECV_EV_CH = prove
+ (`s2n_hsl_recv_ev (word 1:byte) = HandshakeEvent RecvClientHello`,
+  REWRITE_TAC[s2n_hsl_recv_ev; tls_msg_client_hello]);;
+
+let S2N_HVC_SHAPE_OF_VIEW = prove
+ (`!P cfg (ss:byte list) (tr:tls_ev list) (ri:tls_rec list)
+    (ro:tls_rec list) (R:byte list) (rest:byte list) (S:byte list)
+    (m:byte list) (conn:int64) (s0:armstate).
+    (?st. tls_srv_view P cfg ss tr ri ro R rest S m st F) /\
+    s2n_srv_fields_in conn tr s0 /\
+    tls_srv_next_event tr (HandshakeEvent RecvClientHello)
+    ==> S2N_HCP_TR_SHAPE tr /\ S2N_HCP_MS_SHAPE (tls_ev_msgs tr) /\
+        ~tls_sent_sh (tls_ev_msgs tr)`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(CONJUNCTS_THEN2 (X_CHOOSE_THEN `st:tls_server_state` MP_TAC)
+                             STRIP_ASSUME_TAC) THEN
+  REWRITE_TAC[tls_srv_view; LEFT_AND_EXISTS_THM; RIGHT_AND_EXISTS_THM] THEN
+  DISCH_THEN(X_CHOOSE_THEN `R0:byte list` (X_CHOOSE_THEN `hb:byte list`
+    STRIP_ASSUME_TAC)) THEN
+  MATCH_MP_TAC S2N_HCP_SHAPE_FIELDS THEN
+  MAP_EVERY EXISTS_TAC [`conn:int64`; `st:tls_server_state`;
+                        `s0:armstate`] THEN
+  ASM_REWRITE_TAC[] THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th ->
+    try fst(dest_const(fst(strip_comb(concl th)))) = "tls_srv_trace"
+    with _ -> false)) THEN
+  REWRITE_TAC[TLS_SRV_TRACE_ORDER] THEN STRIP_TAC THEN ASM_REWRITE_TAC[]);;
+
+let S2N_HVC_DEC_SH_CH = prove
+ (`!c:byte list. ~(c = []) /\ HD c = tls_msg_client_hello
+     ==> tls_dec_typed tls_msg_server_hello tls_get_server_hello c = NONE`,
+  GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[tls_dec_typed] THEN
+  MP_TAC(ISPEC `tls_decode tls_get_handshake c` (cases "option")) THEN
+  DISCH_THEN(DISJ_CASES_THEN2 ASSUME_TAC
+    (X_CHOOSE_THEN `x:byte#byte list` ASSUME_TAC)) THENL
+   [ASM_REWRITE_TAC[tls_dec_typed_aux];
+    ASM_REWRITE_TAC[] THEN
+    MP_TAC(ISPEC `x:byte#byte list` PAIR_SURJECTIVE) THEN
+    DISCH_THEN(X_CHOOSE_THEN `u:byte`
+      (X_CHOOSE_THEN `body:byte list` SUBST_ALL_TAC)) THEN
+    UNDISCH_TAC `tls_decode tls_get_handshake c = SOME (u,body)` THEN
+    REWRITE_TAC[HS_DEC] THEN STRIP_TAC THEN
+    UNDISCH_TAC `HD (c:byte list) = tls_msg_client_hello` THEN
+    ASM_REWRITE_TAC[tls_handshake; HD] THEN DISCH_TAC THEN
+    ASM_REWRITE_TAC[tls_dec_typed_aux; tls_msg_client_hello;
+                    tls_msg_server_hello] THEN
+    CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN REWRITE_TAC[]]);;
+
+let S2N_HVC_SENT_SH_BUTLAST = prove
+ (`!ms:(byte list)list. S2N_HCP_MS_SHAPE ms ==> ~tls_sent_sh (BUTLAST ms)`,
+  GEN_TAC THEN REWRITE_TAC[S2N_HCP_MS_SHAPE] THEN
+  DISCH_THEN(DISJ_CASES_THEN2 SUBST_ALL_TAC
+    (X_CHOOSE_THEN `c:byte list` (X_CHOOSE_THEN `h:byte list`
+      STRIP_ASSUME_TAC))) THENL
+   [REWRITE_TAC[BUTLAST; tls_sent_sh; tls_ms_sh; tls_last_dec;
+                option_DISTINCT];
+    FIRST_X_ASSUM(SUBST_ALL_TAC o check (fun th ->
+      try fst(dest_var(lhs(concl th))) = "ms" with _ -> false)) THEN
+    REWRITE_TAC[BUTLAST_CLAUSES] THEN
+    MP_TAC(SPEC `c:byte list` S2N_HVC_DEC_SH_CH) THEN
+    ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+    REWRITE_TAC[tls_sent_sh; tls_ms_sh; tls_last_dec; tls_orelse] THEN
+    ASM_REWRITE_TAC[tls_orelse; option_DISTINCT]]);;
+
+(* zero bytes of the connection at a state, as zero bytes of its contents *)
+
+let S2N_HVC_BYTES_ZERO = prove
+ (`!(conn:int64) (c0e:num) (k:num) (n:num) (s:armstate).
+     read (memory :> bytes(conn,4280)) s = c0e /\ k + n <= 4280 /\
+     read (memory :> bytes(word_add conn (word k),n)) s = 0
+     ==> s2n_elp_bytes_gcc13_O2 c0e k n = 0`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`conn:int64`; `4280`; `c0e:num`; `k:num`; `n:num`;
+                `s:armstate`] S2N_KT_G_BYTES_SUB) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  DISCH_THEN(fun th -> FIRST_X_ASSUM(fun z ->
+    ACCEPT_TAC(TRANS (SYM th) z))));;
+
+let S2N_HVC_SLOT_ZERO = prove
+ (`!(conn:int64) (c0e:num) (k:num) (s:armstate).
+     read (memory :> bytes(conn,4280)) s = c0e /\ k + 8 <= 4280 /\
+     read (memory :> bytes64(word_add conn (word k))) s = word 0
+     ==> s2n_elp_bytes_gcc13_O2 c0e k 8 = 0`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`conn:int64`; `k:num`; `word 0:int64`; `s:armstate`]
+              S2N_CKSGK_FIELD8) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  ASM_REWRITE_TAC[VAL_WORD_0]);;
+
+let S2N_HVC_GAP_KEMB_TAC : tactic =
+  S2N_KT_G_START [s2n_srv_inv_pend_in; s2n_srv_mem_in; s2n_srv_int_core;
+                  s2n_int_fresh; LET_DEF; LET_END_DEF] THEN
+  fun (asl,w) ->
+    let fnd p = snd(find (fun (_,th) -> p (concl th)) asl) in
+    let hview = fnd (fun c -> is_exists c &&
+      can (find_term (fun t -> t = `tls_srv_view`)) c) in
+    let hfields = fnd (fun c -> try s2n_chv2_head_is "s2n_srv_fields_in" c
+                                with Failure _ -> false) in
+    let hne = fnd (fun c -> c = `tls_srv_next_event (tls_g_tr (g:tls_ghost))
+                                  (s2n_hsl_recv_ev (word 1))`) in
+    let hfl = fnd (fun c -> c = `tls_g_fl (g:tls_ghost) = []`) in
+    let hfresh = fnd (fun c -> is_imp c &&
+      lhand c = `~tls_sent_sh (BUTLAST (tls_ev_msgs (APPEND
+                   (tls_g_tr (g:tls_ghost)) (tls_g_fl g))))`) in
+    let hbytes = fnd (fun c -> c = `read (memory :> bytes(conn:int64,4280))
+                                      (s:armstate) = (c0e:num)`) in
+    let shape = MATCH_MP S2N_HVC_SHAPE_OF_VIEW
+      (end_itlist CONJ [hview; hfields;
+                        REWRITE_RULE[S2N_HVC_RECV_EV_CH] hne]) in
+    let nsh = MATCH_MP S2N_HVC_SENT_SH_BUTLAST (CONJUNCT1(CONJUNCT2 shape)) in
+    let prem = EQ_MP (SYM(REWRITE_CONV[hfl; APPEND_NIL]
+                            (lhand(concl hfresh)))) nsh in
+    let fr = CONV_RULE(DEPTH_CONV NUM_ADD_CONV) (MP hfresh prem) in
+    let cs = CONJUNCTS fr in
+    let pick c = find (fun th -> concl th = c) cs in
+    let z784 = MATCH_MP S2N_HVC_BYTES_ZERO
+      (end_itlist CONJ [hbytes; EQT_ELIM(NUM_REDUCE_CONV `784 + 72 <= 4280`);
+        pick `read (memory :> bytes(word_add (conn:int64) (word 784),72))
+                   (s:armstate) = 0`]) in
+    let z864 = MATCH_MP S2N_HVC_SLOT_ZERO
+      (end_itlist CONJ [hbytes; EQT_ELIM(NUM_REDUCE_CONV `864 + 8 <= 4280`);
+        pick `read (memory :> bytes64(word_add (conn:int64) (word 864)))
+                   (s:armstate) = word 0`]) in
+    ACCEPT_TAC(CONJ z784 z864) (asl,w);;
+
+let S2N_HVC_GAP_KEMB =
+  let th = prove(S2N_HVC_GAP_KEMB_STMT, S2N_HVC_GAP_KEMB_TAC) in
+  fun () -> th;;
+
+(* ------------------------------------------------------------------------- *)
 (* 2. THE FACTS OF THE ENTRY that the case of the type 2 uses, as ghost      *)
 (*    extraction lemmas (the invariant and the ghost equations of the entry  *)
 (*    as antecedent, as the lemmas S2N_CHV2_M_* of s2n_chv2_cbl_proof.ml).   *)
@@ -551,8 +695,8 @@ let S2N_HVC_M_KS = prove(S2N_HVC_M_KS_STMT,
 (* regions of the connection, the configuration and the block of the message *)
 (* carved out): the carved model, the contracts of the carved blocks and the *)
 (* old forms of the contracts. The block of the message is not NULL: the     *)
-(* gap S2N_HVC_GAP_MD of s2n_hvc_leaf_spec.ml (the allocation succeeded on   *)
-(* every path that reaches the callbacks).                                   *)
+(* last conjunct of S2N_CHV2_PARSED (the allocation succeeded on every path  *)
+(* that reaches the callbacks).                                              *)
 (* ------------------------------------------------------------------------- *)
 
 let s2n_hvc_blk =
@@ -1343,7 +1487,12 @@ let S2N_HVC_MALLOC (k:int) : tactic = fun (asl,w) ->
   let th = s2n_chv2_mp_hh (SPEC_ALL S2N_HVC_M_MALLOC) hh in
   let npos = s2n_chv2_find_asm asl (fun c ->
     c = `0 < val(word_sub (wc:int32) (rc:int32))`) in
-  let md = s2n_chv2_mp_hh (SPEC_ALL (S2N_HVC_GAP_MD ())) hh in
+  let parsed = s2n_chv2_find_asm asl (s2n_chv2_head_is "S2N_CHV2_PARSED") in
+  let want =
+   `~(FST((alloc:H->num->int64#H) (h:H) (val(word_sub (wc:int32) (rc:int32))))
+      = word 0)` in
+  let md = find (fun th -> concl th = want)
+                (CONJUNCTS(REWRITE_RULE[S2N_CHV2_PARSED] parsed)) in
   ACCEPT_TAC (el k (CONJUNCTS (MP th (CONJ npos md)))) (asl,w);;
 
 (* a word made of bytes has the value of the bytes *)

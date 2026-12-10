@@ -15,10 +15,10 @@
 (*    the proofs of the leaves, which read the type as a variable, apply to  *)
 (*    it, and the statement of the leaf at the type 2 follows by             *)
 (*    instantiating i.                                                       *)
-(*  - THE GAPS, four facts that the invariant of the ClientHello chain does  *)
-(*    not give, in the form of the ghost extraction lemmas of                *)
+(*  - THE GAPS, three facts that the invariant of the ClientHello chain      *)
+(*    gave only in part, in the form of the ghost extraction lemmas of       *)
 (*    s2n_chv2_cbl_gaps_spec.ml (the invariant and the ghost equations of    *)
-(*    the entry as antecedent):                                              *)
+(*    the entry as antecedent); they are proved in s2n_hvc_leaf_proof.ml:    *)
 (*      S2N_HVC_GAP_VC   the seven contracts of AWS-LC for the decoding of   *)
 (*                       the points with the verdict ptv, at the window of   *)
 (*                       the small class (3072 bytes), for the decoder kko   *)
@@ -31,24 +31,19 @@
 (*                       last four conjuncts of s2n_lib_static_tab, D1b-     *)
 (*                       xiv);                                               *)
 (*      S2N_HVC_GAP_KEMB the client's KEM blobs and KEM key slot are zero at *)
-(*                       the entry of the handler of the ClientHello. The    *)
-(*                       invariant gives it before the first hello (the      *)
-(*                       first conjunct of s2n_int_fresh) and only the       *)
-(*                       pointers of the region afterwards, so this is a     *)
-(*                       fact of the position (the second hello). The        *)
-(*                       callback now has the post "no hybrid group: the     *)
-(*                       blobs and the key slot are unchanged" (its          *)
-(*                       statement, the generalized contract and the         *)
-(*                       summary RS2 at j = 2), which lets the invariant     *)
-(*                       keep it across the calls; this stays assumed until  *)
-(*                       the invariant does;                                 *)
-(*      S2N_HVC_GAP_MD   the block of the message of the hello, the data of  *)
-(*                       its raw copy, is not NULL (the allocation           *)
-(*                       succeeded on every path that reaches a callback;    *)
-(*                       the contracts of malloc and free of the allocator   *)
-(*                       with the block carved out need it).                 *)
-(*    The first two are proved in s2n_hvc_leaf_proof.ml from the invariant;  *)
-(*    the others are assumed here for the owner of the invariant.            *)
+(*                       the entry of the handler of the ClientHello: the    *)
+(*                       last conjunct of s2n_int_fresh (D1b-xv, item 4),    *)
+(*                       whose premise, that the trace without its last      *)
+(*                       message has no ServerHello, holds for the shapes    *)
+(*                       of the trace at a ClientHello (S2N_HCP_MS_SHAPE of  *)
+(*                       s2n_hsl_ch_parts_spec.ml, from the view of the      *)
+(*                       trace and the next event of the entry).             *)
+(*    The block of the message of the hello, the data of its raw copy, is    *)
+(*    not NULL (the contracts of malloc and free of the allocator with the   *)
+(*    block carved out need it): it is the last conjunct of S2N_CHV2_PARSED  *)
+(*    (D1b-xv), a hypothesis of the leaf, and no lemma of the invariant at   *)
+(*    the entry (the allocation can fail there): it was the gap              *)
+(*    S2N_HVC_GAP_MD, assumed here until D1b-xv.                             *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_chv2_cbl_rs2_spec.ml";;
@@ -100,29 +95,16 @@ let S2N_HVC_GAP_SSZ_STMT =
 (* S2N_HVC_GAP_KEMB is a fact about the connection at the entry of the       *)
 (* handler (the ghost c0e: the bytes of the connection): the client's KEM    *)
 (* blobs (the three of 24 bytes at 784, 808 and 832) and the slot of its KEM *)
-(* key (864) are zero. Before the first hello the invariant gives it; for    *)
-(* the second hello it has only the six pointer words (S2N_KT_KEMZ).         *)
+(* key (864) are zero, at the first hello and at the second one after a      *)
+(* HelloRetryRequest.                                                        *)
 
 let S2N_HVC_GAP_KEMB_STMT =
   s2n_hsl_ch_mk_lemma []
    [`s2n_elp_bytes_gcc13_O2 (c0e:num) 784 72 = 0 /\
      s2n_elp_bytes_gcc13_O2 c0e 864 8 = 0`];;
 
-(* the block of the message of the hello is not NULL *)
-
-let S2N_HVC_GAP_MD_STMT =
-  s2n_hsl_ch_mk_lemma []
-   [`~(FST((alloc:H->num->int64#H) (h:H) (val(word_sub (wc:int32)
-                                                      (rc:int32)))) =
-       word 0)`];;
-
 let () =
   if exists (fun t -> frees t <> [])
        [S2N_HVC_I2_STMT; S2N_HVC_GAP_VC_STMT; S2N_HVC_GAP_SSZ_STMT;
-        S2N_HVC_GAP_KEMB_STMT; S2N_HVC_GAP_MD_STMT]
+        S2N_HVC_GAP_KEMB_STMT]
   then failwith "s2n_hvc_leaf: free variables in a statement";;
-
-let S2N_HVC_GAP_KEMB = let th = assume_spec S2N_HVC_GAP_KEMB_STMT in
-                       fun () -> th;;
-let S2N_HVC_GAP_MD = let th = assume_spec S2N_HVC_GAP_MD_STMT in
-                     fun () -> th;;
