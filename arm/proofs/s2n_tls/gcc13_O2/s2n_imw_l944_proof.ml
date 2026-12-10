@@ -22,11 +22,73 @@
 (* the failures of the secrets and the key schedule updates, the sites 1012  *)
 (* and 1024 of s2n_drv_ufail, whose failed step from the ghost state of the  *)
 (* entry follows from the one from the state of the tail (S2N_IMW_REL_STEP). *)
+(*                                                                           *)
+(* The label lemma S2N_IMW_L972 has the handshake bytes of the client beyond *)
+(* the trace as a hypothesis (tls_g_hb gS = []: the wipe of handshake.io     *)
+(* leaves it empty). tls_head_ok gives it with a message in flight unless    *)
+(* the bytes read and sent are in an exit class: the proof sets that case    *)
+(* apart at the entry (the escape disjunct of the postcondition, from the    *)
+(* step of the entry ghost state to the state of the flight, as the lemma    *)
+(* S2N_IMW_L176 does for the entry of the iteration).                        *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_write_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_lib.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_event_checkpoint_send_spec.ml";;
+
+(* the handshake bytes of the client beyond the trace are none at a state    *)
+(* with a message in flight, outside the exit classes (tls_head_ok has them *)
+(* only for a reader or an exit class; a state with something in flight is   *)
+(* not a reader)                                                             *)
+let S2N_IMW_L944_HB_ABS = prove
+ (`!(b:bool) (x:bool) (ex:bool) (fl:tls_ev list) (e:tls_ev).
+    fl = [e] /\ (~b ==> (fl = [] /\ x) \/ ex) /\ ~ex ==> b`,
+  MESON_TAC[NOT_CONS_NIL]);;
+
+let S2N_IMW_L944_HB_OF_HEAD = prove
+ (`!P cfg (g:tls_ghost) (e:tls_ev).
+     tls_head_ok P cfg g /\ tls_g_fl g = [e] /\
+     ~tls_srv_exit P cfg (tls_g_R g) (tls_g_S g)
+     ==> tls_g_hb g = []`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[tls_head_ok; tls_srv_reads; tls_g_hb; tls_hb] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 (CONJUNCTS_THEN2 (K ALL_TAC) (LABEL_TAC "imp"))
+    (CONJUNCTS_THEN2 (LABEL_TAC "fl") (LABEL_TAC "nex"))) THEN
+  USE_THEN "imp" (fun imp ->
+  USE_THEN "fl" (fun fl ->
+  USE_THEN "nex" (fun nex ->
+    ACCEPT_TAC(MATCH_MP S2N_IMW_L944_HB_ABS (CONJ fl (CONJ imp nex)))))));;
+
+(* the exit class of the bytes read and sent at the state of the flight: the *)
+(* escape disjunct of the postcondition, at the entry state: the step of the *)
+(* entry ghost state g to gS (what is sent grows) with the exit class        *)
+let S2N_IMW_L944_EXIT_TAC =
+  ENSURES_FINAL_STATE_TAC THEN CONJ_TAC THENL [ALL_TAC; S2N_IMW_FRAME_TAC] THEN
+  REWRITE_TAC[s2n_imw_post] THEN DISJ2_TAC THEN DISJ2_TAC THEN DISJ1_TAC THEN
+  REWRITE_TAC[s2n_drv_escape] THEN EXISTS_TAC `gS:tls_ghost` THEN
+  CONJ_TAC THENL
+   [REWRITE_TAC[TLS_STEP_ADV; tls_oc_post] THEN CONJ_TAC THENL
+     [MATCH_MP_TAC S2N_IMW_REL_ADV THEN MATCH_MP_TAC S2N_IMW_MID_REL THEN
+      FIRST_ASSUM ACCEPT_TAC;
+      FIRST_ASSUM ACCEPT_TAC];
+    ASM_REWRITE_TAC[]];;
+
+(* the split on the exit class, and the handshake bytes outside it *)
+let S2N_IMW_L944_SPLIT_TAC =
+  ASM_CASES_TAC `tls_srv_exit (s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps)
+                   cfg (tls_g_R gS) (tls_g_S gS)` THENL
+   [S2N_IMW_L944_EXIT_TAC;
+    W(fun (asl,w) ->
+      let ths = map snd asl in
+      let is_app name c =
+        try fst(dest_const(fst(strip_comb c))) = name
+        with Failure _ -> false in
+      let hd = find (fun th -> is_app "tls_head_ok" (concl th) &&
+                               rand(concl th) = `gS:tls_ghost`) ths
+      and fl = find (fun th -> concl th = `tls_g_fl gS = [e:tls_ev]`) ths
+      and nx = find (fun th -> is_neg(concl th) &&
+                      is_app "tls_srv_exit" (dest_neg(concl th))) ths in
+      ASSUME_TAC(MATCH_MP S2N_IMW_L944_HB_OF_HEAD (CONJ hd (CONJ fl nx))))];;
 
 (* the cursors of handshake.io are equal at the entry (the precondition of   *)
 (* the label 972 has it): a ghost for their value, so that the two reads are *)
@@ -48,6 +110,7 @@ let S2N_IMW_L944_CURSORS_TAC =
 (* and of the environment at the entry, the measure in numeric form          *)
 let S2N_IMW_L944_PRE_TAC =
   S2N_IMW_LAB_START_TAC THEN S2N_IMW_FACTS_TAC THEN
+  S2N_IMW_L944_SPLIT_TAC THEN
   S2N_IMW_L944_CURSORS_TAC THEN S2N_IMW_CONFIG_TAC THEN
   ABBREV_TAC
    `cfgp:int64 = read (memory :> bytes64 (word_add conn (word 8))) s0` THEN

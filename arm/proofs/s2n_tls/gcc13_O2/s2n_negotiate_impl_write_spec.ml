@@ -1574,7 +1574,12 @@ let S2N_IMW_L944 = assume_spec S2N_IMW_L944_STMT;;
 (* which the image skips: after the server's Finished of the type 35 and     *)
 (* after the server's change_cipher_spec record of the type 51), at the      *)
 (* error exit (offset 1040) with an error that is not of the type blocked,   *)
-(* or at a site of s2n_drv_ufail_sites (1012, 1024).                         *)
+(* or at a site of s2n_drv_ufail_sites (1012, 1024). The handshake bytes of  *)
+(* the client beyond the messages of the trace are none (tls_g_hb gS = []):  *)
+(* the wipe of handshake.io leaves it empty, which the state of handshake.io *)
+(* of the invariant without a message in flight (s2n_srv_hs_in) says of      *)
+(* those bytes; tls_head_ok has them only in an exit class, which the proof  *)
+(* of the label lemma L944 sets apart (the escape of the iteration).         *)
 let S2N_IMW_L972_STMT =
  `!pc imp hs12 sm12 sk cbw stackpointer returnaddress tlsb ea el ev ka kl
    conn blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr
@@ -1615,6 +1620,7 @@ let S2N_IMW_L972_STMT =
      s2n_imw_mid g gS /\
      tls_g_fl gS = [e] /\
      tls_g_S gS = tls_g_wire P gS /\
+     tls_g_hb gS = [] /\
      ((?m. e = EvMsg F m) /\ ct = 22 \/ e = EvCcs F /\ ct = 20)
      ==> ensures arm
           (\s. s2n_imw_regs pc conn blocked tlsb eloc stackpointer
