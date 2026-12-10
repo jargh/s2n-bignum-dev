@@ -15,14 +15,14 @@
 (* entry of the table at the position of the connection, s2n_conn_get_       *)
 (* current_message_type, which the secrets update and the key schedule read: *)
 (*                                                                           *)
-(*  case A: a handshake record whose entry is the HelloRetryRequest          *)
-(*          (HELLO_RETRY_MSG, 18), the ServerHello (SERVER_HELLO, 1), the    *)
-(*          EncryptedExtensions (ENCRYPTED_EXTENSIONS, 16), the Certificate  *)
-(*          (SERVER_CERT, 2) or the CertificateVerify (SERVER_CERT_VERIFY,   *)
-(*          17): the secrets of the type 0 (nothing) for all but the         *)
-(*          ServerHello, the type 2 (the handshake secrets) for it; it is    *)
-(*          two lemmas, A0 (the type 0: 18, 16, 2, 17) and A2 (the type 2:   *)
-(*          the ServerHello), and A is their union;                          *)
+(*  case A: a handshake record whose entry is the EncryptedExtensions       *)
+(*          (ENCRYPTED_EXTENSIONS, 16), the Certificate (SERVER_CERT, 2) or  *)
+(*          the CertificateVerify (SERVER_CERT_VERIFY, 17) (A0: the secrets  *)
+(*          of the type 0, nothing is derived), the HelloRetryRequest        *)
+(*          (HELLO_RETRY_MSG, 18; A1: the type 0 as well, but its statement  *)
+(*          has one more premise, the one that S2N_L972_HRR_NOCOOKIE below   *)
+(*          supplies) or the ServerHello (SERVER_HELLO, 1; A2: the type 2,   *)
+(*          the handshake secrets); A is the union of the three;             *)
 (*  case B: the change_cipher_spec record of the server (the record type 20, *)
 (*          the entry SERVER_CHANGE_CIPHER_SPEC, 14): the hashes are not     *)
 (*          updated (the transcript update is for handshake records only);   *)
@@ -51,8 +51,12 @@ let s2n_l972_entry = new_definition
 let s2n_l972_case_a0 = new_definition
  `s2n_l972_case_a0 (t0:num) (m0:num) (e:tls_ev) (ct:num) <=>
     (?m. e = EvMsg F m) /\ ct = 22 /\
-    (s2n_l972_entry t0 m0 = 18 \/ s2n_l972_entry t0 m0 = 16 \/
-     s2n_l972_entry t0 m0 = 2 \/ s2n_l972_entry t0 m0 = 17)`;;
+    (s2n_l972_entry t0 m0 = 16 \/ s2n_l972_entry t0 m0 = 2 \/
+     s2n_l972_entry t0 m0 = 17)`;;
+
+let s2n_l972_case_a1 = new_definition
+ `s2n_l972_case_a1 (t0:num) (m0:num) (e:tls_ev) (ct:num) <=>
+    (?m. e = EvMsg F m) /\ ct = 22 /\ s2n_l972_entry t0 m0 = 18`;;
 
 let s2n_l972_case_a2 = new_definition
  `s2n_l972_case_a2 (t0:num) (m0:num) (e:tls_ev) (ct:num) <=>
@@ -60,7 +64,8 @@ let s2n_l972_case_a2 = new_definition
 
 let s2n_l972_case_a = new_definition
  `s2n_l972_case_a (t0:num) (m0:num) (e:tls_ev) (ct:num) <=>
-    s2n_l972_case_a0 t0 m0 e ct \/ s2n_l972_case_a2 t0 m0 e ct`;;
+    s2n_l972_case_a0 t0 m0 e ct \/ s2n_l972_case_a1 t0 m0 e ct \/
+    s2n_l972_case_a2 t0 m0 e ct`;;
 
 let s2n_l972_case_b = new_definition
  `s2n_l972_case_b (t0:num) (m0:num) (e:tls_ev) (ct:num) <=>
@@ -79,12 +84,46 @@ let s2n_l972_case_stmt (cname:string) =
 
 let S2N_IMW_L972_A0_STMT = s2n_l972_case_stmt "s2n_l972_case_a0";;
 let S2N_IMW_L972_A2_STMT = s2n_l972_case_stmt "s2n_l972_case_a2";;
+
+(* the case of the HelloRetryRequest has one more premise: the message in    *)
+(* flight has no cookie extension (the tail adds it to the trace, and the    *)
+(* invariant of the loop requires it of the trace, tls_hrr_nocookie in       *)
+(* s2n_srv_fields_in)                                                        *)
+let s2n_l972_hrr_premise =
+ `tls_hrr_nocookie (tls_ev_msgs (APPEND (tls_g_tr gS) (tls_g_fl gS)))`;;
+
+let S2N_IMW_L972_A1_STMT =
+  let vs,body = strip_forall S2N_IMW_L972_STMT in
+  let ant,conc = dest_imp body in
+  let case = parse_term
+    "s2n_l972_case_a1 (t0:num) (m0:num) (e:tls_ev) (ct:num)" in
+  list_mk_forall(vs,mk_imp(mk_conj(mk_conj(ant,case),s2n_l972_hrr_premise),
+                           conc));;
+
+(* THE GAP OF THE HelloRetryRequest (ASSUMED; it is not provable from the    *)
+(* antecedent of S2N_IMW_L972, which has nothing about the extensions of the *)
+(* message in flight: the legality of the trace, tls_srv_hrr_ok, accepts a   *)
+(* HelloRetryRequest with a cookie, the library never sends one, and the     *)
+(* contract of the send handler gives the bytes of the message only). The    *)
+(* repair is an item of D1b-xv: the postcondition of the send contract of    *)
+(* the HelloRetryRequest gives tls_hrr_nocookie of the trace with the flight *)
+(* and the antecedents of the label lemmas up to S2N_IMW_L972 carry it; then *)
+(* this statement is no longer needed (it is the one place where the         *)
+(* assembled lemma uses it).                                                 *)
+let S2N_L972_HRR_NOCOOKIE_STMT =
+  let vs,body = strip_forall S2N_IMW_L972_STMT in
+  let ant,_ = dest_imp body in
+  let case = parse_term
+    "s2n_l972_case_a1 (t0:num) (m0:num) (e:tls_ev) (ct:num)" in
+  list_mk_forall(vs,mk_imp(mk_conj(ant,case),s2n_l972_hrr_premise));;
 let S2N_IMW_L972_A_STMT = s2n_l972_case_stmt "s2n_l972_case_a";;
 let S2N_IMW_L972_B_STMT = s2n_l972_case_stmt "s2n_l972_case_b";;
 let S2N_IMW_L972_C_STMT = s2n_l972_case_stmt "s2n_l972_case_c";;
 
 let () = if frees S2N_IMW_L972_A0_STMT <> [] ||
+            frees S2N_IMW_L972_A1_STMT <> [] ||
             frees S2N_IMW_L972_A2_STMT <> [] ||
+            frees S2N_L972_HRR_NOCOOKIE_STMT <> [] ||
             frees S2N_IMW_L972_A_STMT <> [] ||
             frees S2N_IMW_L972_B_STMT <> [] ||
             frees S2N_IMW_L972_C_STMT <> []
@@ -93,7 +132,9 @@ let () = if frees S2N_IMW_L972_A0_STMT <> [] ||
 (* the case lemmas: assumed here, proved in their own files (the files bind  *)
 (* the same names to the proved theorems)                                    *)
 let S2N_IMW_L972_A0 = assume_spec S2N_IMW_L972_A0_STMT;;
+let S2N_IMW_L972_A1 = assume_spec S2N_IMW_L972_A1_STMT;;
 let S2N_IMW_L972_A2 = assume_spec S2N_IMW_L972_A2_STMT;;
+let S2N_L972_HRR_NOCOOKIE = assume_spec S2N_L972_HRR_NOCOOKIE_STMT;;
 let S2N_IMW_L972_A = assume_spec S2N_IMW_L972_A_STMT;;
 let S2N_IMW_L972_B = assume_spec S2N_IMW_L972_B_STMT;;
 let S2N_IMW_L972_C = assume_spec S2N_IMW_L972_C_STMT;;
