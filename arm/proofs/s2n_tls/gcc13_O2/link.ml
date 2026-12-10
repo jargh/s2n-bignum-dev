@@ -764,6 +764,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_sh_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_sh_blind_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_sh_lift.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_l972_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_contracts_discharged_l972_statics.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_kept_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_kept_cfg_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_l972_blind1_proof.ml";;
