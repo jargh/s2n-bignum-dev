@@ -42,7 +42,7 @@ let S2N_IMW_L308_FIN_TAC (donep:bool) =
   let ht_eq = at `read (memory :> bytes32 (word_add conn (word 2028))) s =
                   word t0`
   and mn_eq = at `read (memory :> bytes32 (word_add conn (word 2032))) s =
-                  word (m0 + 1)`
+                  word m1`
   and sm_eq = at `read (memory :> bytes32 (word_add conn (word 2060))) s =
                   word 2` in
   let done_tm =
@@ -57,7 +57,7 @@ let S2N_IMW_L308_FIN_TAC (donep:bool) =
   DISCH_TAC THEN
   SUBGOAL_THEN
    `s2n_handshake_is_complete_gcc13_O2 (word 2) hs12 sm12
-      (val (word t0:int32)) (val (word (m0 + 1):int32)) <=>
+      (val (word t0:int32)) (val (word m1:int32)) <=>
     tls_in_done (s2n_prims_of H SEAL OPEN pub pt dh ptv SIGN dps) cfg gD`
    ASSUME_TAC THENL
    [REWRITE_TAC[s2n_handshake_is_complete_gcc13_O2] THEN
@@ -86,7 +86,7 @@ let S2N_IMW_L308_FIN_TAC (donep:bool) =
       THEN
     FIRST_ASSUM(fun th ->
       if concl th = `32 * LENGTH(tls_g_inp gD) +
-                     (32 - val(word(m0 + 1):int32)) < n`
+                     (32 - val(word m1:int32)) < n`
       then ACCEPT_TAC th else NO_TAC);
     ALL_TAC] THEN
   ENSURES_FINAL_STATE_TAC THEN CONJ_TAC THENL [ALL_TAC; S2N_IMW_FRAME_TAC] THEN
@@ -123,7 +123,7 @@ let S2N_IMW_L308_TAC =
   (* measure, the bound of the message number, the blindness of the         *)
   (* invariant                                                              *)
   SUBGOAL_THEN
-   `32 * LENGTH(tls_g_inp gD) + (32 - val(word(m0 + 1):int32)) < n`
+   `32 * LENGTH(tls_g_inp gD) + (32 - val(word m1:int32)) < n`
    ASSUME_TAC THENL
    [FIRST_ASSUM(fun th ->
       if concl th = `s2n_drv_measure conn gD (s0:armstate) < n`
@@ -131,17 +131,17 @@ let S2N_IMW_L308_TAC =
     REWRITE_TAC[s2n_drv_measure] THEN
     FIRST_ASSUM(fun e ->
       if concl e = `read (memory :> bytes32 (word_add conn (word 2032))) s0 =
-                    word (m0 + 1)` then REWRITE_TAC[e] else NO_TAC) THEN
+                    word m1` then REWRITE_TAC[e] else NO_TAC) THEN
     DISCH_THEN ACCEPT_TAC;
     ALL_TAC] THEN
-  SUBGOAL_THEN `val(word(m0 + 1):int32) < 32` ASSUME_TAC THENL
+  SUBGOAL_THEN `val(word m1:int32) < 32` ASSUME_TAC THENL
    [FIRST_ASSUM(fun th ->
       if concl th = `val(read (memory :> bytes32 (word_add conn (word 2032)))
                          s0) < 30`
       then MP_TAC th else NO_TAC) THEN
     FIRST_ASSUM(fun e ->
       if concl e = `read (memory :> bytes32 (word_add conn (word 2032))) s0 =
-                    word (m0 + 1)` then REWRITE_TAC[e] else NO_TAC) THEN
+                    word m1` then REWRITE_TAC[e] else NO_TAC) THEN
     ARITH_TAC;
     ALL_TAC] THEN
   MP_TAC(s2n_imw_spec S2N_IMW_ENV_BLIND_INV

@@ -61,6 +61,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_negotiate_impl_spec.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_imw_abs.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_hsl_defs.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_entry_event_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_advance_message_spec.ml";;
 
 let () = List.iter (fun n -> ignore(layout n))
   ["s2n_flush"; "s2n_handshake_write_header"; "s2n_handshake_finish_header";
@@ -1568,8 +1569,12 @@ let S2N_IMW_L944 = assume_spec S2N_IMW_L944_STMT;;
 (* message number, to the invariant; its code is that of offsets 972 to      *)
 (* 1036 of s2n_negotiate_impl): it ends at the test of the loop (offset 308) *)
 (* with the invariant of the absorbed message and the message number         *)
-(* advanced, at the error exit (offset 1040) with an error that is not of    *)
-(* the type blocked, or at a site of s2n_drv_ufail_sites (1012, 1024).       *)
+(* advanced (s2n_advance_message_next_gcc13_O2: by one, or by two when the   *)
+(* next entry of the row is the change_cipher_spec record of the client,     *)
+(* which the image skips: after the server's Finished of the type 35 and     *)
+(* after the server's change_cipher_spec record of the type 51), at the      *)
+(* error exit (offset 1040) with an error that is not of the type blocked,   *)
+(* or at a site of s2n_drv_ufail_sites (1012, 1024).                         *)
 let S2N_IMW_L972_STMT =
  `!pc imp hs12 sm12 sk cbw stackpointer returnaddress tlsb ea el ev ka kl
    conn blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf intr
@@ -1647,7 +1652,10 @@ let S2N_IMW_L972_STMT =
                           word t0 /\
                       read (memory :> bytes32 (word_add conn
                         (word s2n_connection__handshake__message_number))) s =
-                          word(m0 + 1) /\
+                          word(s2n_advance_message_next_gcc13_O2
+                                 (word 2) (word 0)
+                                 (val(word t0:int32))
+                                 (val(word m0:int32))) /\
                       read (memory :> bytes32 (word_add conn
                         (word s2n_connection__handshake__state_machine))) s =
                           word 2 /\
@@ -1715,7 +1723,7 @@ let S2N_IMW_L308_STMT =
    (ft_cv:int64->H->tls_ghost->armstate->bool)
    (ft_fin:int64->H->tls_ghost->armstate->bool)
    g x29_0 x19_0 x20_0 x21_0 x22_0 x23_0 x24_0 x25_0 x26_0 x27_0 x28_0 (n:num)
-    (gD:tls_ghost) (h2:H) (t0:num) (m0:num).
+    (gD:tls_ghost) (h2:H) (t0:num) (m1:num).
           s2n_srv_env_hyp pc imp sk 130960 cbw stackpointer tlsb ea el ev ka
             kl conn
             blocked io iol eloc fair_r fair_w recvf sendf rctx sctx inpf outpf
@@ -1746,7 +1754,7 @@ let S2N_IMW_L308_STMT =
                read (memory :> bytes32 (word_add conn
        (word s2n_connection__handshake__handshake_type))) s = word t0 /\
      read (memory :> bytes32 (word_add conn
-       (word s2n_connection__handshake__message_number))) s = word(m0 + 1) /\
+       (word s2n_connection__handshake__message_number))) s = word m1 /\
      read (memory :> bytes32 (word_add conn
        (word s2n_connection__handshake__state_machine))) s = word 2 /\
                s2n_drv_inv pc imp hs12 sm12 pkv ka kl mds mdr blkv aeadv cipv

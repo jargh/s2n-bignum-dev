@@ -139,9 +139,13 @@ let S2N_IMW_L944_STEP_TAC =
 
 let s2n_imw_l944_l972_il = s2n_imw_ilist S2N_IMW_L972 ["P",imwP];;
 
+(* the message number after the tail: the next entry of the row, which the   *)
+(* image advances to (it skips the change_cipher_spec record of the client)  *)
 let s2n_imw_l944_l308_il =
   s2n_imw_ilist S2N_IMW_L308
-   ["P",imwP; "gD",`s2n_imw_done gS`; "h2",`h2:H`];;
+   ["P",imwP; "gD",`s2n_imw_done gS`; "h2",`h2:H`;
+    "m1",`s2n_advance_message_next_gcc13_O2 (word 2) (word 0)
+            (val(word t0:int32)) (val(word m0:int32))`];;
 
 let s2n_imw_l944_l1040_il = s2n_imw_ilist S2N_IMW_L1040 ["P",imwP];;
 
