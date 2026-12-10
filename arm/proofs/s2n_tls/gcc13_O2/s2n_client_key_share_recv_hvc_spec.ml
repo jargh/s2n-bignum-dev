@@ -33,6 +33,11 @@
 (* (?vc), are the verdicts of the model: vc = MAP (\(g,k). V g k) ks. So the *)
 (* client's curve kept is the fold of the entries with the verdicts V.       *)
 (* The verdicts vk of the hybrid groups stay free.                           *)
+(* (5) When the policy has no hybrid group (nk = 0) the blobs of the         *)
+(* client's KEM group parameters and the slot of its KEM key are unchanged:  *)
+(* in the outcome of a connection that is not NULL, the existential of the   *)
+(* resources has the conjunct nk = 0 ==> cb1 = kb1 /\ cb2 = kb2 /\ cb3 = kb3 *)
+(* /\ kce = kce0 (the bytes 784 to 855 and 864 to 871 of the connection).    *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_recv_kv_spec.ml";;
@@ -71,6 +76,12 @@ let s2n_hvc_verdict_link =
     j < (nc:num) /\ LENGTH k = val((csz:num->byte) j)
     ==> ((ptv:num->byte list->bool) (val((cnid:num->int32) j)) k <=>
          (V:int16->byte list->bool) ((cid:num->int16) j) k)`;;
+
+(* the blobs of the client's KEM group parameters and the slot of its KEM   *)
+(* key are unchanged when the policy has no hybrid group                     *)
+let s2n_hvc_blobs_kept =
+ `(nk:num) = 0 ==> (cb1:num) = (kb1:num) /\ (cb2:num) = (kb2:num) /\
+                   (cb3:num) = (kb3:num) /\ (kce:int64) = (kce0:int64)`;;
 
 let s2n_hvc_modify (stmt:term) : term =
   let vs,bod = strip_forall stmt in
@@ -126,7 +137,16 @@ let s2n_hvc_modify (stmt:term) : term =
                                  (ks:(int16#byte list)list)`,r2))))))))
        else None)
     else None) con in
-  list_mk_forall(vs',mk_imp(ant2,con1));;
+  (* the blobs of the client's KEM group parameters in the resources *)
+  let con2 = s2n_hvc_replace_once "blobs" (fun t ->
+    if is_exists t &&
+       (try fst(dest_exists t) = `h':H` with Failure _ -> false)
+    then
+      (let vs,b = strip_exists t in
+       Some(list_mk_exists(vs,list_mk_conj(conjuncts b @
+                                          [s2n_hvc_blobs_kept]))))
+    else None) con1 in
+  list_mk_forall(vs',mk_imp(ant2,con2));;
 
 let S2N_CLIENT_KEY_SHARE_RECV_HVC_GCC13_O2_IMAGE_SUBROUTINE_CORRECT_STMT =
   s2n_hvc_modify

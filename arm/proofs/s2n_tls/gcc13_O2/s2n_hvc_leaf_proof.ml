@@ -15,7 +15,10 @@
 (*     (S2N_KT_GC_MONO), when the facts about the curves, the verdicts and   *)
 (*     the state of the connection that the inclusion of R in RS2 needs are  *)
 (*     hypotheses (the hypotheses of the generalized contract and the        *)
-(*     equations that tie its parameters to those of the summary).           *)
+(*     equations that tie its parameters to those of the summary). The last  *)
+(*     two conjuncts of RS2 at j = 2 (the KEM blobs and the slot of the KEM  *)
+(*     key are those of the entry) are the clause of the theorem for the     *)
+(*     policy without hybrid groups (nk = 0, a hypothesis of the instance).  *)
 (*  2. THE FACTS OF THE ENTRY that the hypotheses need, as ghost extraction  *)
 (*     lemmas: the contracts of AWS-LC and of the allocator of the model     *)
 (*     with the message carved out, the GOT slots, the curves of the         *)
@@ -416,6 +419,11 @@ let s2n_hvc_E : tactic =
     ASM_REWRITE_TAC[WORD_VAL];
     DISCH_TAC THEN ASM_REWRITE_TAC[WORD_VAL]];;
 
+(* the KEM blobs and the KEM key slot are those of the entry: the clause of *)
+(* the theorem for no hybrid group (nk = 0, substituted by s2n_hvc_subst)    *)
+
+let s2n_hvc_blobs : tactic = FIRST_ASSUM ACCEPT_TAC;;
+
 let s2n_hvc_rtac : tactic =
   s2n_hvc_subst THEN
   CONV_TAC(DEPTH_CONV BETA_CONV) THEN
@@ -433,7 +441,8 @@ let s2n_hvc_rtac : tactic =
            t = `rs_mdr:num->int64->num->(byte)list->bool`)) (concl tie)
       then MATCH_MP_TAC tie THEN FIRST_ASSUM ACCEPT_TAC else NO_TAC);
     s2n_hvc_kemz;
-    s2n_hvc_B; s2n_hvc_C; s2n_hvc_D; s2n_hvc_E];;
+    s2n_hvc_B; s2n_hvc_C; s2n_hvc_D; s2n_hvc_E;
+    s2n_hvc_blobs; s2n_hvc_blobs];;
 
 let S2N_HVC_INST = prove
  (S2N_HVC_INST_STMT,

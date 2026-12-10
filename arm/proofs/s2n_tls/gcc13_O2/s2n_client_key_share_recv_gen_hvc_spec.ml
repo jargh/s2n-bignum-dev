@@ -20,7 +20,10 @@
 (* is the library's for the curve of its code), and in the outcome of        *)
 (* success the verdicts vc of the library on the entries are the verdicts V  *)
 (* of the model: vc = MAP (\(g,k). V g k) ks, so that the curve kept is      *)
-(* s2n_key_share_curve of the entries with these verdicts.                   *)
+(* s2n_key_share_curve of the entries with these verdicts; and when the      *)
+(* policy has no hybrid group (nk = 0) the bytes of the blobs of the         *)
+(* client's KEM group parameters (784 to 855) and of its KEM key slot (864   *)
+(* to 871) are those of the entry (the relation R of the contract says it).  *)
 (* The statement is built from that of the gen kv spec by s2n_hvcg_modify    *)
 (* below, and the theorem is proved from that of the function                *)
 (* (S2N_CLIENT_KEY_SHARE_RECV_HVC_CALLEES_GCC13_O2_IMAGE_SUBROUTINE_CORRECT) *)
@@ -51,6 +54,13 @@ let s2n_hvcg_vc_hyps =
      kl (kv:num->int64->kex_obj option) (ko:num->K)`;
    `evp_pkey_paramgen_vc_contract pgf ea el ev 3072 ka kl
      (kv:num->int64->kex_obj option) (ko:num->K)`];;
+
+(* the bytes of the blobs and of the key slot are those of the entry *)
+let s2n_hvcg_blobs_kept =
+ `(nk:num) = 0
+  ==> s2n_elp_bytes_gcc13_O2 (c':num) 784 72 =
+      s2n_elp_bytes_gcc13_O2 (cc:num) 784 72 /\
+      s2n_elp_bytes_gcc13_O2 c' 864 8 = s2n_elp_bytes_gcc13_O2 cc 864 8`;;
 
 let s2n_hvcg_modify (stmt:term) : term =
   let vs,bod = strip_forall stmt in
@@ -91,7 +101,13 @@ let s2n_hvcg_modify (stmt:term) : term =
                                    (V:int16->byte list->bool) g k)
                                  (ks:(int16#byte list)list)`,rand t)))
     else None) con in
-  list_mk_forall(vs',mk_imp(ant2,con1));;
+  (* the blobs of the client's KEM group parameters are kept when nk = 0 *)
+  let con2 = s2n_hvc_replace_once "blobs" (fun t ->
+    if is_conj t &&
+       (try lhand t = s2n_cksgk_new with Failure _ -> false)
+    then Some(mk_conj(lhand t,mk_conj(s2n_hvcg_blobs_kept,rand t)))
+    else None) con1 in
+  list_mk_forall(vs',mk_imp(ant2,con2));;
 
 let S2N_CLIENT_KEY_SHARE_RECV_GEN_HVC_GCC13_O2_STMT =
   s2n_hvcg_modify S2N_CLIENT_KEY_SHARE_RECV_GEN_KV_GCC13_O2_STMT;;

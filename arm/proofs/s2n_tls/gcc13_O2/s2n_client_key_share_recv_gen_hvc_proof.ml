@@ -11,7 +11,7 @@
 (* s2n_client_key_share_recv_gen_kv_proof.ml (read it, its tactics are used  *)
 (* here) for the theorem of the function with the verdict                    *)
 (* (s2n_client_key_share_recv_hvc_spec.ml, an assumed spec here, and the     *)
-(* only hypothesis of the result). Three changes:                            *)
+(* only hypothesis of the result). Four changes:                             *)
 (*  - the theorem of the function is instantiated with the three new         *)
 (*    parameters (ptv, ssz, V); its contracts of AWS-LC with the verdict are *)
 (*    hypotheses of the instance, like the generic ones;                     *)
@@ -22,7 +22,11 @@
 (*    precondition of the theorem;                                           *)
 (*  - in the outcome of success the verdicts of the library on the entries   *)
 (*    are those of the model, vc = MAP (\(g,k). V g k) ks: a conjunct of the *)
-(*    postcondition of the theorem.                                          *)
+(*    postcondition of the theorem;                                          *)
+(*  - when there are no KEM entries (nk = 0), the three KEM blobs and the    *)
+(*    KEM key slot are unchanged: a conjunct of the postcondition of the     *)
+(*    theorem, which is the clause of the contract (the blobs are zero at    *)
+(*    the entry, and the clause of the theorem gives zero at the exit).      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_recv_gen_hvc_spec.ml";;
@@ -153,6 +157,94 @@ let S2N_HVCG_INSTANCE_TAC =
 (* contract; the success has the verdicts of the model as a conjunct.        *)
 (* ------------------------------------------------------------------------- *)
 
+(* The KEM blobs (72 bytes from 784) and the KEM key slot (8 bytes from 864) *)
+(* of the connection at the exit, from their reads, when the theorem says    *)
+(* that they are zero (as they are at the entry).                            *)
+
+let S2N_HVCG_BLOB24 = prove
+ (`!(conn:int64) k (s:armstate).
+     k + 24 <= 4280
+     ==> read (memory :> bytes(word_add conn (word k),24)) s =
+         s2n_elp_bytes_gcc13_O2 (read (memory :> bytes(conn,4280)) s) k 24`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(ISPECL [`conn:int64`; `4280`;
+                 `read (memory :> bytes(conn:int64,4280)) (s:armstate)`;
+                 `k:num`; `24`; `s:armstate`] S2N_ERGA_READ_BYTES) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  DISCH_THEN ACCEPT_TAC);;
+
+let S2N_HVCG_BYTES_SPLIT = prove
+ (`!y p k m.
+     s2n_elp_bytes_gcc13_O2 y p (k + m) =
+     s2n_elp_bytes_gcc13_O2 y p k +
+     2 EXP (8 * k) * s2n_elp_bytes_gcc13_O2 y (p + k) m`,
+  REWRITE_TAC[s2n_elp_bytes_gcc13_O2; LEFT_ADD_DISTRIB; EXP_ADD] THEN
+  REWRITE_TAC[MOD_MULT_MOD; DIV_DIV] THEN ARITH_TAC);;
+
+let S2N_HVCG_BLOBS72 = prove
+ (`!x:num.
+     s2n_elp_bytes_gcc13_O2 x 784 24 = 0 /\
+     s2n_elp_bytes_gcc13_O2 x 808 24 = 0 /\
+     s2n_elp_bytes_gcc13_O2 x 832 24 = 0
+     ==> s2n_elp_bytes_gcc13_O2 x 784 72 = 0`,
+  GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPECL [`x:num`; `784`; `24`; `48`] S2N_HVCG_BYTES_SPLIT) THEN
+  MP_TAC(SPECL [`x:num`; `808`; `24`; `24`] S2N_HVCG_BYTES_SPLIT) THEN
+  CONV_TAC(DEPTH_CONV NUM_ADD_CONV) THEN
+  ASM_REWRITE_TAC[MULT_CLAUSES; ADD_CLAUSES] THEN
+  REPEAT(DISCH_THEN SUBST1_TAC) THEN REWRITE_TAC[MULT_CLAUSES]);;
+
+let S2N_HVCG_B24_TAC k =
+  MP_TAC(SPECL [`conn:int64`; k; `s:armstate`] S2N_HVCG_BLOB24) THEN
+  ANTS_TAC THENL [ARITH_TAC; ALL_TAC] THEN
+  DISCH_THEN(fun th -> REWRITE_TAC[GSYM th]) THEN ASM_REWRITE_TAC[];;
+
+let S2N_HVCG_BLOBS_LEMMA = prove
+ (`!(conn:int64) (cc:num) (s:armstate) (cb1:num) (cb2:num) (cb3:num)
+    (kce:int64).
+     cb1 = 0 /\ cb2 = 0 /\ cb3 = 0 /\ kce = word 0 /\
+     read (memory :> bytes(word_add conn (word 784),24)) s = cb1 /\
+     read (memory :> bytes(word_add conn (word 808),24)) s = cb2 /\
+     read (memory :> bytes(word_add conn (word 832),24)) s = cb3 /\
+     read (memory :> bytes64(word_add conn (word 864))) s = kce /\
+     s2n_elp_bytes_gcc13_O2 cc 784 24 = 0 /\
+     s2n_elp_bytes_gcc13_O2 cc 808 24 = 0 /\
+     s2n_elp_bytes_gcc13_O2 cc 832 24 = 0 /\
+     s2n_elp_bytes_gcc13_O2 cc 864 8 = 0
+     ==> s2n_elp_bytes_gcc13_O2 (read (memory :> bytes(conn,4280)) s) 784 72 =
+         s2n_elp_bytes_gcc13_O2 cc 784 72 /\
+         s2n_elp_bytes_gcc13_O2 (read (memory :> bytes(conn,4280)) s) 864 8 =
+         s2n_elp_bytes_gcc13_O2 cc 864 8`,
+  REPEAT GEN_TAC THEN DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+  SUBGOAL_THEN `s2n_elp_bytes_gcc13_O2 cc 784 72 = 0` SUBST1_TAC THENL
+   [MATCH_MP_TAC S2N_HVCG_BLOBS72 THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  CONJ_TAC THENL
+   [MATCH_MP_TAC S2N_HVCG_BLOBS72 THEN REPEAT CONJ_TAC THENL
+     [S2N_HVCG_B24_TAC `784`; S2N_HVCG_B24_TAC `808`;
+      S2N_HVCG_B24_TAC `832`];
+    MP_TAC(ISPECL [`conn:int64`; `864`; `kce:int64`; `s:armstate`]
+                  S2N_CKSGK_FIELD8) THEN
+    ANTS_TAC THENL [CONJ_TAC THENL [ARITH_TAC; FIRST_ASSUM ACCEPT_TAC];
+                    ALL_TAC] THEN
+    DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
+    ASM_REWRITE_TAC[VAL_WORD_0]]);;
+
+(* The clause nk = 0 ==> the blobs and the slot are kept: from the clause of *)
+(* the theorem (the blobs and the slot read as zero) and the zero blobs at   *)
+(* the entry.                                                                *)
+
+let S2N_HVCG_BLOBS_TAC =
+  DISCH_TAC THEN
+  FIRST_ASSUM(fun th ->
+    if is_imp(concl th) && lhand(concl th) = `(nk:num) = 0` &&
+       can (find_term (fun t -> t = `kce:int64`)) (concl th)
+    then MP_TAC th else NO_TAC) THEN
+  ANTS_TAC THENL [FIRST_ASSUM ACCEPT_TAC; ALL_TAC] THEN
+  DISCH_THEN(MAP_EVERY ASSUME_TAC o CONJUNCTS) THEN
+  MATCH_MP_TAC S2N_HVCG_BLOBS_LEMMA THEN
+  MAP_EVERY EXISTS_TAC [`cb1:num`; `cb2:num`; `cb3:num`; `kce:int64`] THEN
+  REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;;
+
 let S2N_HVCG_FIELDS_TAC hrr k3 =
   EXISTS_TAC `ks:(int16#byte list)list` THEN EXISTS_TAC `vc:bool list` THEN
   EXISTS_TAC `vk:bool list` THEN
@@ -185,7 +277,9 @@ let S2N_HVCG_OK_TAC hrr k3 =
         CONJ_TAC THENL
          [MATCH_MP_TAC S2N_CKSGK_KEEPS THEN ASM_REWRITE_TAC[];
           CONJ_TAC THENL
-           [S2N_CKSGK_KEYS_TAC; S2N_HVCG_FIELDS_TAC hrr k3]]]]];;
+           [S2N_CKSGK_KEYS_TAC;
+            CONJ_TAC THENL
+             [S2N_HVCG_BLOBS_TAC; S2N_HVCG_FIELDS_TAC hrr k3]]]]]];;
 
 let S2N_HVCG_POST_TAC =
   X_GEN_TAC `s:armstate` THEN BETA_TAC THEN STRIP_TAC THEN

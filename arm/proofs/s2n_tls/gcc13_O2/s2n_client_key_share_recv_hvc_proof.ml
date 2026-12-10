@@ -20,6 +20,10 @@
 (* verdict V as well (the fold of the entries does not use it).              *)
 (* The theorem with the contracts of the callees discharged follows as for   *)
 (* the kv version, with the lemma of the decoder with the verdict.           *)
+(* The invariant has one more atom, s2n_hvck_bk: when there are no hybrid    *)
+(* groups (nk = 0) the client's KEM blobs and KEM key slot are those of the  *)
+(* entry (the clause of the postcondition); the paths of the groups (nk is   *)
+(* not 0) have no such fact to keep.                                         *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_key_share_recv_hvc_spec.ml";;
@@ -430,6 +434,49 @@ let S2N_HVCK_VER_ALL = prove
      (vc = MAP (\(g:int16,k:byte list). V g k) es) <=>
      s2n_hvck_ver V es (LENGTH es) vc`,
   REWRITE_TAC[s2n_hvck_ver; SUB_LIST_LENGTH] THEN MESON_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The client's KEM blobs and KEM key slot against those of the entry, as an *)
+(* atom as well: s2n_hvck_bk nk cb1 cb2 cb3 kce kb1 kb2 kb3 kce0 says that   *)
+(* with no hybrid group (nk = 0) they are unchanged. It holds at the entry   *)
+(* and for the blobs that a group changes (nk is not 0).                     *)
+(* ------------------------------------------------------------------------- *)
+
+let s2n_hvck_bk = new_definition
+ `s2n_hvck_bk (nk:num) (cb1:num) (cb2:num) (cb3:num) (kce:int64)
+              (kb1:num) (kb2:num) (kb3:num) (kce0:int64) <=>
+    (nk = 0 ==> cb1 = kb1 /\ cb2 = kb2 /\ cb3 = kb3 /\ kce = kce0)`;;
+
+let S2N_HVCK_BK_REFL = prove
+ (`!(nk:num) (a:num) (b:num) (c:num) (d:int64).
+     s2n_hvck_bk nk a b c d a b c d`,
+  REWRITE_TAC[s2n_hvck_bk]);;
+
+let S2N_HVCK_BK_NEW = prove
+ (`!(nk:num) (a:num) (b:num) (c:num) (d:int64)
+    (e:num) (f:num) (g:num) (h:int64).
+     ~(nk = 0) ==> s2n_hvck_bk nk a b c d e f g h`,
+  REWRITE_TAC[s2n_hvck_bk] THEN MESON_TAC[]);;
+
+(* A goal s2n_hvck_bk .. that a path leaves: it is an assumption, or the     *)
+(* case is that of the hybrid groups (nk is not 0).                          *)
+
+let S2N_HVCK_BK_TAC =
+  FIRST [FIRST_ASSUM ACCEPT_TAC;
+         MATCH_MP_TAC S2N_HVCK_BK_NEW THEN FIRST_ASSUM ACCEPT_TAC];;
+
+(* In the case nk = 0 the assumption s2n_hvck_bk nk .. as s2n_hvck_bk 0 ..: *)
+(* the simulation rewrites the goal with nk = 0, but not the assumptions.    *)
+
+let S2N_HVCK_BK0_TAC =
+  FIRST_ASSUM(fun bth ->
+    match strip_comb(concl bth) with
+      Const("s2n_hvck_bk",_),_ ->
+        FIRST_ASSUM(fun nth ->
+          if concl nth = `(nk:num) = 0`
+          then ASSUME_TAC(REWRITE_RULE[nth] bth)
+          else failwith "S2N_HVCK_BK0_TAC")
+    | _ -> failwith "S2N_HVCK_BK0_TAC");;
 
 (* ------------------------------------------------------------------------- *)
 (* Byte lists in memory (as in s2n_client_supported_groups_recv_proof.ml),   *)
@@ -2466,6 +2513,7 @@ let s2n_hvck_ex_part i =
     [s2n_hvck_hkeep_tm "hh"; s2n_hvck_pure_heap "hh";
      s2n_hvck_pure_kex "mm" "ce";
      s2n_hvck_pure_key i (s2n_hvck_ccf i) "mm" "ce";
+     "s2n_hvck_bk nk cb1 cb2 cb3 kce kb1 kb2 kb3 kce0";
      "s2n_hvck_ver (V:int16->byte list->bool) " ^
      "(es:(int16#byte list)list) (" ^ i ^ ") vc"]) ^ ")";;
 
@@ -4881,7 +4929,7 @@ let S2N_HVCK_RESPOST_TAC ws =
     MATCH_MP_TAC ENSURES_POSTCONDITION_THM THEN EXISTS_TAC q' THEN
     CONJ_TAC THENL
      [GEN_TAC THEN BETA_TAC THEN REWRITE_TAC[s2n_hvck_hkeep] THEN
-      S2N_HVCK_POST_IMP_TAC vs ws [];
+      S2N_HVCK_POST_IMP_TAC vs ws [GSYM s2n_hvck_bk; S2N_HVCK_BK_REFL];
       ALL_TAC]);;
 
 let S2N_HVCK_HKEEP_SETUP_GEN_TAC lab cf lt =
@@ -5347,7 +5395,7 @@ let S2N_HVCK_ENTRY_TAC =
     `kb3:num`; `ce0:int64`; `kce0:int64`]
    [SUB_LIST_CLAUSES; LENGTH; s2n_key_share_zip_gcc13_O2;
     s2n_key_share_curve_gcc13_O2; s2n_key_share_kem_gcc13_O2;
-    S2N_HVCK_VER_0] THEN
+    S2N_HVCK_VER_0; S2N_HVCK_BK_REFL] THEN
   S2N_HVCK_KEEP_TAC THEN
   S2N_HVCK_HEAD0_TAC (RULE_ASSUM_TAC(REWRITE_RULE[WORD_ADD_0])) THEN
   S2N_FINAL_TAC THEN
@@ -6269,7 +6317,7 @@ let S2N_HVCK_RFREE_END_TAC =
       DISCH_TAC] THEN
     S2N_HVCK_EXFIN_TAC
      [`APPEND (vc:bool list) [bc]`; `APPEND (vk:bool list) [bk]`; h'; m'';
-      cr 784; cr 808; cr 832; ce; kr] [S2N_HVCK_VER_STEP]);;
+      cr 784; cr 808; cr 832; ce; kr] [S2N_HVCK_VER_STEP; S2N_HVCK_BK_NEW]);;
 
 
 
@@ -6693,6 +6741,7 @@ let S2N_HVCK_KEMSEG_TAC =
    [SUBGOAL_THEN `m2 = 0` ASSUME_TAC THENL
      [UNDISCH_TAC `m2 <= nk` THEN ASM_REWRITE_TAC[] THEN ARITH_TAC;
       ALL_TAC] THEN
+    S2N_HVCK_BK0_TAC THEN
     S2N_HVCK_C0_TAC THEN S2N_HVCK_INVF_TAC THEN
     S2N_HVCK_KEEP_TAC THEN ENSURES_INIT_TAC "s0" THEN
     ARM_STEPS_TAC s2n_hvck_ex [1] THEN
@@ -6718,8 +6767,11 @@ let S2N_HVCK_KEMSEG_TAC =
         CONJ_TAC] THENL
        [S2N_HVCK_KEM_ITERS_TAC;
         S2N_HVCK_KEM_FINAL_TAC S2N_HVCK_KPARSE_TAC]]]) THEN
-  (* the verdicts of the entries so far, for the next iteration *)
-  TRY(MATCH_MP_TAC S2N_HVCK_VER_STEP THEN ASM_REWRITE_TAC[] THEN NO_TAC);;
+  (* the verdicts of the entries so far, for the next iteration, and the    *)
+  (* blobs of the entry: the atoms that the paths leave                      *)
+  TRY(FIRST [MATCH_MP_TAC S2N_HVCK_VER_STEP THEN ASM_REWRITE_TAC[] THEN
+             NO_TAC;
+             S2N_HVCK_BK_TAC]);;
 
 let S2N_HVCK_BODY_TAC =
   X_GEN_TAC `i:num` THEN STRIP_TAC THEN S2N_HVCK_EXPRE_TAC THEN
