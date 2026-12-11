@@ -170,7 +170,7 @@ let S2N_MP_PE_NOTBIT_TAC =
 let S2N_MP_PE_KBL_TAC =
 W(fun (asl,w) ->
   let kbl = REWRITE_RULE[s2n_hsl_blind]
-    (MP (SPEC_ALL S2N_MP_KBLIND)
+    (MP (SPEC_ALL S2N_MP_KBLIND2)
        (end_itlist CONJ
          [s2n_mp_asm_p asl (fun c -> s2n_mp_hd c = "s2n_srv_env_hyp");
           s2n_mp_asm asl `(heap_repr:H->armstate->bool) (h:H) (s:armstate)`;

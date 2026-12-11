@@ -965,19 +965,6 @@ let S2N_MP_DONE_ABS = prove
 (* Pure lemmas of the tail of the pass that processes a whole message.       *)
 (* ------------------------------------------------------------------------- *)
 
-(* once the message u is in the trace nothing of the handshake bytes of the *)
-(* records read is left over (the precondition of s2n_finish_read) *)
-
-let S2N_MP_FR_HB = prove
- (`!P cfg (g:tls_ghost) (u:byte list) st.
-     tls_view_mid P cfg (tls_g_ss g) (tls_g_tr g) (tls_g_ri g) (tls_g_ro g)
-       (tls_g_R g) (tls_g_rest g) (tls_g_S g) u st F
-     ==> tls_hb (APPEND (tls_g_tr g) [EvMsg T u]) (tls_g_ri g) = []`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[tls_view_mid] THEN STRIP_TAC THEN
-  MATCH_MP_TAC TLS_HB_OF_SPLIT THEN
-  ASM_REWRITE_TAC[TLS_EV_RECV_MSGS_APPEND; tls_ev_recv_msgs; COND_CLAUSES;
-                  TLS_ITLIST_APPEND_SNOC; APPEND_NIL]);;
-
 (* the bytes of a list of regions that a frame does not contain are kept     *)
 
 let S2N_MP_FRAME_BYTELIST = prove
@@ -1128,17 +1115,9 @@ let S2N_MP_KEEPV_AT_TAC sbn =
 
 (* ------------------------------------------------------------------------- *)
 (* The call of s2n_finish_read after a receive handler that succeeded: the   *)
-(* instance of its contract (S2N_HSL_FINISH_READ_CONTRACT) for the message   *)
-(* of the pass, as the ens of S2N_MP_CALL_HEAP2.                             *)
+(* facts of the state before the call (the instance of the contract is in    *)
+(* s2n_mp_lib_09.ml).                                                        *)
 (* ------------------------------------------------------------------------- *)
-
-let S2N_MP_FR_HB_EX = prove
- (`!P cfg (g:tls_ghost) (u:byte list).
-     (?st. tls_view_mid P cfg (tls_g_ss g) (tls_g_tr g) (tls_g_ri g)
-             (tls_g_ro g) (tls_g_R g) (tls_g_rest g) (tls_g_S g) u st F)
-     ==> tls_hb (APPEND (tls_g_tr g) [EvMsg T u]) (tls_g_ri g) = []`,
-  REPEAT GEN_TAC THEN DISCH_THEN(X_CHOOSE_THEN `st:tls_server_state`
-    (ACCEPT_TAC o MATCH_MP S2N_MP_FR_HB)));;
 
 (* bit 8 of the first word of the connection is bit 0 of its second byte    *)
 
@@ -1151,52 +1130,6 @@ let S2N_MP_BIT8_OF_BYTE1 = prove
               el 4 (CONJUNCTS READ_MEMORY_BYTESIZED_SPLIT)] THEN
   REWRITE_TAC[WORD_ADD_0] THEN
   CONV_TAC WORD_BLAST);;
-
-let s2n_mp_fr_contract =
-  REWRITE_RULE[s2n_hs_finish_read_contract]
-    (MP (INST [`130624`,`n:num`] (SPEC_ALL S2N_HSL_FINISH_READ_CONTRACT))
-        (EQT_ELIM(NUM_REDUCE_CONV `2080 <= 130624`)));;
-
-let s2n_mp_fr_ens asl sc =
-  let hr = snd(find (fun (_,th) -> match concl th with
-      Comb(Comb(Var("heap_repr",_),_),s) -> s = sc | _ -> false) asl) in
-  let h' = rand(rator(concl hr)) in
-  let m = `APPEND (hb:byte list) d` in
-  let gF = `TlsGhost (tls_g_ss (g:tls_ghost)) (tls_g_tr g)
-              [EvMsg T (APPEND (hb:byte list) d)] (tls_g_ri g) (tls_g_ro g)
-              (tls_g_R g) (tls_g_rest g) (tls_g_S g) (tls_g_inp g)` in
-  let ra = vsubst [sc,`s:armstate`] `read X30 s` in
-  let sp' = `word_sub stackpointer (word 96):int64` in
-  let inst = REWRITE_RULE S2N_MP_GHOST_FIELDS
-    (SPECL [sp'; ra; h'; gF; m]
-       (INST [s2n_mp_prims,`P:tls_prims`] s2n_mp_fr_contract)) in
-  (* the environment of the callee *)
-  let envsub =
-    let th = INST [`130720`,`w:num`] (SPEC_ALL S2N_MP_ENV_SUB) in
-    let get c =
-      if c = `96 <= 130720` then EQT_ELIM(NUM_REDUCE_CONV c)
-      else if c = `cbw <= 130720 - 96` then
-        MP (SPEC `cbw:num` (ARITH_RULE `!c. c <= 120000 ==> c <= 130720 - 96`))
-           (s2n_mp_asm asl `cbw <= 120000`)
-      else if c = `96 <= val (stackpointer:int64)` then
-        MP (SPECL [`sk:num`; `val (stackpointer:int64)`]
-              (ARITH_RULE `!a b. a + 130720 <= b ==> 96 <= b`))
-           (s2n_mp_asm asl `sk + 130720 <= val (stackpointer:int64)`)
-      else s2n_mp_asm asl c in
-    CONV_RULE(DEPTH_CONV NUM_SUB_CONV)
-      (MP th (end_itlist CONJ (map get (conjuncts(fst(dest_imp(concl th)))))))
-        in
-  let frhb = MP (SPECL [s2n_mp_prims; `cfg:tls_cfg`; `g:tls_ghost`;
-                        `APPEND (hb:byte list) d`] S2N_MP_FR_HB_EX)
-                (s2n_mp_asm_p asl (fun c -> is_exists c &&
-                   has_const_named "tls_view_mid" c)) in
-  let known = [envsub; frhb] in
-  let get c =
-    try find (fun th -> concl th = c) known with Failure _ ->
-    try s2n_mp_asm asl c with Failure _ ->
-    if is_eq c && lhand c = rand c then REFL (lhand c) else
-    failwith ("s2n_mp_fr_ens: missing " ^ string_of_term c) in
-  MP inst (end_itlist CONJ (map get (conjuncts(fst(dest_imp(concl inst))))));;
 
 (* before the call: the facts that the contract asks about the state, in the *)
 (* forms of the instance (the invariant of the call for the ghost state with *)
@@ -1256,10 +1189,3 @@ let S2N_MP_UNMAP_FRAMES_TAC =
   RULE_ASSUM_TAC(fun th ->
     if maychange_term(concl th)
     then BETA_RULE(PURE_REWRITE_RULE[MAP] th) else th);;
-
-let S2N_MP_FR_RUN k =
-  W(fun (asl,w) ->
-    let sc = s2n_mp_cur_s w in
-    let ens = s2n_mp_fr_ens asl sc in
-    S2N_MP_DROP_WST_TAC THEN S2N_MP_UNMAP_FRAMES_TAC THEN
-    S2N_MP_PRECALL_CLEAN_TAC THEN S2N_MP_CALL_HEAP2 S2N_MP_EXEC ens k);;
