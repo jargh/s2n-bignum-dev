@@ -83,7 +83,7 @@ let S2N_IMX_SLOT_LOCAL = prove
 (* region of the callbacks, the image, the data of the image, the first      *)
 (* byte and the first page, the region of the events: both forms of the      *)
 (* first page, so that the proof does not depend on which the lift states)  *)
-let S2N_IMX_LOCAL_APART_TAC =
+let S2N_IMW928_LOCAL_APART_TAC =
   SUBGOAL_THEN
    `nonoverlapping (word_sub stackpointer (word(sk + 130960)):int64,
                     sk + 130960) (word 0:int64,1)` ASSUME_TAC THENL
@@ -110,7 +110,7 @@ let S2N_IMX_LOCAL_APART_TAC =
     `(word 0:int64),1`; `(word 0:int64),4096`; `(ea:int64),(el:num)`];;
 
 (* ... and from the regions of the allocator *)
-let S2N_IMX_LOCAL_REGIONS_TAC =
+let S2N_IMW928_LOCAL_REGIONS_TAC =
   SUBGOAL_THEN
    `ALL (nonoverlapping (word_add (word_sub stackpointer (word 128))
                                   (word 120):int64,4)) regions`
@@ -246,7 +246,7 @@ let S2N_IMX_CT_TAC =
     ALL_TAC];;
 
 (* the measure in numeric form, before the steps *)
-let S2N_IMX_MEAS_TAC =
+let S2N_IMW928_MEAS_TAC =
   SUBGOAL_THEN `32 * LENGTH(tls_g_inp g1) + (32 - val(word m0:int32)) = n`
     ASSUME_TAC THENL
    [FIRST_ASSUM(fun th ->
@@ -294,7 +294,7 @@ let S2N_IMX_L928_CALL_TAC =
   S2N_IMW_ENV_AT 130832 128 THEN
   SUBGOAL_THEN `4368 + cbw <= 130832` ASSUME_TAC THENL
    [ASM_ARITH_TAC; ALL_TAC] THEN
-  S2N_IMX_LOCAL_APART_TAC THEN S2N_IMX_LOCAL_REGIONS_TAC THEN
+  S2N_IMW928_LOCAL_APART_TAC THEN S2N_IMW928_LOCAL_REGIONS_TAC THEN
   S2N_IMX_CT_TAC THEN
   SUBGOAL_THEN `read (W1 :> bottom_16 :> bottom_8) s4 = word ct:byte`
     ASSUME_TAC THENL
@@ -314,7 +314,7 @@ let S2N_IMX_L928_CALL_TAC =
 
 let S2N_IMX_L928_PRE_TAC =
   S2N_IMW_LAB_START_TAC THEN S2N_IMW_FACTS_TAC THEN S2N_IMW_APART_TAC THEN
-  S2N_IMW_ENV_ASSUME_TAC THEN S2N_IMX_MEAS_TAC THEN S2N_IMX_BLIND_TAC THEN
+  S2N_IMW_ENV_ASSUME_TAC THEN S2N_IMW928_MEAS_TAC THEN S2N_IMX_BLIND_TAC THEN
   S2N_IMX_L928_CALL_TAC;;
 
 (* ------------------------------------------------------------------------- *)
