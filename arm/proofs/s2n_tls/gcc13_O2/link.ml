@@ -844,6 +844,7 @@ needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_kept_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_server_key_share_send_gen_kept_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_extension_list_send_jgen_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_client_hello_recv_gen_proof.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/toplevel_runs_closed.ml";;
 
 let S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CALCULATE_STACKTRACE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
@@ -2196,6 +2197,30 @@ let S2N_EXTENSION_LIST_SEND_JGEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
    S2N_EXTENSION_LIST_SEND_JGEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
 let S2N_CLIENT_HELLO_RECV_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
   relative_close S2N_CLIENT_HELLO_RECV_GEN_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+
+(* ------------------------------------------------------------------------- *)
+(* The theorem of the project: the statement of the function s2n_negotiate,  *)
+(* closed (every callee, lemma and driver proved, none assumed), and with it *)
+(* the runs of toplevel_stmt.ml (S2N_RUNS_CLOSED_NEG, toplevel_runs_closed.  *)
+(* ml). Its antecedents are the named hypotheses of the statement only.      *)
+(* ------------------------------------------------------------------------- *)
+
+let S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT =
+  relative_close S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+
+let S2N_NEGOTIATE_RUNS_CLOSED =
+  MP S2N_RUNS_CLOSED_NEG S2N_NEGOTIATE_GCC13_O2_IMAGE_SUBROUTINE_CORRECT;;
+
+let () =
+  Printf.printf "FINAL S2N_NEGOTIATE_RUNS_CLOSED: %d hypotheses, %d free \
+                 variables, conclusion as stated: %b\n%!"
+    (length (hyp S2N_NEGOTIATE_RUNS_CLOSED))
+    (length (frees (concl S2N_NEGOTIATE_RUNS_CLOSED)))
+    (aconv (concl S2N_NEGOTIATE_RUNS_CLOSED) S2N_RUNS_CLOSED_NEG_STMT);
+  if hyp S2N_NEGOTIATE_RUNS_CLOSED <> [] ||
+     frees (concl S2N_NEGOTIATE_RUNS_CLOSED) <> [] ||
+     not (aconv (concl S2N_NEGOTIATE_RUNS_CLOSED) S2N_RUNS_CLOSED_NEG_STMT)
+  then failwith "S2N_NEGOTIATE_RUNS_CLOSED is not closed";;
 
 relative_report ();;
 
