@@ -45,10 +45,3 @@ let s2n_hsl_ch_esd2_tac antpre dhx pfa stmt =
            dh10 :: pfa_th :: dhx_facts)) ant) THEN
   MAP_EVERY EXISTS_TAC (s2n_hsl_ch_chosen @ s2n_hsl_ch_map_vars) THEN
   REPEAT CONJ_TAC THEN FIRST_ASSUM ACCEPT_TAC;;
-
-let S2N_HSL_CH_ESD2 =
-  let th = prove(S2N_HSL_CH_ESD2_STMT,
-             s2n_hsl_ch_esd2_tac (S2N_HSL_CH_CHR_ANTPRE ())
-               (S2N_HSL_CH_DHX ()) (S2N_HSL_CH_PFA ())
-               S2N_HSL_CH_ESD2_STMT) in
-  fun () -> th;;

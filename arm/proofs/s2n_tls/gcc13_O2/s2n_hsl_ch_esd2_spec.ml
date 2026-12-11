@@ -44,6 +44,3 @@ let S2N_HSL_CH_ESD2_STMT =
        list_mk_exists(s2n_hsl_ch_chosen @ s2n_hsl_ch_map_vars,
          list_mk_conj (s2n_hsl_ch_esd_hyps_sub @ [s2n_hsl_ch_esd_p_s] @
                        s2n_hsl_ch_esd2_extra))));;
-
-let S2N_HSL_CH_ESD2 =
-  let th = assume_spec S2N_HSL_CH_ESD2_STMT in fun () -> th;;

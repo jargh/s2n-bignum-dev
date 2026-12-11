@@ -5842,22 +5842,8 @@ let s2n_hsl_ch_es_groups_thms () =
     "EA05",S2N_HSL_CH_EA05; "EA06",S2N_HSL_CH_EA06;
     "EA13",S2N_HSL_CH_EA13];;
 
-let S2N_HSL_CH_CHR_ANTPRE =
-  let th = prove(S2N_HSL_CH_CHR_ANTPRE_STMT,
-             s2n_hsl_ch_chr_antpre_tac (s2n_hsl_ch_chr_groups ())
-               (S2N_HSL_CH_CB ()) (S2N_HSL_CH_MAPEX ())
-               S2N_HSL_CH_CHR_ANTPRE_STMT) in
-  fun () -> th;;
-
 let S2N_HSL_CH_ES_ANTPRE =
   let th = prove(S2N_HSL_CH_ES_ANTPRE_STMT,
              s2n_hsl_ch_es_antpre_tac (s2n_hsl_ch_es_groups_thms ())
                S2N_HSL_CH_ES_ANTPRE_STMT) in
-  fun () -> th;;
-
-let S2N_HSL_CH_ESD =
-  let th = prove(S2N_HSL_CH_ESD_STMT,
-             s2n_hsl_ch_esd_tac (S2N_HSL_CH_CHR_ANTPRE ())
-               (S2N_HSL_CH_DHX ()) (S2N_HSL_CH_PFA ())
-               S2N_HSL_CH_ESD_STMT) in
   fun () -> th;;

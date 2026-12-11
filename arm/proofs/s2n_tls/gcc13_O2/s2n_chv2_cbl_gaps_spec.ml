@@ -49,8 +49,10 @@ let S2N_CHV2_GAP_ACT_STMT =
   s2n_hsl_ch_mk_lemma []
    [`s2n_elp_bytes_gcc13_O2 c0e s2n_connection__actual_protocol_version 1 =
      34`];;
-let S2N_CHV2_GAP_ACT = let th = assume_spec S2N_CHV2_GAP_ACT_STMT in
-                       fun () -> th;;
+(* retired: the dumps of the image refute it (see s2n_chv2_cbl_rs2_spec.ml, *)
+(* S2N_CHV2_GAP_APV), and the proofs that used it are no longer in the link *)
+let S2N_CHV2_GAP_ACT : unit -> thm =
+  fun () -> failwith "S2N_CHV2_GAP_ACT: retired";;
 
 let S2N_CHV2_GAP_SN_STMT =
   s2n_hsl_ch_mk_lemma []
@@ -64,8 +66,9 @@ let S2N_CHV2_GAP_SN_STMT =
                       ~(h = []) /\ LENGTH h < 256
                       ==> word(s2n_elp_bytes_gcc13_O2 c0e 2128 1):byte =
                           HD h)`];;
-let S2N_CHV2_GAP_SN = let th = assume_spec S2N_CHV2_GAP_SN_STMT in
-                      fun () -> th;;
+(* retired with the old leaf 0 (the lemmas of the variant RS2 do not use it) *)
+let S2N_CHV2_GAP_SN : unit -> thm =
+  fun () -> failwith "S2N_CHV2_GAP_SN: retired";;
 
 let S2N_CHV2_GAP_KP_STMT =
   s2n_hsl_ch_mk_lemma []
@@ -100,5 +103,7 @@ let () =
   if frees S2N_CHV2_CASE_KS_STMT <> [] || frees S2N_CHV2_GAP_KP_STMT <> []
   then failwith "s2n_chv2_cbl_gaps: free variables in a statement";;
 
-let S2N_CHV2_CASE_KS_LEMMA =
-  let th = assume_spec S2N_CHV2_CASE_KS_STMT in fun () -> th;;
+(* retired with the old leaf 0: the key share case of the variant RS2 is   *)
+(* S2N_CHV2_CASE_HVC of s2n_chv2_cbl_rs2_proof.ml                            *)
+let S2N_CHV2_CASE_KS_LEMMA : unit -> thm =
+  fun () -> failwith "S2N_CHV2_CASE_KS_LEMMA: retired";;

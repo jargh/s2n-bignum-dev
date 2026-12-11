@@ -842,14 +842,8 @@ let S2N_HSL_CH_EA13 = let th = assume_spec (s2n_hsl_ch_stmt "EA13") in
 
 let S2N_HSL_CH_MAPEX = let th = assume_spec S2N_HSL_CH_MAPEX_STMT in
                        fun () -> th;;
-let S2N_HSL_CH_CB = let th = assume_spec S2N_HSL_CH_CB_STMT in
-                    fun () -> th;;
 let S2N_HSL_CH_DHX = let th = assume_spec S2N_HSL_CH_DHX_STMT in
                      fun () -> th;;
 
-let S2N_HSL_CH_CHR_ANTPRE =
-  let th = assume_spec S2N_HSL_CH_CHR_ANTPRE_STMT in fun () -> th;;
 let S2N_HSL_CH_ES_ANTPRE =
   let th = assume_spec S2N_HSL_CH_ES_ANTPRE_STMT in fun () -> th;;
-let S2N_HSL_CH_ESD = let th = assume_spec S2N_HSL_CH_ESD_STMT in
-                     fun () -> th;;

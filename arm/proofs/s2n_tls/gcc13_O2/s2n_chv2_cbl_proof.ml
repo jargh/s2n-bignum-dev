@@ -2342,11 +2342,6 @@ let S2N_CHV2_CBL13 =
   let th = prove(S2N_CHV2_CBL13_STMT, S2N_CHV2_CBL13_TAC) in
   fun () -> th;;
 
-let S2N_CHV2_CBL0 =
-  let th = prove(S2N_CHV2_CBL0_STMT,
-    S2N_CHV2_CBL0_TAC_WITH (map S2N_CHV2_CBL0_CASE (0--19))) in
-  fun () -> th;;
-
 let s2n_chv2_cb_base_hh hh =
   CONJ (CONJUNCT1 hh) (CONJUNCT1(CONJUNCT2 hh));;
 
@@ -2357,16 +2352,3 @@ let s2n_chv2_cb_apply (lem:unit->thm) (hh:thm) : thm =
   let th = SPEC_ALL (lem ()) in
   try MP th hh
   with Failure _ -> MP th (s2n_chv2_cb_base_hh hh);;
-
-let S2N_HSL_CH_CB =
-  let th = prove(S2N_HSL_CH_CB_STMT,
-    REPEAT GEN_TAC THEN DISCH_TAC THEN
-    (fun (asl,w) ->
-      let hh = snd(hd asl) in
-      let ls = map (fun lem -> s2n_chv2_cb_apply lem hh)
-                [S2N_CHV2_CBL0; S2N_CHV2_CBL1; S2N_CHV2_CBL2;
-                 S2N_CHV2_CBL3; S2N_CHV2_CBL4] in
-      let kt = CONJUNCTS(s2n_chv2_cb_apply S2N_KT_INST_KT hh) in
-      let l13 = s2n_chv2_cb_apply S2N_CHV2_CBL13 hh in
-      ACCEPT_TAC (end_itlist CONJ (ls @ kt @ [l13])) (asl,w))) in
-  fun () -> th;;

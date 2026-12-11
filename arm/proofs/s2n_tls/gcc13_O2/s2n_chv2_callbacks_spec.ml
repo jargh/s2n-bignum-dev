@@ -63,8 +63,10 @@ let S2N_CHV2_CBL3_STMT = el 3 S2N_CHV2_CBL_STMTS;;
 let S2N_CHV2_CBL4_STMT = el 4 S2N_CHV2_CBL_STMTS;;
 let S2N_CHV2_CBL13_STMT = el 5 S2N_CHV2_CBL_STMTS;;
 
-let S2N_CHV2_CBL0 = let th = assume_spec S2N_CHV2_CBL0_STMT in
-                    fun () -> th;;
+(* retired: the leaf 0 of the old summary is proved no more (the variant     *)
+(* RS2 has its own, S2N_CHV2_CBL0_RS2 of s2n_chv2_cbl_rs2_spec.ml)           *)
+let S2N_CHV2_CBL0 : unit -> thm =
+  fun () -> failwith "S2N_CHV2_CBL0: retired";;
 let S2N_CHV2_CBL1 = let th = assume_spec S2N_CHV2_CBL1_STMT in
                     fun () -> th;;
 let S2N_CHV2_CBL2 = let th = assume_spec S2N_CHV2_CBL2_STMT in
