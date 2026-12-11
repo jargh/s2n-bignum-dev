@@ -19,12 +19,6 @@
 (*    the digest group and of the AEAD group): the decrypt functions of the  *)
 (*    AEAD ciphers meet the contract of s2n_record_parse_aead for the open   *)
 (*    of AWS-LC.                                                             *)
-(*  - S2N_RRT_AEAD_KEEPS: the tie of the decoder ao of the AEAD group in     *)
-(*    s2n_lib_ties lacks the private key objects pkv, the signing contexts  *)
-(*    scv and sko of AWS-LC (true of the library: an AEAD call does not      *)
-(*    touch them): until the tie has them (the change of the environment of  *)
-(*    the windows), this is the consequence of the ties that the record      *)
-(*    layer needs to keep the configuration after a protected record.        *)
 (*  - the contract of the default clock for the clock callback of the       *)
 (*    configuration, at the environment of the driver, is not assumed any    *)
 (*    more: with the repaired clock contract (its GOT slot cgf as a state    *)
@@ -70,15 +64,6 @@ let S2N_RRT_AEAD_CHACHA_STMT =
           (word(pc + s2n_aead_chacha20_poly1305_decrypt)) 4096 pc tga opf
           tlsb ea el ev ka kl aeadv blkv cipv ko OPEN`;;
 
-let S2N_RRT_AEAD_KEEPS_STMT =
- `!mdr mo aeadv blkv cipv ao kv kko pkv scv sko xv xo dhv dho rko ro.
-    s2n_lib_ties mdr (mo:num->K) aeadv blkv cipv (ao:num->L) kv
-                 (kko:num->M) pkv scv (sko:num->N) xv (xo:num->X) dhv
-                 (dho:num->D) (rko:num->R) (ro:num->Q)
-    ==> !m1 m2. ao m1 = ao m2
-                ==> pkv m1 = pkv m2 /\ scv m1 = scv m2 /\ sko m1 = sko m2`;;
-
 let S2N_RRT_BLINDING_EK = assume_spec S2N_RRT_BLINDING_EK_STMT;;
 let S2N_RRT_AEAD_AESGCM = assume_spec S2N_RRT_AEAD_AESGCM_STMT;;
 let S2N_RRT_AEAD_CHACHA = assume_spec S2N_RRT_AEAD_CHACHA_STMT;;
-let S2N_RRT_AEAD_KEEPS = assume_spec S2N_RRT_AEAD_KEEPS_STMT;;

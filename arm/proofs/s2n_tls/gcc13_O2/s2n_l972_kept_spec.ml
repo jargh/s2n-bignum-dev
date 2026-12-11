@@ -9,9 +9,10 @@
 (* HelloRetryRequest, the ServerHello, the EncryptedExtensions, the          *)
 (* Certificate, the CertificateVerify, the Finished) and for the change_     *)
 (* cipher_spec record, and the lemma that they are blind to the regions that *)
-(* the tail writes (S2N_L972_KBLIND0, ASSUMED: to be proved with the         *)
-(* agreement framework of s2n_inv_agree.ml and s2n_hfrk_gen.ml, a zone for   *)
-(* these regions, as S2N_HFR_KBLIND of s2n_hsl_finish_read_kept_spec.ml is). *)
+(* the tail writes (S2N_L972_KBLIND0_STMT, no longer assumed: the repaired   *)
+(* statement S2N_L972K_BLIND0 of s2n_l972k_spec.ml is the one that the       *)
+(* chain uses and proves, with the agreement framework of s2n_inv_agree.ml   *)
+(* and s2n_hfrk_gen.ml and a zone for these regions).                        *)
 (*                                                                           *)
 (* The tail writes (s2n_l972_W, the union over the cases): the stack window  *)
 (* of the iteration, the thread-local block, AWS-LC's region, errno, the     *)
@@ -187,5 +188,4 @@ let () = if frees S2N_L972_KBLIND0_STMT <> [] ||
             frees S2N_L972_KBLIND0_CFG_STMT <> []
          then failwith "S2N_L972_KBLIND0_STMT: free variables";;
 
-let S2N_L972_KBLIND0 = assume_spec S2N_L972_KBLIND0_STMT;;
 let S2N_L972_KBLIND0_CFG = assume_spec S2N_L972_KBLIND0_CFG_STMT;;
