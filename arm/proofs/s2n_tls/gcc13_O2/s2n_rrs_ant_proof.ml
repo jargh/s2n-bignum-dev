@@ -22,6 +22,7 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_ant_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrs_head_extra_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_lemmas.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_pure.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_assumed_spec.ml";;

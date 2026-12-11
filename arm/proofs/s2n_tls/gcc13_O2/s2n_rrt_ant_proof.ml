@@ -34,11 +34,13 @@
 (*    configuration and the crypto parameters carved out (H46 to H48, P98,   *)
 (*    P99, H58) and the GOT slots and statics (P61 to P94).                  *)
 (*  - the facts that the head invariant does not give come from the          *)
-(*    assumed statement S2N_RRT_HEAD_EXTRA (with its witnesses): the         *)
-(*    proof chooses the witnesses and uses its conjuncts.                    *)
+(*    statement S2N_RRT_HEAD_EXTRA (with its witnesses, proved from the      *)
+(*    head invariant in s2n_rrt_head_extra_proof.ml): the proof chooses the  *)
+(*    witnesses and uses its conjuncts.                                      *)
 (* ========================================================================= *)
 
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_stmts_spec.ml";;
+needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_head_extra_proof.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_lemmas.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_pure.ml";;
 needs "arm/proofs/s2n_tls/gcc13_O2/s2n_rrt_assumed_spec.ml";;
