@@ -140,6 +140,8 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             p521/p521_jmixadd_alt.o \
             p521/p521_jscalarmul.o \
             p521/p521_jscalarmul_alt.o \
+            p521/p521_jscalarmuldouble_VARIABLE_TIME.o \
+            p521/p521_jscalarmuldouble_VARIABLE_TIME_alt.o \
             secp256k1/secp256k1_jadd.o \
             secp256k1/secp256k1_jadd_alt.o \
             secp256k1/secp256k1_jdouble.o \
@@ -546,6 +548,14 @@ P384_SCALARMULDOUBLE_PROOF_UTILS = \
     ../common/p384_scalarmuldouble.ml \
     ../common/p384_signed_comb.ml
 
+# The two P-521 double scalar multiplication proofs share the proofs in
+# x86/proofs/utils/p521_scalarmuldouble_common.ml and
+# common/p521_scalarmuldouble.ml, which uses common/p521_signed_comb.ml.
+P521_SCALARMULDOUBLE_PROOF_UTILS = \
+    proofs/utils/p521_scalarmuldouble_common.ml \
+    ../common/p521_scalarmuldouble.ml \
+    ../common/p521_signed_comb.ml
+
 curve25519/curve25519_x25519.native: curve25519/bignum_inv_p25519.native
 curve25519/curve25519_x25519_alt.native: curve25519/bignum_inv_p25519.native
 curve25519/curve25519_x25519_byte.native: curve25519/bignum_inv_p25519.native
@@ -613,6 +623,14 @@ p521/p521_jadd.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
 p521/p521_jdouble.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
 p521/p521_jscalarmul.native: p521/bignum_mod_n521_9.native p521/p521_jadd.native p521/p521_jdouble.native p521/bignum_inv_p521.native
 p521/p521_jscalarmul_alt.native: p521/bignum_mod_n521_9.native p521/bignum_inv_p521.native
+p521/p521_jscalarmuldouble_VARIABLE_TIME.native: \
+    $(P521_SCALARMULDOUBLE_PROOF_UTILS) p521/p521_jdouble.native \
+    p521/bignum_inv_p521.native p521/bignum_mod_n521_9.native \
+    p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
+p521/p521_jscalarmuldouble_VARIABLE_TIME_alt.native: \
+    $(P521_SCALARMULDOUBLE_PROOF_UTILS) p521/p521_jdouble_alt.native \
+    p521/bignum_inv_p521.native p521/bignum_mod_n521_9_alt.native \
+    p521/bignum_mul_p521_alt.native p521/bignum_sqr_p521_alt.native
 sm2/sm2_montjscalarmul.native: sm2/sm2_montjadd.native sm2/sm2_montjdouble.native
 sm2/sm2_montjscalarmul_alt.native: sm2/sm2_montjadd_alt.native sm2/sm2_montjdouble_alt.native
 

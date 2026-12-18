@@ -554,12 +554,14 @@ for s2n-bignum described above are as follows:
    `mlkem_rej_uniform_VARIABLE_TIME`, `mldsa_rej_uniform_VARIABLE_TIME`,
    `mldsa_rej_uniform_eta2_VARIABLE_TIME` and
    `mldsa_rej_uniform_eta4_VARIABLE_TIME` (and the `_x86` forms of the ML-DSA
-   ones), and the P-384 double scalar multiplications
+   ones), the P-384 double scalar multiplications
    `p384_jscalarmuldouble_VARIABLE_TIME` and
-   `p384_montjscalarmuldouble_VARIABLE_TIME` (and their `_alt` forms). The
-   double scalar multiplications are intended for public data only, as in
-   signature verification. For these functions the formal safety proofs
-   establish memory safety, but not constant time.
+   `p384_montjscalarmuldouble_VARIABLE_TIME` (and their `_alt` forms), and the
+   P-521 double scalar multiplication `p521_jscalarmuldouble_VARIABLE_TIME`
+   (and its `_alt` form, so far only on x86). The double scalar
+   multiplications are intended for public data only, as in signature
+   verification. For these functions the formal safety proofs establish
+   memory safety, but not constant time.
 
 ## AES code
 
