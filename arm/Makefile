@@ -624,6 +624,13 @@ p384/p384_jscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
 p384/p384_montjscalarmuldouble_VARIABLE_TIME.native: $(P384_DMUL_UTILS)
 p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
 
+# The P-521 _alt point operations and scalar multiplication, which work in
+# radix 2^58 internally, share the proofs in arm/proofs/utils/p521_radix58.ml.
+P521_RADIX58_UTILS = proofs/utils/p521_radix58.ml
+p521/p521_jadd_alt.native: $(P521_RADIX58_UTILS)
+p521/p521_jdouble_alt.native: $(P521_RADIX58_UTILS)
+p521/p521_jmixadd_alt.native: $(P521_RADIX58_UTILS)
+
 # Tutorial
 
 # safety tutorial does not have safety.o and uses existing ones
