@@ -55,32 +55,49 @@
 // NSPACE is the total stack needed for these temporaries
 
 #define z1sq rsp+(NUMSIZE*0)
-#define ww rsp+(NUMSIZE*0)
-#define resx rsp+(NUMSIZE*0)
+#define y2a rsp+(NUMSIZE*0)
+#define yd rsp+(NUMSIZE*0)
+#define t2y rsp+(NUMSIZE*0)
+#define resy rsp+(NUMSIZE*0)
 
-#define yd rsp+(NUMSIZE*1)
-#define y2a rsp+(NUMSIZE*1)
+#define z2sq rsp+(NUMSIZE*1)
+#define y1a rsp+(NUMSIZE*1)
+#define t1y rsp+(NUMSIZE*1)
 
-#define x2a rsp+(NUMSIZE*2)
-#define zzx2 rsp+(NUMSIZE*2)
+#define z12 rsp+(NUMSIZE*2)
+#define z12sq rsp+(NUMSIZE*2)
+#define z1z2 rsp+(NUMSIZE*2)
+#define resz rsp+(NUMSIZE*2)
 
-#define zz rsp+(NUMSIZE*3)
-#define t1 rsp+(NUMSIZE*3)
+#define y1z2 rsp+(NUMSIZE*3)
+#define xd rsp+(NUMSIZE*3)
+#define resx rsp+(NUMSIZE*3)
 
+#define y2z1 rsp+(NUMSIZE*4)
+#define zz rsp+(NUMSIZE*4)
+#define zzx2 rsp+(NUMSIZE*4)
 #define t2 rsp+(NUMSIZE*4)
-#define x1a rsp+(NUMSIZE*4)
-#define zzx1 rsp+(NUMSIZE*4)
-#define resy rsp+(NUMSIZE*4)
 
-#define xd rsp+(NUMSIZE*5)
-#define z2sq rsp+(NUMSIZE*5)
-#define resz rsp+(NUMSIZE*5)
+#define x2a rsp+(NUMSIZE*5)
+#define resx0 rsp+(NUMSIZE*5)
 
-#define y1a rsp+(NUMSIZE*6)
+#define x1a rsp+(NUMSIZE*6)
+#define zzx1 rsp+(NUMSIZE*6)
 
 #define tmp rsp+(NUMSIZE*7)
 
-#define NSPACE NUMSIZE*8
+// One more temporary after the tmp field
+
+#define ww rsp+(NUMSIZE*8)
+#define t1 rsp+(NUMSIZE*8)
+
+// Masks (z_1 <> 0) and (z_2 <> 0), one word each. NSPACE is rounded up to
+// keep the stack alignment of the original version.
+
+#define z1nz rsp+(NUMSIZE*9)
+#define z2nz rsp+(NUMSIZE*9+8)
+
+#define NSPACE (NUMSIZE*9+24)
 
 // Corresponds exactly to bignum_mul_p521_alt except temp storage
 
@@ -950,58 +967,586 @@
         and     r14,0x1ff;                      \
         mov     [P0+0x40],r14
 
+// Corresponds exactly to bignum_add_p521
+
+#define add_p521(P0,P1,P2)                      \
+        stc;                                    \
+        mov     rax,[P1];                       \
+        adc     rax,[P2];                       \
+        mov     rbx,[P1+0x8];                   \
+        adc     rbx,[P2+0x8];                   \
+        mov     r8,[P1+0x10];                   \
+        adc     r8,[P2+0x10];                   \
+        mov     r9,[P1+0x18];                   \
+        adc     r9,[P2+0x18];                   \
+        mov     r10,[P1+0x20];                  \
+        adc     r10,[P2+0x20];                  \
+        mov     r11,[P1+0x28];                  \
+        adc     r11,[P2+0x28];                  \
+        mov     r12,[P1+0x30];                  \
+        adc     r12,[P2+0x30];                  \
+        mov     r13,[P1+0x38];                  \
+        adc     r13,[P2+0x38];                  \
+        mov     r14,[P1+0x40];                  \
+        adc     r14,[P2+0x40];                  \
+        mov     rdx,0x200;                      \
+        and     rdx,r14;                        \
+        cmp     rdx,0x200;                      \
+        sbb     rax,0x0;                        \
+        mov     [P0],rax;                       \
+        sbb     rbx,0x0;                        \
+        mov     [P0+0x8],rbx;                   \
+        sbb     r8,0x0;                         \
+        mov     [P0+0x10],r8;                   \
+        sbb     r9,0x0;                         \
+        mov     [P0+0x18],r9;                   \
+        sbb     r10,0x0;                        \
+        mov     [P0+0x20],r10;                  \
+        sbb     r11,0x0;                        \
+        mov     [P0+0x28],r11;                  \
+        sbb     r12,0x0;                        \
+        mov     [P0+0x30],r12;                  \
+        sbb     r13,0x0;                        \
+        mov     [P0+0x38],r13;                  \
+        sbb     r14,rdx;                        \
+        mov     [P0+0x40],r14
+
+// Weak squaring not fully reducing: as sqr_p521 but without the final
+// correction, so for an input <= p_521 the result is < 2 * p_521
+
+#define weaksqr_p521(P0,P1)                     \
+        mov     rax, [P1];                      \
+        mul     rax;                            \
+        mov     [rsp+504], rax;                 \
+        mov     r9, rdx;                        \
+        xor     r10, r10;                       \
+        xor     r11, r11;                       \
+        mov     rax, [P1];                      \
+        mul     QWORD PTR [P1+0x8];             \
+        add     rax, rax;                       \
+        adc     rdx, rdx;                       \
+        adc     r11, 0x0;                       \
+        add     r9, rax;                        \
+        adc     r10, rdx;                       \
+        adc     r11, 0x0;                       \
+        mov     [rsp+512], r9;                  \
+        xor     r12, r12;                       \
+        mov     rax, [P1+0x8];                  \
+        mul     rax;                            \
+        add     r10, rax;                       \
+        adc     r11, rdx;                       \
+        adc     r12, 0x0;                       \
+        mov     rax, [P1];                      \
+        mul     QWORD PTR [P1+0x10];            \
+        add     rax, rax;                       \
+        adc     rdx, rdx;                       \
+        adc     r12, 0x0;                       \
+        add     r10, rax;                       \
+        adc     r11, rdx;                       \
+        adc     r12, 0x0;                       \
+        mov     [rsp+520], r10;                 \
+        mov     rax, [P1];                      \
+        mul     QWORD PTR [P1+0x18];            \
+        xor     r13, r13;                       \
+        mov     rbx, rax;                       \
+        mov     rbp, rdx;                       \
+        mov     rax, [P1+0x8];                  \
+        mul     QWORD PTR [P1+0x10];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r13, 0x0;                       \
+        add     rbx, rbx;                       \
+        adc     rbp, rbp;                       \
+        adc     r13, r13;                       \
+        add     r11, rbx;                       \
+        adc     r12, rbp;                       \
+        adc     r13, 0x0;                       \
+        mov     [rsp+528], r11;                 \
+        mov     rax, [P1];                      \
+        mul     QWORD PTR [P1+0x20];            \
+        xor     r14, r14;                       \
+        mov     rbx, rax;                       \
+        mov     rbp, rdx;                       \
+        mov     rax, [P1+0x8];                  \
+        mul     QWORD PTR [P1+0x18];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r14, 0x0;                       \
+        add     rbx, rbx;                       \
+        adc     rbp, rbp;                       \
+        adc     r14, r14;                       \
+        add     r12, rbx;                       \
+        adc     r13, rbp;                       \
+        adc     r14, 0x0;                       \
+        mov     rax, [P1+0x10];                 \
+        mul     rax;                            \
+        add     r12, rax;                       \
+        adc     r13, rdx;                       \
+        adc     r14, 0x0;                       \
+        mov     [rsp+536], r12;                 \
+        mov     rax, [P1];                      \
+        mul     QWORD PTR [P1+0x28];            \
+        xor     r15, r15;                       \
+        mov     rbx, rax;                       \
+        mov     rbp, rdx;                       \
+        mov     rax, [P1+0x8];                  \
+        mul     QWORD PTR [P1+0x20];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r15, 0x0;                       \
+        mov     rax, [P1+0x10];                 \
+        mul     QWORD PTR [P1+0x18];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r15, 0x0;                       \
+        add     rbx, rbx;                       \
+        adc     rbp, rbp;                       \
+        adc     r15, r15;                       \
+        add     r13, rbx;                       \
+        adc     r14, rbp;                       \
+        adc     r15, 0x0;                       \
+        mov     [rsp+544], r13;                 \
+        mov     rax, [P1];                      \
+        mul     QWORD PTR [P1+0x30];            \
+        xor     r8, r8;                         \
+        mov     rbx, rax;                       \
+        mov     rbp, rdx;                       \
+        mov     rax, [P1+0x8];                  \
+        mul     QWORD PTR [P1+0x28];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r8, 0x0;                        \
+        mov     rax, [P1+0x10];                 \
+        mul     QWORD PTR [P1+0x20];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r8, 0x0;                        \
+        add     rbx, rbx;                       \
+        adc     rbp, rbp;                       \
+        adc     r8, r8;                         \
+        add     r14, rbx;                       \
+        adc     r15, rbp;                       \
+        adc     r8, 0x0;                        \
+        mov     rax, [P1+0x18];                 \
+        mul     rax;                            \
+        add     r14, rax;                       \
+        adc     r15, rdx;                       \
+        adc     r8, 0x0;                        \
+        mov     [rsp+552], r14;                 \
+        mov     rax, [P1];                      \
+        mul     QWORD PTR [P1+0x38];            \
+        xor     r9, r9;                         \
+        mov     rbx, rax;                       \
+        mov     rbp, rdx;                       \
+        mov     rax, [P1+0x8];                  \
+        mul     QWORD PTR [P1+0x30];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r9, 0x0;                        \
+        mov     rax, [P1+0x10];                 \
+        mul     QWORD PTR [P1+0x28];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r9, 0x0;                        \
+        mov     rax, [P1+0x18];                 \
+        mul     QWORD PTR [P1+0x20];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r9, 0x0;                        \
+        add     rbx, rbx;                       \
+        adc     rbp, rbp;                       \
+        adc     r9, r9;                         \
+        add     r15, rbx;                       \
+        adc     r8, rbp;                        \
+        adc     r9, 0x0;                        \
+        mov     [rsp+560], r15;                 \
+        mov     rax, [P1];                      \
+        mul     QWORD PTR [P1+0x40];            \
+        xor     r10, r10;                       \
+        mov     rbx, rax;                       \
+        mov     rbp, rdx;                       \
+        mov     rax, [P1+0x8];                  \
+        mul     QWORD PTR [P1+0x38];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r10, 0x0;                       \
+        mov     rax, [P1+0x10];                 \
+        mul     QWORD PTR [P1+0x30];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r10, 0x0;                       \
+        mov     rax, [P1+0x18];                 \
+        mul     QWORD PTR [P1+0x28];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r10, 0x0;                       \
+        add     rbx, rbx;                       \
+        adc     rbp, rbp;                       \
+        adc     r10, r10;                       \
+        add     r8, rbx;                        \
+        adc     r9, rbp;                        \
+        adc     r10, 0x0;                       \
+        mov     rax, [P1+0x20];                 \
+        mul     rax;                            \
+        add     r8, rax;                        \
+        adc     r9, rdx;                        \
+        adc     r10, 0x0;                       \
+        mov     [rsp+568], r8;                  \
+        mov     rax, [P1+0x8];                  \
+        mul     QWORD PTR [P1+0x40];            \
+        xor     r11, r11;                       \
+        mov     rbx, rax;                       \
+        mov     rbp, rdx;                       \
+        mov     rax, [P1+0x10];                 \
+        mul     QWORD PTR [P1+0x38];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r11, 0x0;                       \
+        mov     rax, [P1+0x18];                 \
+        mul     QWORD PTR [P1+0x30];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r11, 0x0;                       \
+        mov     rax, [P1+0x20];                 \
+        mul     QWORD PTR [P1+0x28];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r11, 0x0;                       \
+        add     rbx, rbx;                       \
+        adc     rbp, rbp;                       \
+        adc     r11, r11;                       \
+        add     r9, rbx;                        \
+        adc     r10, rbp;                       \
+        adc     r11, 0x0;                       \
+        mov     rax, [P1+0x10];                 \
+        mul     QWORD PTR [P1+0x40];            \
+        xor     r12, r12;                       \
+        mov     rbx, rax;                       \
+        mov     rbp, rdx;                       \
+        mov     rax, [P1+0x18];                 \
+        mul     QWORD PTR [P1+0x38];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r12, 0x0;                       \
+        mov     rax, [P1+0x20];                 \
+        mul     QWORD PTR [P1+0x30];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r12, 0x0;                       \
+        add     rbx, rbx;                       \
+        adc     rbp, rbp;                       \
+        adc     r12, r12;                       \
+        add     r10, rbx;                       \
+        adc     r11, rbp;                       \
+        adc     r12, 0x0;                       \
+        mov     rax, [P1+0x28];                 \
+        mul     rax;                            \
+        add     r10, rax;                       \
+        adc     r11, rdx;                       \
+        adc     r12, 0x0;                       \
+        mov     rax, [P1+0x18];                 \
+        mul     QWORD PTR [P1+0x40];            \
+        xor     r13, r13;                       \
+        mov     rbx, rax;                       \
+        mov     rbp, rdx;                       \
+        mov     rax, [P1+0x20];                 \
+        mul     QWORD PTR [P1+0x38];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r13, 0x0;                       \
+        mov     rax, [P1+0x28];                 \
+        mul     QWORD PTR [P1+0x30];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r13, 0x0;                       \
+        add     rbx, rbx;                       \
+        adc     rbp, rbp;                       \
+        adc     r13, r13;                       \
+        add     r11, rbx;                       \
+        adc     r12, rbp;                       \
+        adc     r13, 0x0;                       \
+        mov     rax, [P1+0x20];                 \
+        mul     QWORD PTR [P1+0x40];            \
+        xor     r14, r14;                       \
+        mov     rbx, rax;                       \
+        mov     rbp, rdx;                       \
+        mov     rax, [P1+0x28];                 \
+        mul     QWORD PTR [P1+0x38];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r14, 0x0;                       \
+        add     rbx, rbx;                       \
+        adc     rbp, rbp;                       \
+        adc     r14, r14;                       \
+        add     r12, rbx;                       \
+        adc     r13, rbp;                       \
+        adc     r14, 0x0;                       \
+        mov     rax, [P1+0x30];                 \
+        mul     rax;                            \
+        add     r12, rax;                       \
+        adc     r13, rdx;                       \
+        adc     r14, 0x0;                       \
+        mov     rax, [P1+0x28];                 \
+        mul     QWORD PTR [P1+0x40];            \
+        xor     r15, r15;                       \
+        mov     rbx, rax;                       \
+        mov     rbp, rdx;                       \
+        mov     rax, [P1+0x30];                 \
+        mul     QWORD PTR [P1+0x38];            \
+        add     rbx, rax;                       \
+        adc     rbp, rdx;                       \
+        adc     r15, 0x0;                       \
+        add     rbx, rbx;                       \
+        adc     rbp, rbp;                       \
+        adc     r15, r15;                       \
+        add     r13, rbx;                       \
+        adc     r14, rbp;                       \
+        adc     r15, 0x0;                       \
+        xor     r8, r8;                         \
+        mov     rax, [P1+0x38];                 \
+        mul     rax;                            \
+        add     r14, rax;                       \
+        adc     r15, rdx;                       \
+        adc     r8, 0x0;                        \
+        mov     rax, [P1+0x30];                 \
+        mul     QWORD PTR [P1+0x40];            \
+        add     rax, rax;                       \
+        adc     rdx, rdx;                       \
+        adc     r8, 0x0;                        \
+        add     r14, rax;                       \
+        adc     r15, rdx;                       \
+        adc     r8, 0x0;                        \
+        mov     rax, [P1+0x38];                 \
+        mul     QWORD PTR [P1+0x40];            \
+        add     rax, rax;                       \
+        adc     rdx, rdx;                       \
+        add     r15, rax;                       \
+        adc     r8, rdx;                        \
+        mov     rax, [P1+0x40];                 \
+        imul    rax, rax;                       \
+        add     rax, r8;                        \
+        mov     r8, [rsp+568];                  \
+        mov     rdx, r8;                        \
+        and     rdx, 0x1ff;                     \
+        shrd    r8, r9, 0x9;                    \
+        shrd    r9, r10, 0x9;                   \
+        shrd    r10, r11, 0x9;                  \
+        shrd    r11, r12, 0x9;                  \
+        shrd    r12, r13, 0x9;                  \
+        shrd    r13, r14, 0x9;                  \
+        shrd    r14, r15, 0x9;                  \
+        shrd    r15, rax, 0x9;                  \
+        shr     rax, 0x9;                       \
+        add     rdx, rax;                       \
+        add     r8, [rsp+504];                  \
+        mov     [P0], r8;                       \
+        adc     r9, [rsp+512];                  \
+        mov     [P0+0x8], r9;                   \
+        adc     r10, [rsp+520];                 \
+        mov     [P0+0x10], r10;                 \
+        adc     r11, [rsp+528];                 \
+        mov     [P0+0x18], r11;                 \
+        adc     r12, [rsp+536];                 \
+        mov     [P0+0x20], r12;                 \
+        adc     r13, [rsp+544];                 \
+        mov     [P0+0x28], r13;                 \
+        adc     r14, [rsp+552];                 \
+        mov     [P0+0x30], r14;                 \
+        adc     r15, [rsp+560];                 \
+        mov     [P0+0x38], r15;                 \
+        adc     rdx, 0;                         \
+        mov     [P0+0x40], rdx
+
+// P0 = (P1 - P2 - P3) / 2 (mod p_521), fully reduced, assuming P1 < 2^522
+// (so it can be the weakly reduced result of weaksqr_p521) and P2, P3 <= p_521.
+// It computes s = P1 + (p_521 - P2) + (p_521 - P3) < 2^523 by two carry
+// chains, where p_521 - x is x with its 521 bits complemented: NOT is
+// applied to all words, which leaves the top word of the sum 2 * 0x200 too
+// small (mod 2^64), corrected by adding 0x400 at the end. Then, writing
+// s = 2^521 * h + l, it computes r = l + h (mod p_521) using the same carry
+// detection as cmsub_p521, and finally halves r: since p_521 = 2^521 - 1,
+// r / 2 (mod p_521) is r rotated right by 1 bit within its 521 bits.
+
+#define sub3hw_p521(P0,P1,P2,P3)                \
+        mov     r8, [P1];                       \
+        mov     rax, [P2];                      \
+        not     rax;                            \
+        add     r8, rax;                        \
+        mov     r9, [P1+8];                     \
+        mov     rax, [P2+8];                    \
+        not     rax;                            \
+        adc     r9, rax;                        \
+        mov     r10, [P1+16];                   \
+        mov     rax, [P2+16];                   \
+        not     rax;                            \
+        adc     r10, rax;                       \
+        mov     r11, [P1+24];                   \
+        mov     rax, [P2+24];                   \
+        not     rax;                            \
+        adc     r11, rax;                       \
+        mov     r12, [P1+32];                   \
+        mov     rax, [P2+32];                   \
+        not     rax;                            \
+        adc     r12, rax;                       \
+        mov     r13, [P1+40];                   \
+        mov     rax, [P2+40];                   \
+        not     rax;                            \
+        adc     r13, rax;                       \
+        mov     r14, [P1+48];                   \
+        mov     rax, [P2+48];                   \
+        not     rax;                            \
+        adc     r14, rax;                       \
+        mov     r15, [P1+56];                   \
+        mov     rax, [P2+56];                   \
+        not     rax;                            \
+        adc     r15, rax;                       \
+        mov     rbx, [P1+64];                   \
+        mov     rax, [P2+64];                   \
+        not     rax;                            \
+        adc     rbx, rax;                       \
+        mov     rax, [P3];                      \
+        not     rax;                            \
+        add     r8, rax;                        \
+        mov     rax, [P3+8];                    \
+        not     rax;                            \
+        adc     r9, rax;                        \
+        mov     rax, [P3+16];                   \
+        not     rax;                            \
+        adc     r10, rax;                       \
+        mov     rax, [P3+24];                   \
+        not     rax;                            \
+        adc     r11, rax;                       \
+        mov     rax, [P3+32];                   \
+        not     rax;                            \
+        adc     r12, rax;                       \
+        mov     rax, [P3+40];                   \
+        not     rax;                            \
+        adc     r13, rax;                       \
+        mov     rax, [P3+48];                   \
+        not     rax;                            \
+        adc     r14, rax;                       \
+        mov     rax, [P3+56];                   \
+        not     rax;                            \
+        adc     r15, rax;                       \
+        mov     rax, [P3+64];                   \
+        not     rax;                            \
+        adc     rbx, rax;                       \
+        lea     rbx, [rbx+0x400];               \
+        mov     rax, r9;                        \
+        and     rax, r10;                       \
+        and     rax, r11;                       \
+        and     rax, r12;                       \
+        and     rax, r13;                       \
+        and     rax, r14;                       \
+        and     rax, r15;                       \
+        mov     rdx, rbx;                       \
+        shr     rdx, 9;                         \
+        or      rbx, ~0x1FF;                    \
+        lea     rbp, [rdx+1];                   \
+        add     rbp, r8;                        \
+        mov     ebp, 0;                         \
+        adc     rax, rbp;                       \
+        mov     rax, rbx;                       \
+        adc     rax, rbp;                       \
+        adc     r8, rdx;                        \
+        adc     r9, rbp;                        \
+        adc     r10, rbp;                       \
+        adc     r11, rbp;                       \
+        adc     r12, rbp;                       \
+        adc     r13, rbp;                       \
+        adc     r14, rbp;                       \
+        adc     r15, rbp;                       \
+        adc     rbx, rbp;                       \
+        and     rbx, 0x1FF;                     \
+        mov     eax, 1;                         \
+        and     rax, r8;                        \
+        shl     rax, 8;                         \
+        shrd    r8, r9, 1;                      \
+        mov     [P0], r8;                       \
+        shrd    r9, r10, 1;                     \
+        mov     [P0+8], r9;                     \
+        shrd    r10, r11, 1;                    \
+        mov     [P0+16], r10;                   \
+        shrd    r11, r12, 1;                    \
+        mov     [P0+24], r11;                   \
+        shrd    r12, r13, 1;                    \
+        mov     [P0+32], r12;                   \
+        shrd    r13, r14, 1;                    \
+        mov     [P0+40], r13;                   \
+        shrd    r14, r15, 1;                    \
+        mov     [P0+48], r14;                   \
+        shrd    r15, rbx, 1;                    \
+        mov     [P0+56], r15;                   \
+        shr     rbx, 1;                         \
+        or      rbx, rax;                       \
+        mov     [P0+64], rbx
+
 // Additional macros to help with final multiplexing
 
-#define load9(r0,r1,r2,r3,r4,r5,r6,r7,ra,P)     \
-        mov     r0, [P];                        \
-        mov     r1, [P+8];                      \
-        mov     r2, [P+16];                     \
-        mov     r3, [P+24];                     \
-        mov     r4, [P+32];                     \
-        mov     r5, [P+40];                     \
-        mov     r6, [P+48];                     \
-        mov     r7, [P+56];                     \
-        mov     ra, [P+64]
+// Set the word at P0 to all 1s if the 9-word number at P1 is nonzero, or
+// to zero otherwise
 
-#define store9(P,r0,r1,r2,r3,r4,r5,r6,r7,ra)    \
-        mov     [P], r0;                        \
-        mov     [P+8], r1;                      \
-        mov     [P+16], r2;                     \
-        mov     [P+24], r3;                     \
-        mov     [P+32], r4;                     \
-        mov     [P+40], r5;                     \
-        mov     [P+48], r6;                     \
-        mov     [P+56], r7;                     \
-        mov     [P+64], ra
+#define nonzero9(P0,P1)                         \
+        mov     rax, [P1];                      \
+        mov     rdx, [P1+8];                    \
+        or      rax, [P1+16];                   \
+        or      rdx, [P1+24];                   \
+        or      rax, [P1+32];                   \
+        or      rdx, [P1+40];                   \
+        or      rax, [P1+48];                   \
+        or      rdx, [P1+56];                   \
+        or      rax, [P1+64];                   \
+        or      rax, rdx;                       \
+        neg     rax;                            \
+        sbb     rax, rax;                       \
+        mov     [P0], rax
 
-#define muxload9(r0,r1,r2,r3,r4,r5,r6,r7,ra,P0,P1,P2)   \
-        mov     r0, [P0];                               \
-        cmovb   r0, [P1];                               \
-        cmovnbe r0, [P2];                               \
-        mov     r1, [P0+8];                             \
-        cmovb   r1, [P1+8];                             \
-        cmovnbe r1, [P2+8];                             \
-        mov     r2, [P0+16];                            \
-        cmovb   r2, [P1+16];                            \
-        cmovnbe r2, [P2+16];                            \
-        mov     r3, [P0+24];                            \
-        cmovb   r3, [P1+24];                            \
-        cmovnbe r3, [P2+24];                            \
-        mov     r4, [P0+32];                            \
-        cmovb   r4, [P1+32];                            \
-        cmovnbe r4, [P2+32];                            \
-        mov     r5, [P0+40];                            \
-        cmovb   r5, [P1+40];                            \
-        cmovnbe r5, [P2+40];                            \
-        mov     r6, [P0+48];                            \
-        cmovb   r6, [P1+48];                            \
-        cmovnbe r6, [P2+48];                            \
-        mov     r7, [P0+56];                            \
-        cmovb   r7, [P1+56];                            \
-        cmovnbe r7, [P2+56];                            \
-        mov     ra, [P0+64];                            \
-        cmovb   ra, [P1+64];                            \
-        cmovnbe ra, [P2+64]
+// Final multiplexing of one coordinate using the masks M1 = (z_1 <> 0)
+// and M2 = (z_2 <> 0) set by nonzero9: comparing the masks gives the carry
+// flag for M2 < M1 <=> ~(P1 = 0) /\ P2 = 0, so then P0 := PA, and for
+// M1 < M2 <=> P1 = 0 /\ ~(P2 = 0), so then P0 := PB; otherwise P0 := PR.
+// All loads precede all stores, so P0 may overlap any of PR, PA and PB.
+
+#define mux2_9(P0,PR,PA,PB,M1,M2)               \
+        mov     rax, [M1];                      \
+        mov     r8, [PR];                       \
+        mov     r9, [PR+8];                     \
+        mov     r10, [PR+16];                   \
+        mov     r11, [PR+24];                   \
+        mov     r12, [PR+32];                   \
+        mov     r13, [PR+40];                   \
+        mov     r14, [PR+48];                   \
+        mov     r15, [PR+56];                   \
+        mov     rbp, [PR+64];                   \
+        cmp     [M2], rax;                      \
+        cmovc   r8, [PA];                       \
+        cmovc   r9, [PA+8];                     \
+        cmovc   r10, [PA+16];                   \
+        cmovc   r11, [PA+24];                   \
+        cmovc   r12, [PA+32];                   \
+        cmovc   r13, [PA+40];                   \
+        cmovc   r14, [PA+48];                   \
+        cmovc   r15, [PA+56];                   \
+        cmovc   rbp, [PA+64];                   \
+        cmp     rax, [M2];                      \
+        cmovc   r8, [PB];                       \
+        cmovc   r9, [PB+8];                     \
+        cmovc   r10, [PB+16];                   \
+        cmovc   r11, [PB+24];                   \
+        cmovc   r12, [PB+32];                   \
+        cmovc   r13, [PB+40];                   \
+        cmovc   r14, [PB+48];                   \
+        cmovc   r15, [PB+56];                   \
+        cmovc   rbp, [PB+64];                   \
+        mov     [P0], r8;                       \
+        mov     [P0+8], r9;                     \
+        mov     [P0+16], r10;                   \
+        mov     [P0+24], r11;                   \
+        mov     [P0+32], r12;                   \
+        mov     [P0+40], r13;                   \
+        mov     [P0+48], r14;                   \
+        mov     [P0+56], r15;                   \
+        mov     [P0+64], rbp
 
 #define copy9(P0,P1)                            \
         mov     rax,[P1];                       \
@@ -1050,18 +1595,33 @@ S2N_BN_SYMBOL(p521_jadd_alt):
 
         mov     input_y, rdx
 
-// Main code, just a sequence of basic field operations
+// Main code, just a sequence of basic field operations. Instead of
+// computing resz = (xd * z_1) * z_2 by two multiplications this uses
+//
+//   z1z2 = z_1 * z_2 = ((z_1 + z_2)^2 - z_1^2 - z_2^2) / 2
+//
+// with the squares z_1^2 and z_2^2 that are needed anyway, then
+// resz = xd * z1z2, so one multiplication is replaced by a squaring.
 
         sqr_p521(z1sq,z_1)
-        sqr_p521(z2sq,z_2)
 
-        mul_p521(y1a,z_2,y_1)
-        mul_p521(y2a,z_1,y_2)
+// Record whether z_1 and z_2 are nonzero, for the final multiplexing
+
+        nonzero9(z1nz,z_1)
+        nonzero9(z2nz,z_2)
+
+        sqr_p521(z2sq,z_2)
+        add_p521(z12,z_1,z_2)
+
+        mul_p521(y1z2,z_2,y_1)
+        mul_p521(y2z1,z_1,y_2)
+        weaksqr_p521(z12sq,z12)
 
         mul_p521(x2a,z1sq,x_2)
         mul_p521(x1a,z2sq,x_1)
-        mul_p521(y2a,z1sq,y2a)
-        mul_p521(y1a,z2sq,y1a)
+        sub3hw_p521(z1z2,z12sq,z1sq,z2sq)
+        mul_p521(y2a,z1sq,y2z1)
+        mul_p521(y1a,z2sq,y1z2)
 
         sub_p521(xd,x2a,x1a)
         sub_p521(yd,y2a,y1a)
@@ -1072,62 +1632,29 @@ S2N_BN_SYMBOL(p521_jadd_alt):
         mul_p521(zzx1,zz,x1a)
         mul_p521(zzx2,zz,x2a)
 
-        sub_p521(resx,ww,zzx1)
+        sub_p521(resx0,ww,zzx1)
         sub_p521(t1,zzx2,zzx1)
 
-        mul_p521(xd,xd,z_1)
+        mul_p521(resz,xd,z1z2)
 
-        sub_p521(resx,resx,zzx2)
+        sub_p521(resx,resx0,zzx2)
 
         sub_p521(t2,zzx1,resx)
 
-        mul_p521(t1,t1,y1a)
-        mul_p521(resz,xd,z_2)
-        mul_p521(t2,yd,t2)
+        mul_p521(t1y,t1,y1a)
+        mul_p521(t2y,yd,t2)
 
-        sub_p521(resy,t2,t1)
+        sub_p521(resy,t2y,t1y)
 
-// Load in the z coordinates of the inputs to check for P1 = 0 and P2 = 0
-// The condition codes get set by a comparison (P2 != 0) - (P1 != 0)
-// So "NBE" <=> ~(CF \/ ZF) <=> P1 = 0 /\ ~(P2 = 0)
-// and "B"  <=> CF          <=> ~(P1 = 0) /\ P2 = 0
-// and "Z"  <=> ZF          <=> (P1 = 0 <=> P2 = 0)
+// Multiplex the outputs using the masks z1nz = (z_1 <> 0) and
+// z2nz = (z_2 <> 0): if P1 = 0 but P2 <> 0 the result is P2, if P2 = 0
+// but P1 <> 0 it is P1, otherwise it is the computed one. Re-store resy
+// and resz in place until there are no more loads, so there are no
+// assumptions on input-output aliasing
 
-        load9(r8,r9,r10,r11,r12,r13,r14,r15,rbp,z_1)
-        or      r8, r9
-        or      r10, r11
-        or      r12, r13
-        or      r14, r15
-        or      r8, r10
-        or      r12, r14
-        or      r8, rbp
-        or      r8, r12
-        neg     r8
-        sbb     rax, rax
-
-        load9(r8,r9,r10,r11,r12,r13,r14,r15,rbp,z_2)
-        or      r8, r9
-        or      r10, r11
-        or      r12, r13
-        or      r14, r15
-        or      r8, r10
-        or      r12, r14
-        or      r8, rbp
-        or      r8, r12
-        neg     r8
-        sbb     rdx, rdx
-
-        cmp     rdx, rax
-
-// Multiplex the outputs accordingly. Re-store them in resz until there
-// are no more loads, so there are no assumptions on input-output aliasing
-
-        muxload9(r8,r9,r10,r11,r12,r13,r14,r15,rbp,resy,y_1,y_2)
-        store9(resy,r8,r9,r10,r11,r12,r13,r14,r15,rbp)
-        muxload9(r8,r9,r10,r11,r12,r13,r14,r15,rbp,resz,z_1,z_2)
-        store9(resz,r8,r9,r10,r11,r12,r13,r14,r15,rbp)
-        muxload9(r8,r9,r10,r11,r12,r13,r14,r15,rbp,resx,x_1,x_2)
-        store9(x_3,r8,r9,r10,r11,r12,r13,r14,r15,rbp)
+        mux2_9(resy,resy,y_1,y_2,z1nz,z2nz)
+        mux2_9(resz,resz,z_1,z_2,z1nz,z2nz)
+        mux2_9(x_3,resx,x_1,x_2,z1nz,z2nz)
         copy9(y_3,resy)
         copy9(z_3,resz)
 
