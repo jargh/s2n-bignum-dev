@@ -1529,6 +1529,11 @@ void call_aes256_gcm_enc_alt_256(void) {}
 void call_aes256_gcm_enc_alt_1024(void) {}
 void call_aes256_gcm_enc_alt_4096(void) {}
 
+// The P-521 fixed-base scalar multiplications (only on x86 for now)
+
+void call_p521_jscalarmulbase(void) repeatfewer(10,p521_jscalarmulbase(b1,b2))
+void call_p521_jscalarmulbase_alt(void) repeatfewer(10,p521_jscalarmulbase_alt(b1,b2))
+
 // The P-521 double scalar multiplications (only on x86 for now) are
 // timed with a valid point, a multiple of the generator
 
@@ -1718,6 +1723,9 @@ void call_aes256_gcm_enc_alt_64(void) { aes_gcm_setup(14); repeat(aes256_gcm_enc
 void call_aes256_gcm_enc_alt_256(void) { aes_gcm_setup(14); repeat(aes256_gcm_enc_alt((uint8_t*)b0, 256 * 8, (uint8_t*)b2, (uint64_t*)b3, aes_iv, &aes_gcm_key, bb[0])); }
 void call_aes256_gcm_enc_alt_1024(void) { aes_gcm_setup(14); repeatfewer(10,aes256_gcm_enc_alt((uint8_t*)b0, 1024 * 8, (uint8_t*)b2, (uint64_t*)b3, aes_iv, &aes_gcm_key, bb[0])); }
 void call_aes256_gcm_enc_alt_4096(void) { aes_gcm_setup(14); repeatfewer(40,aes256_gcm_enc_alt((uint8_t*)b0, 4096 * 8, (uint8_t*)b2, (uint64_t*)b3, aes_iv, &aes_gcm_key, bb[0])); }
+
+void call_p521_jscalarmulbase(void) {}
+void call_p521_jscalarmulbase_alt(void) {}
 
 void p521_prepare_dmul_point(void) {}
 void call_p521_jscalarmuldouble_VARIABLE_TIME(void) {}
@@ -2198,6 +2206,8 @@ int main(int argc, char *argv[])
   timingtest(all,"p521_jmixadd_alt",call_p521_jmixadd_alt);
   timingtest(bmi,"p521_jscalarmul",call_p521_jscalarmul);
   timingtest(all,"p521_jscalarmul_alt",call_p521_jscalarmul_alt);
+  timingtest(!arm && bmi && avx2,"p521_jscalarmulbase",call_p521_jscalarmulbase);
+  timingtest(!arm,"p521_jscalarmulbase_alt",call_p521_jscalarmulbase_alt);
   timingtest(!arm && bmi,"p521_jscalarmuldouble_VARIABLE_TIME",call_p521_jscalarmuldouble_VARIABLE_TIME);
   timingtest(!arm,"p521_jscalarmuldouble_VARIABLE_TIME_alt",call_p521_jscalarmuldouble_VARIABLE_TIME_alt);
   timingtest(bmi,"secp256k1_jadd",call_secp256k1_jadd);

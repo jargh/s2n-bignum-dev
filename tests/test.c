@@ -17868,6 +17868,138 @@ int test_p521_jscalarmul_alt(void)
 }
 
 
+// The P-521 fixed-base scalar multiplications only exist on x86 for now
+
+int test_p521_jscalarmulbase_specific(const char *name,
+  void (*f)(uint64_t *res,const uint64_t *scalar))
+{
+#ifdef __x86_64__
+  uint64_t t, k;
+  printf("Testing %s with %d cases\n",name,tests);
+  k = 9;
+
+  int c;
+  for (t = 0; t < tests; ++t)
+   {
+     // With reasonable probability try scalars near the group order
+     // and its negation, and small scalars and their negations, i.e.
+     // scalars near 2^576, powers of 2 and their negations, and scalars
+     // near (n_521 - 1) / 2, where the folding of the scalar changes. Any
+     // 576-bit scalar is accepted (the function reduces it mod n_521), so
+     // unreduced scalars are worth testing too.
+
+     random_bignum(k,b1);
+     switch (rand() & 31)
+      { case 0:
+        case 1:
+          bignum_copy(k,b1,k,n_521);
+          if (rand() & 1)
+            b1[0] += ((rand() & 1) ? random64d(5) : rand() & 63);
+          else
+            b1[0] -= ((rand() & 1) ? random64d(5) : rand() & 63);
+          if (rand() & 1) bignum_sub(k,b1,0,NULL,k,b1);
+          break;
+        case 2:
+          bignum_of_word(k,b1,rand() & 255);
+          if (rand() & 1) bignum_sub(k,b1,0,NULL,k,b1);
+          break;
+        case 3:
+          bignum_of_word(k,b1,rand() & 255);
+          for (c = 0; c < 9; ++c) b1[c] = ~b1[c];
+          break;
+        case 4:
+          bignum_of_word(k,b1,0);
+          b1[(rand() & 0xff) % 9] = UINT64_C(1) << (rand() & 63);
+          if (rand() & 1) bignum_sub(k,b1,0,NULL,k,b1);
+          break;
+        case 5:
+          bignum_shr_small(k,b1,k,n_521,1);
+          if (rand() & 1)
+            b1[0] += ((rand() & 1) ? random64d(5) : rand() & 63);
+          else
+            b1[0] -= ((rand() & 1) ? random64d(5) : rand() & 63);
+          break;
+        case 6:
+          bignum_copy(k,b1,k,n_521);
+          b1[8] += (UINT64_C(1) << (9 + (rand() & 31)));
+          break;
+      }
+
+     f(b5,b1);
+
+     // The output coordinates should all be reduced mod p_521
+
+     if (!bignum_lt(k,b5,k,p_521) ||
+         !bignum_lt(k,b5+k,k,p_521) ||
+         !bignum_lt(k,b5+2*k,k,p_521))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "base * ...0x%016"PRIx64" has unreduced coordinates\n",
+               k,b1[0]);
+        return 1;
+      }
+
+     // z should be zero exactly when the scalar is 0 mod n_521, i.e. for
+     // the point at infinity, which the affine comparison below cannot
+     // tell from (0,0,1)
+
+     reference_mod(k,b6,b1,n_521);
+     if ((bignum_iszero(k,b5+2*k) != 0) != (bignum_iszero(k,b6) != 0))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "base * ...0x%016"PRIx64" has z %s0\n",
+               k,b1[0],bignum_iszero(k,b5+2*k) ? "= " : "/= ");
+        return 1;
+      }
+
+     // The output is in plain Jacobian form, so map it into the
+     // Montgomery domain for the reference affine conversion
+
+     bignum_tomont_p521(b5,b5);
+     bignum_tomont_p521(b5+k,b5+k);
+     bignum_tomont_p521(b5+2*k,b5+2*k);
+     reference_to_affine(k,b3,b5,p_521);
+     reference_scalarmul(k,b4,b1,gen_p521,p_521,n_521,a_521);
+
+     c = reference_compare(2*k,b3,2*k,b4);
+     if (c != 0)
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "base * ...0x%016"PRIx64" = "
+               "<...0x%016"PRIx64",...0x%016"PRIx64"> not "
+               "<...0x%016"PRIx64",...0x%016"PRIx64">\n",
+               k,b1[0],b3[0],b3[k],b4[0],b4[k]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] "
+               "base * ...0x%016"PRIx64" = "
+               "<...0x%016"PRIx64",...0x%016"PRIx64">\n",
+               k,b1[0],b3[0],b3[k]);
+      }
+   }
+  printf("All OK\n");
+#endif
+  return 0;
+}
+
+int test_p521_jscalarmulbase(void)
+{
+#ifdef __x86_64__
+  return test_p521_jscalarmulbase_specific("p521_jscalarmulbase",
+                                           p521_jscalarmulbase);
+#else
+  return 0;
+#endif
+}
+
+int test_p521_jscalarmulbase_alt(void)
+{
+#ifdef __x86_64__
+  return test_p521_jscalarmulbase_specific("p521_jscalarmulbase_alt",
+                                           p521_jscalarmulbase_alt);
+#else
+  return 0;
+#endif
+}
+
 // The P-521 double scalar multiplications only exist on x86 for now
 
 int test_p521_jscalarmuldouble_VARIABLE_TIME_specific(const char *name,
@@ -21018,6 +21150,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"p521_jmixadd_alt",test_p521_jmixadd_alt);
   functionaltest(bmi,"p521_jscalarmul",test_p521_jscalarmul);
   functionaltest(all,"p521_jscalarmul_alt",test_p521_jscalarmul_alt);
+  functionaltest(!arm && bmi && avx2,"p521_jscalarmulbase",test_p521_jscalarmulbase);
+  functionaltest(!arm,"p521_jscalarmulbase_alt",test_p521_jscalarmulbase_alt);
   functionaltest(!arm && bmi,"p521_jscalarmuldouble_VARIABLE_TIME",test_p521_jscalarmuldouble_VARIABLE_TIME);
   functionaltest(!arm,"p521_jscalarmuldouble_VARIABLE_TIME_alt",test_p521_jscalarmuldouble_VARIABLE_TIME_alt);
   functionaltest(bmi,"secp256k1_jadd",test_secp256k1_jadd);

@@ -6132,6 +6132,38 @@ let subroutine_signatures = [
    ])
 );
 
+("p521_jscalarmulbase",
+  ([(*args*)
+     ("res", "uint64_t[static 27]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 9]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "9"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "27"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("p521_jscalarmulbase_alt",
+  ([(*args*)
+     ("res", "uint64_t[static 27]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 9]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "9"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "27"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("p521_jscalarmuldouble_VARIABLE_TIME",
   ([(*args*)
      ("res", "uint64_t[static 27]", (*is const?*)"false");
