@@ -47,18 +47,23 @@
 // NSPACE is the total stack needed for these temporaries
 
 #define z2 rsp+(NUMSIZE*0)
-#define y2 rsp+(NUMSIZE*1)
-#define x2p rsp+(NUMSIZE*2)
+#define dx2 rsp+(NUMSIZE*0)
+
+#define t1 rsp+(NUMSIZE*1)
+#define x2p rsp+(NUMSIZE*1)
+
+#define t3 rsp+(NUMSIZE*2)
+#define t4 rsp+(NUMSIZE*2)
+
+#define t2 rsp+(NUMSIZE*3)
 #define xy2 rsp+(NUMSIZE*3)
 
-#define y4 rsp+(NUMSIZE*4)
-#define t2 rsp+(NUMSIZE*4)
+#define y2 rsp+(NUMSIZE*4)
 
-#define dx2 rsp+(NUMSIZE*5)
-#define t1 rsp+(NUMSIZE*5)
+#define d rsp+(NUMSIZE*5)
+#define x4p rsp+(NUMSIZE*5)
 
-#define d rsp+(NUMSIZE*6)
-#define x4p rsp+(NUMSIZE*6)
+#define y4 rsp+(NUMSIZE*6)
 
 #define tmp rsp+(NUMSIZE*7)
 
@@ -1004,6 +1009,230 @@
         adc     rcx,0;                          \
         mov     [P0+0x40],rcx
 
+// Weak squaring not fully reducing: as sqr_p521 but without the final
+// correction, so for an input <= p_521 the result is < 2 * p_521
+
+#define weaksqr_p521(P0,P1)                     \
+        xor     ecx,ecx;                        \
+        mov     rdx,[P1];                       \
+        mulx    rax,r9,[P1+0x8];                \
+        mov     [rsp+512],r9;                   \
+        mulx    rbx,r10,[P1+0x10];              \
+        adcx    r10,rax;                        \
+        mov     [rsp+520],r10;                  \
+        mulx    rax,r11,[P1+0x18];              \
+        adcx    r11,rbx;                        \
+        mulx    rbx,r12,[P1+0x20];              \
+        adcx    r12,rax;                        \
+        mulx    rax,r13,[P1+0x28];              \
+        adcx    r13,rbx;                        \
+        mulx    rbx,r14,[P1+0x30];              \
+        adcx    r14,rax;                        \
+        mulx    r8,r15,[P1+0x38];               \
+        adcx    r15,rbx;                        \
+        adcx    r8,rcx;                         \
+        xor     ecx,ecx;                        \
+        mov     rdx,[P1+0x8];                   \
+        mulx    rbx,rax,[P1+0x10];              \
+        adcx    r11,rax;                        \
+        adox    r12,rbx;                        \
+        mov     [rsp+528],r11;                  \
+        mulx    rbx,rax,[P1+0x18];              \
+        adcx    r12,rax;                        \
+        adox    r13,rbx;                        \
+        mov     [rsp+536],r12;                  \
+        mulx    rbx,rax,[P1+0x20];              \
+        adcx    r13,rax;                        \
+        adox    r14,rbx;                        \
+        mulx    rbx,rax,[P1+0x28];              \
+        adcx    r14,rax;                        \
+        adox    r15,rbx;                        \
+        mulx    rbx,rax,[P1+0x30];              \
+        adcx    r15,rax;                        \
+        adox    r8,rbx;                         \
+        mulx    r9,rax,[P1+0x38];               \
+        adcx    r8,rax;                         \
+        adox    r9,rcx;                         \
+        mov     rdx,[P1+0x20];                  \
+        mulx    r10,rax,[P1+0x28];              \
+        adcx    r9,rax;                         \
+        adox    r10,rcx;                        \
+        adcx    r10,rcx;                        \
+        xor     ecx,ecx;                        \
+        mov     rdx,[P1+0x10];                  \
+        mulx    rbx,rax,[P1+0x18];              \
+        adcx    r13,rax;                        \
+        adox    r14,rbx;                        \
+        mov     [rsp+544],r13;                  \
+        mulx    rbx,rax,[P1+0x20];              \
+        adcx    r14,rax;                        \
+        adox    r15,rbx;                        \
+        mov     [rsp+552],r14;                  \
+        mulx    rbx,rax,[P1+0x28];              \
+        adcx    r15,rax;                        \
+        adox    r8,rbx;                         \
+        mulx    rbx,rax,[P1+0x30];              \
+        adcx    r8,rax;                         \
+        adox    r9,rbx;                         \
+        mulx    rbx,rax,[P1+0x38];              \
+        adcx    r9,rax;                         \
+        adox    r10,rbx;                        \
+        mov     rdx,[P1+0x30];                  \
+        mulx    r11,rax,[P1+0x20];              \
+        adcx    r10,rax;                        \
+        adox    r11,rcx;                        \
+        mulx    r12,rax,[P1+0x28];              \
+        adcx    r11,rax;                        \
+        adox    r12,rcx;                        \
+        adcx    r12,rcx;                        \
+        xor     ecx,ecx;                        \
+        mov     rdx,[P1+0x18];                  \
+        mulx    rbx,rax,[P1+0x20];              \
+        adcx    r15,rax;                        \
+        adox    r8,rbx;                         \
+        mov     [rsp+560],r15;                  \
+        mulx    rbx,rax,[P1+0x28];              \
+        adcx    r8,rax;                         \
+        adox    r9,rbx;                         \
+        mulx    rbx,rax,[P1+0x30];              \
+        adcx    r9,rax;                         \
+        adox    r10,rbx;                        \
+        mulx    rbx,rax,[P1+0x38];              \
+        adcx    r10,rax;                        \
+        adox    r11,rbx;                        \
+        mov     rdx,[P1+0x38];                  \
+        mulx    rbx,rax,[P1+0x20];              \
+        adcx    r11,rax;                        \
+        adox    r12,rbx;                        \
+        mulx    r13,rax,[P1+0x28];              \
+        adcx    r12,rax;                        \
+        adox    r13,rcx;                        \
+        mulx    r14,rax,[P1+0x30];              \
+        adcx    r13,rax;                        \
+        adox    r14,rcx;                        \
+        adcx    r14,rcx;                        \
+        xor     ecx,ecx;                        \
+        mov     rdx,[P1];                       \
+        mulx    rbx,rax,rdx;                    \
+        mov     [rsp+504],rax;                  \
+        mov     rax,[rsp+512];                  \
+        adcx    rax,rax;                        \
+        adox    rax,rbx;                        \
+        mov     [rsp+512],rax;                  \
+        mov     rax,[rsp+520];                  \
+        mov     rdx,[P1+0x8];                   \
+        mulx    rbx,rdx,rdx;                    \
+        adcx    rax,rax;                        \
+        adox    rax,rdx;                        \
+        mov     [rsp+520],rax;                  \
+        mov     rax,[rsp+528];                  \
+        adcx    rax,rax;                        \
+        adox    rax,rbx;                        \
+        mov     [rsp+528],rax;                  \
+        mov     rax,[rsp+536];                  \
+        mov     rdx,[P1+0x10];                  \
+        mulx    rbx,rdx,rdx;                    \
+        adcx    rax,rax;                        \
+        adox    rax,rdx;                        \
+        mov     [rsp+536],rax;                  \
+        mov     rax,[rsp+544];                  \
+        adcx    rax,rax;                        \
+        adox    rax,rbx;                        \
+        mov     [rsp+544],rax;                  \
+        mov     rax,[rsp+552];                  \
+        mov     rdx,[P1+0x18];                  \
+        mulx    rbx,rdx,rdx;                    \
+        adcx    rax,rax;                        \
+        adox    rax,rdx;                        \
+        mov     [rsp+552],rax;                  \
+        mov     rax,[rsp+560];                  \
+        adcx    rax,rax;                        \
+        adox    rax,rbx;                        \
+        mov     [rsp+560],rax;                  \
+        mov     rdx,[P1+0x20];                  \
+        mulx    rbx,rdx,rdx;                    \
+        adcx    r8,r8;                          \
+        adox    r8,rdx;                         \
+        adcx    r9,r9;                          \
+        adox    r9,rbx;                         \
+        mov     rdx,[P1+0x28];                  \
+        mulx    rbx,rdx,rdx;                    \
+        adcx    r10,r10;                        \
+        adox    r10,rdx;                        \
+        adcx    r11,r11;                        \
+        adox    r11,rbx;                        \
+        mov     rdx,[P1+0x30];                  \
+        mulx    rbx,rdx,rdx;                    \
+        adcx    r12,r12;                        \
+        adox    r12,rdx;                        \
+        adcx    r13,r13;                        \
+        adox    r13,rbx;                        \
+        mov     rdx,[P1+0x38];                  \
+        mulx    r15,rdx,rdx;                    \
+        adcx    r14,r14;                        \
+        adox    r14,rdx;                        \
+        adcx    r15,rcx;                        \
+        adox    r15,rcx;                        \
+        mov     rdx,[P1+0x40];                  \
+        mov     rcx,rdx;                        \
+        imul    rcx,rcx;                        \
+        add     rdx,rdx;                        \
+        mulx    rbx,rax,[P1];                   \
+        adcx    r8,rax;                         \
+        adox    r9,rbx;                         \
+        mulx    rbx,rax,[P1+0x8];               \
+        adcx    r9,rax;                         \
+        adox    r10,rbx;                        \
+        mulx    rbx,rax,[P1+0x10];              \
+        adcx    r10,rax;                        \
+        adox    r11,rbx;                        \
+        mulx    rbx,rax,[P1+0x18];              \
+        adcx    r11,rax;                        \
+        adox    r12,rbx;                        \
+        mulx    rbx,rax,[P1+0x20];              \
+        adcx    r12,rax;                        \
+        adox    r13,rbx;                        \
+        mulx    rbx,rax,[P1+0x28];              \
+        adcx    r13,rax;                        \
+        adox    r14,rbx;                        \
+        mulx    rbx,rax,[P1+0x30];              \
+        adcx    r14,rax;                        \
+        adox    r15,rbx;                        \
+        mulx    rbx,rax,[P1+0x38];              \
+        adcx    r15,rax;                        \
+        adox    rcx,rbx;                        \
+        adc     rcx,0x0;                        \
+        mov     rax,r8;                         \
+        and     rax,0x1ff;                      \
+        shrd    r8,r9,0x9;                      \
+        shrd    r9,r10,0x9;                     \
+        shrd    r10,r11,0x9;                    \
+        shrd    r11,r12,0x9;                    \
+        shrd    r12,r13,0x9;                    \
+        shrd    r13,r14,0x9;                    \
+        shrd    r14,r15,0x9;                    \
+        shrd    r15,rcx,0x9;                    \
+        shr     rcx,0x9;                        \
+        add     rcx,rax;                        \
+        add     r8,[rsp+504];                   \
+        mov     [P0],r8;                        \
+        adc     r9,[rsp+512];                   \
+        mov     [P0+0x8],r9;                    \
+        adc     r10,[rsp+520];                  \
+        mov     [P0+0x10],r10;                  \
+        adc     r11,[rsp+528];                  \
+        mov     [P0+0x18],r11;                  \
+        adc     r12,[rsp+536];                  \
+        mov     [P0+0x20],r12;                  \
+        adc     r13,[rsp+544];                  \
+        mov     [P0+0x28],r13;                  \
+        adc     r14,[rsp+552];                  \
+        mov     [P0+0x30],r14;                  \
+        adc     r15,[rsp+560];                  \
+        mov     [P0+0x38],r15;                  \
+        adc     rcx,0;                          \
+        mov     [P0+0x40],rcx
+
 // P0 = C * P1 - D * P2 == C * P1 + D * (p_521 - P2)
 
 #define cmsub_p521(P0,C,P1,D,P2)                \
@@ -1285,6 +1514,116 @@
         and     rbx, 0x1FF;                     \
         mov     [P0+64], rbx
 
+// P0 = P1 - P2 - P3 (mod p_521), fully reduced, assuming P1 < 2^522 (so it
+// can be the weakly reduced result of weaksqr_p521) and P2, P3 <= p_521.
+// It computes s = P1 + (p_521 - P2) + (p_521 - P3) < 2^523, where p_521 - x
+// is x with its 521 bits complemented: NOT is applied to all words, which
+// leaves the top word of the sum 2 * 0x200 too small (mod 2^64), corrected
+// by adding 0x400 at the end. Then, writing s = 2^521 * h + l, it computes
+// l + h (mod p_521) using the same carry detection as cmsub_p521.
+
+#define sub3w_p521(P0,P1,P2,P3)                 \
+        xor     eax, eax;                       \
+        mov     r8, [P1];                       \
+        mov     rax, [P2];                      \
+        not     rax;                            \
+        mov     rdx, [P3];                      \
+        not     rdx;                            \
+        adcx    r8, rax;                        \
+        adox    r8, rdx;                        \
+        mov     r9, [P1+8];                     \
+        mov     rax, [P2+8];                    \
+        not     rax;                            \
+        mov     rdx, [P3+8];                    \
+        not     rdx;                            \
+        adcx    r9, rax;                        \
+        adox    r9, rdx;                        \
+        mov     r10, [P1+16];                   \
+        mov     rax, [P2+16];                   \
+        not     rax;                            \
+        mov     rdx, [P3+16];                   \
+        not     rdx;                            \
+        adcx    r10, rax;                       \
+        adox    r10, rdx;                       \
+        mov     r11, [P1+24];                   \
+        mov     rax, [P2+24];                   \
+        not     rax;                            \
+        mov     rdx, [P3+24];                   \
+        not     rdx;                            \
+        adcx    r11, rax;                       \
+        adox    r11, rdx;                       \
+        mov     r12, [P1+32];                   \
+        mov     rax, [P2+32];                   \
+        not     rax;                            \
+        mov     rdx, [P3+32];                   \
+        not     rdx;                            \
+        adcx    r12, rax;                       \
+        adox    r12, rdx;                       \
+        mov     r13, [P1+40];                   \
+        mov     rax, [P2+40];                   \
+        not     rax;                            \
+        mov     rdx, [P3+40];                   \
+        not     rdx;                            \
+        adcx    r13, rax;                       \
+        adox    r13, rdx;                       \
+        mov     r14, [P1+48];                   \
+        mov     rax, [P2+48];                   \
+        not     rax;                            \
+        mov     rdx, [P3+48];                   \
+        not     rdx;                            \
+        adcx    r14, rax;                       \
+        adox    r14, rdx;                       \
+        mov     r15, [P1+56];                   \
+        mov     rax, [P2+56];                   \
+        not     rax;                            \
+        mov     rdx, [P3+56];                   \
+        not     rdx;                            \
+        adcx    r15, rax;                       \
+        adox    r15, rdx;                       \
+        mov     rbx, [P1+64];                   \
+        mov     rax, [P2+64];                   \
+        not     rax;                            \
+        mov     rdx, [P3+64];                   \
+        not     rdx;                            \
+        adcx    rbx, rax;                       \
+        adox    rbx, rdx;                       \
+        lea     rbx, [rbx+0x400];               \
+        mov     rax, r9;                        \
+        and     rax, r10;                       \
+        and     rax, r11;                       \
+        and     rax, r12;                       \
+        and     rax, r13;                       \
+        and     rax, r14;                       \
+        and     rax, r15;                       \
+        mov     rdx, rbx;                       \
+        shr     rdx, 9;                         \
+        or      rbx, ~0x1FF;                    \
+        lea     rcx, [rdx+1];                   \
+        add     rcx, r8;                        \
+        mov     ecx, 0;                         \
+        adc     rax, rcx;                       \
+        mov     rax, rbx;                       \
+        adc     rax, rcx;                       \
+        adc     r8, rdx;                        \
+        mov     [P0], r8;                       \
+        adc     r9, rcx;                        \
+        mov     [P0+8], r9;                     \
+        adc     r10, rcx;                       \
+        mov     [P0+16], r10;                   \
+        adc     r11, rcx;                       \
+        mov     [P0+24], r11;                   \
+        adc     r12, rcx;                       \
+        mov     [P0+32], r12;                   \
+        adc     r13, rcx;                       \
+        mov     [P0+40], r13;                   \
+        adc     r14, rcx;                       \
+        mov     [P0+48], r14;                   \
+        adc     r15, rcx;                       \
+        mov     [P0+56], r15;                   \
+        adc     rbx, rcx;                       \
+        and     rbx, 0x1FF;                     \
+        mov     [P0+64], rbx
+
 S2N_BN_SYMBOL(p521_jdouble):
         CFI_START
         _CET_ENDBR
@@ -1306,46 +1645,46 @@ S2N_BN_SYMBOL(p521_jdouble):
 
         CFI_DEC_RSP(NSPACE)
 
-// Main code, just a sequence of basic field operations
+// Main code, just a sequence of basic field operations. The order puts
+// the additions and subtractions, and other independent operations,
+// between dependent multiplications and squarings where possible.
 
 // z2 = z^2
-// y2 = y^2
 
         sqr_p521(z2,z_1)
+
+// t1 = x + z^2
+// t3 = y + z
+// t2 = x - z^2
+// y2 = y^2
+
+        add_p521(t1,x_1,z2)
+        add_p521(t3,y_1,z_1)
+        sub_p521(t2,x_1,z2)
         sqr_p521(y2,y_1)
 
 // x2p = x^2 - z^4 = (x + z^2) * (x - z^2)
-
-        add_p521(t1,x_1,z2)
-        sub_p521(t2,x_1,z2)
-        mul_p521(x2p,t1,t2)
-
-// t1 = y + z
-// x4p = x2p^2
 // xy2 = x * y^2
+// x4p = x2p^2
 
-        add_p521(t1,y_1,z_1)
-        sqr_p521(x4p,x2p)
+        mul_p521(x2p,t1,t2)
         weakmul_p521(xy2,x_1,y2)
+        sqr_p521(x4p,x2p)
 
-// t2 = (y + z)^2
+// t4 = (y + z)^2, only weakly reduced since it is used just for z_3
 
-        sqr_p521(t2,t1)
+        weaksqr_p521(t4,t3)
 
 // d = 12 * xy2 - 9 * x4p
-// t1 = y^2 + 2 * y * z
-
-        cmsub_p521(d,12,xy2,9,x4p)
-        sub_p521(t1,t2,z2)
-
 // y4 = y^4
 
+        cmsub_p521(d,12,xy2,9,x4p)
         sqr_p521(y4,y2)
 
-// z_3' = 2 * y * z
+// z_3' = 2 * y * z = (y + z)^2 - z^2 - y^2
 // dx2 = d * x2p
 
-        sub_p521(z_3,t1,y2)
+        sub3w_p521(z_3,t4,z2,y2)
         weakmul_p521(dx2,d,x2p)
 
 // x' = 4 * xy2 - d

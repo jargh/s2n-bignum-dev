@@ -48,18 +48,23 @@
 // NSPACE is the total stack needed for these temporaries
 
 #define z2 rsp+(NUMSIZE*0)
-#define y2 rsp+(NUMSIZE*1)
+#define t5 rsp+(NUMSIZE*0)
+
+#define t3 rsp+(NUMSIZE*1)
+#define t4 rsp+(NUMSIZE*1)
+#define y4 rsp+(NUMSIZE*1)
+
+#define t1 rsp+(NUMSIZE*2)
 #define x2p rsp+(NUMSIZE*2)
+#define dx2 rsp+(NUMSIZE*2)
+
+#define t2 rsp+(NUMSIZE*3)
 #define xy2 rsp+(NUMSIZE*3)
 
-#define y4 rsp+(NUMSIZE*4)
-#define t2 rsp+(NUMSIZE*4)
+#define y2 rsp+(NUMSIZE*4)
 
-#define dx2 rsp+(NUMSIZE*5)
-#define t1 rsp+(NUMSIZE*5)
-
-#define d rsp+(NUMSIZE*6)
-#define x4p rsp+(NUMSIZE*6)
+#define x4p rsp+(NUMSIZE*5)
+#define d rsp+(NUMSIZE*5)
 
 #define tmp rsp+(NUMSIZE*7)
 
@@ -1797,55 +1802,55 @@ S2N_BN_SYMBOL(p521_jdouble_alt):
 
         CFI_DEC_RSP(NSPACE)
 
-// Main code, just a sequence of basic field operations
+// Main code, just a sequence of basic field operations. The order puts
+// the additions and subtractions, and other independent operations,
+// between dependent multiplications and squarings where possible.
 
 // z2 = z^2
-// y2 = y^2
 
         sqr_p521(z2,z_1)
+
+// t3 = y + z
+// t1 = x + z^2
+// t2 = x - z^2
+// y2 = y^2
+
+        add_p521(t3,y_1,z_1)
+        add_p521(t1,x_1,z2)
+        sub_p521(t2,x_1,z2)
         sqr_p521(y2,y_1)
 
 // x2p = x^2 - z^4 = (x + z^2) * (x - z^2)
-
-        add_p521(t1,x_1,z2)
-        sub_p521(t2,x_1,z2)
-        mul_p521(x2p,t1,t2)
-
-// t1 = y + z
-// x4p = x2p^2
 // xy2 = x * y^2
+// x4p = x2p^2
+// t4 = (y + z)^2
 
-        add_p521(t1,y_1,z_1)
-        sqr_p521(x4p,x2p)
+        mul_p521(x2p,t1,t2)
         weakmul_p521(xy2,x_1,y2)
-
-// t2 = (y + z)^2
-
-        sqr_p521(t2,t1)
+        sqr_p521(x4p,x2p)
+        sqr_p521(t4,t3)
 
 // d = 12 * xy2 - 9 * x4p
-// t1 = y^2 + 2 * y * z
-
-        cmsub_p521(d,12,xy2,9,x4p)
-        sub_p521(t1,t2,z2)
-
+// t5 = y^2 + 2 * y * z
 // y4 = y^4
 
+        cmsub_p521(d,12,xy2,9,x4p)
+        sub_p521(t5,t4,z2)
         sqr_p521(y4,y2)
 
-// z_3' = 2 * y * z
 // dx2 = d * x2p
+// z_3' = 2 * y * z
 
-        sub_p521(z_3,t1,y2)
         weakmul_p521(dx2,d,x2p)
-
-// x' = 4 * xy2 - d
-
-        cmsub41_p521(x_3,xy2,d)
+        sub_p521(z_3,t5,y2)
 
 // y' = 3 * dx2 - 8 * y4
 
         cmsub38_p521(y_3,dx2,y4)
+
+// x' = 4 * xy2 - d
+
+        cmsub41_p521(x_3,xy2,d)
 
 // Restore stack and registers
 
