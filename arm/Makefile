@@ -610,7 +610,9 @@ p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: \
 p521/p521_jadd.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
 p521/p521_jdouble.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
 p521/p521_jscalarmul.native: p521/bignum_mod_n521_9.native p521/p521_jadd.native p521/p521_jdouble.native
-p521/p521_jscalarmul_alt.native: p521/bignum_mod_n521_9.native
+p521/p521_jscalarmul_alt.native: \
+    p521/bignum_mod_n521_9.native p521/bignum_mod_p521_9.native \
+    p521/bignum_inv_p521.native
 sm2/sm2_montjscalarmul.native: sm2/sm2_montjadd.native sm2/sm2_montjdouble.native
 sm2/sm2_montjscalarmul_alt.native: sm2/sm2_montjadd_alt.native sm2/sm2_montjdouble_alt.native
 
@@ -630,6 +632,7 @@ P521_RADIX58_UTILS = proofs/utils/p521_radix58.ml
 p521/p521_jadd_alt.native: $(P521_RADIX58_UTILS)
 p521/p521_jdouble_alt.native: $(P521_RADIX58_UTILS)
 p521/p521_jmixadd_alt.native: $(P521_RADIX58_UTILS)
+p521/p521_jscalarmul_alt.native: $(P521_RADIX58_UTILS)
 
 # Tutorial
 
