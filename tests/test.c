@@ -17695,6 +17695,13 @@ int test_p521_jscalarmul(void)
          }
       }
 
+     // Sometimes use a small scalar, so that most of its signed digits
+     // are zero (all of them for a zero scalar), or a small multiple of
+     // the group order, which gives the point at infinity
+
+     if ((rand() & 31) < 2) bignum_of_word(k,b1,rand() & 63);
+     else if ((rand() & 31) < 1) bignum_cmul(k,b1,rand() & 3,k,n_521);
+
      // Select an affine point actually on the curve to test.
      // In general it may not agree for random (x,y)
      // since algorithms often rely on points being on the curve.
@@ -17708,6 +17715,7 @@ int test_p521_jscalarmul(void)
 
      random_bignum(k,b0);
      reference_mod(k,b2+2*k,b0,p_521);
+     if ((rand() & 31) < 2) bignum_of_word(k,b2+2*k,0);
      if (bignum_iszero(k,b2+2*k))
       { random_bignum(k,b2);
         random_bignum(k,b2+k);
@@ -17720,6 +17728,16 @@ int test_p521_jscalarmul(void)
       }
 
      p521_jscalarmul(b5,b1,b2);
+
+     // The point at infinity as input must give the point at infinity
+
+     if (bignum_iszero(k,b2+2*k) && !bignum_iszero(k,b5+2*k))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "<...0x%016"PRIx64",-> * infinity gives nonzero z\n",
+               k,b1[0]);
+        return 1;
+      }
+
      bignum_tomont_p521(b5,b5);
      bignum_tomont_p521(b5+k,b5+k);
      bignum_tomont_p521(b5+2*k,b5+2*k);
@@ -17775,6 +17793,13 @@ int test_p521_jscalarmul_alt(void)
          }
       }
 
+     // Sometimes use a small scalar, so that most of its signed digits
+     // are zero (all of them for a zero scalar), or a small multiple of
+     // the group order, which gives the point at infinity
+
+     if ((rand() & 31) < 2) bignum_of_word(k,b1,rand() & 63);
+     else if ((rand() & 31) < 1) bignum_cmul(k,b1,rand() & 3,k,n_521);
+
      // Select an affine point actually on the curve to test.
      // In general it may not agree for random (x,y)
      // since algorithms often rely on points being on the curve.
@@ -17788,6 +17813,7 @@ int test_p521_jscalarmul_alt(void)
 
      random_bignum(k,b0);
      reference_mod(k,b2+2*k,b0,p_521);
+     if ((rand() & 31) < 2) bignum_of_word(k,b2+2*k,0);
      if (bignum_iszero(k,b2+2*k))
       { random_bignum(k,b2);
         random_bignum(k,b2+k);
@@ -17800,6 +17826,16 @@ int test_p521_jscalarmul_alt(void)
       }
 
      p521_jscalarmul_alt(b5,b1,b2);
+
+     // The point at infinity as input must give the point at infinity
+
+     if (bignum_iszero(k,b2+2*k) && !bignum_iszero(k,b5+2*k))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "<...0x%016"PRIx64",-> * infinity gives nonzero z\n",
+               k,b1[0]);
+        return 1;
+      }
+
      bignum_tomont_p521(b5,b5);
      bignum_tomont_p521(b5+k,b5+k);
      bignum_tomont_p521(b5+2*k,b5+2*k);
