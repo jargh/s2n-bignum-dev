@@ -2122,198 +2122,643 @@ Lp521_jscalarmul_alt_jdouble:
         CFI_DEC_RSP(520)
         mov     [rsp+0x1f8], rdi
         mov     [rsp+0x200], rsi
-        mov     rdi, [rsp+0x200]
-        lea     rsi, [rdi+0x90]
+        lea     rsi, [rsi+0x90]
         lea     rdi, [rsp]
         CFI_CALL(Lp521_jscalarmul_alt_sqr_p521)
-        mov     rdi, [rsp+0x200]
-        lea     rsi, [rdi+0x48]
-        lea     rdi, [rsp+0x48]
-        CFI_CALL(Lp521_jscalarmul_alt_sqr_p521)
-        mov     rdi, [rsp+0x200]
+        mov     rsi, [rsp+0x200]
         stc
-        mov     rax, [rdi]
+        mov     rax, [rsi+0x48]
+        adc     rax, [rsi+0x90]
+        mov     rbx, [rsi+0x50]
+        adc     rbx, [rsi+0x98]
+        mov     r8, [rsi+0x58]
+        adc     r8, [rsi+0xa0]
+        mov     r9, [rsi+0x60]
+        adc     r9, [rsi+0xa8]
+        mov     r10, [rsi+0x68]
+        adc     r10, [rsi+0xb0]
+        mov     r11, [rsi+0x70]
+        adc     r11, [rsi+0xb8]
+        mov     r12, [rsi+0x78]
+        adc     r12, [rsi+0xc0]
+        mov     r13, [rsi+0x80]
+        adc     r13, [rsi+0xc8]
+        mov     r14, [rsi+0x88]
+        adc     r14, [rsi+0xd0]
+        mov     rdx, 0x200
+        and     rdx, r14
+        cmp     rdx, 0x200
+        sbb     rax, 0x0
+        mov     [rsp+0x48], rax
+        sbb     rbx, 0x0
+        mov     [rsp+0x50], rbx
+        sbb     r8, 0x0
+        mov     [rsp+0x58], r8
+        sbb     r9, 0x0
+        mov     [rsp+0x60], r9
+        sbb     r10, 0x0
+        mov     [rsp+0x68], r10
+        sbb     r11, 0x0
+        mov     [rsp+0x70], r11
+        sbb     r12, 0x0
+        mov     [rsp+0x78], r12
+        sbb     r13, 0x0
+        mov     [rsp+0x80], r13
+        sbb     r14, rdx
+        mov     [rsp+0x88], r14
+        stc
+        mov     rax, [rsi]
         adc     rax, [rsp]
-        mov     rbx, [rdi+0x8]
+        mov     rbx, [rsi+0x8]
         adc     rbx, [rsp+0x8]
-        mov     r8, [rdi+0x10]
+        mov     r8, [rsi+0x10]
         adc     r8, [rsp+0x10]
-        mov     r9, [rdi+0x18]
+        mov     r9, [rsi+0x18]
         adc     r9, [rsp+0x18]
-        mov     r10, [rdi+0x20]
+        mov     r10, [rsi+0x20]
         adc     r10, [rsp+0x20]
-        mov     r11, [rdi+0x28]
+        mov     r11, [rsi+0x28]
         adc     r11, [rsp+0x28]
-        mov     r12, [rdi+0x30]
+        mov     r12, [rsi+0x30]
         adc     r12, [rsp+0x30]
-        mov     r13, [rdi+0x38]
+        mov     r13, [rsi+0x38]
         adc     r13, [rsp+0x38]
-        mov     r14, [rdi+0x40]
+        mov     r14, [rsi+0x40]
         adc     r14, [rsp+0x40]
         mov     rdx, 0x200
         and     rdx, r14
         cmp     rdx, 0x200
         sbb     rax, 0x0
-        mov     [rsp+0x168], rax
+        mov     [rsp+0x90], rax
         sbb     rbx, 0x0
-        mov     [rsp+0x170], rbx
+        mov     [rsp+0x98], rbx
         sbb     r8, 0x0
-        mov     [rsp+0x178], r8
+        mov     [rsp+0xa0], r8
         sbb     r9, 0x0
-        mov     [rsp+0x180], r9
+        mov     [rsp+0xa8], r9
         sbb     r10, 0x0
-        mov     [rsp+0x188], r10
+        mov     [rsp+0xb0], r10
         sbb     r11, 0x0
-        mov     [rsp+0x190], r11
+        mov     [rsp+0xb8], r11
         sbb     r12, 0x0
-        mov     [rsp+0x198], r12
+        mov     [rsp+0xc0], r12
         sbb     r13, 0x0
-        mov     [rsp+0x1a0], r13
+        mov     [rsp+0xc8], r13
         sbb     r14, rdx
-        mov     [rsp+0x1a8], r14
-        mov     rdi, [rsp+0x200]
-        mov     rax, [rdi]
+        mov     [rsp+0xd0], r14
+        mov     rax, [rsi]
         sub     rax, [rsp]
-        mov     rdx, [rdi+0x8]
+        mov     rdx, [rsi+0x8]
         sbb     rdx, [rsp+0x8]
-        mov     r8, [rdi+0x10]
+        mov     r8, [rsi+0x10]
         sbb     r8, [rsp+0x10]
-        mov     r9, [rdi+0x18]
+        mov     r9, [rsi+0x18]
         sbb     r9, [rsp+0x18]
-        mov     r10, [rdi+0x20]
+        mov     r10, [rsi+0x20]
         sbb     r10, [rsp+0x20]
-        mov     r11, [rdi+0x28]
+        mov     r11, [rsi+0x28]
         sbb     r11, [rsp+0x28]
-        mov     r12, [rdi+0x30]
+        mov     r12, [rsi+0x30]
         sbb     r12, [rsp+0x30]
-        mov     r13, [rdi+0x38]
+        mov     r13, [rsi+0x38]
         sbb     r13, [rsp+0x38]
-        mov     r14, [rdi+0x40]
+        mov     r14, [rsi+0x40]
         sbb     r14, [rsp+0x40]
         sbb     rax, 0x0
-        mov     [rsp+0x120], rax
+        mov     [rsp+0xd8], rax
         sbb     rdx, 0x0
-        mov     [rsp+0x128], rdx
+        mov     [rsp+0xe0], rdx
         sbb     r8, 0x0
-        mov     [rsp+0x130], r8
+        mov     [rsp+0xe8], r8
         sbb     r9, 0x0
-        mov     [rsp+0x138], r9
+        mov     [rsp+0xf0], r9
         sbb     r10, 0x0
-        mov     [rsp+0x140], r10
+        mov     [rsp+0xf8], r10
         sbb     r11, 0x0
-        mov     [rsp+0x148], r11
+        mov     [rsp+0x100], r11
         sbb     r12, 0x0
-        mov     [rsp+0x150], r12
+        mov     [rsp+0x108], r12
         sbb     r13, 0x0
-        mov     [rsp+0x158], r13
+        mov     [rsp+0x110], r13
         sbb     r14, 0x0
         and     r14, 0x1ff
-        mov     [rsp+0x160], r14
-        lea     rdx, [rsp+0x120]
-        lea     rsi, [rsp+0x168]
-        lea     rdi, [rsp+0x90]
-        CFI_CALL(Lp521_jscalarmul_alt_mul_p521)
-        mov     rdi, [rsp+0x200]
-        stc
-        mov     rax, [rdi+0x48]
-        adc     rax, [rdi+0x90]
-        mov     rbx, [rdi+0x50]
-        adc     rbx, [rdi+0x98]
-        mov     r8, [rdi+0x58]
-        adc     r8, [rdi+0xa0]
-        mov     r9, [rdi+0x60]
-        adc     r9, [rdi+0xa8]
-        mov     r10, [rdi+0x68]
-        adc     r10, [rdi+0xb0]
-        mov     r11, [rdi+0x70]
-        adc     r11, [rdi+0xb8]
-        mov     r12, [rdi+0x78]
-        adc     r12, [rdi+0xc0]
-        mov     r13, [rdi+0x80]
-        adc     r13, [rdi+0xc8]
-        mov     r14, [rdi+0x88]
-        adc     r14, [rdi+0xd0]
-        mov     rdx, 0x200
-        and     rdx, r14
-        cmp     rdx, 0x200
-        sbb     rax, 0x0
-        mov     [rsp+0x168], rax
-        sbb     rbx, 0x0
-        mov     [rsp+0x170], rbx
-        sbb     r8, 0x0
-        mov     [rsp+0x178], r8
-        sbb     r9, 0x0
-        mov     [rsp+0x180], r9
-        sbb     r10, 0x0
-        mov     [rsp+0x188], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x190], r11
-        sbb     r12, 0x0
-        mov     [rsp+0x198], r12
-        sbb     r13, 0x0
-        mov     [rsp+0x1a0], r13
-        sbb     r14, rdx
-        mov     [rsp+0x1a8], r14
-        lea     rsi, [rsp+0x90]
-        lea     rdi, [rsp+0x1b0]
-        CFI_CALL(Lp521_jscalarmul_alt_sqr_p521)
-        mov     rdi, [rsp+0x200]
-        lea     rdx, [rsp+0x48]
-        lea     rsi, [rdi]
-        lea     rdi, [rsp+0xd8]
-        CFI_CALL(Lp521_jscalarmul_alt_mul_p521)
-        lea     rsi, [rsp+0x168]
+        mov     [rsp+0x118], r14
+        lea     rsi, [rsi+0x48]
         lea     rdi, [rsp+0x120]
         CFI_CALL(Lp521_jscalarmul_alt_sqr_p521)
+        lea     rdx, [rsp+0xd8]
+        lea     rsi, [rsp+0x90]
+        lea     rdi, [rsp+0x90]
+        CFI_CALL(Lp521_jscalarmul_alt_mul_p521)
+        mov     rsi, [rsp+0x200]
+        mov     rax, [rsi]
+        mul     QWORD PTR [rsp+0x120]
+        mov     [rsp+0x1b0], rax
+        mov     r9, rdx
+        xor     r10, r10
+        xor     r11, r11
+        mov     rax, [rsi]
+        mul     QWORD PTR [rsp+0x128]
+        add     r9, rax
+        adc     r10, rdx
+        mov     rax, [rsi+0x8]
+        mul     QWORD PTR [rsp+0x120]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, r11
+        mov     [rsp+0x1b8], r9
+        xor     r12, r12
+        mov     rax, [rsi]
+        mul     QWORD PTR [rsp+0x130]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, r12
+        mov     rax, [rsi+0x8]
+        mul     QWORD PTR [rsp+0x128]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     rax, [rsi+0x10]
+        mul     QWORD PTR [rsp+0x120]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     [rsp+0x1c0], r10
+        xor     r13, r13
+        mov     rax, [rsi]
+        mul     QWORD PTR [rsp+0x138]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, r13
+        mov     rax, [rsi+0x8]
+        mul     QWORD PTR [rsp+0x130]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     rax, [rsi+0x10]
+        mul     QWORD PTR [rsp+0x128]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     rax, [rsi+0x18]
+        mul     QWORD PTR [rsp+0x120]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     [rsp+0x1c8], r11
+        xor     r14, r14
+        mov     rax, [rsi]
+        mul     QWORD PTR [rsp+0x140]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, r14
+        mov     rax, [rsi+0x8]
+        mul     QWORD PTR [rsp+0x138]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     rax, [rsi+0x10]
+        mul     QWORD PTR [rsp+0x130]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     rax, [rsi+0x18]
+        mul     QWORD PTR [rsp+0x128]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     rax, [rsi+0x20]
+        mul     QWORD PTR [rsp+0x120]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     [rsp+0x1d0], r12
+        xor     r15, r15
+        mov     rax, [rsi]
+        mul     QWORD PTR [rsp+0x148]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, r15
+        mov     rax, [rsi+0x8]
+        mul     QWORD PTR [rsp+0x140]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     rax, [rsi+0x10]
+        mul     QWORD PTR [rsp+0x138]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     rax, [rsi+0x18]
+        mul     QWORD PTR [rsp+0x130]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     rax, [rsi+0x20]
+        mul     QWORD PTR [rsp+0x128]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     rax, [rsi+0x28]
+        mul     QWORD PTR [rsp+0x120]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     [rsp+0x1d8], r13
+        xor     r8, r8
+        mov     rax, [rsi]
+        mul     QWORD PTR [rsp+0x150]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, r8
+        mov     rax, [rsi+0x8]
+        mul     QWORD PTR [rsp+0x148]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsi+0x10]
+        mul     QWORD PTR [rsp+0x140]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsi+0x18]
+        mul     QWORD PTR [rsp+0x138]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsi+0x20]
+        mul     QWORD PTR [rsp+0x130]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsi+0x28]
+        mul     QWORD PTR [rsp+0x128]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsi+0x30]
+        mul     QWORD PTR [rsp+0x120]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     [rsp+0x1e0], r14
+        xor     r9, r9
+        mov     rax, [rsi]
+        mul     QWORD PTR [rsp+0x158]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, r9
+        mov     rax, [rsi+0x8]
+        mul     QWORD PTR [rsp+0x150]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     rax, [rsi+0x10]
+        mul     QWORD PTR [rsp+0x148]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     rax, [rsi+0x18]
+        mul     QWORD PTR [rsp+0x140]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     rax, [rsi+0x20]
+        mul     QWORD PTR [rsp+0x138]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     rax, [rsi+0x28]
+        mul     QWORD PTR [rsp+0x130]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     rax, [rsi+0x30]
+        mul     QWORD PTR [rsp+0x128]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     rax, [rsi+0x38]
+        mul     QWORD PTR [rsp+0x120]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     [rsp+0x1e8], r15
+        xor     r10, r10
+        mov     rax, [rsi]
+        mul     QWORD PTR [rsp+0x160]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, r10
+        mov     rax, [rsi+0x8]
+        mul     QWORD PTR [rsp+0x158]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsi+0x10]
+        mul     QWORD PTR [rsp+0x150]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsi+0x18]
+        mul     QWORD PTR [rsp+0x148]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsi+0x20]
+        mul     QWORD PTR [rsp+0x140]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsi+0x28]
+        mul     QWORD PTR [rsp+0x138]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsi+0x30]
+        mul     QWORD PTR [rsp+0x130]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsi+0x38]
+        mul     QWORD PTR [rsp+0x128]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsi+0x40]
+        mul     QWORD PTR [rsp+0x120]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     [rsp+0x1f0], r8
+        xor     r11, r11
+        mov     rax, [rsi+0x8]
+        mul     QWORD PTR [rsp+0x160]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, r11
+        mov     rax, [rsi+0x10]
+        mul     QWORD PTR [rsp+0x158]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        mov     rax, [rsi+0x18]
+        mul     QWORD PTR [rsp+0x150]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        mov     rax, [rsi+0x20]
+        mul     QWORD PTR [rsp+0x148]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        mov     rax, [rsi+0x28]
+        mul     QWORD PTR [rsp+0x140]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        mov     rax, [rsi+0x30]
+        mul     QWORD PTR [rsp+0x138]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        mov     rax, [rsi+0x38]
+        mul     QWORD PTR [rsp+0x130]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        mov     rax, [rsi+0x40]
+        mul     QWORD PTR [rsp+0x128]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        xor     r12, r12
+        mov     rax, [rsi+0x10]
+        mul     QWORD PTR [rsp+0x160]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, r12
+        mov     rax, [rsi+0x18]
+        mul     QWORD PTR [rsp+0x158]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     rax, [rsi+0x20]
+        mul     QWORD PTR [rsp+0x150]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     rax, [rsi+0x28]
+        mul     QWORD PTR [rsp+0x148]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     rax, [rsi+0x30]
+        mul     QWORD PTR [rsp+0x140]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     rax, [rsi+0x38]
+        mul     QWORD PTR [rsp+0x138]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     rax, [rsi+0x40]
+        mul     QWORD PTR [rsp+0x130]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        xor     r13, r13
+        mov     rax, [rsi+0x18]
+        mul     QWORD PTR [rsp+0x160]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, r13
+        mov     rax, [rsi+0x20]
+        mul     QWORD PTR [rsp+0x158]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     rax, [rsi+0x28]
+        mul     QWORD PTR [rsp+0x150]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     rax, [rsi+0x30]
+        mul     QWORD PTR [rsp+0x148]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     rax, [rsi+0x38]
+        mul     QWORD PTR [rsp+0x140]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     rax, [rsi+0x40]
+        mul     QWORD PTR [rsp+0x138]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        xor     r14, r14
+        mov     rax, [rsi+0x20]
+        mul     QWORD PTR [rsp+0x160]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, r14
+        mov     rax, [rsi+0x28]
+        mul     QWORD PTR [rsp+0x158]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     rax, [rsi+0x30]
+        mul     QWORD PTR [rsp+0x150]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     rax, [rsi+0x38]
+        mul     QWORD PTR [rsp+0x148]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     rax, [rsi+0x40]
+        mul     QWORD PTR [rsp+0x140]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        xor     r15, r15
+        mov     rax, [rsi+0x28]
+        mul     QWORD PTR [rsp+0x160]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, r15
+        mov     rax, [rsi+0x30]
+        mul     QWORD PTR [rsp+0x158]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     rax, [rsi+0x38]
+        mul     QWORD PTR [rsp+0x150]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     rax, [rsi+0x40]
+        mul     QWORD PTR [rsp+0x148]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        xor     r8, r8
+        mov     rax, [rsi+0x30]
+        mul     QWORD PTR [rsp+0x160]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, r8
+        mov     rax, [rsi+0x38]
+        mul     QWORD PTR [rsp+0x158]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsi+0x40]
+        mul     QWORD PTR [rsp+0x150]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsi+0x38]
+        mul     QWORD PTR [rsp+0x160]
+        add     r15, rax
+        adc     r8, rdx
+        mov     rax, [rsi+0x40]
+        mul     QWORD PTR [rsp+0x158]
+        add     r15, rax
+        adc     r8, rdx
+        mov     rax, [rsi+0x40]
+        imul    rax, [rsp+0x160]
+        add     rax, r8
+        mov     r8, [rsp+0x1f0]
+        mov     rdx, r8
+        and     rdx, 0x1ff
+        shrd    r8, r9, 0x9
+        shrd    r9, r10, 0x9
+        shrd    r10, r11, 0x9
+        shrd    r11, r12, 0x9
+        shrd    r12, r13, 0x9
+        shrd    r13, r14, 0x9
+        shrd    r14, r15, 0x9
+        shrd    r15, rax, 0x9
+        shr     rax, 0x9
+        add     rdx, rax
+        add     r8, [rsp+0x1b0]
+        adc     r9, [rsp+0x1b8]
+        adc     r10, [rsp+0x1c0]
+        adc     r11, [rsp+0x1c8]
+        adc     r12, [rsp+0x1d0]
+        adc     r13, [rsp+0x1d8]
+        adc     r14, [rsp+0x1e0]
+        adc     r15, [rsp+0x1e8]
+        adc     rdx, 0x0
+        mov     [rsp+0xd8], r8
+        mov     [rsp+0xe0], r9
+        mov     [rsp+0xe8], r10
+        mov     [rsp+0xf0], r11
+        mov     [rsp+0xf8], r12
+        mov     [rsp+0x100], r13
+        mov     [rsp+0x108], r14
+        mov     [rsp+0x110], r15
+        mov     [rsp+0x118], rdx
+        lea     rsi, [rsp+0x90]
+        lea     rdi, [rsp+0x168]
+        CFI_CALL(Lp521_jscalarmul_alt_sqr_p521)
+        lea     rsi, [rsp+0x48]
+        lea     rdi, [rsp+0x48]
+        CFI_CALL(Lp521_jscalarmul_alt_sqr_p521)
         mov     rcx, 0x9
-        mov     rax, [rsp+0x1b0]
+        mov     rax, [rsp+0x168]
         not     rax
         mul     rcx
         mov     r8, rax
         mov     r9, rdx
-        mov     rax, [rsp+0x1b8]
+        mov     rax, [rsp+0x170]
         not     rax
         mul     rcx
         xor     r10d, r10d
         add     r9, rax
         adc     r10, rdx
-        mov     rax, [rsp+0x1c0]
+        mov     rax, [rsp+0x178]
         not     rax
         mul     rcx
         xor     r11d, r11d
         add     r10, rax
         adc     r11, rdx
-        mov     rax, [rsp+0x1c8]
+        mov     rax, [rsp+0x180]
         not     rax
         mul     rcx
         xor     r12d, r12d
         add     r11, rax
         adc     r12, rdx
-        mov     rax, [rsp+0x1d0]
+        mov     rax, [rsp+0x188]
         not     rax
         mul     rcx
         xor     r13d, r13d
         add     r12, rax
         adc     r13, rdx
-        mov     rax, [rsp+0x1d8]
+        mov     rax, [rsp+0x190]
         not     rax
         mul     rcx
         xor     r14d, r14d
         add     r13, rax
         adc     r14, rdx
-        mov     rax, [rsp+0x1e0]
+        mov     rax, [rsp+0x198]
         not     rax
         mul     rcx
         xor     r15d, r15d
         add     r14, rax
         adc     r15, rdx
-        mov     rax, [rsp+0x1e8]
+        mov     rax, [rsp+0x1a0]
         not     rax
         mul     rcx
         xor     ebx, ebx
         add     r15, rax
         adc     rbx, rdx
-        mov     rax, [rsp+0x1f0]
+        mov     rax, [rsp+0x1a8]
         xor     rax, 0x1ff
         imul    rax, rcx
         add     rbx, rax
@@ -2385,83 +2830,536 @@ Lp521_jscalarmul_alt_jdouble:
         mov     rax, rbx
         adc     rax, rcx
         adc     r8, rdx
-        mov     [rsp+0x1b0], r8
+        mov     [rsp+0x168], r8
         adc     r9, rcx
-        mov     [rsp+0x1b8], r9
+        mov     [rsp+0x170], r9
         adc     r10, rcx
-        mov     [rsp+0x1c0], r10
+        mov     [rsp+0x178], r10
         adc     r11, rcx
-        mov     [rsp+0x1c8], r11
+        mov     [rsp+0x180], r11
         adc     r12, rcx
-        mov     [rsp+0x1d0], r12
+        mov     [rsp+0x188], r12
         adc     r13, rcx
-        mov     [rsp+0x1d8], r13
+        mov     [rsp+0x190], r13
         adc     r14, rcx
-        mov     [rsp+0x1e0], r14
+        mov     [rsp+0x198], r14
         adc     r15, rcx
-        mov     [rsp+0x1e8], r15
+        mov     [rsp+0x1a0], r15
         adc     rbx, rcx
         and     rbx, 0x1ff
-        mov     [rsp+0x1f0], rbx
-        mov     rax, [rsp+0x120]
+        mov     [rsp+0x1a8], rbx
+        mov     rax, [rsp+0x48]
         sub     rax, [rsp]
-        mov     rdx, [rsp+0x128]
+        mov     rdx, [rsp+0x50]
         sbb     rdx, [rsp+0x8]
-        mov     r8, [rsp+0x130]
+        mov     r8, [rsp+0x58]
         sbb     r8, [rsp+0x10]
-        mov     r9, [rsp+0x138]
+        mov     r9, [rsp+0x60]
         sbb     r9, [rsp+0x18]
-        mov     r10, [rsp+0x140]
+        mov     r10, [rsp+0x68]
         sbb     r10, [rsp+0x20]
-        mov     r11, [rsp+0x148]
+        mov     r11, [rsp+0x70]
         sbb     r11, [rsp+0x28]
-        mov     r12, [rsp+0x150]
+        mov     r12, [rsp+0x78]
         sbb     r12, [rsp+0x30]
-        mov     r13, [rsp+0x158]
+        mov     r13, [rsp+0x80]
         sbb     r13, [rsp+0x38]
-        mov     r14, [rsp+0x160]
+        mov     r14, [rsp+0x88]
         sbb     r14, [rsp+0x40]
         sbb     rax, 0x0
-        mov     [rsp+0x168], rax
+        mov     [rsp], rax
         sbb     rdx, 0x0
-        mov     [rsp+0x170], rdx
+        mov     [rsp+0x8], rdx
         sbb     r8, 0x0
-        mov     [rsp+0x178], r8
+        mov     [rsp+0x10], r8
         sbb     r9, 0x0
-        mov     [rsp+0x180], r9
+        mov     [rsp+0x18], r9
         sbb     r10, 0x0
-        mov     [rsp+0x188], r10
+        mov     [rsp+0x20], r10
         sbb     r11, 0x0
-        mov     [rsp+0x190], r11
+        mov     [rsp+0x28], r11
         sbb     r12, 0x0
-        mov     [rsp+0x198], r12
+        mov     [rsp+0x30], r12
         sbb     r13, 0x0
-        mov     [rsp+0x1a0], r13
+        mov     [rsp+0x38], r13
         sbb     r14, 0x0
         and     r14, 0x1ff
-        mov     [rsp+0x1a8], r14
-        lea     rsi, [rsp+0x48]
-        lea     rdi, [rsp+0x120]
+        mov     [rsp+0x40], r14
+        lea     rsi, [rsp+0x120]
+        lea     rdi, [rsp+0x48]
         CFI_CALL(Lp521_jscalarmul_alt_sqr_p521)
-        mov     rdi, [rsp+0x1f8]
         mov     rax, [rsp+0x168]
-        sub     rax, [rsp+0x48]
-        mov     rdx, [rsp+0x170]
-        sbb     rdx, [rsp+0x50]
-        mov     r8, [rsp+0x178]
-        sbb     r8, [rsp+0x58]
-        mov     r9, [rsp+0x180]
-        sbb     r9, [rsp+0x60]
-        mov     r10, [rsp+0x188]
-        sbb     r10, [rsp+0x68]
-        mov     r11, [rsp+0x190]
-        sbb     r11, [rsp+0x70]
-        mov     r12, [rsp+0x198]
-        sbb     r12, [rsp+0x78]
-        mov     r13, [rsp+0x1a0]
-        sbb     r13, [rsp+0x80]
-        mov     r14, [rsp+0x1a8]
-        sbb     r14, [rsp+0x88]
+        mul     QWORD PTR [rsp+0x90]
+        mov     [rsp+0x1b0], rax
+        mov     r9, rdx
+        xor     r10, r10
+        xor     r11, r11
+        mov     rax, [rsp+0x168]
+        mul     QWORD PTR [rsp+0x98]
+        add     r9, rax
+        adc     r10, rdx
+        mov     rax, [rsp+0x170]
+        mul     QWORD PTR [rsp+0x90]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, r11
+        mov     [rsp+0x1b8], r9
+        xor     r12, r12
+        mov     rax, [rsp+0x168]
+        mul     QWORD PTR [rsp+0xa0]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, r12
+        mov     rax, [rsp+0x170]
+        mul     QWORD PTR [rsp+0x98]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     rax, [rsp+0x178]
+        mul     QWORD PTR [rsp+0x90]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     [rsp+0x1c0], r10
+        xor     r13, r13
+        mov     rax, [rsp+0x168]
+        mul     QWORD PTR [rsp+0xa8]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, r13
+        mov     rax, [rsp+0x170]
+        mul     QWORD PTR [rsp+0xa0]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     rax, [rsp+0x178]
+        mul     QWORD PTR [rsp+0x98]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     rax, [rsp+0x180]
+        mul     QWORD PTR [rsp+0x90]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     [rsp+0x1c8], r11
+        xor     r14, r14
+        mov     rax, [rsp+0x168]
+        mul     QWORD PTR [rsp+0xb0]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, r14
+        mov     rax, [rsp+0x170]
+        mul     QWORD PTR [rsp+0xa8]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     rax, [rsp+0x178]
+        mul     QWORD PTR [rsp+0xa0]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     rax, [rsp+0x180]
+        mul     QWORD PTR [rsp+0x98]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     rax, [rsp+0x188]
+        mul     QWORD PTR [rsp+0x90]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     [rsp+0x1d0], r12
+        xor     r15, r15
+        mov     rax, [rsp+0x168]
+        mul     QWORD PTR [rsp+0xb8]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, r15
+        mov     rax, [rsp+0x170]
+        mul     QWORD PTR [rsp+0xb0]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     rax, [rsp+0x178]
+        mul     QWORD PTR [rsp+0xa8]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     rax, [rsp+0x180]
+        mul     QWORD PTR [rsp+0xa0]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     rax, [rsp+0x188]
+        mul     QWORD PTR [rsp+0x98]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     rax, [rsp+0x190]
+        mul     QWORD PTR [rsp+0x90]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     [rsp+0x1d8], r13
+        xor     r8, r8
+        mov     rax, [rsp+0x168]
+        mul     QWORD PTR [rsp+0xc0]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, r8
+        mov     rax, [rsp+0x170]
+        mul     QWORD PTR [rsp+0xb8]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsp+0x178]
+        mul     QWORD PTR [rsp+0xb0]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsp+0x180]
+        mul     QWORD PTR [rsp+0xa8]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsp+0x188]
+        mul     QWORD PTR [rsp+0xa0]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsp+0x190]
+        mul     QWORD PTR [rsp+0x98]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsp+0x198]
+        mul     QWORD PTR [rsp+0x90]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     [rsp+0x1e0], r14
+        xor     r9, r9
+        mov     rax, [rsp+0x168]
+        mul     QWORD PTR [rsp+0xc8]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, r9
+        mov     rax, [rsp+0x170]
+        mul     QWORD PTR [rsp+0xc0]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     rax, [rsp+0x178]
+        mul     QWORD PTR [rsp+0xb8]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     rax, [rsp+0x180]
+        mul     QWORD PTR [rsp+0xb0]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     rax, [rsp+0x188]
+        mul     QWORD PTR [rsp+0xa8]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     rax, [rsp+0x190]
+        mul     QWORD PTR [rsp+0xa0]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     rax, [rsp+0x198]
+        mul     QWORD PTR [rsp+0x98]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     rax, [rsp+0x1a0]
+        mul     QWORD PTR [rsp+0x90]
+        add     r15, rax
+        adc     r8, rdx
+        adc     r9, 0x0
+        mov     [rsp+0x1e8], r15
+        xor     r10, r10
+        mov     rax, [rsp+0x168]
+        mul     QWORD PTR [rsp+0xd0]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, r10
+        mov     rax, [rsp+0x170]
+        mul     QWORD PTR [rsp+0xc8]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsp+0x178]
+        mul     QWORD PTR [rsp+0xc0]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsp+0x180]
+        mul     QWORD PTR [rsp+0xb8]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsp+0x188]
+        mul     QWORD PTR [rsp+0xb0]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsp+0x190]
+        mul     QWORD PTR [rsp+0xa8]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsp+0x198]
+        mul     QWORD PTR [rsp+0xa0]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsp+0x1a0]
+        mul     QWORD PTR [rsp+0x98]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     rax, [rsp+0x1a8]
+        mul     QWORD PTR [rsp+0x90]
+        add     r8, rax
+        adc     r9, rdx
+        adc     r10, 0x0
+        mov     [rsp+0x1f0], r8
+        xor     r11, r11
+        mov     rax, [rsp+0x170]
+        mul     QWORD PTR [rsp+0xd0]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, r11
+        mov     rax, [rsp+0x178]
+        mul     QWORD PTR [rsp+0xc8]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        mov     rax, [rsp+0x180]
+        mul     QWORD PTR [rsp+0xc0]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        mov     rax, [rsp+0x188]
+        mul     QWORD PTR [rsp+0xb8]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        mov     rax, [rsp+0x190]
+        mul     QWORD PTR [rsp+0xb0]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        mov     rax, [rsp+0x198]
+        mul     QWORD PTR [rsp+0xa8]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        mov     rax, [rsp+0x1a0]
+        mul     QWORD PTR [rsp+0xa0]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        mov     rax, [rsp+0x1a8]
+        mul     QWORD PTR [rsp+0x98]
+        add     r9, rax
+        adc     r10, rdx
+        adc     r11, 0x0
+        xor     r12, r12
+        mov     rax, [rsp+0x178]
+        mul     QWORD PTR [rsp+0xd0]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, r12
+        mov     rax, [rsp+0x180]
+        mul     QWORD PTR [rsp+0xc8]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     rax, [rsp+0x188]
+        mul     QWORD PTR [rsp+0xc0]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     rax, [rsp+0x190]
+        mul     QWORD PTR [rsp+0xb8]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     rax, [rsp+0x198]
+        mul     QWORD PTR [rsp+0xb0]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     rax, [rsp+0x1a0]
+        mul     QWORD PTR [rsp+0xa8]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        mov     rax, [rsp+0x1a8]
+        mul     QWORD PTR [rsp+0xa0]
+        add     r10, rax
+        adc     r11, rdx
+        adc     r12, 0x0
+        xor     r13, r13
+        mov     rax, [rsp+0x180]
+        mul     QWORD PTR [rsp+0xd0]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, r13
+        mov     rax, [rsp+0x188]
+        mul     QWORD PTR [rsp+0xc8]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     rax, [rsp+0x190]
+        mul     QWORD PTR [rsp+0xc0]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     rax, [rsp+0x198]
+        mul     QWORD PTR [rsp+0xb8]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     rax, [rsp+0x1a0]
+        mul     QWORD PTR [rsp+0xb0]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        mov     rax, [rsp+0x1a8]
+        mul     QWORD PTR [rsp+0xa8]
+        add     r11, rax
+        adc     r12, rdx
+        adc     r13, 0x0
+        xor     r14, r14
+        mov     rax, [rsp+0x188]
+        mul     QWORD PTR [rsp+0xd0]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, r14
+        mov     rax, [rsp+0x190]
+        mul     QWORD PTR [rsp+0xc8]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     rax, [rsp+0x198]
+        mul     QWORD PTR [rsp+0xc0]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     rax, [rsp+0x1a0]
+        mul     QWORD PTR [rsp+0xb8]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        mov     rax, [rsp+0x1a8]
+        mul     QWORD PTR [rsp+0xb0]
+        add     r12, rax
+        adc     r13, rdx
+        adc     r14, 0x0
+        xor     r15, r15
+        mov     rax, [rsp+0x190]
+        mul     QWORD PTR [rsp+0xd0]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, r15
+        mov     rax, [rsp+0x198]
+        mul     QWORD PTR [rsp+0xc8]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     rax, [rsp+0x1a0]
+        mul     QWORD PTR [rsp+0xc0]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        mov     rax, [rsp+0x1a8]
+        mul     QWORD PTR [rsp+0xb8]
+        add     r13, rax
+        adc     r14, rdx
+        adc     r15, 0x0
+        xor     r8, r8
+        mov     rax, [rsp+0x198]
+        mul     QWORD PTR [rsp+0xd0]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, r8
+        mov     rax, [rsp+0x1a0]
+        mul     QWORD PTR [rsp+0xc8]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsp+0x1a8]
+        mul     QWORD PTR [rsp+0xc0]
+        add     r14, rax
+        adc     r15, rdx
+        adc     r8, 0x0
+        mov     rax, [rsp+0x1a0]
+        mul     QWORD PTR [rsp+0xd0]
+        add     r15, rax
+        adc     r8, rdx
+        mov     rax, [rsp+0x1a8]
+        mul     QWORD PTR [rsp+0xc8]
+        add     r15, rax
+        adc     r8, rdx
+        mov     rax, [rsp+0x1a8]
+        imul    rax, [rsp+0xd0]
+        add     rax, r8
+        mov     r8, [rsp+0x1f0]
+        mov     rdx, r8
+        and     rdx, 0x1ff
+        shrd    r8, r9, 0x9
+        shrd    r9, r10, 0x9
+        shrd    r10, r11, 0x9
+        shrd    r11, r12, 0x9
+        shrd    r12, r13, 0x9
+        shrd    r13, r14, 0x9
+        shrd    r14, r15, 0x9
+        shrd    r15, rax, 0x9
+        shr     rax, 0x9
+        add     rdx, rax
+        add     r8, [rsp+0x1b0]
+        adc     r9, [rsp+0x1b8]
+        adc     r10, [rsp+0x1c0]
+        adc     r11, [rsp+0x1c8]
+        adc     r12, [rsp+0x1d0]
+        adc     r13, [rsp+0x1d8]
+        adc     r14, [rsp+0x1e0]
+        adc     r15, [rsp+0x1e8]
+        adc     rdx, 0x0
+        mov     [rsp+0x90], r8
+        mov     [rsp+0x98], r9
+        mov     [rsp+0xa0], r10
+        mov     [rsp+0xa8], r11
+        mov     [rsp+0xb0], r12
+        mov     [rsp+0xb8], r13
+        mov     [rsp+0xc0], r14
+        mov     [rsp+0xc8], r15
+        mov     [rsp+0xd0], rdx
+        mov     rdi, [rsp+0x1f8]
+        mov     rax, [rsp]
+        sub     rax, [rsp+0x120]
+        mov     rdx, [rsp+0x8]
+        sbb     rdx, [rsp+0x128]
+        mov     r8, [rsp+0x10]
+        sbb     r8, [rsp+0x130]
+        mov     r9, [rsp+0x18]
+        sbb     r9, [rsp+0x138]
+        mov     r10, [rsp+0x20]
+        sbb     r10, [rsp+0x140]
+        mov     r11, [rsp+0x28]
+        sbb     r11, [rsp+0x148]
+        mov     r12, [rsp+0x30]
+        sbb     r12, [rsp+0x150]
+        mov     r13, [rsp+0x38]
+        sbb     r13, [rsp+0x158]
+        mov     r14, [rsp+0x40]
+        sbb     r14, [rsp+0x160]
         sbb     rax, 0x0
         mov     [rdi+0x90], rax
         sbb     rdx, 0x0
@@ -2481,11 +3379,118 @@ Lp521_jscalarmul_alt_jdouble:
         sbb     r14, 0x0
         and     r14, 0x1ff
         mov     [rdi+0xd0], r14
-        lea     rdx, [rsp+0x90]
-        lea     rsi, [rsp+0x1b0]
-        lea     rdi, [rsp+0x168]
-        CFI_CALL(Lp521_jscalarmul_alt_mul_p521)
-        mov     rdi, [rsp+0x1f8]
+        mov     rbx, [rsp+0x88]
+        xor     rbx, 0x1ff
+        mov     r15, [rsp+0x80]
+        not     r15
+        shld    rbx, r15, 0x3
+        mov     r14, [rsp+0x78]
+        not     r14
+        shld    r15, r14, 0x3
+        mov     r13, [rsp+0x70]
+        not     r13
+        shld    r14, r13, 0x3
+        mov     r12, [rsp+0x68]
+        not     r12
+        shld    r13, r12, 0x3
+        mov     r11, [rsp+0x60]
+        not     r11
+        shld    r12, r11, 0x3
+        mov     r10, [rsp+0x58]
+        not     r10
+        shld    r11, r10, 0x3
+        mov     r9, [rsp+0x50]
+        not     r9
+        shld    r10, r9, 0x3
+        mov     r8, [rsp+0x48]
+        not     r8
+        shld    r9, r8, 0x3
+        shl     r8, 0x3
+        mov     ecx, 0x3
+        mov     rax, [rsp+0x90]
+        mul     rcx
+        add     r8, rax
+        adc     r9, rdx
+        sbb     rbp, rbp
+        mov     rax, [rsp+0x98]
+        mul     rcx
+        sub     rdx, rbp
+        add     r9, rax
+        adc     r10, rdx
+        sbb     rbp, rbp
+        mov     rax, [rsp+0xa0]
+        mul     rcx
+        sub     rdx, rbp
+        add     r10, rax
+        adc     r11, rdx
+        sbb     rbp, rbp
+        mov     rax, [rsp+0xa8]
+        mul     rcx
+        sub     rdx, rbp
+        add     r11, rax
+        adc     r12, rdx
+        sbb     rbp, rbp
+        mov     rax, [rsp+0xb0]
+        mul     rcx
+        sub     rdx, rbp
+        add     r12, rax
+        adc     r13, rdx
+        sbb     rbp, rbp
+        mov     rax, [rsp+0xb8]
+        mul     rcx
+        sub     rdx, rbp
+        add     r13, rax
+        adc     r14, rdx
+        sbb     rbp, rbp
+        mov     rax, [rsp+0xc0]
+        mul     rcx
+        sub     rdx, rbp
+        add     r14, rax
+        adc     r15, rdx
+        sbb     rbp, rbp
+        mov     rax, [rsp+0xc8]
+        mul     rcx
+        sub     rdx, rbp
+        add     r15, rax
+        adc     rbx, rdx
+        mov     rax, [rsp+0xd0]
+        imul    rax, rcx
+        add     rbx, rax
+        mov     rax, r9
+        and     rax, r10
+        and     rax, r11
+        and     rax, r12
+        and     rax, r13
+        and     rax, r14
+        and     rax, r15
+        mov     rdx, rbx
+        shr     rdx, 0x9
+        or      rbx, 0xfffffffffffffe00
+        lea     rcx, [rdx+0x1]
+        add     rcx, r8
+        mov     ecx, 0x0
+        adc     rax, rcx
+        mov     rax, rbx
+        adc     rax, rcx
+        adc     r8, rdx
+        mov     [rdi+0x48], r8
+        adc     r9, rcx
+        mov     [rdi+0x50], r9
+        adc     r10, rcx
+        mov     [rdi+0x58], r10
+        adc     r11, rcx
+        mov     [rdi+0x60], r11
+        adc     r12, rcx
+        mov     [rdi+0x68], r12
+        adc     r13, rcx
+        mov     [rdi+0x70], r13
+        adc     r14, rcx
+        mov     [rdi+0x78], r14
+        adc     r15, rcx
+        mov     [rdi+0x80], r15
+        adc     rbx, rcx
+        and     rbx, 0x1ff
+        mov     [rdi+0x88], rbx
         mov     rbx, [rsp+0x118]
         mov     r15, [rsp+0x110]
         shld    rbx, r15, 0x2
@@ -2504,30 +3509,30 @@ Lp521_jscalarmul_alt_jdouble:
         mov     r8, [rsp+0xd8]
         shld    r9, r8, 0x2
         shl     r8, 0x2
-        mov     rcx, [rsp+0x1f0]
+        mov     rcx, [rsp+0x1a8]
         xor     rcx, 0x1ff
-        mov     rax, [rsp+0x1b0]
+        mov     rax, [rsp+0x168]
         not     rax
         add     r8, rax
-        mov     rax, [rsp+0x1b8]
+        mov     rax, [rsp+0x170]
         not     rax
         adc     r9, rax
-        mov     rax, [rsp+0x1c0]
+        mov     rax, [rsp+0x178]
         not     rax
         adc     r10, rax
-        mov     rax, [rsp+0x1c8]
+        mov     rax, [rsp+0x180]
         not     rax
         adc     r11, rax
-        mov     rax, [rsp+0x1d0]
+        mov     rax, [rsp+0x188]
         not     rax
         adc     r12, rax
-        mov     rax, [rsp+0x1d8]
+        mov     rax, [rsp+0x190]
         not     rax
         adc     r13, rax
-        mov     rax, [rsp+0x1e0]
+        mov     rax, [rsp+0x198]
         not     rax
         adc     r14, rax
-        mov     rax, [rsp+0x1e8]
+        mov     rax, [rsp+0x1a0]
         not     rax
         adc     r15, rax
         adc     rbx, rcx
@@ -2566,119 +3571,6 @@ Lp521_jscalarmul_alt_jdouble:
         adc     rbx, rcx
         and     rbx, 0x1ff
         mov     [rdi+0x40], rbx
-        mov     rdi, [rsp+0x1f8]
-        mov     rbx, [rsp+0x160]
-        xor     rbx, 0x1ff
-        mov     r15, [rsp+0x158]
-        not     r15
-        shld    rbx, r15, 0x3
-        mov     r14, [rsp+0x150]
-        not     r14
-        shld    r15, r14, 0x3
-        mov     r13, [rsp+0x148]
-        not     r13
-        shld    r14, r13, 0x3
-        mov     r12, [rsp+0x140]
-        not     r12
-        shld    r13, r12, 0x3
-        mov     r11, [rsp+0x138]
-        not     r11
-        shld    r12, r11, 0x3
-        mov     r10, [rsp+0x130]
-        not     r10
-        shld    r11, r10, 0x3
-        mov     r9, [rsp+0x128]
-        not     r9
-        shld    r10, r9, 0x3
-        mov     r8, [rsp+0x120]
-        not     r8
-        shld    r9, r8, 0x3
-        shl     r8, 0x3
-        mov     ecx, 0x3
-        mov     rax, [rsp+0x168]
-        mul     rcx
-        add     r8, rax
-        adc     r9, rdx
-        sbb     rbp, rbp
-        mov     rax, [rsp+0x170]
-        mul     rcx
-        sub     rdx, rbp
-        add     r9, rax
-        adc     r10, rdx
-        sbb     rbp, rbp
-        mov     rax, [rsp+0x178]
-        mul     rcx
-        sub     rdx, rbp
-        add     r10, rax
-        adc     r11, rdx
-        sbb     rbp, rbp
-        mov     rax, [rsp+0x180]
-        mul     rcx
-        sub     rdx, rbp
-        add     r11, rax
-        adc     r12, rdx
-        sbb     rbp, rbp
-        mov     rax, [rsp+0x188]
-        mul     rcx
-        sub     rdx, rbp
-        add     r12, rax
-        adc     r13, rdx
-        sbb     rbp, rbp
-        mov     rax, [rsp+0x190]
-        mul     rcx
-        sub     rdx, rbp
-        add     r13, rax
-        adc     r14, rdx
-        sbb     rbp, rbp
-        mov     rax, [rsp+0x198]
-        mul     rcx
-        sub     rdx, rbp
-        add     r14, rax
-        adc     r15, rdx
-        sbb     rbp, rbp
-        mov     rax, [rsp+0x1a0]
-        mul     rcx
-        sub     rdx, rbp
-        add     r15, rax
-        adc     rbx, rdx
-        mov     rax, [rsp+0x1a8]
-        imul    rax, rcx
-        add     rbx, rax
-        mov     rax, r9
-        and     rax, r10
-        and     rax, r11
-        and     rax, r12
-        and     rax, r13
-        and     rax, r14
-        and     rax, r15
-        mov     rdx, rbx
-        shr     rdx, 0x9
-        or      rbx, 0xfffffffffffffe00
-        lea     rcx, [rdx+0x1]
-        add     rcx, r8
-        mov     ecx, 0x0
-        adc     rax, rcx
-        mov     rax, rbx
-        adc     rax, rcx
-        adc     r8, rdx
-        mov     [rdi+0x48], r8
-        adc     r9, rcx
-        mov     [rdi+0x50], r9
-        adc     r10, rcx
-        mov     [rdi+0x58], r10
-        adc     r11, rcx
-        mov     [rdi+0x60], r11
-        adc     r12, rcx
-        mov     [rdi+0x68], r12
-        adc     r13, rcx
-        mov     [rdi+0x70], r13
-        adc     r14, rcx
-        mov     [rdi+0x78], r14
-        adc     r15, rcx
-        mov     [rdi+0x80], r15
-        adc     rbx, rcx
-        and     rbx, 0x1ff
-        mov     [rdi+0x88], rbx
         CFI_INC_RSP(520)
         CFI_POP(r15)
         CFI_POP(r14)
