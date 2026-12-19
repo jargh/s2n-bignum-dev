@@ -142,6 +142,7 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             p521/p521_jscalarmulbase.o \
             p521/p521_jscalarmulbase_alt.o \
             p521/p521_jscalarmuldouble_VARIABLE_TIME.o \
+            p521/p521_jscalarmuldouble_VARIABLE_TIME_alt.o \
             secp256k1/secp256k1_jadd.o \
             secp256k1/secp256k1_jadd_alt.o \
             secp256k1/secp256k1_jdouble.o \
@@ -630,6 +631,9 @@ p521/p521_jscalarmuldouble_VARIABLE_TIME.native: \
     p521/p521_jadd.native p521/p521_jdouble.native p521/p521_jmixadd.native \
     p521/bignum_inv_p521.native p521/bignum_mod_n521_9.native \
     ../common/p521_scalarmuldouble.ml ../common/p521_signed_comb.ml
+p521/p521_jscalarmuldouble_VARIABLE_TIME_alt.native: \
+    p521/bignum_mod_n521_9.native p521/bignum_inv_p521.native \
+    ../common/p521_scalarmuldouble.ml ../common/p521_signed_comb.ml
 sm2/sm2_montjscalarmul.native: sm2/sm2_montjadd.native sm2/sm2_montjdouble.native
 sm2/sm2_montjscalarmul_alt.native: sm2/sm2_montjadd_alt.native sm2/sm2_montjdouble_alt.native
 
@@ -651,6 +655,7 @@ p521/p521_jdouble_alt.native: $(P521_RADIX58_UTILS)
 p521/p521_jmixadd_alt.native: $(P521_RADIX58_UTILS)
 p521/p521_jscalarmul_alt.native: $(P521_RADIX58_UTILS)
 p521/p521_jscalarmulbase_alt.native: $(P521_RADIX58_UTILS)
+p521/p521_jscalarmuldouble_VARIABLE_TIME_alt.native: $(P521_RADIX58_UTILS)
 
 # Tutorial
 

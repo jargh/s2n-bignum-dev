@@ -1724,14 +1724,7 @@ void p521_prepare_dmul_point(void)
 }
 
 void call_p521_jscalarmuldouble_VARIABLE_TIME(void) repeatfewer(10,p521_jscalarmuldouble_VARIABLE_TIME(b1,b2,p521_dmul_point,b3))
-
-// The alt one only exists on x86 for now
-
-#ifdef __x86_64__
 void call_p521_jscalarmuldouble_VARIABLE_TIME_alt(void) repeatfewer(10,p521_jscalarmuldouble_VARIABLE_TIME_alt(b1,b2,p521_dmul_point,b3))
-#else
-void call_p521_jscalarmuldouble_VARIABLE_TIME_alt(void) {}
-#endif
 
 int main(int argc, char *argv[])
 {
@@ -2209,7 +2202,7 @@ int main(int argc, char *argv[])
   timingtest(bmi && avx2,"p521_jscalarmulbase",call_p521_jscalarmulbase);
   timingtest(all,"p521_jscalarmulbase_alt",call_p521_jscalarmulbase_alt);
   timingtest(bmi,"p521_jscalarmuldouble_VARIABLE_TIME",call_p521_jscalarmuldouble_VARIABLE_TIME);
-  timingtest(!arm,"p521_jscalarmuldouble_VARIABLE_TIME_alt",call_p521_jscalarmuldouble_VARIABLE_TIME_alt);
+  timingtest(all,"p521_jscalarmuldouble_VARIABLE_TIME_alt",call_p521_jscalarmuldouble_VARIABLE_TIME_alt);
   timingtest(bmi,"secp256k1_jadd",call_secp256k1_jadd);
   timingtest(all,"secp256k1_jadd_alt",call_secp256k1_jadd_alt);
   timingtest(bmi,"secp256k1_jdouble",call_secp256k1_jdouble);
