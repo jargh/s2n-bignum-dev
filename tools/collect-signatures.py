@@ -378,6 +378,7 @@ onlyInX86 = [
   "bignum_demont_p384_alt",
   "bignum_double_p448",
   "bignum_half_p448",
+  "bignum_inv_p448",
   "bignum_mod_n256_alt",
   "bignum_mod_n384_alt",
   "bignum_mod_n521_9_alt",

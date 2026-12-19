@@ -7301,6 +7301,66 @@ int test_bignum_inv_p384(void)
   return 0;
 }
 
+int test_bignum_inv_p448(void)
+{ uint64_t i, j, k;
+  int c;
+  // Edge-case bases 0, 2^224, 2^447, p_448 and 2^448 - 1, each used with
+  // offsets -2,-1,0,1,2 (wrapping modulo 2^448).
+  static uint64_t e0[7] = { 0, 0, 0, 0, 0, 0, 0 };
+  static uint64_t e224[7] = { 0, 0, 0, UINT64_C(0x0000000100000000), 0, 0, 0 };
+  static uint64_t e447[7] = { 0, 0, 0, 0, 0, 0, UINT64_C(0x8000000000000000) };
+  static uint64_t e448[7] =
+   { UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) };
+  uint64_t *edgebase[5] = { e0, e224, e447, p_448, e448 };
+  printf("Testing bignum_inv_p448 with %d cases\n",tests);
+
+  k = 7;
+  bignum_copy(k,b0,k,p_448);
+  for (i = 0; i < tests; ++i)
+   { if (i < 25)
+      { bignum_copy(k,b1,k,edgebase[i / 5]);
+        j = i % 5;
+        if (j < 2) { b2[0] = 2 - j; bignum_sub(k,b1,k,b1,1,b2); }
+        else if (j > 2) { b2[0] = j - 2; bignum_add(k,b1,k,b1,1,b2); }
+      }
+     else if ((rand() & 0x7) == 0) random_sparse_bignum(k,b1);
+     else random_bignum(k,b1);
+
+     bignum_inv_p448(b2,b1);
+
+     // Reference: 0 if x == 0 (mod p_448), else bignum_modinv of x mod p_448
+
+     reference_mod(k,b3,b1,b0);
+     if (reference_iszero(k,b3)) reference_of_word(k,b4,UINT64_C(0));
+     else bignum_modinv(k,b4,b3,b0,b5);
+
+     c = reference_compare(k,b2,k,b4);
+     if (c != 0)
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "bignum_inv_p448(...0x%016"PRIx64") = ...0x%016"PRIx64
+               " not ...0x%016"PRIx64"\n",
+               k,b1[0],b2[0],b4[0]);
+        return 1;
+      }
+     else if (reference_le(k,b0,k,b2))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "bignum_inv_p448 result not reduced, top word 0x%016"PRIx64"\n",
+               k,b2[6]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] "
+               "bignum_inv_p448(...0x%016"PRIx64") = ...0x%016"PRIx64"\n",
+               k,b1[0],b2[0]);
+      }
+   }
+  printf("All OK\n");
+  return 0;
+}
+
 int test_bignum_inv_p521(void)
 { uint64_t i, k;
   int c, d;
@@ -21254,6 +21314,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_inv_p25519",test_bignum_inv_p25519);
   functionaltest(all,"bignum_inv_p256",test_bignum_inv_p256);
   functionaltest(all,"bignum_inv_p384",test_bignum_inv_p384);
+  functionaltest(!arm,"bignum_inv_p448",test_bignum_inv_p448);
   functionaltest(all,"bignum_inv_p521",test_bignum_inv_p521);
   functionaltest(all,"bignum_inv_sm2",test_bignum_inv_sm2);
   functionaltest(bmi,"bignum_invsqrt_p25519",test_bignum_invsqrt_p25519);

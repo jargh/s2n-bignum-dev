@@ -1241,6 +1241,7 @@ void call_bignum_modifier__32(void) repeatfewer(5,bignum_modifier(32,b0,b1,b2))
 void call_bignum_modinv__4(void) repeat(bignum_modinv(4,b0,b1,b2,b3))
 
 void call_bignum_modinv__6(void) repeat(bignum_modinv(6,b0,b1,b2,b3))
+void call_bignum_modinv__7(void) repeat(bignum_modinv(7,b0,b1,b2,b3))
 
 void call_bignum_modinv__9(void) repeatfewer(10,bignum_modinv(9,b0,b1,b2,b3))
 
@@ -1550,6 +1551,10 @@ void call_bignum_sub_p448(void) repeat(bignum_sub_p448(b0,b1,b2))
 void call_bignum_triple_p448(void) repeat(bignum_triple_p448(b0,b1))
 void call_bignum_triple_p448_alt(void) repeat(bignum_triple_p448_alt(b0,b1))
 
+// The p_448 field inverse (only on x86 for now)
+
+void call_bignum_inv_p448(void) repeat(bignum_inv_p448(b0,b1))
+
 #else
 
 void call_mldsa_caddq(void) repeat(mldsa_caddq((int32_t*)b0))
@@ -1726,6 +1731,8 @@ void call_bignum_optneg_p448(void) {}
 void call_bignum_sub_p448(void) {}
 void call_bignum_triple_p448(void) {}
 void call_bignum_triple_p448_alt(void) {}
+
+void call_bignum_inv_p448(void) {}
 
 #endif
 
@@ -1907,6 +1914,7 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_inv_p25519",call_bignum_inv_p25519);
   timingtest(all,"bignum_inv_p256",call_bignum_inv_p256);
   timingtest(all,"bignum_inv_p384",call_bignum_inv_p384);
+  timingtest(!arm,"bignum_inv_p448",call_bignum_inv_p448);
   timingtest(all,"bignum_inv_p521",call_bignum_inv_p521);
   timingtest(all,"bignum_inv_sm2",call_bignum_inv_sm2);
   timingtest(bmi,"bignum_invsqrt_p25519",call_bignum_invsqrt_p25519);
@@ -1965,6 +1973,7 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_modifier (32)",call_bignum_modifier__32);
   timingtest(all,"bignum_modinv (4x4 -> 4)",call_bignum_modinv__4);
   timingtest(all,"bignum_modinv (6x6 -> 6)",call_bignum_modinv__6);
+  timingtest(all,"bignum_modinv (7x7 -> 7)",call_bignum_modinv__7);
   timingtest(all,"bignum_modinv (9x9 -> 9)",call_bignum_modinv__9);
   timingtest(all,"bignum_modinv (16x16 -> 16)",call_bignum_modinv__16);
   timingtest(all,"bignum_modoptneg (32 -> 32)",call_bignum_modoptneg__32);
