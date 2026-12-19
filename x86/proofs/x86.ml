@@ -1412,6 +1412,21 @@ let x86_VPMOVMSKB = new_definition
                         bitval(bit 7 (word_subword x (8 * i,8):byte))))
             :int32) s`;;
 
+(*** Unsigned 32x32->64 multiply of the even (low) doubleword of each
+ *** quadword, the legacy SSE2 form of VPMULUDQ below.
+ ***)
+
+let x86_PMULUDQ = new_definition
+  `x86_PMULUDQ dest src s =
+    let x = read dest s in
+    let y = read src s in
+    let f =
+      \x y. word_mul
+        (word_zx ((word_subword:int64->num#num->int32) x (0,32)))
+        (word_zx ((word_subword:int64->num#num->int32) y (0,32))) in
+    let res:(128)word = simd2 f x y in
+    (dest := res) s`;;
+
 (*** Push and pop are a bit odd in several ways. First of all, there is  ***)
 (*** an implicit memory operand so this doesn't have quite the same      ***)
 (*** "shallowness": we refer to the memory component explicitly. And we  ***)
@@ -1629,6 +1644,18 @@ let x86_ROR = new_definition
             OF := ~(bit (dimindex(:N)-1) z = bit (dimindex(:N)-2) z)
           else UNDEFINED_VALUES[OF])) s`;;
 
+(*** The BMI2 rotate RORX and shifts SARX, SHLX and SHRX have a separate ***)
+(*** source and destination and affect no flags. As for ROR etc., the    ***)
+(*** count c comes in from x86_execute already masked to 5 bits (32-bit  ***)
+(*** operands) or 6 bits (64-bit operands). For RORX it is an imm8, for  ***)
+(*** the shifts the value of the general register in VEX.vvvv.           ***)
+
+let x86_RORX = new_definition
+ `x86_RORX dest src c s =
+        let x = read src s in
+        let z = word_ror x c in
+        (dest := (z:N word)) s`;;
+
 (*** Note that SAL and SHL are the same thing ***)
 
 let x86_SAR = new_definition
@@ -1648,6 +1675,12 @@ let x86_SAR = new_definition
        (if c = 0 then
           AF := read AF s
         else UNDEFINED_VALUES[AF])) s`;;
+
+let x86_SARX = new_definition
+ `x86_SARX dest src c s =
+        let x = read src s in
+        let z = word_ishr x c in
+        (dest := (z:N word)) s`;;
 
 let x86_SBB = new_definition
  `x86_SBB dest src s =
@@ -1728,6 +1761,12 @@ let x86_SHLD = new_definition
           AF := read AF s
         else UNDEFINED_VALUES[AF])) s`;;
 
+let x86_SHLX = new_definition
+ `x86_SHLX dest src c s =
+        let x = read src s in
+        let z = word_shl x c in
+        (dest := (z:N word)) s`;;
+
 let x86_SHR = new_definition
  `x86_SHR dest c s =
       let x = read dest s in
@@ -1770,6 +1809,12 @@ let x86_SHRD = new_definition
        (if c = 0 then
           AF := read AF s
         else UNDEFINED_VALUES[AF])) s`;;
+
+let x86_SHRX = new_definition
+ `x86_SHRX dest src c s =
+        let x = read src s in
+        let z = word_ushr x c in
+        (dest := (z:N word)) s`;;
 
 let x86_STC = new_definition
  `x86_STC s =
@@ -2048,6 +2093,21 @@ let x86_VPMULDQ = new_definition
         \x y. word_mul
           (word_sx ((word_subword:int64->num#num->int32) x (0,32)))
           (word_sx ((word_subword:int64->num#num->int32) y (0,32))) in
+      if dimindex(:N) = 256 then
+        let res:(256)word = simd4 f (word_zx x) (word_zx y) in
+        (dest := (word_zx res):N word) s
+      else
+        let res:(128)word = simd2 f (word_zx x) (word_zx y) in
+        (dest := (word_zx res):N word) s`;;
+
+let x86_VPMULUDQ = new_definition
+  `x86_VPMULUDQ dest src1 src2 (s:x86state) =
+      let (x:N word) = read src1 s
+      and (y:N word) = read src2 s in
+      let f =
+        \x y. word_mul
+          (word_zx ((word_subword:int64->num#num->int32) x (0,32)))
+          (word_zx ((word_subword:int64->num#num->int32) y (0,32))) in
       if dimindex(:N) = 256 then
         let res:(256)word = simd4 f (word_zx x) (word_zx y) in
         (dest := (word_zx res):N word) s
@@ -3619,6 +3679,12 @@ let x86_execute = define
        (\s. (match operand_size dest with
            64 -> x86_PMOVMSKB (OPERAND64 dest s) (OPERAND128_SSE src s)
          | 32  -> x86_PMOVMSKB (OPERAND32 dest s) (OPERAND128_SSE src s)) s)) s
+    | PMULUDQ dest src ->
+       if aligned_OPERAND128 src s then
+       (add_load_event dest s ,, add_load_event src s ,,
+        add_store_event dest s ,,
+       (\s. x86_PMULUDQ (OPERAND128_SSE dest s) (OPERAND128_SSE src s) s)) s
+       else (\s'. F)
     | POP dest ->
        (add_store_event dest s ,,
        (\s. (match operand_size dest with
@@ -3720,6 +3786,13 @@ let x86_execute = define
                         (val(read (OPERAND8 src s) s) MOD 32)
          | 8 -> x86_ROR (OPERAND8 dest s)
                         (val(read (OPERAND8 src s) s) MOD 32)) s)) s
+    | RORX dest src imm8 ->
+       (add_load_event src s ,, add_store_event dest s ,,
+       (\s. (match operand_size dest with
+           64 -> x86_RORX (OPERAND64 dest s) (OPERAND64 src s)
+                          (val(read (OPERAND8 imm8 s) s) MOD 64)
+         | 32 -> x86_RORX (OPERAND32 dest s) (OPERAND32 src s)
+                          (val(read (OPERAND8 imm8 s) s) MOD 32)) s)) s
     | SAR dest src ->
        (add_load_event dest s ,, add_load_event src s ,,
         add_store_event dest s ,,
@@ -3732,6 +3805,14 @@ let x86_execute = define
                         (val(read (OPERAND8 src s) s) MOD 32)
          | 8 -> x86_SAR (OPERAND8 dest s)
                         (val(read (OPERAND8 src s) s) MOD 32)) s)) s
+    | SARX dest src cnt ->
+       (add_load_event src s ,, add_load_event cnt s ,,
+        add_store_event dest s ,,
+       (\s. (match operand_size dest with
+           64 -> x86_SARX (OPERAND64 dest s) (OPERAND64 src s)
+                          (val(read (OPERAND64 cnt s) s) MOD 64)
+         | 32 -> x86_SARX (OPERAND32 dest s) (OPERAND32 src s)
+                          (val(read (OPERAND32 cnt s) s) MOD 32)) s)) s
     | SBB dest src ->
        (add_load_event dest s ,, add_load_event src s ,,
         add_store_event dest s ,,
@@ -3769,6 +3850,14 @@ let x86_execute = define
                           (val(read (OPERAND8 c s) s) MOD 32)
          | 8 -> x86_SHLD (OPERAND8 dest s) (OPERAND8 src s)
                          (val(read (OPERAND8 c s) s) MOD 32)) s)) s
+    | SHLX dest src cnt ->
+       (add_load_event src s ,, add_load_event cnt s ,,
+        add_store_event dest s ,,
+       (\s. (match operand_size dest with
+           64 -> x86_SHLX (OPERAND64 dest s) (OPERAND64 src s)
+                          (val(read (OPERAND64 cnt s) s) MOD 64)
+         | 32 -> x86_SHLX (OPERAND32 dest s) (OPERAND32 src s)
+                          (val(read (OPERAND32 cnt s) s) MOD 32)) s)) s
     | SHR dest src ->
         (add_load_event dest s ,, add_load_event src s ,,
          add_store_event dest s ,,
@@ -3793,6 +3882,14 @@ let x86_execute = define
                           (val(read (OPERAND8 c s) s) MOD 32)
          | 8 -> x86_SHRD (OPERAND8 dest s) (OPERAND8 src s)
                          (val(read (OPERAND8 c s) s) MOD 32)) s)) s
+    | SHRX dest src cnt ->
+       (add_load_event src s ,, add_load_event cnt s ,,
+        add_store_event dest s ,,
+       (\s. (match operand_size dest with
+           64 -> x86_SHRX (OPERAND64 dest s) (OPERAND64 src s)
+                          (val(read (OPERAND64 cnt s) s) MOD 64)
+         | 32 -> x86_SHRX (OPERAND32 dest s) (OPERAND32 src s)
+                          (val(read (OPERAND32 cnt s) s) MOD 32)) s)) s
     | STCF ->
         x86_STC s
     | STD ->
@@ -4071,6 +4168,14 @@ let x86_execute = define
                              (OPERAND256 src2 s)
         | 128 -> x86_VPMULDQ (OPERAND128 dest s) (OPERAND128 src1 s)
                              (OPERAND128 src2 s)) s)) s
+    | VPMULUDQ dest src1 src2 ->
+        (add_load_event src1 s ,, add_load_event src2 s ,,
+         add_store_event dest s ,,
+        (\s. (match operand_size dest with
+          256 -> x86_VPMULUDQ (OPERAND256 dest s) (OPERAND256 src1 s)
+                              (OPERAND256 src2 s)
+        | 128 -> x86_VPMULUDQ (OPERAND128 dest s) (OPERAND128 src1 s)
+                              (OPERAND128 src2 s)) s)) s
     | VPMULHRSW dest src1 src2 ->
         (add_load_event src1 s ,, add_load_event src2 s ,,
          add_store_event dest s ,,
@@ -5620,6 +5725,7 @@ let x86_PEXT_ALT =
    INST_TYPE[`:64`,`:N`] x86_PEXT];;
 
 let x86_PMOVMSKB_ALT = EXPAND_SIMD_RULE x86_PMOVMSKB;;
+let x86_PMULUDQ_ALT = EXPAND_SIMD_RULE x86_PMULUDQ;;
 let x86_PSHUFB_ALT = EXPAND_SIMD_RULE x86_PSHUFB;;
 let x86_PSHUFD_ALT = EXPAND_SIMD_RULE x86_PSHUFD;;
 let x86_PSRAD_ALT = EXPAND_SIMD_RULE x86_PSRAD;;
@@ -5671,6 +5777,7 @@ let x86_VPTEST_ALT = x86_VPTEST;;
 let x86_VZEROUPPER_ALT = x86_VZEROUPPER;;
 
 let x86_VPMULDQ_ALT = EXPAND_SIMD_RULE x86_VPMULDQ;;
+let x86_VPMULUDQ_ALT = EXPAND_SIMD_RULE x86_VPMULUDQ;;
 let x86_VPMULHRSW_ALT = EXPAND_SIMD_RULE x86_VPMULHRSW;;
 let x86_VPMULHUW_ALT = EXPAND_SIMD_RULE x86_VPMULHUW;;
 let x86_VPMULHW_ALT = EXPAND_SIMD_RULE x86_VPMULHW;;
@@ -5805,6 +5912,9 @@ let X86_OPERATION_CLAUSES =
     x86_VPUNPCKLQDQ_ALT; x86_VPUNPCKHQDQ_ALT; x86_VPBROADCASTQ_ALT; x86_VPERM2I128_ALT;
     x86_VMOVMSKPS_ALT; x86_VPABSD_ALT; x86_VPMOVMSKB_ALT; x86_VPMOVSXBD_ALT;
     x86_VPMOVZXBD_ALT; x86_VPMOVZXBW_ALT; x86_VPSUBB_ALT; x86_VPTEST_ALT; x86_VZEROUPPER_ALT;
+    (*** BMI2 rotate and shifts, PMULUDQ and VPMULUDQ ***)
+    x86_RORX; x86_SARX; x86_SHLX; x86_SHRX;
+    x86_PMULUDQ_ALT; x86_VPMULUDQ_ALT;
     (*** 32/16/8-bit backups since the ALT forms are 64-bit only ***)
     INST_TYPE[`:32`,`:N`] x86_ADC;
     INST_TYPE[`:16`,`:N`] x86_ADC;

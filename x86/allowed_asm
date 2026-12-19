@@ -83,6 +83,7 @@
 : pinsrd$
 : pinsrq$
 : pmovmskb$
+: pmuludq$
 : pop$
 : popq$
 : pshufb$
@@ -97,6 +98,7 @@
 : rcr$
 : ret$
 : retq$
+: rorx$
 : sar$
 : sbb$
 : sbbl$
@@ -121,10 +123,12 @@
 : shld$
 : shldq$
 : shlq$
+: shlx$
 : shr$
 : shrd$
 : shrdq$
 : shrq$
+: shrx$
 : stc$
 : sub$
 : subq$
@@ -174,6 +178,7 @@
 : vpmulhw$
 : vpmulld$
 : vpmullw$
+: vpmuludq$
 : vpor$
 : vpshufb$
 : vpshufd$

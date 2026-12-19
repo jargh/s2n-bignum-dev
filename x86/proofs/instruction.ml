@@ -354,6 +354,7 @@ let instruction_INDUCTION,instruction_RECURSION = define_type
    | PAND operand operand
    | PBLENDW operand operand operand
    | PCLMULQDQ operand operand operand
+   | PMULUDQ operand operand
    | PCMPGTD operand operand
    | PCMPGTW operand operand
    | PEXT operand operand operand
@@ -375,10 +376,14 @@ let instruction_INDUCTION,instruction_RECURSION = define_type
    | RET
    | ROL operand operand
    | ROR operand operand
+   | RORX operand operand operand
    | SAR operand operand
+   | SARX operand operand operand
    | SBB operand operand
    | SET condition operand
    | SHL operand operand
+   | SHLX operand operand operand
+   | SHRX operand operand operand
    | SHR operand operand
    | SHLD operand operand operand
    | SHRD operand operand operand
@@ -439,6 +444,7 @@ let instruction_INDUCTION,instruction_RECURSION = define_type
    | VPMULHW operand operand operand
    | VPMULLD operand operand operand
    | VPMULLW operand operand operand
+   | VPMULUDQ operand operand operand
    | VPOR operand operand operand
    | VPSHUFB operand operand operand
    | VPSHUFD operand operand operand
