@@ -1555,6 +1555,9 @@ void call_bignum_triple_p448_alt(void) repeat(bignum_triple_p448_alt(b0,b1))
 
 void call_bignum_inv_p448(void) repeat(bignum_inv_p448(b0,b1))
 
+void call_edwards448_scalarmulbase(void) repeatfewer(10,edwards448_scalarmulbase(b0,b1))
+void call_edwards448_scalarmulbase_alt(void) repeatfewer(10,edwards448_scalarmulbase_alt(b0,b1))
+
 // The X448 function for curve448 (only on x86 for now)
 
 void call_curve448_x448(void) repeatfewer(10,curve448_x448(b0,b1,b2))
@@ -1746,6 +1749,9 @@ void call_bignum_triple_p448(void) {}
 void call_bignum_triple_p448_alt(void) {}
 
 void call_bignum_inv_p448(void) {}
+
+void call_edwards448_scalarmulbase(void) {}
+void call_edwards448_scalarmulbase_alt(void) {}
 
 void call_curve448_x448(void) {}
 void call_curve448_x448_alt(void) {}
@@ -2172,6 +2178,8 @@ int main(int argc, char *argv[])
   timingtest(all,"edwards25519_scalarmulbase_alt",call_edwards25519_scalarmulbase_alt);
   timingtest(bmi,"edwards25519_scalarmuldouble",call_edwards25519_scalarmuldouble);
   timingtest(all,"edwards25519_scalarmuldouble_alt",call_edwards25519_scalarmuldouble_alt);
+  timingtest(!arm && bmi && avx2,"edwards448_scalarmulbase",call_edwards448_scalarmulbase);
+  timingtest(!arm,"edwards448_scalarmulbase_alt",call_edwards448_scalarmulbase_alt);
   timingtest(avx2,"mlkem_basemul_k2",call_mlkem_basemul_k2);
   timingtest(avx2,"mlkem_basemul_k3",call_mlkem_basemul_k3);
   timingtest(avx2,"mlkem_basemul_k4",call_mlkem_basemul_k4);

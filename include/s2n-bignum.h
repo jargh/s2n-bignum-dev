@@ -1163,6 +1163,12 @@ extern void edwards25519_scalarmulbase_alt(uint64_t res[S2N_BIGNUM_STATIC 8],con
 extern void edwards25519_scalarmuldouble(uint64_t res[S2N_BIGNUM_STATIC 8],const uint64_t scalar[S2N_BIGNUM_STATIC 4], const uint64_t point[S2N_BIGNUM_STATIC 8],const uint64_t bscalar[S2N_BIGNUM_STATIC 4]);
 extern void edwards25519_scalarmuldouble_alt(uint64_t res[S2N_BIGNUM_STATIC 8],const uint64_t scalar[S2N_BIGNUM_STATIC 4], const uint64_t point[S2N_BIGNUM_STATIC 8],const uint64_t bscalar[S2N_BIGNUM_STATIC 4]);
 
+// Scalar multiplication by standard basepoint for edwards448 (Ed448)
+// On x86 the non-alt form also requires AVX2 (the _alt form needs neither BMI/ADX nor AVX2)
+// Input scalar[7]; output res[14]
+extern void edwards448_scalarmulbase(uint64_t res[S2N_BIGNUM_STATIC 14],const uint64_t scalar[S2N_BIGNUM_STATIC 7]);
+extern void edwards448_scalarmulbase_alt(uint64_t res[S2N_BIGNUM_STATIC 14],const uint64_t scalar[S2N_BIGNUM_STATIC 7]);
+
 // Forward number-theoretic transform for ML-DSA
 // Input a[256], z_012345[144], z_67[384] (signed 32-bit words); output a[256] (signed 32-bit words)
 extern void mldsa_ntt_arm(int32_t a[S2N_BIGNUM_STATIC 256], const int32_t z_012345[144], const int32_t z_67[384]);

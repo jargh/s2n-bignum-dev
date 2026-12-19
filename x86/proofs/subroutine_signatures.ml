@@ -5196,6 +5196,38 @@ let subroutine_signatures = [
    ])
 );
 
+("edwards448_scalarmulbase",
+  ([(*args*)
+     ("res", "uint64_t[static 14]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "14"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("edwards448_scalarmulbase_alt",
+  ([(*args*)
+     ("res", "uint64_t[static 14]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "14"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("mldsa_caddq",
   ([(*args*)
      ("a", "int32_t[static 256]", (*is const?*)"false");

@@ -98,6 +98,8 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             curve25519/edwards25519_scalarmuldouble_alt.o \
             curve448/curve448_x448.o \
             curve448/curve448_x448_alt.o \
+            curve448/edwards448_scalarmulbase.o \
+            curve448/edwards448_scalarmulbase_alt.o \
             p256/p256_montjadd.o \
             p256/p256_montjadd_alt.o \
             p256/p256_montjdouble.o \
@@ -553,6 +555,13 @@ proofs/subroutine_signatures.ml: ../include/s2n-bignum.h ; cd .. && python3 tool
 
 # Cases where a proof uses other proofs for lemmas and/or subroutines
 
+# The edwards448 and curve448 fixed-base proofs share the proofs in
+# x86/proofs/utils/edwards448_scalarmulbase_common.ml, which loads the comb
+# mathematics in common/edwards448_signed_comb.ml.
+EDWARDS448_SCALARMULBASE_PROOF_UTILS = \
+    proofs/utils/edwards448_scalarmulbase_common.ml \
+    ../common/edwards448_signed_comb.ml
+
 # The four P-384 signed-comb fixed-base proofs share the proofs in
 # x86/proofs/utils/p384_scalarmulbase_common.ml, which loads the comb
 # mathematics in common/p384_signed_comb.ml.
@@ -582,6 +591,14 @@ curve25519/edwards25519_scalarmuldouble.native: curve25519/bignum_inv_p25519.nat
 curve25519/edwards25519_scalarmuldouble_alt.native: curve25519/bignum_inv_p25519.native
 curve448/curve448_x448.native: curve448/bignum_inv_p448.native
 curve448/curve448_x448_alt.native: curve448/bignum_inv_p448.native
+curve448/edwards448_scalarmulbase.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
+    curve448/bignum_mul_p448.native curve448/bignum_sqr_p448.native \
+    curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
+    curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
+curve448/edwards448_scalarmulbase_alt.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
+    curve448/bignum_mul_p448_alt.native curve448/bignum_sqr_p448_alt.native \
+    curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
+    curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
 generic/bignum_modexp.native: generic/bignum_amontifier.native generic/bignum_amontmul.native generic/bignum_demont.native generic/bignum_mux.native
 p256/p256_montjadd.native: p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native
 p256/p256_montjdouble.native: p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native p256/bignum_add_p256.native

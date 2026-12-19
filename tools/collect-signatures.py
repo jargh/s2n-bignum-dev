@@ -409,6 +409,8 @@ onlyInX86 = [
   "bignum_triple_sm2_alt",
   "curve448_x448",
   "curve448_x448_alt",
+  "edwards448_scalarmulbase",
+  "edwards448_scalarmulbase_alt",
   "mldsa_intt",
   "mldsa_ntt",
   "mldsa_nttunpack",

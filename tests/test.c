@@ -19053,6 +19053,185 @@ int test_p521_jscalarmul_alt(void)
 }
 
 
+// The edwards448 fixed-base scalar multiplications only exist on x86 for now
+
+// The edwards448 (Ed448) basepoint of RFC 8032 (x then y), the curve
+// constant d = -39081 mod p_448 and the order n_448 of the basepoint
+
+uint64_t g_edwards448[14] =
+ { UINT64_C(0x2626a82bc70cc05e), UINT64_C(0x433b80e18b00938e), UINT64_C(0x12ae1af72ab66511), UINT64_C(0xea6de324a3d3a464), UINT64_C(0x9e146570470f1767), UINT64_C(0x221d15a622bf36da), UINT64_C(0x4f1970c66bed0ded),
+   UINT64_C(0x9808795bf230fa14), UINT64_C(0xfdbd132c4ed7c8ad), UINT64_C(0x3ad3ff1ce67c39c4), UINT64_C(0x87789c1e05a0c2d7), UINT64_C(0x4bea73736ca39840), UINT64_C(0x8876203756c9c762), UINT64_C(0x693f46716eb6bc24) };
+
+uint64_t d_edwards448[7] =
+ { UINT64_C(0xffffffffffff6756), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xfffffffeffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff) };
+
+uint64_t n_edwards448[7] =
+ { UINT64_C(0x2378c292ab5844f3), UINT64_C(0x216cc2728dc58f55), UINT64_C(0xc44edb49aed63690), UINT64_C(0xffffffff7cca23e9), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0x3fffffffffffffff) };
+
+#ifdef __x86_64__
+
+// Complete extended-projective addition on edwards448 (a = 1), points
+// (X,Y,Z,T) of 7-word coordinates, reduced mod p_448
+
+void reference_edwards448epadd(uint64_t p3[28],uint64_t p1[28],uint64_t p2[28])
+{ uint64_t *x1 = p1, *y1 = p1 + 7, *z1 = p1 + 14, *w1 = p1 + 21;
+  uint64_t *x2 = p2, *y2 = p2 + 7, *z2 = p2 + 14, *w2 = p2 + 21;
+  uint64_t *x3 = p3, *y3 = p3 + 7, *z3 = p3 + 14, *w3 = p3 + 21;
+  uint64_t a[7], b[7], c[7], d[7], e[7], f[7], g[7], h[7], t0[7], t1[7];
+  bignum_mul_p448_alt(a,x1,x2);
+  bignum_mul_p448_alt(b,y1,y2);
+  bignum_mul_p448_alt(t0,w1,w2);
+  bignum_mul_p448_alt(c,d_edwards448,t0);
+  bignum_mul_p448_alt(d,z1,z2);
+  bignum_add_p448(t0,x1,y1);
+  bignum_add_p448(t1,x2,y2);
+  bignum_mul_p448_alt(e,t0,t1);
+  bignum_sub_p448(e,e,a);
+  bignum_sub_p448(e,e,b);
+  bignum_sub_p448(f,d,c);
+  bignum_add_p448(g,d,c);
+  bignum_sub_p448(h,b,a);
+  bignum_mul_p448_alt(x3,e,f);
+  bignum_mul_p448_alt(y3,g,h);
+  bignum_mul_p448_alt(z3,f,g);
+  bignum_mul_p448_alt(w3,e,h);
+}
+
+// res = scalar * point by plain double-and-add over all 448 bits of the
+// scalar, with an affine result
+
+void reference_edwards448scalarmul
+ (uint64_t res[14],uint64_t scalar[7],uint64_t point[14])
+{ uint64_t ep[28], acc[28], zinv[7], tmpspace[21];
+  int i;
+
+  bignum_copy(14,ep,14,point);
+  bignum_of_word(7,ep+14,UINT64_C(1));
+  bignum_mul_p448_alt(ep+21,point,point+7);
+
+  bignum_of_word(7,acc,UINT64_C(0));
+  bignum_of_word(7,acc+7,UINT64_C(1));
+  bignum_of_word(7,acc+14,UINT64_C(1));
+  bignum_of_word(7,acc+21,UINT64_C(0));
+
+  i = 448;
+  do
+   { --i;
+     reference_edwards448epadd(acc,acc,acc);
+     if ((scalar[i>>6] >> (i & 0x3F)) & 1ull)
+       reference_edwards448epadd(acc,acc,ep);
+   }
+  while (i != 0);
+
+  bignum_modinv(7,zinv,acc+14,p_448,tmpspace);
+  bignum_mul_p448_alt(res,acc,zinv);
+  bignum_mul_p448_alt(res+7,acc+7,zinv);
+}
+
+// A test scalar: random, or with some probability one near a multiple
+// j * n_448 (j <= 4), small, or near 2^448
+
+void edwards448_testscalar(uint64_t s[7])
+{ uint64_t j;
+  random_bignum(7,s);
+  switch (rand() & 15)
+   { case 0:
+       bignum_of_word(7,s,rand() & 7);
+       break;
+     case 1:
+       j = rand() % 5;
+       bignum_cmul(7,s,j,7,n_edwards448);
+       if (rand() & 1) s[0] += rand() & 7;
+       else if (j != 0) s[0] -= rand() & 7;
+       break;
+     case 2:
+       bignum_of_word(7,s,rand() & 7);
+       for (j = 0; j < 7; ++j) s[j] = ~s[j];
+       break;
+     case 3:
+       bignum_cmul(7,s,4,7,n_edwards448);
+       break;
+   }
+}
+
+// The pruned scalars of the RFC 8032 Ed448 test keys (SHAKE256 of the
+// secret key, bits 0 and 1 cleared, bit 447 set) and their public keys
+// (the y coordinate and the low bit of x)
+
+struct { uint64_t s[7]; uint64_t y[7]; uint64_t xlow; } rfc8032_edwards448[] = {
+   {{UINT64_C(0x8e80a0cea03039e8), UINT64_C(0x88a572f46766edc7), UINT64_C(0xeef3a45b54f011b4), UINT64_C(0xb99c51381d5e0275), UINT64_C(0x74d1ee1ed836c005), UINT64_C(0x4feece1566f5f983), UINT64_C(0xb7bbc01fa70105a7)},
+    {UINT64_C(0xfd61b4599b44d75f), UINT64_C(0x6ad46a61ec87e72c), UINT64_C(0x1f0ea7852434a11d), UINT64_C(0x7867e9805da70e8a), UINT64_C(0x06c7469b7624f1ed), UINT64_C(0x6c0fe5f13d78d61b), UINT64_C(0x6125e8afbe1afad1)}, 1},
+   {{UINT64_C(0x234f7035905ea988), UINT64_C(0xc6c0ba822c7c79c3), UINT64_C(0x45ecfe4b76e07715), UINT64_C(0x515195aac6dc63f7), UINT64_C(0x010e8e041603deaf), UINT64_C(0x8ff9c369c24b14dc), UINT64_C(0xf2fe3ad28fad2135)},
+    {UINT64_C(0x45ffcd30f428ba43), UINT64_C(0x0acd7e5f5431e56a), UINT64_C(0x37c058935da534c8), UINT64_C(0x86c098676c0cfa2b), UINT64_C(0x02287400eb01ea6a), UINT64_C(0x9c1682cba48e43b8), UINT64_C(0x943a4c7b62605123)}, 1},
+   {{UINT64_C(0xfbd50e85896576a0), UINT64_C(0x6906fe78bd65e427), UINT64_C(0x5c4abc1df27f2264), UINT64_C(0xbb07015d5aa7c355), UINT64_C(0x360073bcf18ef162), UINT64_C(0x78d71ad6d0c3ecb9), UINT64_C(0xedf5d7a93854b0e9)},
+    {UINT64_C(0xf31b5af3789eeadc), UINT64_C(0x906cb8101b839a49), UINT64_C(0x10a0674bd81cc0aa), UINT64_C(0xe3b128936ea3559b), UINT64_C(0x13e71cd761e1fc65), UINT64_C(0x9f7e5fcba43e541a), UINT64_C(0x1400476469008b1d)}, 0},
+   {{UINT64_C(0xbd697d12971f6dd0), UINT64_C(0xbfca11a23facdf27), UINT64_C(0x7c271b63e76fc0f9), UINT64_C(0xc80884c7b73deaf5), UINT64_C(0x8de36f4c7750eb69), UINT64_C(0xe28ce3a4b11050c7), UINT64_C(0xf05e3e64c639860f)},
+    {UINT64_C(0x1fccf2c6a06da13b), UINT64_C(0x795e6f7540771830), UINT64_C(0x637c5d01fcc56b8d), UINT64_C(0xdc4ad43fee1095cc), UINT64_C(0x6f6ee4b668e9d824), UINT64_C(0x6b726153949bd194), UINT64_C(0xf51798f09e145ed7)}, 1},
+   {{UINT64_C(0x1c2fc0b2529bf72c), UINT64_C(0x55ddb7a5a9e6f7e4), UINT64_C(0xd53bae57e7d4cc85), UINT64_C(0x0c2add25864ef97d), UINT64_C(0xe31909d07e266ece), UINT64_C(0xadf0bdcf3ae76b8d), UINT64_C(0x822492797ae5967f)},
+    {UINT64_C(0xa593a40a9b07dab3), UINT64_C(0xbeae7b46f0292077), UINT64_C(0x53223a9d2d11a8e5), UINT64_C(0x81b37b4f29da6123), UINT64_C(0x9f4d6b179ec55d5c), UINT64_C(0xc0c6138e93a01c38), UINT64_C(0x8e57fa5de64b177b)}, 1},
+   {{UINT64_C(0x22402d0ed2ec3c24), UINT64_C(0x1975ab1f3fc138fe), UINT64_C(0xdfa6fc1057c55f32), UINT64_C(0x5e1f1a3578754f99), UINT64_C(0xb2d350814a6b888d), UINT64_C(0x497fd31a2bb5c237), UINT64_C(0xaf1d280ac65e3c96)},
+    {UINT64_C(0x80abdb8ef50597df), UINT64_C(0x0a56e5cf63837f2c), UINT64_C(0xddf1a9202c13c6b1), UINT64_C(0x3ac58a6fa2833416), UINT64_C(0xbddfa1f48b80d639), UINT64_C(0xb53f3bb09b091b26), UINT64_C(0x1f088abd28cb0609)}, 0},
+   {{UINT64_C(0x439014e7641ebe80), UINT64_C(0x88f52191e655c620), UINT64_C(0xee675090949ef785), UINT64_C(0xe5f73aea4e7a6908), UINT64_C(0xd36c5b45cffd4571), UINT64_C(0xbe192092f6aba249), UINT64_C(0xdf0e31e879a9b233)},
+    {UINT64_C(0x07e2cf4d016f7579), UINT64_C(0x7141be18e7d95d9f), UINT64_C(0x18258fa08624efe2), UINT64_C(0x9b6b93a943ff6b6f), UINT64_C(0x7965ae082b4012fe), UINT64_C(0x0ec89e2ee2813d8a), UINT64_C(0x3aedd4f32e869076)}, 0},
+   {{UINT64_C(0x0c5c489868c30180), UINT64_C(0xcb02a6020e997091), UINT64_C(0x6187ecaf4a06752a), UINT64_C(0x044e4b9450a986ba), UINT64_C(0x20fd1fbe00b0e9f7), UINT64_C(0xd57dc732a4ee899b), UINT64_C(0xaa4a9a5790446bdf)},
+    {UINT64_C(0x94aca5708a2e1ba8), UINT64_C(0xeb3ffcad9bccdbff), UINT64_C(0x14b18b5758f20108), UINT64_C(0x9d790eece1ec44ad), UINT64_C(0x5c685d1cb8ff8ea0), UINT64_C(0xcdf8aeec4ef6560c), UINT64_C(0xf48c833787c31cf1)}, 0},
+   {{UINT64_C(0x8c39389849d1aa98), UINT64_C(0x80da038bdf365476), UINT64_C(0x6a67b312110c4137), UINT64_C(0x9384b1b6e405eca1), UINT64_C(0xa0296546f90e2d7b), UINT64_C(0xc7d27bb9db7918c5), UINT64_C(0xc1879c4fa5bb009e)},
+    {UINT64_C(0x77ef839fc1719b25), UINT64_C(0x31dbcb2465d2aba7), UINT64_C(0xde177d8fa490b561), UINT64_C(0x43b7be529cbae03e), UINT64_C(0xb5b1d631a12894c0), UINT64_C(0x76c232810dd90373), UINT64_C(0x38f5c0015d3dedd5)}, 1} };
+
+#endif
+
+int test_edwards448_scalarmulbase_specific(const char *name,
+  void (*f)(uint64_t *res,const uint64_t *scalar))
+{
+#ifdef __x86_64__
+  uint64_t t, i, k = 7;
+  printf("Testing %s with %d cases\n",name,tests);
+
+  for (i = 0; i < sizeof(rfc8032_edwards448) / sizeof(rfc8032_edwards448[0]); ++i)
+   { f(b3,rfc8032_edwards448[i].s);
+     if (reference_compare(7,b3+7,7,rfc8032_edwards448[i].y) != 0 ||
+         (b3[0] & 1) != rfc8032_edwards448[i].xlow)
+      { printf("### Disparity: RFC 8032 public key %"PRIu64"\n",i);
+        return 1;
+      }
+   }
+
+  for (t = 0; t < tests; ++t)
+   { edwards448_testscalar(b1);
+     f(b3,b1);
+     reference_edwards448scalarmul(b4,b1,g_edwards448);
+     if (reference_compare(14,b3,14,b4) != 0)
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "0x%016"PRIx64"...%016"PRIx64" * B = "
+               "<...0x%016"PRIx64"...%016"PRIx64"> not "
+               "<...0x%016"PRIx64"...%016"PRIx64">\n",
+               k,b1[6],b1[0],b3[13],b3[0],b4[13],b4[0]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] "
+               "0x%016"PRIx64"...%016"PRIx64" * B = "
+               "<...0x%016"PRIx64"...%016"PRIx64">\n",
+               k,b1[6],b1[0],b3[13],b3[0]);
+      }
+   }
+  printf("All OK\n");
+  return 0;
+#else
+  return 1;
+#endif
+}
+
+int test_edwards448_scalarmulbase(void)
+{ return test_edwards448_scalarmulbase_specific("edwards448_scalarmulbase",
+                                                edwards448_scalarmulbase);
+}
+
+int test_edwards448_scalarmulbase_alt(void)
+{ return test_edwards448_scalarmulbase_specific("edwards448_scalarmulbase_alt",
+                                                edwards448_scalarmulbase_alt);
+}
+
 int test_secp256k1_jadd(void)
 { uint64_t t, k;
   printf("Testing secp256k1_jadd with %d cases\n",tests);
@@ -21956,6 +22135,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"edwards25519_scalarmulbase_alt",test_edwards25519_scalarmulbase_alt);
   functionaltest(bmi,"edwards25519_scalarmuldouble",test_edwards25519_scalarmuldouble);
   functionaltest(all,"edwards25519_scalarmuldouble_alt",test_edwards25519_scalarmuldouble_alt);
+  functionaltest(!arm && bmi && avx2,"edwards448_scalarmulbase",test_edwards448_scalarmulbase);
+  functionaltest(!arm,"edwards448_scalarmulbase_alt",test_edwards448_scalarmulbase_alt);
   functionaltest(avx2,"mldsa_caddq",test_mldsa_caddq);
   functionaltest(avx2,"mldsa_chknorm",test_mldsa_chknorm);
   functionaltest(avx2,"mldsa_decompose_32",test_mldsa_decompose_32);
