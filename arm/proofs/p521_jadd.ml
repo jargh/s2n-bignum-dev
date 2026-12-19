@@ -2008,3 +2008,273 @@ let P521_JADD_SUBROUTINE_CORRECT = time prove
    P521_JADD_CORRECT
     `[X19; X20; X21; X22; X23; X24; X25; X26; X27; X28; X29; X30]`
    816);;
+
+(* ------------------------------------------------------------------------- *)
+(* Constant-time and memory safety proof.                                    *)
+(* ------------------------------------------------------------------------- *)
+
+needs "arm/proofs/consttime.ml";;
+needs "arm/proofs/subroutine_signatures.ml";;
+
+(* ------------------------------------------------------------------------- *)
+(* Constant-time and memory safety of the local field operations, for the    *)
+(* subroutine calls in the main proof. The multiplication and squaring are   *)
+(* copies of bignum_mul_p521 and bignum_sqr_p521; the subtraction is taken   *)
+(* as a code sequence of its own.                                            *)
+(* ------------------------------------------------------------------------- *)
+
+(* BIGNUM_SQR_P521_SUBROUTINE_SAFE, but a slightly different maychange set *)
+let LOCAL_SQR_P521_SUBR_SAFE =
+  prove(`exists f_events.
+         forall e z x pc stackpointer returnaddress.
+            aligned 16 stackpointer /\
+            nonoverlapping (z,8 * 9) (word_sub stackpointer (word 48),48) /\
+            ALL (nonoverlapping (z,8 * 9))
+              [word_sub stackpointer (word 48),48;
+               word pc,LENGTH bignum_sqr_p521_mc] /\
+            ALL (nonoverlapping (word_sub stackpointer (word 48),48))
+              [word pc,LENGTH bignum_sqr_p521_mc; x,8 * 9]
+            ==> ensures arm
+                 (\s.
+                      aligned_bytes_loaded s (word pc) bignum_sqr_p521_mc /\
+                      read PC s = word pc /\
+                      read SP s = stackpointer /\
+                      read X30 s = returnaddress /\
+                      C_ARGUMENTS [z; x] s /\
+                      read events s = e)
+                 (\s.
+                      read PC s = returnaddress /\
+                      (exists e2.
+                           read events s = APPEND e2 e /\
+                           e2 = f_events x z pc (word_sub stackpointer (word 48))
+                           returnaddress /\
+                           memaccess_inbounds e2
+                           [x,72; z,72; word_sub stackpointer (word 48),48]
+                           [z,72; word_sub stackpointer (word 48),48]))
+                 (MAYCHANGE [PC; X1; X2; X3; X4; X5; X6; X7; X8; X9; X10; X11; X12; X13;
+                            X14; X15; X16; X17] ,,
+                  MAYCHANGE MODIFIABLE_SIMD_REGS ,,
+                  MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+                  MAYCHANGE [memory :> bignum(z,9);
+                            memory :> bytes(word_sub stackpointer (word 48),48)])`,
+    ARM_ADD_RETURN_STACK_TAC BIGNUM_SQR_P521_EXEC
+      (let th = REWRITE_RULE [fst BIGNUM_SQR_P521_CORE_EXEC]
+          BIGNUM_SQR_P521_SAFE in
+        CONV_RULE (ONCE_DEPTH_CONV NUM_ADD_CONV) th)
+      `[X19;X20;X21;X22;X23;X24]` 48 THEN
+    DISCHARGE_SAFETY_PROPERTY_TAC);;
+
+(* BIGNUM_MUL_P521_SUBROUTINE_SAFE, but a slightly different maychange set *)
+let LOCAL_MUL_P521_SUBR_SAFE =
+  prove(`exists f_events.
+         forall e z x y pc stackpointer returnaddress.
+             aligned 16 stackpointer /\
+             nonoverlapping (z,8 * 9) (word pc,LENGTH bignum_mul_p521_mc) /\
+             ALL (nonoverlapping (word_sub stackpointer (word 144),144))
+             [word pc,LENGTH bignum_mul_p521_mc; x,8 * 9; y,8 * 9; z,8 * 9]
+             ==> ensures arm
+                 (\s.
+                      aligned_bytes_loaded s (word pc) bignum_mul_p521_mc /\
+                      read PC s = word pc /\
+                      read SP s = stackpointer /\
+                      read X30 s = returnaddress /\
+                      C_ARGUMENTS [z; x; y] s /\
+                      read events s = e)
+                 (\s.
+                      read PC s = returnaddress /\
+                      (exists e2.
+                           read events s = APPEND e2 e /\
+                           e2 =
+                           f_events x y z pc
+                           (word_sub stackpointer (word 144))
+                           returnaddress /\
+                           memaccess_inbounds e2
+                           [x,72; y,72; z,72;
+                            word_sub stackpointer (word 144),144]
+                           [z,72; word_sub stackpointer (word 144),144]))
+                 (MAYCHANGE [PC; X1; X2; X3; X4; X5; X6; X7; X8; X9; X10; X11; X12; X13;
+                             X14; X15; X16; X17] ,,
+                  MAYCHANGE MODIFIABLE_SIMD_REGS ,,
+                  MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+                  MAYCHANGE [memory :> bignum(z,9);
+                             memory :> bytes(word_sub stackpointer (word 144),144)])`,
+    ARM_ADD_RETURN_STACK_TAC BIGNUM_MUL_P521_EXEC
+      (let th = REWRITE_RULE [fst BIGNUM_MUL_P521_CORE_EXEC]
+          BIGNUM_MUL_P521_SAFE in
+        CONV_RULE (ONCE_DEPTH_CONV NUM_ADD_CONV) th)
+      `[X19;X20;X21;X22;X23;X24;X25;X26]` 144 THEN
+    DISCHARGE_SAFETY_PROPERTY_TAC);;
+
+let p521_jadd_local_sub_mc_def,
+    p521_jadd_local_sub_mc,
+    P521_JADD_LOCAL_SUB_EXEC =
+  mk_sublist_of_mc "p521_jadd_local_sub_mc"
+    p521_jadd_mc (`0x16d0`,`0x8c`) (fst P521_JADD_EXEC);;
+
+let P521_JADD_LOCAL_SUB_SAFE = time prove
+ (`exists f_events.
+       forall e z x y pc returnaddress.
+           nonoverlapping (word pc,0x8c) (z,8 * 9)
+           ==> ensures arm
+               (\s. aligned_bytes_loaded s (word pc)
+                      p521_jadd_local_sub_mc /\
+                    read PC s = word pc /\
+                    read X30 s = returnaddress /\
+                    C_ARGUMENTS [z; x; y] s /\
+                    read events s = e)
+               (\s. read PC s = returnaddress /\
+                    (exists e2.
+                         read events s = APPEND e2 e /\
+                         e2 = f_events x y z pc returnaddress /\
+                         memaccess_inbounds e2 [x,72; y,72; z,72] [z,72]))
+               (MAYCHANGE [PC; X3; X4; X5; X6; X7; X8; X9; X10; X11; X12;
+                           X13] ,,
+                MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+                MAYCHANGE [memory :> bignum(z,9)])`,
+  W(fun (asl,w) ->
+     let public_vars = fst(strip_forall(snd(dest_exists w))) in
+     PROVE_SAFETY_SPEC_TAC ~public_vars:public_vars
+       P521_JADD_LOCAL_SUB_EXEC));;
+
+(* One local call: k instructions (argument setup and the bl) from the       *)
+(* current state, then the field operation at the byte offset off, by its    *)
+(* safety theorem in the assumption asmname, with the arguments args after   *)
+(* e.                                                                        *)
+
+let P521_JADD_SAFE_CALL_TAC (off,submc) asmname args k =
+  W(fun (asl,w) ->
+    let sname = name_of(rand w) in
+    let n = int_of_string (String.sub sname 1 (String.length sname - 1)) in
+    ARM_STEPS_TAC P521_JADD_EXEC ((n+1)--(n+k)) THEN
+    REMOVE_THEN asmname (fun th ->
+      ARM_SUBROUTINE_SIM_TAC ~is_safety_thm:true
+        (p521_jadd_mc,P521_JADD_EXEC,off,submc,th)
+        (`e:(uarch_event)list` :: args) (n+k+1) THENL
+       [EXISTS_E2_TAC(ref
+         [`p1:int64`; `p2:int64`; `p3:int64`; `pc:num`;
+          `stackpointer:int64`]);
+        LABEL_TAC asmname th]));;
+
+let P521_JADD_SQR_SAFE_TAC =
+  P521_JADD_SAFE_CALL_TAC
+   (0xe78,bignum_sqr_p521_mc) "H_SQR_SAFE"
+   [`read X0 s`; `read X1 s`; `pc + 0xe78`; `read SP s`; `read X30 s`];;
+
+let P521_JADD_MUL_SAFE_TAC =
+  P521_JADD_SAFE_CALL_TAC
+   (0x3ec,bignum_mul_p521_mc) "H_MUL_SAFE"
+   [`read X0 s`; `read X1 s`; `read X2 s`; `pc + 0x3ec`; `read SP s`;
+    `read X30 s`] 4;;
+
+let P521_JADD_SUB_SAFE_TAC =
+  P521_JADD_SAFE_CALL_TAC
+   (0x16d0,p521_jadd_local_sub_mc) "H_SUB_SAFE"
+   [`read X0 s`; `read X1 s`; `read X2 s`; `pc + 0x16d0`; `read X30 s`] 4;;
+
+(* ------------------------------------------------------------------------- *)
+(* Constant-time and memory safety of the point addition.                    *)
+(* ------------------------------------------------------------------------- *)
+
+let full_spec,public_vars = mk_safety_spec
+    ~keep_maychanges:true
+    (assoc "p521_jadd" subroutine_signatures)
+    P521_JADD_CORRECT
+    P521_JADD_EXEC;;
+
+let P521_JADD_SAFE = time prove
+ (`exists f_events.
+       forall e p3 p1 p2 pc stackpointer.
+           aligned 16 stackpointer /\
+           ALL (nonoverlapping (stackpointer,720))
+               [word pc,LENGTH p521_jadd_mc; p1,216; p2,216; p3,216] /\
+           nonoverlapping (p3,216) (word pc,LENGTH p521_jadd_mc)
+           ==> ensures arm
+               (\s. aligned_bytes_loaded s (word pc) p521_jadd_mc /\
+                    read PC s = word (pc + 0x1c) /\
+                    read SP s = word_add stackpointer (word 144) /\
+                    C_ARGUMENTS [p3; p1; p2] s /\
+                    read events s = e)
+               (\s. read PC s = word (pc + 0x3cc) /\
+                    (exists e2.
+                         read events s = APPEND e2 e /\
+                         e2 = f_events p1 p2 p3 pc stackpointer /\
+                         memaccess_inbounds e2
+                          [p1,216; p2,216; p3,216; stackpointer,720]
+                          [p3,216; stackpointer,720]))
+               (MAYCHANGE
+                 [PC; X0; X1; X2; X3; X4; X5; X6; X7; X8; X9; X10; X11; X12;
+                  X13; X14; X15; X16; X17; X19; X20; X21; X22; X23; X24; X25;
+                  X26; X27; X28; X30] ,,
+                MAYCHANGE MODIFIABLE_SIMD_REGS ,,
+                MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+                MAYCHANGE
+                 [memory :> bytes(p3,216);
+                  memory :> bytes(stackpointer,720)])`,
+  ASSERT_CONCL_TAC full_spec THEN
+  ASSUME_CALLEE_SAFETY_TAILED_TAC LOCAL_SQR_P521_SUBR_SAFE "H_SQR_SAFE" THEN
+  ASSUME_CALLEE_SAFETY_TAILED_TAC LOCAL_MUL_P521_SUBR_SAFE "H_MUL_SAFE" THEN
+  ASSUME_CALLEE_SAFETY_TAILED_TAC P521_JADD_LOCAL_SUB_SAFE "H_SUB_SAFE" THEN
+  META_EXISTS_TAC THEN GEN_TAC THEN
+  REWRITE_TAC[fst P521_JADD_EXEC] THEN
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN STRIP_TAC THEN
+  REWRITE_TAC[C_ARGUMENTS; SOME_FLAGS] THEN
+  ENSURES_INIT_TAC "s0" THEN
+  P521_JADD_SQR_SAFE_TAC 6 THEN
+  P521_JADD_SQR_SAFE_TAC 3 THEN
+  P521_JADD_MUL_SAFE_TAC THEN
+  P521_JADD_MUL_SAFE_TAC THEN
+  P521_JADD_MUL_SAFE_TAC THEN
+  P521_JADD_MUL_SAFE_TAC THEN
+  P521_JADD_MUL_SAFE_TAC THEN
+  P521_JADD_MUL_SAFE_TAC THEN
+  P521_JADD_SUB_SAFE_TAC THEN
+  P521_JADD_SUB_SAFE_TAC THEN
+  P521_JADD_SQR_SAFE_TAC 3 THEN
+  P521_JADD_SQR_SAFE_TAC 3 THEN
+  P521_JADD_MUL_SAFE_TAC THEN
+  P521_JADD_MUL_SAFE_TAC THEN
+  P521_JADD_SUB_SAFE_TAC THEN
+  P521_JADD_SUB_SAFE_TAC THEN
+  P521_JADD_MUL_SAFE_TAC THEN
+  P521_JADD_SUB_SAFE_TAC THEN
+  P521_JADD_SUB_SAFE_TAC THEN
+  P521_JADD_MUL_SAFE_TAC THEN
+  P521_JADD_MUL_SAFE_TAC THEN
+  P521_JADD_MUL_SAFE_TAC THEN
+  P521_JADD_SUB_SAFE_TAC THEN
+  ARM_STEPS_TAC P521_JADD_EXEC (115--259) THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+  DISCHARGE_SAFETY_PROPERTY_TAC);;
+
+let P521_JADD_SUBROUTINE_SAFE = time prove
+ (`exists f_events.
+       forall e p3 p1 p2 pc stackpointer returnaddress.
+          aligned 16 stackpointer /\
+          ALL (nonoverlapping (word_sub stackpointer (word 816),816))
+              [(word pc,LENGTH p521_jadd_mc); (p1,216); (p2,216); (p3,216)] /\
+          nonoverlapping (p3,216) (word pc,LENGTH p521_jadd_mc)
+          ==> ensures arm
+               (\s. aligned_bytes_loaded s (word pc) p521_jadd_mc /\
+                    read PC s = word pc /\
+                    read SP s = stackpointer /\
+                    read X30 s = returnaddress /\
+                    C_ARGUMENTS [p3; p1; p2] s /\
+                    read events s = e)
+               (\s. read PC s = returnaddress /\
+                    (exists e2.
+                         read events s = APPEND e2 e /\
+                         e2 = f_events p1 p2 p3 pc
+                                (word_sub stackpointer (word 816))
+                                returnaddress /\
+                         memaccess_inbounds e2
+                          [p1,216; p2,216; p3,216;
+                           word_sub stackpointer (word 816),816]
+                          [p3,216; word_sub stackpointer (word 816),816]))
+               (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+                MAYCHANGE
+                 [memory :> bytes(p3,216);
+                  memory :> bytes(word_sub stackpointer (word 816),816)])`,
+  ARM_ADD_RETURN_STACK_TAC P521_JADD_EXEC P521_JADD_SAFE
+   `[X19; X20; X21; X22; X23; X24; X25; X26; X27; X28; X29; X30]` 816 THEN
+  DISCHARGE_SAFETY_PROPERTY_TAC);;
