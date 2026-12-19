@@ -1119,6 +1119,12 @@ extern void curve25519_x25519base_alt(uint64_t res[S2N_BIGNUM_STATIC 4],const ui
 extern void curve25519_x25519base_byte(uint8_t res[S2N_BIGNUM_STATIC 32],const uint8_t scalar[S2N_BIGNUM_STATIC 32]);
 extern void curve25519_x25519base_byte_alt(uint8_t res[S2N_BIGNUM_STATIC 32],const uint8_t scalar[S2N_BIGNUM_STATIC 32]);
 
+// x448 function for curve448 on base element 5
+// On x86 the non-alt form also requires AVX2 (the _alt form needs neither BMI/ADX nor AVX2)
+// Input scalar[7]; output res[7]
+extern void curve448_x448base(uint64_t res[S2N_BIGNUM_STATIC 7],const uint64_t scalar[S2N_BIGNUM_STATIC 7]);
+extern void curve448_x448base_alt(uint64_t res[S2N_BIGNUM_STATIC 7],const uint64_t scalar[S2N_BIGNUM_STATIC 7]);
+
 // x448 function for curve448
 // Inputs scalar[7], point[7]; output res[7]
 extern void curve448_x448(uint64_t res[S2N_BIGNUM_STATIC 7],const uint64_t scalar[S2N_BIGNUM_STATIC 7],const uint64_t point[S2N_BIGNUM_STATIC 7]);

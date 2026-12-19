@@ -407,6 +407,8 @@ onlyInX86 = [
   "bignum_triple_p448_alt",
   "bignum_triple_p521_alt",
   "bignum_triple_sm2_alt",
+  "curve448_x448base",
+  "curve448_x448base_alt",
   "curve448_x448",
   "curve448_x448_alt",
   "edwards448_scalarmulbase",

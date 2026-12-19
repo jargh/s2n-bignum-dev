@@ -1555,6 +1555,9 @@ void call_bignum_triple_p448_alt(void) repeat(bignum_triple_p448_alt(b0,b1))
 
 void call_bignum_inv_p448(void) repeat(bignum_inv_p448(b0,b1))
 
+void call_curve448_x448base(void) repeatfewer(10,curve448_x448base(b0,b1))
+void call_curve448_x448base_alt(void) repeatfewer(10,curve448_x448base_alt(b0,b1))
+
 void call_edwards448_scalarmulbase(void) repeatfewer(10,edwards448_scalarmulbase(b0,b1))
 void call_edwards448_scalarmulbase_alt(void) repeatfewer(10,edwards448_scalarmulbase_alt(b0,b1))
 
@@ -1749,6 +1752,9 @@ void call_bignum_triple_p448(void) {}
 void call_bignum_triple_p448_alt(void) {}
 
 void call_bignum_inv_p448(void) {}
+
+void call_curve448_x448base(void) {}
+void call_curve448_x448base_alt(void) {}
 
 void call_edwards448_scalarmulbase(void) {}
 void call_edwards448_scalarmulbase_alt(void) {}
@@ -2161,6 +2167,8 @@ int main(int argc, char *argv[])
   timingtest(all,"curve25519_x25519base_alt",call_curve25519_x25519base_alt);
   timingtest(bmi,"curve25519_x25519base_byte",call_curve25519_x25519base_byte);
   timingtest(all,"curve25519_x25519base_byte_alt",call_curve25519_x25519base_byte_alt);
+  timingtest(!arm && bmi && avx2,"curve448_x448base",call_curve448_x448base);
+  timingtest(!arm,"curve448_x448base_alt",call_curve448_x448base_alt);
   timingtest(!arm && bmi,"curve448_x448",call_curve448_x448);
   timingtest(!arm,"curve448_x448_alt",call_curve448_x448_alt);
   timingtest(bmi,"edwards25519_decode",call_edwards25519_decode);

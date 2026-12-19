@@ -98,6 +98,8 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             curve25519/edwards25519_scalarmuldouble_alt.o \
             curve448/curve448_x448.o \
             curve448/curve448_x448_alt.o \
+            curve448/curve448_x448base.o \
+            curve448/curve448_x448base_alt.o \
             curve448/edwards448_scalarmulbase.o \
             curve448/edwards448_scalarmulbase_alt.o \
             p256/p256_montjadd.o \
@@ -591,6 +593,14 @@ curve25519/edwards25519_scalarmuldouble.native: curve25519/bignum_inv_p25519.nat
 curve25519/edwards25519_scalarmuldouble_alt.native: curve25519/bignum_inv_p25519.native
 curve448/curve448_x448.native: curve448/bignum_inv_p448.native
 curve448/curve448_x448_alt.native: curve448/bignum_inv_p448.native
+curve448/curve448_x448base.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
+    curve448/bignum_mul_p448.native curve448/bignum_sqr_p448.native \
+    curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
+    curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
+curve448/curve448_x448base_alt.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
+    curve448/bignum_mul_p448_alt.native curve448/bignum_sqr_p448_alt.native \
+    curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
+    curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
 curve448/edwards448_scalarmulbase.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
     curve448/bignum_mul_p448.native curve448/bignum_sqr_p448.native \
     curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
