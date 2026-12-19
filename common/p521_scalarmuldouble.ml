@@ -5,7 +5,7 @@
 
 (* ========================================================================= *)
 (* Proof material shared by the P-521 double scalar multiplications          *)
-(* p521_jscalarmuldouble_VARIABLE_TIME{_alt,} (so far on x86 only).          *)
+(* p521_jscalarmuldouble_VARIABLE_TIME{_alt,} on ARM and x86.                *)
 (* Architecture-independent: load it after arm/proofs/base.ml or             *)
 (* x86/proofs/base.ml and the architecture's consttime.ml. It is the P-521   *)
 (* counterpart of Parts 1 and 2 of common/p384_scalarmuldouble.ml, with the  *)

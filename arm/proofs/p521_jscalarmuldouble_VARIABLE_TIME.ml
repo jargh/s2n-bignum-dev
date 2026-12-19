@@ -13,7 +13,9 @@
 (* p521_jadd and p521_jmixadd, and the runtime table is made affine by a     *)
 (* batch inversion, so that all additions in the main loop are mixed         *)
 (* additions. Most of the mathematics is shared with the other P-521 double  *)
-(* scalar multiplications, in common/p521_scalarmuldouble.ml.                *)
+(* scalar multiplications, in common/p521_scalarmuldouble.ml, and most of    *)
+(* the proof with p521_jscalarmuldouble_VARIABLE_TIME_alt, in                *)
+(* arm/proofs/utils/p521_scalarmuldouble_common.ml.                          *)
 (* ========================================================================= *)
 
 needs "arm/proofs/base.ml";;
@@ -31,7 +33,7 @@ needs "arm/proofs/p521_jadd.ml";;
 needs "arm/proofs/p521_jmixadd.ml";;
 needs "arm/proofs/bignum_inv_p521.ml";;
 needs "arm/proofs/bignum_mod_n521_9.ml";;
-needs "common/p521_scalarmuldouble.ml";;
+needs "arm/proofs/utils/p521_scalarmuldouble_common.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* Code.                                                                     *)
@@ -7189,24 +7191,23 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC =
   ARM_MK_EXEC_RULE p521_jscalarmuldouble_VARIABLE_TIME_mc;;
 
 (* ------------------------------------------------------------------------- *)
-(* Small lemmas for the main body.                                           *)
+(* The description of this code for the shared proofs (see                   *)
+(* arm/proofs/utils/p521_scalarmuldouble_common.ml).                         *)
 (* ------------------------------------------------------------------------- *)
 
-let P521_DMUL_MOD_N521_BOUND = prove
- (`!n. n MOD n_521 < 2 EXP 521`,
-  GEN_TAC THEN MATCH_MP_TAC LT_TRANS THEN EXISTS_TAC `n_521` THEN
-  REWRITE_TAC[MOD_LT_EQ] THEN REWRITE_TAC[n_521] THEN
-  CONV_TAC NUM_REDUCE_CONV);;
+let P521_DMUL_BYTES_LOADED_DATA =
+  P521_DMUL_BYTES_LOADED_RULE
+    p521_jscalarmuldouble_VARIABLE_TIME_table_data;;
 
-(* The zero test of the z coordinate of the input point by an orr tree. *)
-
-let P521_DMUL_ORTREE9_EQ_0 = prove
- (`!a b c d e f g h i:int64.
-     val(word_or (word_or (word_or (word_or a b) (word_or c d))
-                          (word_or (word_or e f) (word_or g h))) i) = 0 <=>
-     bignum_of_wordlist [a;b;c;d;e;f;g;h;i] = 0`,
-  REWRITE_TAC[VAL_EQ_0; WORD_OR_EQ_0; BIGNUM_OF_WORDLIST_EQ_0; ALL] THEN
-  CONV_TAC TAUT);;
+let dmul_code =
+  { p521_dac_exec = P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC;
+    p521_dac_bytes_loaded = P521_DMUL_BYTES_LOADED_DATA;
+    p521_dac_frame = 816; p521_dac_recode = 0x6a4; p521_dac_loop = 0x5e4;
+    p521_dac_represents = `represents_p521`;
+    p521_dac_represents_zero = P521_DMUL_PLAIN_REPRESENTS_ZERO;
+    p521_dac_inv_double = P521_DMUL_PLAIN_INV_DOUBLE;
+    p521_dac_inv_addq = P521_DMUL_PLAIN_INV_ADDQ;
+    p521_dac_inv_addg = P521_DMUL_PLAIN_INV_ADDG };;
 
 (* ------------------------------------------------------------------------- *)
 (* Simulation of the calls of the local copies of the library functions,     *)
@@ -7216,21 +7217,6 @@ let P521_DMUL_ORTREE9_EQ_0 = prove
 
 let dmul_mc' =
   SPECL [`pc:num`; `tables:num`] p521_jscalarmuldouble_VARIABLE_TIME_mc;;
-
-let dmul_triple_of r =
-  subst [r,`r:int64`]
-   `read(memory :> bytes(r,8 * 9)) s,
-    read(memory :> bytes(word_add r (word 72),8 * 9)) s,
-    read(memory :> bytes(word_add r (word 144),8 * 9)) s`;;
-
-let dmul_pair_of r =
-  subst [r,`r:int64`]
-   `read(memory :> bytes(r,8 * 9)) s,
-    read(memory :> bytes(word_add r (word 72),8 * 9)) s`;;
-
-let dmul_flat th =
-  CONV_RULE(ONCE_DEPTH_CONV NUM_MULT_CONV)
-   (REWRITE_RULE[bignum_triple_from_memory; bignum_pair_from_memory] th);;
 
 let LOCAL_MOD_N521_TAC =
   ARM_SUBROUTINE_SIM_TAC
@@ -7280,280 +7266,16 @@ let LOCAL_INV_P521_TAC =
    `read(memory :> bytes(read X1 s,8 * 9)) s`;
    `pc + 0x59b4`; `read SP s`; `read X30 s`];;
 
-(* Simulation of a call of a local subroutine (recoding, checked addition)
-   or of a segment proved separately, by its theorem th stated on the whole
-   code (PC = word(pc + offset)), instantiated with ilist (in which s stands
-   for the state before the call), as in the ARM P-384 proofs. *)
-
-let P521_DMUL_LOCAL_SIM_TAC (execth,subth) ilist0 n =
-  let sname' = "s"^string_of_int n in
-  let ilist = map (vsubst[mk_var("s"^string_of_int(n-1),`:armstate`),
-                          `s:armstate`]) ilist0 in
-  MP_TAC(SPECL ilist subth) THEN
-  ASM_REWRITE_TAC[C_ARGUMENTS; C_RETURN; SOME_FLAGS;
-                  MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI;
-                  MODIFIABLE_SIMD_REGS; MODIFIABLE_GPRS;
-                  MODIFIABLE_UPPER_SIMD_REGS; fst execth] THEN
-  REWRITE_TAC[ALLPAIRS; ALL; PAIRWISE; NONOVERLAPPING_CLAUSES] THEN
-  TRY(ANTS_TAC THENL
-   [CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
-    ALIGNED_WORD_TAC THEN REPEAT CONJ_TAC THEN
-    TRY(ASM_REWRITE_TAC[] THEN NO_TAC) THEN
-    TRY(CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN NO_TAC) THEN
-    (NONOVERLAPPING_TAC ORELSE
-     DISJ1_TAC THEN NONOVERLAPPING_TAC ORELSE
-     DISJ2_TAC THEN NONOVERLAPPING_TAC);
-    ALL_TAC]) THEN
-  CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)) THEN
-  CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV PC_PLUS_CONV)) THEN
-  ASM_REWRITE_TAC[] THEN
-  ARM_BIGSTEP_TAC execth sname' THEN
-  RULE_ASSUM_TAC(CONV_RULE(TRY_CONV PC_PLUS_CONV));;
-
 (* ------------------------------------------------------------------------- *)
-(* The local wNAF recoding subroutine (as in the ARM P-384 codes, for 522    *)
-(* digits of a 9-word scalar). Its functional correctness and memory safety  *)
-(* are proved together, since the memory safety of the table lookups in the  *)
-(* main loop depends on the digits; the plain correctness form follows.      *)
+(* The local wNAF recoding subroutine at pc + 0x6a4.                         *)
 (* ------------------------------------------------------------------------- *)
 
-let P521_DMUL_WORD_JSHL_1 = prove
- (`!n. n < 64 ==> word_jshl (word 1:int64) (word n) = word(2 EXP n)`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[word_jshl; VAL_WORD; DIMINDEX_64] THEN
-  ASM_SIMP_TAC[MOD_LT; ARITH_RULE `n < 64 ==> n < 2 EXP 64`] THEN
-  REWRITE_TAC[word_shl; VAL_WORD_1; MULT_CLAUSES]);;
+let P521_DMUL_LOCAL_RECODE_MEMSAFE =
+  P521_DMUL_LOCAL_RECODE_MEMSAFE_PROVE dmul_code;;
 
-let P521_DMUL_RECODE_BIT = prove
- (`!k j. j < 2 EXP 64
-         ==> word_and (word_jushr (word (bigdigit k (j DIV 64)):int64)
-                                  (word j))
-                      (word 1) =
-             word(bitval(ODD(k DIV 2 EXP j)))`,
-  REPEAT STRIP_TAC THEN
-  REWRITE_TAC[word_jushr; WORD_AND_1; BIT_WORD_USHR; BIT_WORD;
-              DIMINDEX_64] THEN
-  ASM_SIMP_TAC[VAL_WORD; DIMINDEX_64; MOD_LT] THEN
-  REWRITE_TAC[ADD_CLAUSES; MOD_LT_EQ; ARITH_EQ; P521_DMUL_ODD_BIGDIGIT] THEN
-  REWRITE_TAC[WORD_BITVAL]);;
-
-let P521_DMUL_RECODE_WIN = prove
- (`!w k i.
-        2 <= w /\ w <= 8 /\ i < 522
-        ==> word_add
-             (if ~(val (word_and (word (p521_wnaf_win w k i)) (word 1):int64)
-                   = 0)
-              then word_and (word (p521_wnaf_win w k i)) (word (2 EXP (w - 1)))
-              else word_ushr (word (p521_wnaf_win w k i)) 1)
-             (word_and
-               (word_sub (word 0)
-                 (word_and (word_jushr (word (bigdigit k ((i + w) DIV 64)))
-                                       (word (i + w)))
-                           (word 1)))
-               (word (2 EXP (w - 1)))) =
-            word (p521_wnaf_win w k (i + 1)):int64`,
-  REPEAT STRIP_TAC THEN
-  ASM_SIMP_TAC[P521_DMUL_RECODE_BIT;
-               ARITH_RULE `i < 522 /\ w <= 8 ==> i + w < 2 EXP 64`] THEN
-  REWRITE_TAC[WORD_SUB_LZERO; WORD_AND_MASK; P521_DMUL_VAL_WORD_AND_1] THEN
-  REWRITE_TAC[GSYM ADD1; p521_wnaf_win; GSYM BITVAL_ODD] THEN
-  MP_TAC(SPECL [`w:num`; `k:num`; `i:num`] P521_WNAF_WIN_BOUND) THEN
-  MP_TAC(SPECL [`w:num`; `k:num`; `i:num`] P521_WNAF_WIN_ODD_LT) THEN
-  ASM_REWRITE_TAC[] THEN
-  ASM_CASES_TAC `ODD(p521_wnaf_win w k i)` THEN ASM_REWRITE_TAC[] THEN
-  REPEAT DISCH_TAC THENL
-   [ASM_SIMP_TAC[P521_DMUL_WORD_AND_POW2_WIN; ARITH_RULE `2 <= w ==> 1 <= w`;
-                 ARITH_RULE `w <= 8 ==> w <= 64`];
-    SUBGOAL_THEN `p521_wnaf_win w k i < 2 EXP 64` ASSUME_TAC THENL
-     [TRANS_TAC LET_TRANS `2 EXP w` THEN ASM_REWRITE_TAC[LT_EXP] THEN
-      ASM_ARITH_TAC;
-      ASM_SIMP_TAC[P521_DMUL_WORD_USHR_WORD_SMALL; EXP_1]]] THEN
-  ASM_CASES_TAC `ODD(k DIV 2 EXP (i + w))` THEN
-  ASM_REWRITE_TAC[BITVAL_CLAUSES; MULT_CLAUSES; ADD_CLAUSES; WORD_ADD_0] THEN
-  REWRITE_TAC[WORD_ADD]);;
-
-let P521_DMUL_RECODE_DIGIT = prove
- (`!w k i.
-        2 <= w /\ w <= 8
-        ==> (if ~(val (word_and (word (p521_wnaf_win w k i)) (word 1):int64)
-                  = 0)
-             then word_sub (word (p521_wnaf_win w k i))
-                   (word_shl (word_and (word (p521_wnaf_win w k i))
-                                       (word (2 EXP (w - 1)))) 1)
-             else word 0) = iword(p521_wnaf_digit w k i):int64`,
-  REPEAT STRIP_TAC THEN
-  REWRITE_TAC[P521_DMUL_VAL_WORD_AND_1; p521_wnaf_digit] THEN
-  ASM_CASES_TAC `ODD(p521_wnaf_win w k i)` THEN
-  ASM_REWRITE_TAC[GSYM WORD_IWORD] THEN
-  MP_TAC(SPECL [`w:num`; `k:num`; `i:num`] P521_WNAF_WIN_ODD_LT) THEN
-  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
-  ASM_SIMP_TAC[P521_DMUL_WORD_AND_POW2_WIN; ARITH_RULE `2 <= w ==> 1 <= w`;
-               ARITH_RULE `w <= 8 ==> w <= 64`] THEN
-  COND_CASES_TAC THEN ASM_REWRITE_TAC[] THENL
-   [SUBGOAL_THEN `2 EXP (w - 1) < 2 EXP 64` ASSUME_TAC THENL
-     [REWRITE_TAC[LT_EXP] THEN ASM_ARITH_TAC; ALL_TAC] THEN
-    ASM_SIMP_TAC[P521_DMUL_WORD_SHL_WORD_SMALL] THEN
-    REWRITE_TAC[GSYM EXP_ADD] THEN
-    ASM_SIMP_TAC[ARITH_RULE `2 <= w ==> 1 + (w - 1) = w`] THEN
-    REWRITE_TAC[INT_OF_NUM_POW; IWORD_INT_SUB; GSYM WORD_IWORD];
-    REWRITE_TAC[WORD_SHL_0; WORD_SUB_0; GSYM WORD_IWORD]]);;
-
-let P521_DMUL_LOCAL_RECODE_MEMSAFE = prove
- (`!out sc w k pc tables returnaddress e.
-        2 <= w /\ w <= 8 /\
-        nonoverlapping (out,522) (word pc,0x6f60) /\
-        nonoverlapping (out,522) (sc,72)
-        ==> ensures arm
-             (\s. aligned_bytes_loaded s (word pc)
-                    (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables) /\
-                  read PC s = word(pc + 0x6a4) /\
-                  read X30 s = returnaddress /\
-                  read X0 s = out /\ read X1 s = sc /\ read X2 s = word w /\
-                  bignum_from_memory (sc,9) s = k /\
-                  read events s = e)
-             (\s. read PC s = returnaddress /\
-                  read (memory :> bytes(out,522)) s =
-                  p521_wnaf_bytes w k 522 /\
-                  exists e2.
-                    read events s = APPEND e2 e /\
-                    memaccess_inbounds e2 [sc,72; out,522] [out,522])
-             (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
-              MAYCHANGE [memory :> bytes(out,522)])`,
-  REWRITE_TAC[NONOVERLAPPING_CLAUSES] THEN REPEAT STRIP_TAC THEN
-  REWRITE_TAC[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
-  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  ENSURES_WHILE_PUP_TAC `522` `pc + 0x6c4` `pc + 0x708`
-   `\i s. (read X0 s = out /\ read X1 s = sc /\ read X2 s = word w /\
-           read X5 s = word(2 EXP (w - 1)) /\
-           read X7 s = word(p521_wnaf_win w k i) /\ read X8 s = word i /\
-           read X30 s = returnaddress /\
-           read (memory :> bytes(sc,72)) s = k /\
-           read (memory :> bytes(out,i)) s = p521_wnaf_bytes w k i /\
-           (exists ea. read events s = APPEND ea e /\
-                       memaccess_inbounds ea [sc,72; out,522] [out,522])) /\
-          (read ZF s <=> i = 522)` THEN
-  REPEAT CONJ_TAC THENL
-   [ARITH_TAC;
-
-    (*** Initialization ***)
-
-    ENSURES_INIT_TAC "s0" THEN
-    SUBGOAL_THEN `read (memory :> bytes64 sc) s0 = word(bigdigit k 0)`
-    ASSUME_TAC THENL
-     [EXPAND_TAC "k" THEN
-      REWRITE_TAC[ARITH_RULE `72 = 8 * 9`; GSYM BIGNUM_FROM_MEMORY_BYTES] THEN
-      REWRITE_TAC[BIGDIGIT_BIGNUM_FROM_MEMORY] THEN
-      CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[WORD_ADD_0; WORD_VAL];
-      ALL_TAC] THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--8) THEN
-    ENSURES_FINAL_STATE_TAC THEN
-    ASM_REWRITE_TAC[READ_MEMORY_BYTES_TRIVIAL] THEN
-    P521_DMUL_MEMSAFE_CONJ_TAC THEN
-    ASM_SIMP_TAC[P521_DMUL_WORD_JSHL_1;
-                 ARITH_RULE `w <= 8 ==> w < 64 /\ w - 1 < 64`;
-                 P521_DMUL_WORD_SUB_LE; ARITH_RULE `2 <= w ==> 1 <= w`; LE_1;
-                 EXP_EQ_0; ARITH_EQ; WORD_AND_MASK_WORD; p521_wnaf_win;
-                 VAL_WORD_BIGDIGIT] THEN
-    REWRITE_TAC[p521_wnaf_bytes; bigdigit; MULT_CLAUSES; EXP; DIV_1] THEN
-    ASM_SIMP_TAC[MOD_MOD_EXP_MIN; ARITH_RULE `w <= 8 ==> MIN 64 w = w`];
-
-    (*** Loop body ***)
-
-    X_GEN_TAC `i:num` THEN STRIP_TAC THEN
-    REWRITE_TAC[P521_DMUL_READ_MEMORY_BYTES_STEP] THEN
-    ENSURES_INIT_TAC "s0" THEN P521_DMUL_STRIP_EVENTS_TAC THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--9) THEN
-    SUBGOAL_THEN `read X13 s9:int64 = word((i + w) DIV 64)` MP_TAC THENL
-     [ASM_REWRITE_TAC[GSYM WORD_ADD] THEN
-      ASM_SIMP_TAC[P521_DMUL_WORD_USHR_WORD_SMALL;
-                   ARITH_RULE `i < 522 /\ w <= 8 ==> i + w < 2 EXP 64`] THEN
-      CONV_TAC NUM_REDUCE_CONV;
-      FIRST_X_ASSUM(K ALL_TAC o check
-       (can (term_match [] `read X13 s9 = a`) o concl)) THEN
-      DISCH_TAC] THEN
-    SUBGOAL_THEN `val(word((i + w) DIV 64):int64) = (i + w) DIV 64`
-    ASSUME_TAC THENL
-     [MATCH_MP_TAC VAL_WORD_EQ THEN REWRITE_TAC[DIMINDEX_64] THEN
-      UNDISCH_TAC `i < 522` THEN UNDISCH_TAC `w <= 8` THEN ARITH_TAC;
-      ALL_TAC] THEN
-    SUBGOAL_THEN `(i + w) DIV 64 < 9` ASSUME_TAC THENL
-     [UNDISCH_TAC `i < 522` THEN UNDISCH_TAC `w <= 8` THEN ARITH_TAC;
-      ALL_TAC] THEN
-    SUBGOAL_THEN
-     `read (memory :> bytes64
-             (word_add sc (word(8 * ((i + w) DIV 64))))) s9 =
-      word(bigdigit k ((i + w) DIV 64))`
-    ASSUME_TAC THENL
-     [EXPAND_TAC "k" THEN
-      REWRITE_TAC[ARITH_RULE `72 = 8 * 9`;
-                  GSYM BIGNUM_FROM_MEMORY_BYTES] THEN
-      REWRITE_TAC[BIGDIGIT_BIGNUM_FROM_MEMORY] THEN
-      ASM_SIMP_TAC[ARITH_RULE
-       `i < 522 /\ w <= 8 ==> (i + w) DIV 64 < 9`] THEN
-      REWRITE_TAC[WORD_VAL];
-      ALL_TAC] THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (10--10) THEN
-    SUBGOAL_THEN `read X12 s10:int64 = word(i + w)` MP_TAC THENL
-     [ASM_REWRITE_TAC[GSYM WORD_ADD];
-      FIRST_X_ASSUM(K ALL_TAC o check
-       (can (term_match [] `read X12 s10 = a`) o concl)) THEN
-      DISCH_TAC] THEN
-    SUBGOAL_THEN `val(word(i + w):int64) = i + w` ASSUME_TAC THENL
-     [MATCH_MP_TAC VAL_WORD_EQ THEN REWRITE_TAC[DIMINDEX_64] THEN
-      UNDISCH_TAC `i < 522` THEN UNDISCH_TAC `w <= 8` THEN ARITH_TAC;
-      ALL_TAC] THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (11--17) THEN
-    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-    P521_DMUL_MEMSAFE_CONJ_TAC THEN
-    ASM_SIMP_TAC[P521_DMUL_RECODE_WIN; P521_DMUL_RECODE_DIGIT;
-                 P521_DMUL_ZF_522] THEN
-    REWRITE_TAC[GSYM WORD_ADD; GSYM ADD1; p521_wnaf_bytes] THEN
-    REWRITE_TAC[VAL_WORD_ZX_GEN; DIMINDEX_8; DIMINDEX_32; DIMINDEX_64;
-                MOD_MOD_EXP_MIN] THEN
-    CONV_TAC NUM_REDUCE_CONV;
-
-    (*** Back edge ***)
-
-    X_GEN_TAC `i:num` THEN STRIP_TAC THEN
-    ASM_SIMP_TAC[LT_IMP_NE] THEN
-    ENSURES_INIT_TAC "s0" THEN P521_DMUL_STRIP_EVENTS_TAC THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
-    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-    P521_DMUL_MEMSAFE_CONJ_TAC;
-
-    (*** Exit ***)
-
-    REWRITE_TAC[] THEN
-    ENSURES_INIT_TAC "s0" THEN P521_DMUL_STRIP_EVENTS_TAC THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--2) THEN
-    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-    P521_DMUL_MEMSAFE_CONJ_TAC]);;
-
-let P521_DMUL_LOCAL_RECODE_CORRECT = prove
- (`!out sc w k pc tables returnaddress.
-        2 <= w /\ w <= 8 /\
-        nonoverlapping (out,522) (word pc,0x6f60) /\
-        nonoverlapping (out,522) (sc,72)
-        ==> ensures arm
-             (\s. aligned_bytes_loaded s (word pc)
-                    (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables) /\
-                  read PC s = word(pc + 0x6a4) /\
-                  read X30 s = returnaddress /\
-                  read X0 s = out /\ read X1 s = sc /\ read X2 s = word w /\
-                  bignum_from_memory (sc,9) s = k)
-             (\s. read PC s = returnaddress /\
-                  read (memory :> bytes(out,522)) s =
-                  p521_wnaf_bytes w k 522)
-             (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
-              MAYCHANGE [memory :> bytes(out,522)])`,
-  REPEAT GEN_TAC THEN DISCH_TAC THEN
-  REWRITE_TAC[ensures] THEN X_GEN_TAC `s:armstate` THEN STRIP_TAC THEN
-  MP_TAC(SPECL [`out:int64`; `sc:int64`; `w:num`; `k:num`; `pc:num`;
-                `tables:num`; `returnaddress:int64`; `read events s`]
-         P521_DMUL_LOCAL_RECODE_MEMSAFE) THEN
-  ASM_REWRITE_TAC[ensures] THEN DISCH_THEN(MP_TAC o SPEC `s:armstate`) THEN
-  ASM_REWRITE_TAC[] THEN
-  MATCH_MP_TAC(REWRITE_RULE[RIGHT_IMP_FORALL_THM] EVENTUALLY_MONO) THEN
-  SIMP_TAC[]);;
+let P521_DMUL_LOCAL_RECODE_CORRECT =
+  P521_DMUL_LOCAL_RECODE_CORRECT_PROVE dmul_code
+   P521_DMUL_LOCAL_RECODE_MEMSAFE;;
 
 (* ------------------------------------------------------------------------- *)
 (* The local checked mixed addition subroutine at pc + 0x710: acc := acc +   *)
@@ -7561,148 +7283,6 @@ let P521_DMUL_LOCAL_RECODE_CORRECT = prove
 (* instead when the points coincide. The accumulator is at the SP of the     *)
 (* call, stackpointer + 816; the stack region is (stackpointer,1536).        *)
 (* ------------------------------------------------------------------------- *)
-
-let P521_DMUL_ADDCHK_SIGN = prove
- (`!neg idx.
-        idx < 32
-        ==> (ival(word_sub (if neg then word_neg (word (2 * idx + 1))
-                            else word (2 * idx + 1)) (word 0):int64) < &0 <=>
-             neg)`,
-  GEN_TAC THEN CONV_TAC EXPAND_CASES_CONV THEN
-  BOOL_CASES_TAC `neg:bool` THEN CONV_TAC NUM_REDUCE_CONV THEN
-  CONV_TAC WORD_REDUCE_CONV THEN CONV_TAC INT_REDUCE_CONV);;
-
-let P521_DMUL_ADDCHK_ABS = prove
- (`!neg idx.
-        idx < 32
-        ==> (if ~(ival(word_sub (if neg then word_neg (word (2 * idx + 1))
-                                 else word (2 * idx + 1)) (word 0):int64) < &0)
-             then (if neg then word_neg (word (2 * idx + 1))
-                   else word (2 * idx + 1))
-             else word_neg (if neg then word_neg (word (2 * idx + 1))
-                            else word (2 * idx + 1))) =
-            word(2 * idx + 1):int64`,
-  SIMP_TAC[P521_DMUL_ADDCHK_SIGN] THEN REPEAT GEN_TAC THEN DISCH_TAC THEN
-  BOOL_CASES_TAC `neg:bool` THEN REWRITE_TAC[WORD_NEG_NEG]);;
-
-(* The entry offset 144 * (|d| >> 1) as computed by lsr #1; add x2,x2,x2,  *)
-(* lsl #3; add x0,x0,x2,lsl #4.                                             *)
-
-let P521_DMUL_ADDCHK_OFFSET = prove
- (`!idx. idx < 32
-         ==> word_shl (word_add (word_ushr (word(2 * idx + 1)) 1)
-                         (word_shl (word_ushr (word (2 * idx + 1)) 1) 3))
-                      4:int64 =
-             word(144 * idx)`,
-  CONV_TAC EXPAND_CASES_CONV THEN CONV_TAC NUM_REDUCE_CONV THEN
-  CONV_TAC WORD_REDUCE_CONV);;
-
-(* The negation mask asr x4,x1,#63 and its top-word part and x4,x4,#0x1ff. *)
-
-let P521_DMUL_ADDCHK_MASK = prove
- (`!neg idx.
-        idx < 32
-        ==> word_ishr (if neg then word_neg (word (2 * idx + 1))
-                       else word (2 * idx + 1):int64) 63 =
-            (if neg then word 18446744073709551615 else word 0)`,
-  GEN_TAC THEN CONV_TAC EXPAND_CASES_CONV THEN
-  BOOL_CASES_TAC `neg:bool` THEN CONV_TAC NUM_REDUCE_CONV THEN
-  CONV_TAC WORD_REDUCE_CONV);;
-
-let P521_DMUL_ADDCHK_MASK_TOP = prove
- (`!neg. word_and (if neg then word 18446744073709551615 else word 0)
-                  (word 511):int64 =
-         (if neg then word 511 else word 0)`,
-  GEN_TAC THEN BOOL_CASES_TAC `neg:bool` THEN CONV_TAC WORD_REDUCE_CONV);;
-
-let P521_DMUL_XOR_ONES = prove
- (`!x:int64. word_xor x (word 18446744073709551615) = word_not x`,
-  CONV_TAC WORD_BLAST);;
-
-(* The negation p_521 - y of a reduced y by complementing its 521 bits: NOT
-   on the low 8 words and XOR 0x1FF on the top word. *)
-
-let P521_DMUL_NEG9 = prove
- (`!y0 y1 y2 y3 y4 y5 y6 y7 y8:int64.
-     bignum_of_wordlist [y0;y1;y2;y3;y4;y5;y6;y7;y8] <= p_521
-     ==> bignum_of_wordlist
-          [word_not y0; word_not y1; word_not y2; word_not y3; word_not y4;
-           word_not y5; word_not y6; word_not y7; word_xor y8 (word 511)] =
-         p_521 - bignum_of_wordlist [y0;y1;y2;y3;y4;y5;y6;y7;y8]`,
-  REPEAT GEN_TAC THEN DISCH_TAC THEN
-  MATCH_MP_TAC(ARITH_RULE `n + m:num = p ==> m = p - n`) THEN
-  SUBGOAL_THEN `val(y8:int64) < 2 EXP 9` ASSUME_TAC THENL
-   [FIRST_X_ASSUM(MP_TAC o MATCH_MP (ARITH_RULE
-     `n <= p ==> n DIV 2 EXP 512 <= p DIV 2 EXP 512`)) THEN
-    CONV_TAC(ONCE_DEPTH_CONV BIGNUM_OF_WORDLIST_DIV_CONV) THEN
-    REWRITE_TAC[p_521] THEN ARITH_TAC;
-    ALL_TAC] THEN
-  SUBGOAL_THEN `word_and (y8:int64) (word 511) = y8` ASSUME_TAC THENL
-   [ONCE_REWRITE_TAC[GSYM VAL_EQ] THEN
-    REWRITE_TAC[ARITH_RULE `511 = 2 EXP 9 - 1`; VAL_WORD_AND_MASK_WORD] THEN
-    ASM_SIMP_TAC[MOD_LT];
-    ALL_TAC] THEN
-  REWRITE_TAC[GSYM REAL_OF_NUM_CLAUSES; bignum_of_wordlist] THEN
-  ASM_REWRITE_TAC[REAL_VAL_WORD_XOR; REAL_VAL_WORD_NOT; DIMINDEX_64] THEN
-  CONV_TAC WORD_REDUCE_CONV THEN REWRITE_TAC[p_521] THEN
-  CONV_TAC REAL_RAT_REDUCE_CONV THEN REAL_ARITH_TAC);;
-
-(* The equality test of the two reduced y values by an XOR/OR tree. *)
-
-let P521_DMUL_XORTREE9_EQ_0 = prove
- (`!a0 a1 a2 a3 a4 a5 a6 a7 a8 b0 b1 b2 b3 b4 b5 b6 b7 b8:int64.
-    val(word_or (word_or (word_or (word_or
-         (word_or (word_xor a0 b0) (word_xor a1 b1))
-         (word_or (word_xor a2 b2) (word_xor a3 b3)))
-         (word_or (word_xor a4 b4) (word_xor a5 b5)))
-         (word_or (word_xor a6 b6) (word_xor a7 b7)))
-         (word_xor a8 b8)) = 0 <=>
-    bignum_of_wordlist [a0;a1;a2;a3;a4;a5;a6;a7;a8] =
-    bignum_of_wordlist [b0;b1;b2;b3;b4;b5;b6;b7;b8]`,
-  REWRITE_TAC[VAL_EQ_0; WORD_OR_EQ_0; WORD_XOR_EQ_0;
-              BIGNUM_OF_WORDLIST_EQ] THEN
-  CONV_TAC TAUT);;
-
-(* ------------------------------------------------------------------------- *)
-(* Tactics for the proof of the checked addition: reads of 9-word values     *)
-(* from the stack frame, their digitized words, and the branches on the      *)
-(* tests of them.                                                            *)
-(* ------------------------------------------------------------------------- *)
-
-let p521_dm_rd off s =
-  vsubst [mk_small_numeral off,`off:num`; mk_var(s,`:armstate`),`s:armstate`]
-   `read (memory :> bytes(word_add stackpointer (word off),8 * 9)) s`;;
-
-let p521_dm_wl v =
-  mk_list(map (fun i -> mk_var(v^"_"^string_of_int i,`:int64`)) (0--8),
-          `:int64`);;
-
-let p521_dm_bwl v = mk_comb(`bignum_of_wordlist`,p521_dm_wl v);;
-
-let P521_DMUL_PC_REWRITE_TAC n ths =
-  let pat = vsubst [mk_var("s"^string_of_int n,`:armstate`),`s:armstate`]
-    `read PC s = a` in
-  FIRST_X_ASSUM(ASSUME_TAC o REWRITE_RULE ths o
-    check (can (term_match [] pat) o concl));;
-
-let P521_DMUL_BRANCH_TAC n (tac1:tactic) (tac2:tactic) =
-  let pat = vsubst [mk_var("s"^string_of_int n,`:armstate`),`s:armstate`]
-    `read PC s = a` in
-  FIRST_ASSUM(fun th ->
-    let tm = concl th in
-    if can (term_match [] pat) tm && is_cond (rand tm) then
-      let c,_ = dest_cond(rand tm) in
-      ASM_CASES_TAC c THENL
-       [P521_DMUL_PC_REWRITE_TAC n [ASSUME c] THEN tac1;
-        P521_DMUL_PC_REWRITE_TAC n [ASSUME (mk_neg c)] THEN tac2]
-    else NO_TAC);;
-
-(* Reestablish a whole 9-word read as the bignum of its digitized words.    *)
-
-let P521_DMUL_REREAD_TAC off s v =
-  SUBGOAL_THEN (mk_eq(p521_dm_rd off s,p521_dm_bwl v)) ASSUME_TAC THENL
-   [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN ASM_REWRITE_TAC[];
-    ALL_TAC];;
 
 let P521_DMUL_LOCAL_ADDCHK_CORRECT = prove
  (`!tab d idx tx ty x y z pc tables stackpointer returnaddress.
@@ -7883,235 +7463,12 @@ let P521_DMUL_LOCAL_ADDCHK_CORRECT = prove
     FIRST_ASSUM ACCEPT_TAC]);;
 
 (* ------------------------------------------------------------------------- *)
-(* Calls of the checked addition from the main loop.                         *)
+(* The main loop, from pc + 0x5e4 to pc + 0x61c.                             *)
 (* ------------------------------------------------------------------------- *)
 
-let LOCAL_ADDCHK_TAC dtm idxtm txtm tytm =
-  let th =
-    REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES]
-     (CONV_RULE(ONCE_DEPTH_CONV NUM_MULT_CONV)
-       (REWRITE_RULE[bignum_triple_from_memory; PAIR_EQ]
-         P521_DMUL_LOCAL_ADDCHK_CORRECT)) in
-  P521_DMUL_LOCAL_SIM_TAC (P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,th)
-   [`read X0 s`; dtm; idxtm; txtm; tytm;
-    `read(memory :> bytes(read SP s,8 * 9)) s`;
-    `read(memory :> bytes(word_add (read SP s) (word 72),8 * 9)) s`;
-    `read(memory :> bytes(word_add (read SP s) (word 144),8 * 9)) s`;
-    `pc:num`; `tables:num`; `stackpointer:int64`; `read X30 s`];;
-
-(* ------------------------------------------------------------------------- *)
-(* The main loop, from pc + 0x5e4 to pc + 0x61c: in the iteration for        *)
-(* i = 521, ..., 0 the accumulator is doubled and then the signed table      *)
-(* entries for digit i of the two scalars are added by the checked addition: *)
-(* the P digit (w = 5) with the table at atab, the G digit (w = 7) with the  *)
-(* static table.                                                             *)
-(* ------------------------------------------------------------------------- *)
-
-let P521_DMUL_ABBREV_ACC_TAC n names =
-  let s = mk_var("s"^string_of_int n,`:armstate`) in
-  EVERY (map2 (fun nm off ->
-    ABBREV_TAC(mk_eq(mk_var(nm,`:num`),
-      vsubst [s,`s:armstate`; mk_small_numeral off,`off:num`]
-       `read (memory :> bytes(word_add stackpointer (word off),8 * 9)) s`)))
-   names [816;888;960]);;
-
-(* Digit i of the scalar k (window w) is read from the digit array at        *)
-(* stackpointer + off: add x0,sp,#..; ldrsb x1,[x0,x20]; cbz x1, from state  *)
-(* n. Afterwards the PC of state n + 3 tests p521_wnaf_digit w k i = &0.     *)
-
-let P521_DMUL_DIGIT_TAC off w k n =
-  let s j = mk_var("s"^string_of_int j,`:armstate`) in
-  let a = vsubst [mk_small_numeral off,`off:num`]
-           `word_add stackpointer (word off):int64` in
-  let bth = prove(vsubst [w,`w:num`; k,`k:num`]
-                    `abs(p521_wnaf_digit w k i) < &128`,
-                  MATCH_MP_TAC P521_DMUL_DIGIT_SMALL THEN
-                  CONV_TAC NUM_REDUCE_CONV) in
-  let pat = vsubst [s(n+2),`s:armstate`] `read X1 s = a` in
-  ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+1] THEN
-  MP_TAC(SPECL [a; w; k; `522`; `i:num`; s(n+1)]
-         P521_DMUL_READ_WNAF_BYTE) THEN
-  ASM_REWRITE_TAC[] THEN
-  DISCH_THEN(ASSUME_TAC o CONV_RULE(ONCE_DEPTH_CONV
-    NORMALIZE_RELATIVE_ADDRESS_CONV)) THEN
-  ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+2] THEN
-  FIRST_X_ASSUM(ASSUME_TAC o
-    REWRITE_RULE[MATCH_MP P521_DMUL_SX_ZX_IWORD bth] o
-    check (can (term_match [] pat) o concl)) THEN
-  ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+3] THEN
-  P521_DMUL_PC_REWRITE_TAC (n+3) [MATCH_MP P521_DMUL_IWORD_EQ_0 bth];;
-
-let P521_DMUL_DIGIT_CASES_TAC w k idx n tac0 tac1 =
-  let dz = mk_eq(list_mk_comb(`p521_wnaf_digit`,[w; k; `i:num`]),`&0:int`) in
-  ASM_CASES_TAC dz THENL
-   [P521_DMUL_PC_REWRITE_TAC n [ASSUME dz] THEN tac0;
-    P521_DMUL_PC_REWRITE_TAC n [ASSUME(mk_neg dz)] THEN
-    MP_TAC(SPECL [w; k; `i:num`] P521_DMUL_DIGIT_ODD_CASES) THEN
-    ASM_REWRITE_TAC[ARITH] THEN
-    DISCH_THEN(X_CHOOSE_THEN idx (CONJUNCTS_THEN ASSUME_TAC)) THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+1;n+2] THEN
-    tac1];;
-
-let P521_DMUL_TABLE_ENTRY_TAC a len v idx bnd n =
-  MP_TAC(SPECL [a; len; v; idx; mk_var("s"^string_of_int n,`:armstate`)]
-         P521_DMUL_READ_TABLE_ENTRY) THEN
-  ASM_REWRITE_TAC[] THEN
-  ANTS_TAC THENL [UNDISCH_TAC bnd THEN ARITH_TAC; ALL_TAC] THEN
-  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN
-  DISCH_THEN(STRIP_ASSUME_TAC o CONV_RULE(ONCE_DEPTH_CONV
-    NORMALIZE_RELATIVE_ADDRESS_CONV));;
-
-let P521_DMUL_LOOP_GHOST_TAC =
-  GEN_REWRITE_TAC (RATOR_CONV o LAND_CONV o ONCE_DEPTH_CONV)
-   [bignum_triple_from_memory] THEN
-  CONV_TAC(RATOR_CONV(LAND_CONV(ONCE_DEPTH_CONV NUM_MULT_CONV))) THEN
-  CONV_TAC(RATOR_CONV(LAND_CONV
-   (ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV))) THEN
-  GHOST_INTRO_TAC `atv:num`
-   `read (memory :> bytes(word_add stackpointer (word 1536),1152))` THEN
-  GHOST_INTRO_TAC `Xa:num`
-   `bignum_from_memory (word_add stackpointer (word 816),9)` THEN
-  GHOST_INTRO_TAC `Ya:num`
-   `bignum_from_memory (word_add stackpointer (word 888),9)` THEN
-  GHOST_INTRO_TAC `Za:num`
-   `bignum_from_memory (word_add stackpointer (word 960),9)` THEN
-  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN ENSURES_INIT_TAC "s0";;
-
-let P521_DMUL_GPART_TAC n =
-  P521_DMUL_DIGIT_TAC 3210 `7` `m:num` n THEN
-  P521_DMUL_DIGIT_CASES_TAC `7` `m:num` `idx2:num` (n+3)
-   (ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+4] THEN
-    P521_DMUL_LOOP_FINAL_TAC THEN P521_DMUL_BODY_MATH_TAC)
-   (P521_DMUL_TABLE_ENTRY_TAC `word tables:int64` `4608` `gtv:num`
-      `idx2:num` `idx2 < 32` (n+5) THEN
-    LOCAL_ADDCHK_TAC `p521_wnaf_digit 7 m i` `idx2:num`
-      `(gtv DIV 2 EXP (1152 * idx2)) MOD 2 EXP 576`
-      `(gtv DIV 2 EXP (1152 * idx2 + 576)) MOD 2 EXP 576` (n+6) THEN
-    P521_DMUL_ABBREV_ACC_TAC (n+6) ["X4a";"Y4a";"Z4a"] THEN
-    P521_DMUL_FOLD_ADD_TAC P521_DMUL_PLAIN_INV_ADDG
-     [ASSUME `idx2 < 32`;
-      ASSUME `p521_wnaf_digit 7 m i = &(2 * idx2 + 1) \/
-              p521_wnaf_digit 7 m i = --(&(2 * idx2 + 1))`;
-      ASSUME `p521_dmul_plain_tabok G_521 32 gtv`] THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+7] THEN
-    P521_DMUL_LOOP_FINAL_TAC THEN P521_DMUL_BODY_MATH_TAC);;
-
-let p521_dmul_loopinv = `\i s.
-  (read SP s = word_add stackpointer (word 816) /\
-   read X19 s = word tables /\
-   read X20 s = word_sub (word i) (word 1) /\
-   read (memory :> bytes(word tables,4608)) s = gtv /\
-   read (memory :> bytes(word_add stackpointer (word 2688),522)) s =
-     p521_wnaf_bytes 5 nq 522 /\
-   read (memory :> bytes(word_add stackpointer (word 3210),522)) s =
-     p521_wnaf_bytes 7 m 522 /\
-   !Q. R Q
-       ==> Q IN group_carrier p521_group /\
-           p521_dmul_plain_tabok Q 8
-            (read (memory :>
-                   bytes(word_add stackpointer (word 1536),1152)) s) /\
-           represents_p521
-            (group_mul p521_group
-               (group_zpow p521_group Q (p521_wnaf_top 5 nq i))
-               (group_zpow p521_group G_521 (p521_wnaf_top 7 m i)))
-            (bignum_triple_from_memory
-               (word_add stackpointer (word 816),9) s)) /\
-  (read CF s <=> ~(i = 0))`;;
-
-let P521_DMUL_MAINLOOP_CORRECT = prove
- (`!(R:(int#int)option->bool) nq m gtv tables pc stackpointer.
-     aligned 16 stackpointer /\
-     nonoverlapping (stackpointer,4848) (word pc,0x6f60) /\
-     nonoverlapping (stackpointer,4848) (word tables,4608) /\
-     nq < 2 EXP 521 /\ m < 2 EXP 521 /\ p521_dmul_plain_tabok G_521 32 gtv
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc)
-                 (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables) /\
-               read PC s = word(pc + 0x5e4) /\
-               read SP s = word_add stackpointer (word 816) /\
-               read X19 s = word tables /\
-               read X20 s = word 521 /\
-               read (memory :> bytes(word tables,4608)) s = gtv /\
-               read (memory :> bytes(word_add stackpointer (word 2688),522))
-                 s = p521_wnaf_bytes 5 nq 522 /\
-               read (memory :> bytes(word_add stackpointer (word 3210),522))
-                 s = p521_wnaf_bytes 7 m 522 /\
-               read (memory :> bytes(word_add stackpointer (word 816),216)) s =
-                 0 /\
-               !Q. R Q
-                   ==> Q IN group_carrier p521_group /\
-                       p521_dmul_plain_tabok Q 8
-                        (read (memory :> bytes
-                           (word_add stackpointer (word 1536),1152)) s))
-          (\s. read PC s = word(pc + 0x620) /\
-               !Q. R Q
-                   ==> represents_p521
-                        (group_mul p521_group (group_pow p521_group Q nq)
-                                              (group_pow p521_group G_521 m))
-                        (bignum_triple_from_memory
-                           (word_add stackpointer (word 816),9) s))
-          (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
-           MAYCHANGE [X20; X30] ,,
-           MAYCHANGE [memory :> bytes(stackpointer,4848)])`,
-  REWRITE_TAC[NONOVERLAPPING_CLAUSES] THEN REPEAT STRIP_TAC THEN
-  REWRITE_TAC[GSYM SEQ_ASSOC; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
-  ENSURES_WHILE_PDOWN_TAC `522` `pc + 0x5e4` `pc + 0x61c`
-    p521_dmul_loopinv THEN
-  REPEAT CONJ_TAC THENL
-   [ARITH_TAC;
-
-    (*** Initialization ***)
-
-    ENSURES_INIT_TAC "s0" THEN ENSURES_FINAL_STATE_TAC THEN
-    ASM_REWRITE_TAC[P521_WNAF_TOP_522; GROUP_ZPOW_0] THEN
-    CONJ_TAC THENL [CONV_TAC WORD_REDUCE_CONV; ALL_TAC] THEN
-    X_GEN_TAC `Q:(int#int)option` THEN DISCH_TAC THEN
-    FIRST_X_ASSUM(MP_TAC o SPEC `Q:(int#int)option`) THEN
-    ASM_SIMP_TAC[GROUP_MUL_LID; GROUP_ID; P521_DMUL_PLAIN_REPRESENTS_ZERO];
-
-    (*** Loop body: double, then the P digit, then the G digit ***)
-
-    X_GEN_TAC `i:num` THEN STRIP_TAC THEN
-    REWRITE_TAC[WORD_RULE
-     `word_sub (word (i + 1)) (word 1):int64 = word i`] THEN
-    VAL_INT64_TAC `i:num` THEN
-    P521_DMUL_LOOP_GHOST_TAC THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
-    LOCAL_JDOUBLE_TAC 4 THEN
-    P521_DMUL_ABBREV_ACC_TAC 4 ["X2a";"Y2a";"Z2a"] THEN
-    P521_DMUL_FOLD_DOUBLE_TAC P521_DMUL_PLAIN_INV_DOUBLE THEN
-    P521_DMUL_DIGIT_TAC 2688 `5` `nq:num` 4 THEN
-    P521_DMUL_DIGIT_CASES_TAC `5` `nq:num` `idx1:num` 7
-     (P521_DMUL_GPART_TAC 7)
-     (SUBGOAL_THEN `idx1 < 32` ASSUME_TAC THENL
-       [UNDISCH_TAC `idx1 < 8` THEN ARITH_TAC; ALL_TAC] THEN
-      P521_DMUL_TABLE_ENTRY_TAC
-        `word_add stackpointer (word 1536):int64`
-        `1152` `atv:num` `idx1:num` `idx1 < 8` 9 THEN
-      LOCAL_ADDCHK_TAC `p521_wnaf_digit 5 nq i` `idx1:num`
-        `(atv DIV 2 EXP (1152 * idx1)) MOD 2 EXP 576`
-        `(atv DIV 2 EXP (1152 * idx1 + 576)) MOD 2 EXP 576` 10 THEN
-      P521_DMUL_ABBREV_ACC_TAC 10 ["X3a";"Y3a";"Z3a"] THEN
-      P521_DMUL_FOLD_ADD_TAC P521_DMUL_PLAIN_INV_ADDQ
-       [ASSUME `idx1 < 8`;
-        ASSUME `p521_wnaf_digit 5 nq i = &(2 * idx1 + 1) \/
-                p521_wnaf_digit 5 nq i = --(&(2 * idx1 + 1))`] THEN
-      P521_DMUL_GPART_TAC 10);
-
-    (*** Back edge ***)
-
-    X_GEN_TAC `i:num` THEN STRIP_TAC THEN P521_DMUL_LOOP_GHOST_TAC THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
-    P521_DMUL_LOOP_FINAL_TAC;
-
-    (*** Exit ***)
-
-    P521_DMUL_LOOP_GHOST_TAC THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
-    P521_DMUL_LOOP_FINAL_TAC THEN
-    X_GEN_TAC `Q:(int#int)option` THEN DISCH_TAC THEN
-    FIRST_X_ASSUM(MP_TAC o SPEC `Q:(int#int)option`) THEN
-    ASM_SIMP_TAC[P521_WNAF_TOP_0; ARITH; GROUP_ZPOW_POW]]);;
+let P521_DMUL_MAINLOOP_CORRECT =
+  P521_DMUL_MAINLOOP_CORRECT_PROVE dmul_code LOCAL_JDOUBLE_TAC
+   P521_DMUL_LOCAL_ADDCHK_CORRECT;;
 
 (* ------------------------------------------------------------------------- *)
 (* The table of odd multiples of the input point, from pc + 0x1b0 to         *)
@@ -8216,10 +7573,6 @@ let P521_DMUL_LOCAL_PTABLE_CORRECT = prove
 (* The static table and the main body.                                       *)
 (* ------------------------------------------------------------------------- *)
 
-let P521_DMUL_BYTES_LOADED_DATA =
-  P521_DMUL_BYTES_LOADED_RULE
-    p521_jscalarmuldouble_VARIABLE_TIME_table_data;;
-
 let P521_DMUL_GTABLE_THM =
   P521_DMUL_GTABLE_RULE p521_dmul_plain_representation
     p521_jscalarmuldouble_VARIABLE_TIME_table_data;;
@@ -8232,24 +7585,12 @@ let P521_DMUL_GTABLE_ENTRY0 =
   P521_DMUL_GTABLE_ENTRY0_RULE p521_dmul_plain_representation
     P521_DMUL_GTABLE_THM;;
 
-let LOCAL_RECODE_TAC wtm ktm =
-  P521_DMUL_LOCAL_SIM_TAC
-   (P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
-    REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] P521_DMUL_LOCAL_RECODE_CORRECT)
-   [`read X0 s`; `read X1 s`; wtm; ktm; `pc:num`; `tables:num`;
-    `read X30 s`];;
+let LOCAL_RECODE_TAC =
+  P521_DMUL_LOCAL_RECODE_TAC dmul_code P521_DMUL_LOCAL_RECODE_CORRECT;;
 
 (* After the main loop (state s133): abbreviate the accumulator as           *)
 (* (rx,ry,rz) and copy it to the output. Only the address offsets 8 * 9 and  *)
 (* 16 * 9 are evaluated, not the lengths.                                    *)
-
-let P521_DMUL_W72 = prove
- (`word(8 * 9):int64 = word 72`,
-  CONV_TAC(LAND_CONV(RAND_CONV NUM_MULT_CONV)) THEN REFL_TAC);;
-
-let P521_DMUL_W144 = prove
- (`word(16 * 9):int64 = word 144`,
-  CONV_TAC(LAND_CONV(RAND_CONV NUM_MULT_CONV)) THEN REFL_TAC);;
 
 let P521_DMUL_OUTPUT_TAC =
   let exec = P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC
@@ -8262,7 +7603,7 @@ let P521_DMUL_OUTPUT_TAC =
     REWRITE_RULE[bignum_triple_from_memory] o
     check (fun th -> is_forall(concl th) &&
                      free_in `s133:armstate` (concl th))) THEN
-  P521_DMUL_ABBREV_ACC_TAC 133 ["rx";"ry";"rz"] THEN
+  P521_DMUL_ABBREV_ACC_TAC dmul_code 133 ["rx";"ry";"rz"] THEN
   BIGNUM_LDIGITIZE_TAC "rx_" (rd 816) THEN
   BIGNUM_LDIGITIZE_TAC "ry_" (rd 888) THEN
   BIGNUM_LDIGITIZE_TAC "rz_" (rd 960) THEN
@@ -8371,64 +7712,9 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT = time prove
            MAYCHANGE [X19; X20; X21; X22; X23; X30] ,,
            MAYCHANGE [memory :> bytes(res,216);
                       memory :> bytes(stackpointer,4848)])`,
-  let exec = P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
-  REWRITE_TAC[FORALL_PAIR_THM] THEN
-  MAP_EVERY X_GEN_TAC
-   [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`;
-    `n:num`; `x:num`; `y:num`; `z:num`; `m:num`; `tables:num`; `pc:num`;
-    `stackpointer:int64`] THEN
-  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN STRIP_TAC THEN
-  REWRITE_TAC[C_ARGUMENTS; SOME_FLAGS; P521_DMUL_BYTES_LOADED_DATA] THEN
-  MP_TAC(SPEC `n:num` P521_DMUL_MOD_N521_BOUND) THEN
-  MP_TAC(SPEC `m:num` P521_DMUL_MOD_N521_BOUND) THEN REPEAT DISCH_TAC THEN
-  REWRITE_TAC[bignum_triple_from_memory; PAIR_EQ] THEN
-  CONV_TAC(ONCE_DEPTH_CONV NUM_MULT_CONV) THEN
-  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
-  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN
-  REWRITE_TAC[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
-  ENSURES_INIT_TAC "s0" THEN
-
-  (*** The G table facts and digitization of the inputs ***)
-
-  FIRST_ASSUM(ASSUME_TAC o MATCH_MP P521_DMUL_GTABLE_TABOK) THEN
-  FIRST_ASSUM(ASSUME_TAC o MATCH_MP P521_DMUL_GTABLE_ENTRY0) THEN
-  ABBREV_TAC `gx = read (memory :> bytes(word tables,8 * 9)) s0` THEN
-  ABBREV_TAC
-   `gy =
-    read (memory :> bytes(word_add (word tables) (word 72),8 * 9)) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "x_" `read (memory :> bytes(point,8 * 9)) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "y_"
-   `read (memory :> bytes(word_add point (word 72),8 * 9)) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "z_"
-   `read (memory :> bytes(word_add point (word 144),8 * 9)) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "gx_"
-   `read (memory :> bytes(word tables,8 * 9)) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "gy_"
-   `read (memory :> bytes(word_add (word tables) (word 72),8 * 9)) s0` THEN
-
-  (*** The table address and the reduction of the scalars modulo n_521 ***)
-
-  ARM_STEPS_TAC exec (1--5) THEN
-  FIRST_ASSUM(SUBST_ALL_TAC o MATCH_MP ADRP_ADD_FOLD) THEN
-  ARM_STEPS_TAC exec (6--7) THEN LOCAL_MOD_N521_TAC 8 THEN
-  ARM_STEPS_TAC exec (9--11) THEN LOCAL_MOD_N521_TAC 12 THEN
-  RULE_ASSUM_TAC(REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES]) THEN
-  BIGNUM_LDIGITIZE_TAC "nq_"
-   `read (memory :> bytes(word_add stackpointer (word 816),8 * 9)) s12` THEN
-
-  (*** The test of the z coordinate ***)
-
-  ARM_STEPS_TAC exec (13--26) THEN
-  FIRST_X_ASSUM(MP_TAC o
-    check (can (term_match [] `read ZF s26 <=> a`) o concl)) THEN
-  REWRITE_TAC[WORD_SUB_0; P521_DMUL_ORTREE9_EQ_0; ASSUME
-   `bignum_of_wordlist [z_0; z_1; z_2; z_3; z_4; z_5; z_6; z_7; z_8] = z`] THEN
-  DISCH_TAC THEN ASM_CASES_TAC `z = 0` THEN
-  FIRST_X_ASSUM(fun th ->
-    FIRST_X_ASSUM(ASSUME_TAC o CONV_RULE(RAND_CONV(REWRITE_CONV[th])) o
-      check (can (term_match [] `read ZF s26 <=> a`) o concl)) THEN
-    ASSUME_TAC th) THENL
-   [P521_DMUL_MAIN_BRANCH_TAC true; P521_DMUL_MAIN_BRANCH_TAC false]);;
+  P521_DMUL_CORRECT_TAC dmul_code
+   (P521_DMUL_GTABLE_TABOK,P521_DMUL_GTABLE_ENTRY0) LOCAL_MOD_N521_TAC
+   P521_DMUL_MAIN_BRANCH_TAC);;
 
 (* ------------------------------------------------------------------------- *)
 (* Correctness of the standard ABI version.                                  *)
@@ -8464,12 +7750,8 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_CORRECT = time prove
               MAYCHANGE
                [memory :> bytes(res,216);
                 memory :> bytes(word_sub stackpointer (word 4896),4896)])`,
-  let ths = [P521_DMUL_BYTES_LOADED_DATA;
-             fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] in
-  REWRITE_TAC ths THEN
-  ARM_ADD_RETURN_STACK_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC
-   (REWRITE_RULE ths P521_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT)
-   `[X19; X20; X21; X22; X23; X30]` 4896);;
+  P521_DMUL_SUBROUTINE_CORRECT_TAC dmul_code
+   P521_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT);;
 
 (* ========================================================================= *)
 (* Safety. The function is not constant-time, so only memory safety is       *)
@@ -8529,21 +7811,6 @@ let LOCAL_INV_MS_TAC =
 let LOCAL_MOD_N521_MS_TAC =
   p521_dmul_ms_tac 0x920 bignum_mod_n521_9_mc P521_DMUL_MOD_N521_MS
    [`read X0 s`; `read X1 s`; `pc + 0x920`; `read X30 s`];;
-
-(* The segment theorems stated on the whole code are instantiated with      *)
-(* `read events s`, whose addresses must first be normalized in the same    *)
-(* way as those of the instantiated precondition.                           *)
-
-let P521_DMUL_NORMALIZE_EVENTS_TAC n =
-  let s = mk_var("s"^string_of_int n,`:armstate`) in
-  let pat = vsubst [s,`s:armstate`] `read events s = e` in
-  FIRST_X_ASSUM(ASSUME_TAC o
-    CONV_RULE(RAND_CONV(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)) o
-    check (can (term_match [] pat) o concl));;
-
-let P521_DMUL_LOCAL_MS_SIM_TAC (execth,subth) ilist0 n =
-  P521_DMUL_NORMALIZE_EVENTS_TAC (n-1) THEN
-  P521_DMUL_LOCAL_SIM_TAC (execth,subth) ilist0 n;;
 
 (* ------------------------------------------------------------------------- *)
 (* Memory safety of the local checked mixed addition subroutine. The table   *)
@@ -8609,13 +7876,6 @@ let P521_DMUL_LOCAL_ADDCHK_MEMSAFE = prove
      (ARM_STEPS_TAC exec (103--105) THEN LOCAL_JDOUBLE_MS_TAC 106 THEN
       ARM_STEPS_TAC exec (107--109) THEN P521_DMUL_MS_FINAL_TAC)));;
 
-let LOCAL_ADDCHK_MS_TAC dtm idxtm =
-  P521_DMUL_LOCAL_MS_SIM_TAC
-   (P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
-    P521_DMUL_LOCAL_ADDCHK_MEMSAFE)
-   [`read X0 s`; dtm; idxtm; `pc:num`; `tables:num`; `stackpointer:int64`;
-    `read X30 s`; `read events s`];;
-
 (* ------------------------------------------------------------------------- *)
 (* Memory safety of the table construction segment.                          *)
 (* ------------------------------------------------------------------------- *)
@@ -8659,117 +7919,16 @@ let P521_DMUL_PTABLE_MEMSAFE = time prove
   P521_DMUL_MS_FINAL_TAC);;
 
 (* ------------------------------------------------------------------------- *)
-(* Memory safety of the main loop. The digit bytes are known from the        *)
-(* recoding, which bounds the table indices.                                 *)
+(* Memory safety of the main loop.                                           *)
 (* ------------------------------------------------------------------------- *)
 
-let P521_DMUL_MS_GPART_TAC n =
-  P521_DMUL_DIGIT_TAC 3210 `7` `m:num` n THEN
-  P521_DMUL_DIGIT_CASES_TAC `7` `m:num` `idx2:num` (n+3)
-   (ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+4] THEN
-    P521_DMUL_MS_LOOP_FINAL_TAC)
-   (LOCAL_ADDCHK_MS_TAC `p521_wnaf_digit 7 m i` `idx2:num` (n+6) THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+7] THEN
-    P521_DMUL_MS_LOOP_FINAL_TAC);;
-
-let p521_dmul_ms_loopinv = `\i s.
-  (read SP s = word_add stackpointer (word 816) /\
-   read X19 s = word tables /\
-   read X20 s = word_sub (word i) (word 1) /\
-   read (memory :> bytes(word_add stackpointer (word 2688),522)) s =
-     p521_wnaf_bytes 5 nq 522 /\
-   read (memory :> bytes(word_add stackpointer (word 3210),522)) s =
-     p521_wnaf_bytes 7 m 522 /\
-   (exists ea. read events s = APPEND ea e /\
-               memaccess_inbounds ea [word tables,4608; stackpointer,4848]
-                                     [stackpointer,4848])) /\
-  (read CF s <=> ~(i = 0))`;;
-
-let P521_DMUL_MAINLOOP_MEMSAFE = time prove
- (`!nq m pc tables stackpointer e.
-     aligned 16 stackpointer /\
-     nonoverlapping (stackpointer,4848) (word pc,0x6f60) /\
-     nonoverlapping (stackpointer,4848) (word tables,4608)
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc)
-                 (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables) /\
-               read PC s = word(pc + 0x5e4) /\
-               read SP s = word_add stackpointer (word 816) /\
-               read X19 s = word tables /\
-               read X20 s = word 521 /\
-               read (memory :> bytes(word_add stackpointer (word 2688),522))
-                 s = p521_wnaf_bytes 5 nq 522 /\
-               read (memory :> bytes(word_add stackpointer (word 3210),522))
-                 s = p521_wnaf_bytes 7 m 522 /\
-               read events s = e)
-          (\s. read PC s = word(pc + 0x620) /\
-               exists e2.
-                 read events s = APPEND e2 e /\
-                 memaccess_inbounds e2 [word tables,4608; stackpointer,4848]
-                                       [stackpointer,4848])
-          (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
-           MAYCHANGE [X20; X30] ,,
-           MAYCHANGE [memory :> bytes(stackpointer,4848)])`,
-  REWRITE_TAC[NONOVERLAPPING_CLAUSES] THEN REPEAT STRIP_TAC THEN
-  REWRITE_TAC[GSYM SEQ_ASSOC; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
-  ENSURES_WHILE_PDOWN_TAC `522` `pc + 0x5e4` `pc + 0x61c`
-    p521_dmul_ms_loopinv THEN
-  REPEAT CONJ_TAC THENL
-   [ARITH_TAC;
-
-    (*** Initialization ***)
-
-    ENSURES_INIT_TAC "s0" THEN ENSURES_FINAL_STATE_TAC THEN
-    ASM_REWRITE_TAC[] THEN P521_DMUL_MEMSAFE_CONJ_TAC THEN
-    CONV_TAC WORD_REDUCE_CONV;
-
-    (*** Loop body: double, then the P digit, then the G digit ***)
-
-    X_GEN_TAC `i:num` THEN STRIP_TAC THEN
-    REWRITE_TAC[WORD_RULE
-     `word_sub (word (i + 1)) (word 1):int64 = word i`] THEN
-    VAL_INT64_TAC `i:num` THEN
-    ENSURES_INIT_TAC "s0" THEN P521_DMUL_STRIP_EVENTS_TAC THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
-    LOCAL_JDOUBLE_MS_TAC 4 THEN
-    P521_DMUL_DIGIT_TAC 2688 `5` `nq:num` 4 THEN
-    P521_DMUL_DIGIT_CASES_TAC `5` `nq:num` `idx1:num` 7
-     (P521_DMUL_MS_GPART_TAC 7)
-     (SUBGOAL_THEN `idx1 < 32` ASSUME_TAC THENL
-       [UNDISCH_TAC `idx1 < 8` THEN ARITH_TAC; ALL_TAC] THEN
-      LOCAL_ADDCHK_MS_TAC `p521_wnaf_digit 5 nq i` `idx1:num` 10 THEN
-      P521_DMUL_MS_GPART_TAC 10);
-
-    (*** Back edge ***)
-
-    X_GEN_TAC `i:num` THEN STRIP_TAC THEN
-    ENSURES_INIT_TAC "s0" THEN P521_DMUL_STRIP_EVENTS_TAC THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
-    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-    P521_DMUL_MEMSAFE_CONJ_TAC;
-
-    (*** Exit ***)
-
-    ENSURES_INIT_TAC "s0" THEN P521_DMUL_STRIP_EVENTS_TAC THEN
-    ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
-    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-    P521_DMUL_MEMSAFE_CONJ_TAC]);;
+let P521_DMUL_MAINLOOP_MEMSAFE =
+  P521_DMUL_MAINLOOP_MEMSAFE_PROVE dmul_code LOCAL_JDOUBLE_MS_TAC
+   P521_DMUL_LOCAL_ADDCHK_MEMSAFE;;
 
 (* ------------------------------------------------------------------------- *)
-(* The main memory safety theorem. The z test only selects values (by csel), *)
-(* so there is no case split; the values of the reduced scalars do not       *)
-(* matter either, they are abbreviated as kq and kg when they are recoded.   *)
+(* The main memory safety theorem.                                           *)
 (* ------------------------------------------------------------------------- *)
-
-let LOCAL_MOD_N521_MS_SIM_TAC n =
-  P521_DMUL_NORMALIZE_EVENTS_TAC (n-1) THEN LOCAL_MOD_N521_MS_TAC n;;
-
-let LOCAL_RECODE_MS_TAC wtm ktm =
-  let th =
-    REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] P521_DMUL_LOCAL_RECODE_MEMSAFE in
-  P521_DMUL_LOCAL_MS_SIM_TAC (P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,th)
-   [`read X0 s`; `read X1 s`; wtm; ktm; `pc:num`; `tables:num`;
-    `read X30 s`; `read events s`];;
 
 let P521_JSCALARMULDOUBLE_VARIABLE_TIME_MEMSAFE = time prove
  (`!e res scalar point bscalar tables pc stackpointer.
@@ -8799,41 +7958,13 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_MEMSAFE = time prove
            MAYCHANGE [X19; X20; X21; X22; X23; X30] ,,
            MAYCHANGE [memory :> bytes(res,216);
                       memory :> bytes(stackpointer,4848)])`,
-  let exec = P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
-  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN
-  REPEAT GEN_TAC THEN STRIP_TAC THEN
-  REWRITE_TAC[C_ARGUMENTS; SOME_FLAGS; P521_DMUL_BYTES_LOADED_DATA] THEN
-  REWRITE_TAC[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
-  ENSURES_INIT_TAC "s0" THEN
-  ARM_STEPS_TAC exec (1--5) THEN
-  FIRST_ASSUM(SUBST_ALL_TAC o MATCH_MP ADRP_ADD_FOLD) THEN
-  ARM_STEPS_TAC exec (6--7) THEN LOCAL_MOD_N521_MS_SIM_TAC 8 THEN
-  ARM_STEPS_TAC exec (9--11) THEN LOCAL_MOD_N521_MS_SIM_TAC 12 THEN
-  ARM_STEPS_TAC exec (13--106) THEN
-  P521_DMUL_LOCAL_MS_SIM_TAC (exec,P521_DMUL_PTABLE_MEMSAFE)
-   [`pc:num`; `tables:num`; `stackpointer:int64`; `read events s`] 107 THEN
-  ARM_STEPS_TAC exec (108--111) THEN
-  ABBREV_TAC
-   `kq = read (memory :> bytes(word_add stackpointer (word 816),8 * 9))
-              s111` THEN
-  LOCAL_RECODE_MS_TAC `5` `kq:num` 112 THEN
-  ARM_STEPS_TAC exec (113--116) THEN
-  ABBREV_TAC
-   `kg = read (memory :> bytes(word_add stackpointer (word 888),8 * 9))
-              s116` THEN
-  LOCAL_RECODE_MS_TAC `7` `kg:num` 117 THEN
-  ARM_STEPS_TAC exec (118--132) THEN
-  P521_DMUL_LOCAL_MS_SIM_TAC (exec,P521_DMUL_MAINLOOP_MEMSAFE)
-   [`kq:num`; `kg:num`; `pc:num`; `tables:num`; `stackpointer:int64`;
-    `read events s`] 133 THEN
-  ARM_STEPS_TAC exec (134--161) THEN
-  P521_DMUL_MS_FINAL_TAC);;
+  P521_DMUL_MEMSAFE_TAC dmul_code LOCAL_MOD_N521_MS_TAC
+   (P521_DMUL_LOCAL_RECODE_MEMSAFE,P521_DMUL_PTABLE_MEMSAFE,
+    P521_DMUL_MAINLOOP_MEMSAFE)
+   (ARM_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (134--161)));;
 
 (* ------------------------------------------------------------------------- *)
-(* Memory safety of the standard ABI version. ARM_ADD_RETURN_STACK_TAC does  *)
-(* not apply to a memory-safety core theorem, so the stack wrapper is        *)
-(* simulated by hand, instantiating the core theorem with the trace after    *)
-(* the register saves.                                                       *)
+(* Memory safety of the standard ABI version.                                *)
 (* ------------------------------------------------------------------------- *)
 
 let P521_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_SAFE = time prove
@@ -8866,43 +7997,5 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_SAFE = time prove
            MAYCHANGE
             [memory :> bytes(res,216);
              memory :> bytes(word_sub stackpointer (word 4896),4896)])`,
-  let execth = P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
-  let ths = [P521_DMUL_BYTES_LOADED_DATA; fst execth] in
-  let th' =
-    REWRITE_RULE ths P521_JSCALARMULDOUBLE_VARIABLE_TIME_MEMSAFE in
-  let abi = [MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI; MODIFIABLE_SIMD_REGS;
-             MODIFIABLE_GPRS; MODIFIABLE_UPPER_SIMD_REGS] in
-  REWRITE_TAC ths THEN REWRITE_TAC abi THEN
-  MAP_EVERY X_GEN_TAC
-   [`e:(uarch_event)list`; `res:int64`; `scalar:int64`; `point:int64`;
-    `bscalar:int64`; `tables:num`; `pc:num`] THEN
-  WORD_FORALL_OFFSET_TAC 4896 THEN
-  MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `returnaddress:int64`] THEN
-  REWRITE_TAC[NONOVERLAPPING_CLAUSES; PAIRWISE; ALLPAIRS; ALL] THEN
-  REWRITE_TAC[C_ARGUMENTS; C_RETURN; SOME_FLAGS] THEN
-  DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
-  ENSURES_EXISTING_PRESERVED_TAC `SP` THEN
-  ENSURES_EXISTING_PRESERVED_TAC `X30` THEN
-  MAP_EVERY (fun c -> ENSURES_PRESERVED_DREG_TAC ("init_"^fst(dest_const c)) c)
-   [`X19`; `X20`; `X21`; `X22`; `X23`] THEN
-  REWRITE_TAC(!simulation_precanon_thms) THEN ENSURES_INIT_TAC "s0" THEN
-  ARM_STEPS_TAC execth (1--4) THEN
-  FIRST_ASSUM(fun ev ->
-    if can (term_match [`s4:armstate`] `read events s4 = e:(uarch_event)list`)
-           (concl ev)
-    then MP_TAC(SPECL [rand(concl ev); `res:int64`; `scalar:int64`;
-                       `point:int64`; `bscalar:int64`; `tables:num`;
-                       `pc:num`; `stackpointer:int64`] th')
-    else NO_TAC) THEN
-  REWRITE_TAC[NONOVERLAPPING_CLAUSES; ALLPAIRS; ALL; C_ARGUMENTS] THEN
-  ASM_REWRITE_TAC[] THEN
-  TRY(ANTS_TAC THENL
-   [REPEAT CONJ_TAC THEN ALIGNED_WORD_TAC THEN
-    TRY DISJ2_TAC THEN NONOVERLAPPING_TAC;
-    ALL_TAC]) THEN
-  REWRITE_TAC abi THEN
-  ARM_BIGSTEP_TAC execth "s5" THEN
-  REWRITE_TAC(!simulation_precanon_thms) THEN
-  ARM_STEPS_TAC execth (6--10) THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-  P521_DMUL_DISCHARGE_MEMSAFE_TAC);;
+  P521_DMUL_SUBROUTINE_SAFE_TAC dmul_code
+   P521_JSCALARMULDOUBLE_VARIABLE_TIME_MEMSAFE);;
