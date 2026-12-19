@@ -1555,6 +1555,11 @@ void call_bignum_triple_p448_alt(void) repeat(bignum_triple_p448_alt(b0,b1))
 
 void call_bignum_inv_p448(void) repeat(bignum_inv_p448(b0,b1))
 
+// The X448 function for curve448 (only on x86 for now)
+
+void call_curve448_x448(void) repeatfewer(10,curve448_x448(b0,b1,b2))
+void call_curve448_x448_alt(void) repeatfewer(10,curve448_x448_alt(b0,b1,b2))
+
 // The scalar operations modulo the edwards448 basepoint order n_448
 // (only on x86 for now)
 
@@ -1741,6 +1746,9 @@ void call_bignum_triple_p448(void) {}
 void call_bignum_triple_p448_alt(void) {}
 
 void call_bignum_inv_p448(void) {}
+
+void call_curve448_x448(void) {}
+void call_curve448_x448_alt(void) {}
 
 void call_bignum_madd_n448(void) {}
 void call_bignum_madd_n448_alt(void) {}
@@ -2147,6 +2155,8 @@ int main(int argc, char *argv[])
   timingtest(all,"curve25519_x25519base_alt",call_curve25519_x25519base_alt);
   timingtest(bmi,"curve25519_x25519base_byte",call_curve25519_x25519base_byte);
   timingtest(all,"curve25519_x25519base_byte_alt",call_curve25519_x25519base_byte_alt);
+  timingtest(!arm && bmi,"curve448_x448",call_curve448_x448);
+  timingtest(!arm,"curve448_x448_alt",call_curve448_x448_alt);
   timingtest(bmi,"edwards25519_decode",call_edwards25519_decode);
   timingtest(all,"edwards25519_decode_alt",call_edwards25519_decode_alt);
   timingtest(all,"edwards25519_encode",call_edwards25519_encode);

@@ -1119,6 +1119,11 @@ extern void curve25519_x25519base_alt(uint64_t res[S2N_BIGNUM_STATIC 4],const ui
 extern void curve25519_x25519base_byte(uint8_t res[S2N_BIGNUM_STATIC 32],const uint8_t scalar[S2N_BIGNUM_STATIC 32]);
 extern void curve25519_x25519base_byte_alt(uint8_t res[S2N_BIGNUM_STATIC 32],const uint8_t scalar[S2N_BIGNUM_STATIC 32]);
 
+// x448 function for curve448
+// Inputs scalar[7], point[7]; output res[7]
+extern void curve448_x448(uint64_t res[S2N_BIGNUM_STATIC 7],const uint64_t scalar[S2N_BIGNUM_STATIC 7],const uint64_t point[S2N_BIGNUM_STATIC 7]);
+extern void curve448_x448_alt(uint64_t res[S2N_BIGNUM_STATIC 7],const uint64_t scalar[S2N_BIGNUM_STATIC 7],const uint64_t point[S2N_BIGNUM_STATIC 7]);
+
 // Decode compressed 256-bit form of edwards25519 point
 // Input c[32] (bytes); output function return and z[8]
 extern uint64_t edwards25519_decode(uint64_t z[S2N_BIGNUM_STATIC 8], const uint8_t c[S2N_BIGNUM_STATIC 32]);

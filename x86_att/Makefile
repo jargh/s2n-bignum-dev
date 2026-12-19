@@ -71,6 +71,8 @@ OBJ = curve25519/bignum_add_p25519.o \
       curve448/bignum_sub_p448.o \
       curve448/bignum_triple_p448.o \
       curve448/bignum_triple_p448_alt.o \
+      curve448/curve448_x448.o \
+      curve448/curve448_x448_alt.o \
       fastmul/bignum_emontredc_8n.o \
       fastmul/bignum_kmul_16_32.o \
       fastmul/bignum_kmul_32_64.o \

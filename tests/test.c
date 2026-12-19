@@ -2738,6 +2738,67 @@ void reference_curve25519x25519
   if (bignum_iszero(4,prez)) bignum_of_word(4,res,0);
 }
 
+// Reference X448 function for curve448 (RFC 7748), a plain Montgomery
+// ladder with conditional swaps as in the RFC over the p_448 field
+// operations, with the scalar clamped and the u-coordinate reduced.
+
+void reference_curve448x448
+  (uint64_t res[7],uint64_t scalar[7],uint64_t point[7])
+{ uint64_t k[7], x1[7], x2[7], z2[7], x3[7], z3[7], t[7];
+  uint64_t a[7], aa[7], b[7], bb[7], e[7], c[7], d[7], da[7], cb[7];
+  uint64_t zinv[7], tmpspace[21];
+  uint64_t i, bit, swap;
+
+  bignum_copy(7,k,7,scalar);
+  k[0] &= UINT64_C(0xfffffffffffffffc);
+  k[6] |= UINT64_C(0x8000000000000000);
+
+  bignum_mod_p448_7(x1,point);
+
+  bignum_of_word(7,x2,1); bignum_of_word(7,z2,0);
+  bignum_copy(7,x3,7,x1); bignum_of_word(7,z3,1);
+  swap = 0;
+
+  i = 448;
+  do
+   { --i;
+     bit = (k[i>>6] >> (i & 63)) & 1;
+     if (swap ^ bit)
+      { bignum_copy(7,t,7,x2); bignum_copy(7,x2,7,x3); bignum_copy(7,x3,7,t);
+        bignum_copy(7,t,7,z2); bignum_copy(7,z2,7,z3); bignum_copy(7,z3,7,t);
+      }
+     swap = bit;
+     bignum_add_p448(a,x2,z2);
+     bignum_sqr_p448_alt(aa,a);
+     bignum_sub_p448(b,x2,z2);
+     bignum_sqr_p448_alt(bb,b);
+     bignum_sub_p448(e,aa,bb);
+     bignum_add_p448(c,x3,z3);
+     bignum_sub_p448(d,x3,z3);
+     bignum_mul_p448_alt(da,d,a);
+     bignum_mul_p448_alt(cb,c,b);
+     bignum_add_p448(t,da,cb);
+     bignum_sqr_p448_alt(x3,t);
+     bignum_sub_p448(t,da,cb);
+     bignum_sqr_p448_alt(t,t);
+     bignum_mul_p448_alt(z3,x1,t);
+     bignum_mul_p448_alt(x2,aa,bb);
+     bignum_cmul_p448_alt(t,39081,e);
+     bignum_add_p448(t,aa,t);
+     bignum_mul_p448_alt(z2,e,t);
+   }
+  while (i != 0);
+
+  if (swap)
+   { bignum_copy(7,x2,7,x3);
+     bignum_copy(7,z2,7,z3);
+   }
+
+  bignum_modinv(7,zinv,z2,p_448,tmpspace);
+  bignum_mul_p448_alt(res,x2,zinv);
+  if (bignum_iszero(7,z2)) bignum_of_word(7,res,0);
+}
+
 // Doubling formulas from projective inputs (not using the W/T input field)
 // and either generating projective or extended projective results.
 
@@ -13543,6 +13604,186 @@ int test_curve25519_x25519base_byte_alt(void)
   return 0;
 }
 
+// The X448 function for curve448. Inputs and outputs are 56-byte strings,
+// given here in hex in the order of the bytes as in RFC 7748, converted to
+// and from little-endian words.
+
+void curve448_x448_fromhex(uint64_t z[7],const char *s)
+{ uint8_t b[56];
+  unsigned v;
+  int i;
+  for (i = 0; i < 56; ++i)
+   { sscanf(s + 2 * i,"%2x",&v);
+     b[i] = (uint8_t) v;
+   }
+  reference_fromlebytes(7,z,56,b);
+}
+
+int test_curve448_x448_specific(const char *name,
+                                void (*f)(uint64_t *,const uint64_t *,
+                                          const uint64_t *))
+{ uint64_t t, k, i, j;
+  uint64_t sc[7], pt[7], expected[7], out[8];
+  int c;
+
+  // Known answers: RFC 7748 Section 5.2 vectors, then the Section 6.2
+  // key generation and shared secret computations.
+  static const char *kat[][3] =
+   {{"3d262fddf9ec8e88495266fea19a34d28882acef045104d0d1aae121700a779c984c24f8cdd78fbff44943eba368f54b29259a4f1c600ad3",
+     "06fce640fa3487bfda5f6cf2d5263f8aad88334cbd07437f020f08f9814dc031ddbdc38c19c6da2583fa5429db94ada18aa7a7fb4ef8a086",
+     "ce3e4ff95a60dc6697da1db1d85e6afbdf79b50a2412d7546d5f239fe14fbaadeb445fc66a01b0779d98223961111e21766282f73dd96b6f"},
+    {"203d494428b8399352665ddca42f9de8fef600908e0d461cb021f8c538345dd77c3e4806e25f46d3315c44e0a5b4371282dd2c8d5be3095f",
+     "0fbcc2f993cd56d3305b0b7d9e55d4c1a8fb5dbb52f8e9a1e9b6201b165d015894e56c4d3570bee52fe205e28a78b91cdfbde71ce8d157db",
+     "884a02576239ff7a2f2f63b2db6a9ff37047ac13568e1e30fe63c4a7ad1b3ee3a5700df34321d62077e63633c575c1c954514e99da7c179d"},
+    {"9a8f4925d1519f5775cf46b04b5800d4ee9ee8bae8bc5565d498c28dd9c9baf574a9419744897391006382a6f127ab1d9ac2d8c0a598726b",
+     "0500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     "9b08f7cc31b7e3e67d22d5aea121074a273bd2b83de09c63faa73d2c22c5d9bbc836647241d953d40c5b12da88120d53177f80e532c41fa0"},
+    {"1c306a7ac2a0e2e0990b294470cba339e6453772b075811d8fad0d1d6927c120bb5ee8972b0d3e21374c9c921b09d1b0366f10b65173992d",
+     "0500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     "3eb7a829b0cd20f5bcfc0b599b6feccf6da4627107bdb0d4f345b43027d8b972fc3e34fb4232a13ca706dcb57aec3dae07bdc1c67bf33609"},
+    {"9a8f4925d1519f5775cf46b04b5800d4ee9ee8bae8bc5565d498c28dd9c9baf574a9419744897391006382a6f127ab1d9ac2d8c0a598726b",
+     "3eb7a829b0cd20f5bcfc0b599b6feccf6da4627107bdb0d4f345b43027d8b972fc3e34fb4232a13ca706dcb57aec3dae07bdc1c67bf33609",
+     "07fff4181ac6cc95ec1c16a94a0f74d12da232ce40a77552281d282bb60c0b56fd2464c335543936521c24403085d59a449a5037514a879d"},
+    {"1c306a7ac2a0e2e0990b294470cba339e6453772b075811d8fad0d1d6927c120bb5ee8972b0d3e21374c9c921b09d1b0366f10b65173992d",
+     "9b08f7cc31b7e3e67d22d5aea121074a273bd2b83de09c63faa73d2c22c5d9bbc836647241d953d40c5b12da88120d53177f80e532c41fa0",
+     "07fff4181ac6cc95ec1c16a94a0f74d12da232ce40a77552281d282bb60c0b56fd2464c335543936521c24403085d59a449a5037514a879d"}};
+
+  // The values after 1 and 1000 iterations of k, u := X448(k, u), k
+  // starting with k = u = 5 (RFC 7748 Section 5.2)
+  static const char *iter1 =
+   "3f482c8a9f19b01e6c46ee9711d9dc14fd4bf67af30765c2ae2b846a4d23a8cd0db897086239492caf350b51f833868b9bc2b3bca9cf4113";
+  static const char *iter1000 =
+   "aa3b4749d55b9daf1e5b00288826c467274ce3ebbdd5c17b975e09d4af6c67cf10d087202db88286e2b79fceea3ec353ef54faa26e219f38";
+
+  // 4 * n_448, a clamped scalar giving 0 for u = 5
+  static uint64_t n4[7] =
+   { UINT64_C(0x8de30a4aad6113cc), UINT64_C(0x85b309ca37163d54),
+     UINT64_C(0x113b6d26bb58da40), UINT64_C(0xfffffffdf3288fa7),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) };
+
+  // Edge u-coordinates; u = 0, 1, p_448 - 1 (and their unreduced forms
+  // p_448, p_448 + 1) have order dividing 4, so give 0.
+  uint64_t edges[10][7];
+
+  printf("Testing %s with %d cases\n",name,tests);
+  k = 7;
+
+  for (i = 0; i < 6; ++i)
+   { curve448_x448_fromhex(sc,kat[i][0]);
+     curve448_x448_fromhex(pt,kat[i][1]);
+     curve448_x448_fromhex(expected,kat[i][2]);
+     f(out,sc,pt);
+     if (reference_compare(k,out,k,expected) != 0)
+      { printf("### Disparity: %s known answer %"PRIu64" gives "
+               "0x%016"PRIx64"...%016"PRIx64"\n",name,i,out[6],out[0]);
+        return 1;
+      }
+   }
+
+  bignum_of_word(k,sc,5); bignum_of_word(k,pt,5);
+  for (i = 1; i <= 1000; ++i)
+   { f(out,sc,pt);
+     bignum_copy(k,pt,k,sc);
+     bignum_copy(k,sc,k,out);
+     if (i == 1 || i == 1000)
+      { curve448_x448_fromhex(expected,(i == 1 ? iter1 : iter1000));
+        if (reference_compare(k,sc,k,expected) != 0)
+         { printf("### Disparity: %s iteration %"PRIu64" gives "
+                  "0x%016"PRIx64"...%016"PRIx64"\n",name,i,sc[6],sc[0]);
+           return 1;
+         }
+      }
+   }
+
+  bignum_of_word(k,pt,5);
+  bignum_copy(k,sc,k,n4);
+  for (i = 0; i < 4; ++i)
+   { sc[0] = n4[0] | i;
+     sc[6] = (i & 1) ? n4[6] : n4[6] & UINT64_C(0x7fffffffffffffff);
+     f(out,sc,pt);
+     if (!bignum_iszero(k,out))
+      { printf("### Disparity: %s with clamped scalar 4 * n_448 gives "
+               "0x%016"PRIx64"...%016"PRIx64"\n",name,out[6],out[0]);
+        return 1;
+      }
+   }
+
+  bignum_of_word(k,edges[0],0);
+  bignum_of_word(k,edges[1],1);
+  bignum_copy(k,edges[2],k,p_448); edges[2][0] -= 1;
+  bignum_copy(k,edges[3],k,p_448);
+  bignum_add(k,edges[4],k,p_448,1,edges[1]);
+  bignum_of_word(k,edges[5],0); bignum_sub(k,edges[5],k,edges[5],1,edges[1]);
+  bignum_of_word(k,edges[6],0); edges[6][3] = UINT64_C(0x100000000);
+  bignum_of_word(k,edges[8],2);
+  bignum_of_word(k,edges[9],5);
+  bignum_add(k,edges[7],k,p_448,1,edges[9]);
+
+  for (i = 0; i < 10; ++i)
+   for (j = 0; j < 4; ++j)
+    { random_bignum(k,sc);
+      if (j == 1) bignum_of_word(k,sc,0);
+      if (j == 2) { bignum_of_word(k,sc,0); sc[0] = 3; }
+      if (j == 3)
+       { bignum_of_word(k,sc,0); bignum_sub(k,sc,k,sc,1,edges[1]); }
+      bignum_copy(k,pt,k,edges[i]);
+      f(out,sc,pt);
+      reference_curve448x448(expected,sc,pt);
+      c = reference_compare(k,out,k,expected);
+      if (c == 0 && i < 5 && !bignum_iszero(k,out)) c = 1;
+      if (c != 0)
+       { printf("### Disparity: %s edge u %"PRIu64" scalar 0x%016"PRIx64
+                "...%016"PRIx64" gives 0x%016"PRIx64"...%016"PRIx64
+                " not 0x%016"PRIx64"...%016"PRIx64"\n",
+                name,i,sc[6],sc[0],out[6],out[0],expected[6],expected[0]);
+         return 1;
+       }
+    }
+
+  for (t = 0; t < tests; ++t)
+   { random_bignum(k,sc);
+     random_bignum(k,pt);
+     if ((rand() & 15) == 0) bignum_copy(k,pt,k,edges[(unsigned) rand() % 10]);
+     reference_curve448x448(expected,sc,pt);
+
+     // The output must be reduced, and the function also works in place
+     // and must not write beyond the 7-word output
+
+     out[7] = UINT64_C(0x7e7e7e7e7e7e7e7e);
+     switch (t % 3)
+      { case 0: f(out,sc,pt); break;
+        case 1: bignum_copy(k,out,k,sc); f(out,out,pt); break;
+        default: bignum_copy(k,out,k,pt); f(out,sc,out); break;
+      }
+     c = reference_compare(k,out,k,expected);
+     if (c == 0 && out[7] != UINT64_C(0x7e7e7e7e7e7e7e7e)) c = 1;
+     if (c != 0)
+      { printf("### Disparity: [size %4"PRIu64"] %s(0x%016"PRIx64"...%016"PRIx64
+               ",0x%016"PRIx64"...%016"PRIx64") = 0x%016"PRIx64"...%016"PRIx64
+               " not 0x%016"PRIx64"...%016"PRIx64"\n",
+               k,name,sc[6],sc[0],pt[6],pt[0],out[6],out[0],
+               expected[6],expected[0]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] %s(0x%016"PRIx64"...%016"PRIx64
+               ",0x%016"PRIx64"...%016"PRIx64") = 0x%016"PRIx64"...%016"PRIx64
+               "\n",k,name,sc[6],sc[0],pt[6],pt[0],out[6],out[0]);
+      }
+   }
+  printf("All OK\n");
+  return 0;
+}
+
+int test_curve448_x448(void)
+{ return test_curve448_x448_specific("curve448_x448",curve448_x448);
+}
+
+int test_curve448_x448_alt(void)
+{ return test_curve448_x448_specific("curve448_x448_alt",curve448_x448_alt);
+}
+
 int test_edwards25519_decode(void)
 { uint64_t t, k;
   printf("Testing edwards25519_decode with %d cases\n",tests);
@@ -21698,6 +21939,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"curve25519_x25519base_alt",test_curve25519_x25519base_alt);
   functionaltest(bmi,"curve25519_x25519base_byte",test_curve25519_x25519base_byte);
   functionaltest(all,"curve25519_x25519base_byte_alt",test_curve25519_x25519base_byte_alt);
+  functionaltest(!arm && bmi,"curve448_x448",test_curve448_x448);
+  functionaltest(!arm,"curve448_x448_alt",test_curve448_x448_alt);
   functionaltest(bmi,"edwards25519_decode",test_edwards25519_decode);
   functionaltest(all,"edwards25519_decode_alt",test_edwards25519_decode_alt);
   functionaltest(all,"edwards25519_encode",test_edwards25519_encode);

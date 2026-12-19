@@ -96,6 +96,8 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             curve25519/edwards25519_scalarmulbase_alt.o \
             curve25519/edwards25519_scalarmuldouble.o \
             curve25519/edwards25519_scalarmuldouble_alt.o \
+            curve448/curve448_x448.o \
+            curve448/curve448_x448_alt.o \
             p256/p256_montjadd.o \
             p256/p256_montjadd_alt.o \
             p256/p256_montjdouble.o \
@@ -578,6 +580,8 @@ curve25519/edwards25519_scalarmulbase.native: curve25519/bignum_inv_p25519.nativ
 curve25519/edwards25519_scalarmulbase_alt.native: curve25519/bignum_inv_p25519.native
 curve25519/edwards25519_scalarmuldouble.native: curve25519/bignum_inv_p25519.native
 curve25519/edwards25519_scalarmuldouble_alt.native: curve25519/bignum_inv_p25519.native
+curve448/curve448_x448.native: curve448/bignum_inv_p448.native
+curve448/curve448_x448_alt.native: curve448/bignum_inv_p448.native
 generic/bignum_modexp.native: generic/bignum_amontifier.native generic/bignum_amontmul.native generic/bignum_demont.native generic/bignum_mux.native
 p256/p256_montjadd.native: p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native
 p256/p256_montjdouble.native: p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native p256/bignum_add_p256.native

@@ -4904,6 +4904,42 @@ let subroutine_signatures = [
    ])
 );
 
+("curve448_x448",
+  ([(*args*)
+     ("res", "uint64_t[static 7]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 7]", (*is const?*)"true");
+     ("point", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "7"(* num elems *), 8(* elem bytesize *));
+    ("point", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("curve448_x448_alt",
+  ([(*args*)
+     ("res", "uint64_t[static 7]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 7]", (*is const?*)"true");
+     ("point", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "7"(* num elems *), 8(* elem bytesize *));
+    ("point", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("edwards25519_decode",
   ([(*args*)
      ("z", "uint64_t[static 8]", (*is const?*)"false");
