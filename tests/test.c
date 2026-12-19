@@ -17867,9 +17867,6 @@ int test_p521_jscalarmul_alt(void)
   return 0;
 }
 
-
-// The alt P-521 fixed-base scalar multiplication only exists on x86 for now
-
 int test_p521_jscalarmulbase_specific(const char *name,
   void (*f)(uint64_t *res,const uint64_t *scalar))
 { uint64_t t, k;
@@ -17983,13 +17980,8 @@ int test_p521_jscalarmulbase(void)
 }
 
 int test_p521_jscalarmulbase_alt(void)
-{
-#ifdef __x86_64__
-  return test_p521_jscalarmulbase_specific("p521_jscalarmulbase_alt",
+{ return test_p521_jscalarmulbase_specific("p521_jscalarmulbase_alt",
                                            p521_jscalarmulbase_alt);
-#else
-  return 0;
-#endif
 }
 
 // The P-521 double scalar multiplications only exist on x86 for now
@@ -21143,7 +21135,7 @@ int main(int argc, char *argv[])
   functionaltest(bmi,"p521_jscalarmul",test_p521_jscalarmul);
   functionaltest(all,"p521_jscalarmul_alt",test_p521_jscalarmul_alt);
   functionaltest(bmi && avx2,"p521_jscalarmulbase",test_p521_jscalarmulbase);
-  functionaltest(!arm,"p521_jscalarmulbase_alt",test_p521_jscalarmulbase_alt);
+  functionaltest(all,"p521_jscalarmulbase_alt",test_p521_jscalarmulbase_alt);
   functionaltest(!arm && bmi,"p521_jscalarmuldouble_VARIABLE_TIME",test_p521_jscalarmuldouble_VARIABLE_TIME);
   functionaltest(!arm,"p521_jscalarmuldouble_VARIABLE_TIME_alt",test_p521_jscalarmuldouble_VARIABLE_TIME_alt);
   functionaltest(bmi,"secp256k1_jadd",test_secp256k1_jadd);

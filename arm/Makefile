@@ -140,6 +140,7 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             p521/p521_jscalarmul.o \
             p521/p521_jscalarmul_alt.o \
             p521/p521_jscalarmulbase.o \
+            p521/p521_jscalarmulbase_alt.o \
             secp256k1/secp256k1_jadd.o \
             secp256k1/secp256k1_jadd_alt.o \
             secp256k1/secp256k1_jdouble.o \
@@ -622,6 +623,8 @@ p521/p521_jscalarmulbase.native: $(P521_SCALARMULBASE_PROOF_UTILS) \
 p521/p521_jscalarmul_alt.native: \
     p521/bignum_mod_n521_9.native p521/bignum_mod_p521_9.native \
     p521/bignum_inv_p521.native
+p521/p521_jscalarmulbase_alt.native: $(P521_SCALARMULBASE_PROOF_UTILS) \
+    p521/bignum_mod_n521_9.native
 sm2/sm2_montjscalarmul.native: sm2/sm2_montjadd.native sm2/sm2_montjdouble.native
 sm2/sm2_montjscalarmul_alt.native: sm2/sm2_montjadd_alt.native sm2/sm2_montjdouble_alt.native
 
@@ -635,13 +638,14 @@ p384/p384_jscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
 p384/p384_montjscalarmuldouble_VARIABLE_TIME.native: $(P384_DMUL_UTILS)
 p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
 
-# The P-521 _alt point operations and scalar multiplication, which work in
+# The P-521 _alt point operations and scalar multiplications, which work in
 # radix 2^58 internally, share the proofs in arm/proofs/utils/p521_radix58.ml.
 P521_RADIX58_UTILS = proofs/utils/p521_radix58.ml
 p521/p521_jadd_alt.native: $(P521_RADIX58_UTILS)
 p521/p521_jdouble_alt.native: $(P521_RADIX58_UTILS)
 p521/p521_jmixadd_alt.native: $(P521_RADIX58_UTILS)
 p521/p521_jscalarmul_alt.native: $(P521_RADIX58_UTILS)
+p521/p521_jscalarmulbase_alt.native: $(P521_RADIX58_UTILS)
 
 # Tutorial
 
