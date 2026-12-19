@@ -8282,6 +8282,191 @@ int test_bignum_mod_n384_6(void)
   return 0;
 }
 
+// Basepoint order for edwards448, n_448 = 2^446 - c with c < 2^224
+
+uint64_t n_448[7] =
+{
+  UINT64_C(0x2378c292ab5844f3),
+  UINT64_C(0x216cc2728dc58f55),
+  UINT64_C(0xc44edb49aed63690),
+  UINT64_C(0xffffffff7cca23e9),
+  UINT64_C(0xffffffffffffffff),
+  UINT64_C(0xffffffffffffffff),
+  UINT64_C(0x3fffffffffffffff)
+};
+
+// Fill x[k] with a test value for the n_448 functions: random, sparse,
+// digits each 0, all ones or random (which exercises the internal carry
+// cases of the reductions), or j * n_448 + d, r * n_448 + d or 2^e + d
+// (mod 2^(64 * k)) for j = 0,...,4, random r, e in {446,447,448} and
+// d in {-3,...,3}. Uses b8 and b9.
+
+void n448_testvalue(uint64_t k,uint64_t *x)
+{ uint64_t r = (unsigned) rand() % 8, e, i;
+  if (k == 0) return;
+  if (r <= 1) random_bignum(k,x);
+  else if (r == 2) random_sparse_bignum(k,x);
+  else if (r <= 4)
+   { for (i = 0; i < k; ++i)
+      { e = (unsigned) rand() % 3;
+        x[i] = (e == 0) ? 0 :
+               (e == 1) ? UINT64_C(0xffffffffffffffff) : random64();
+      }
+   }
+  else
+   { for (i = 0; i <= k; ++i) b8[i] = b9[i] = 0;
+     if (r == 5 && k >= 7)
+      { e = (unsigned) rand() % 3;
+        if (e == 2) b8[7] = 1; else b8[6] = UINT64_C(1) << (62 + e);
+      }
+     else if (r == 6 && k > 7)
+      { random_bignum(k-7,b9);
+        reference_mul(k+1,b8,7,n_448,k-7,b9);
+        for (i = 0; i <= k; ++i) b9[i] = 0;
+      }
+     else reference_cmul(k+1,b8,(unsigned) rand() % 5,(k < 7) ? k : 7,n_448);
+     b9[0] = (unsigned) rand() % 4;
+     if (rand() & 1) reference_adc(k+1,b8,k+1,b8,k+1,b9,0);
+     else reference_sbb(k+1,b8,k+1,b8,k+1,b9,0);
+     reference_copy(k,x,k+1,b8);
+   }
+}
+
+int test_bignum_madd_n448_specific(const char *name,
+                                   void (*f)(uint64_t *z, const uint64_t *x,
+                                             const uint64_t *y,
+                                             const uint64_t *c))
+{ uint64_t t, k = 7;
+  printf("Testing %s with %d cases\n",name,tests);
+  for (t = 0; t < tests; ++t)
+   { n448_testvalue(k,b1);
+     n448_testvalue(k,b2);
+     n448_testvalue(k,b3);
+     reference_copy(15,b4,k,b3);
+     reference_madd(15,b4,k,b1,k,b2);
+     reference_copy(15,b5,k,n_448);
+     reference_mod(15,b6,b4,b5);
+     f(b0,b1,b2,b3);
+     reference_copy(k,b7,k,b1); f(b7,b7,b2,b3);
+     reference_copy(k,b10,k,b2); f(b10,b1,b10,b3);
+     reference_copy(k,b11,k,b3); f(b11,b1,b2,b11);
+     if (reference_compare(k,b0,k,b6) != 0 ||
+         reference_compare(k,b7,k,b6) != 0 ||
+         reference_compare(k,b10,k,b6) != 0 ||
+         reference_compare(k,b11,k,b6) != 0)
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "(...0x%016"PRIx64" * ...0x%016"PRIx64" + ...0x%016"PRIx64") "
+               "mod n_448 = 0x%016"PRIx64"...%016"PRIx64" (in place "
+               "...0x%016"PRIx64", ...0x%016"PRIx64", ...0x%016"PRIx64") "
+               "not 0x%016"PRIx64"...%016"PRIx64"\n",
+               k,b1[0],b2[0],b3[0],b0[6],b0[0],b7[0],b10[0],b11[0],
+               b6[6],b6[0]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] "
+               "(...0x%016"PRIx64" * ...0x%016"PRIx64" + ...0x%016"PRIx64") "
+               "mod n_448 = 0x%016"PRIx64"...%016"PRIx64"\n",
+               k,b1[0],b2[0],b3[0],b0[6],b0[0]);
+      }
+   }
+  printf("All OK\n");
+  return 0;
+}
+
+int test_bignum_madd_n448(void)
+{
+#ifdef __x86_64__
+  return test_bignum_madd_n448_specific("bignum_madd_n448",
+                                        bignum_madd_n448);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_madd_n448_alt(void)
+{
+#ifdef __x86_64__
+  return test_bignum_madd_n448_specific("bignum_madd_n448_alt",
+                                        bignum_madd_n448_alt);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_mod_n448(void)
+{
+#ifdef __x86_64__
+  uint64_t t, k, kk;
+  printf("Testing bignum_mod_n448 with %d cases\n",tests);
+  for (t = 0; t < tests; ++t)
+   { k = (unsigned) rand() % 21;
+     n448_testvalue(k,b0);
+     kk = (k < 7) ? 7 : k;
+     reference_copy(kk,b1,7,n_448);
+     reference_copy(kk,b2,k,b0);
+     reference_mod(kk,b3,b2,b1);
+     bignum_mod_n448(b4,k,b0);
+     reference_copy(k,b5,k,b0);
+     bignum_mod_n448(b5,k,b5);
+     if (reference_compare(kk,b3,7,b4) != 0 ||
+         reference_compare(kk,b3,7,b5) != 0)
+      { printf("### Disparity: [size %4"PRIu64" -> %4"PRIu64"] "
+               "0x%016"PRIx64"...%016"PRIx64" mod n_448 = "
+               "0x%016"PRIx64"...%016"PRIx64" (in place 0x%016"PRIx64"...%016"PRIx64") "
+               "not 0x%016"PRIx64"...%016"PRIx64"\n",
+               k,UINT64_C(7),(k == 0) ? 0 : b0[k-1],(k == 0) ? 0 : b0[0],
+               b4[6],b4[0],b5[6],b5[0],b3[6],b3[0]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64" -> %4"PRIu64"] "
+               "0x%016"PRIx64"...%016"PRIx64" mod n_448 = "
+               "0x%016"PRIx64"...%016"PRIx64"\n",
+               k,UINT64_C(7),(k == 0) ? 0 : b0[k-1],(k == 0) ? 0 : b0[0],
+               b4[6],b4[0]);
+      }
+   }
+  printf("All OK\n");
+  return 0;
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_mod_n448_7(void)
+{
+#ifdef __x86_64__
+  uint64_t t, k = 7;
+  printf("Testing bignum_mod_n448_7 with %d cases\n",tests);
+  for (t = 0; t < tests; ++t)
+   { n448_testvalue(k,b0);
+     reference_mod(k,b3,b0,n_448);
+     bignum_mod_n448_7(b4,b0);
+     reference_copy(k,b5,k,b0);
+     bignum_mod_n448_7(b5,b5);
+     if (reference_compare(k,b3,k,b4) != 0 ||
+         reference_compare(k,b3,k,b5) != 0)
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "0x%016"PRIx64"...%016"PRIx64" mod n_448 = "
+               "0x%016"PRIx64"...%016"PRIx64" (in place 0x%016"PRIx64"...%016"PRIx64") "
+               "not 0x%016"PRIx64"...%016"PRIx64"\n",
+               k,b0[6],b0[0],b4[6],b4[0],b5[6],b5[0],b3[6],b3[0]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] 0x%016"PRIx64"...%016"PRIx64" mod n_448 = "
+               "0x%016"PRIx64"...%016"PRIx64"\n",
+               k,b0[6],b0[0],b4[6],b4[0]);
+      }
+   }
+  printf("All OK\n");
+  return 0;
+#else
+  return 0;
+#endif
+}
+
 int test_bignum_mod_n521_9(void)
 { uint64_t t;
   printf("Testing bignum_mod_n521_9 with %d cases\n",tests);
@@ -21331,6 +21516,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_madd",test_bignum_madd);
   functionaltest(bmi,"bignum_madd_n25519",test_bignum_madd_n25519);
   functionaltest(all,"bignum_madd_n25519_alt",test_bignum_madd_n25519_alt);
+  functionaltest(!arm && bmi,"bignum_madd_n448",test_bignum_madd_n448);
+  functionaltest(!arm,"bignum_madd_n448_alt",test_bignum_madd_n448_alt);
   functionaltest(all,"bignum_mod_m25519",test_bignum_mod_m25519);
   functionaltest(all,"bignum_mod_m25519_4",test_bignum_mod_m25519_4);
   functionaltest(all,"bignum_mod_n25519",test_bignum_mod_n25519);
@@ -21342,6 +21529,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_mod_n256k1_4",test_bignum_mod_n256k1_4);
   functionaltest(bmi,"bignum_mod_n384",test_bignum_mod_n384);
   functionaltest(all,"bignum_mod_n384_6",test_bignum_mod_n384_6);
+  functionaltest(!arm,"bignum_mod_n448",test_bignum_mod_n448);
+  functionaltest(!arm,"bignum_mod_n448_7",test_bignum_mod_n448_7);
   functionaltest(all,"bignum_mod_n384_alt",test_bignum_mod_n384_alt);
   functionaltest(bmi,"bignum_mod_n521_9",test_bignum_mod_n521_9);
   functionaltest(all,"bignum_mod_n521_9_alt",test_bignum_mod_n521_9_alt);

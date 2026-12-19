@@ -11,6 +11,10 @@ OBJ = bignum_add_p448.o \
       bignum_double_p448.o \
       bignum_half_p448.o \
       bignum_inv_p448.o \
+      bignum_madd_n448.o \
+      bignum_madd_n448_alt.o \
+      bignum_mod_n448.o \
+      bignum_mod_n448_7.o \
       bignum_mod_p448_7.o \
       bignum_mul_p448.o \
       bignum_mul_p448_alt.o \

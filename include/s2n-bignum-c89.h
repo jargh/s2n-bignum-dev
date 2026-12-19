@@ -533,6 +533,11 @@ extern uint64_t bignum_madd (uint64_t k, uint64_t *z, uint64_t m, const uint64_t
 extern void bignum_madd_n25519 (uint64_t z[4], const uint64_t x[4], const uint64_t y[4], const uint64_t c[4]);
 extern void bignum_madd_n25519_alt (uint64_t z[4], const uint64_t x[4], const uint64_t y[4], const uint64_t c[4]);
 
+/* Multiply-add modulo the order of the edwards448 basepoint */
+/* Inputs x[7], y[7], c[7]; output z[7] */
+extern void bignum_madd_n448 (uint64_t z[7], const uint64_t x[7], const uint64_t y[7], const uint64_t c[7]);
+extern void bignum_madd_n448_alt (uint64_t z[7], const uint64_t x[7], const uint64_t y[7], const uint64_t c[7]);
+
 /* Reduce modulo group order, z := x mod m_25519 */
 /* Input x[k]; output z[4] */
 extern void bignum_mod_m25519 (uint64_t z[4], uint64_t k, const uint64_t *x);
@@ -574,6 +579,14 @@ extern void bignum_mod_n384_alt (uint64_t z[6], uint64_t k, const uint64_t *x);
 /* Reduce modulo group order, z := x mod n_384 */
 /* Input x[6]; output z[6] */
 extern void bignum_mod_n384_6 (uint64_t z[6], const uint64_t x[6]);
+
+/* Reduce modulo basepoint order, z := x mod n_448 */
+/* Input x[k]; output z[7] */
+extern void bignum_mod_n448 (uint64_t z[7], uint64_t k, const uint64_t *x);
+
+/* Reduce modulo basepoint order, z := x mod n_448 */
+/* Input x[7]; output z[7] */
+extern void bignum_mod_n448_7 (uint64_t z[7], const uint64_t x[7]);
 
 /* Reduce modulo group order, z := x mod n_521 */
 /* Input x[9]; output z[9] */
