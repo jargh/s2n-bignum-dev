@@ -5,10 +5,21 @@
 
 # The x86 assembly (.S) files are all written for the GNU assembler
 
-OBJ = bignum_mul_p448.o \
+OBJ = bignum_add_p448.o \
+      bignum_cmul_p448.o \
+      bignum_cmul_p448_alt.o \
+      bignum_double_p448.o \
+      bignum_half_p448.o \
+      bignum_mod_p448_7.o \
+      bignum_mul_p448.o \
       bignum_mul_p448_alt.o \
+      bignum_neg_p448.o \
+      bignum_optneg_p448.o \
       bignum_sqr_p448.o \
-      bignum_sqr_p448_alt.o
+      bignum_sqr_p448_alt.o \
+      bignum_sub_p448.o \
+      bignum_triple_p448.o \
+      bignum_triple_p448_alt.o
 
 %.o : %.S ; $(CC) -E -I../../include $< | as -o $@ -
 

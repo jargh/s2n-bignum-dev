@@ -143,6 +143,10 @@ extern void bignum_add_p256k1 (uint64_t z[S2N_BIGNUM_STATIC 4], const uint64_t x
 // Inputs x[6], y[6]; output z[6]
 extern void bignum_add_p384 (uint64_t z[S2N_BIGNUM_STATIC 6], const uint64_t x[S2N_BIGNUM_STATIC 6], const uint64_t y[S2N_BIGNUM_STATIC 6]);
 
+// Add modulo p_448, z := (x + y) mod p_448, assuming x and y reduced
+// Inputs x[7], y[7]; output z[7]
+extern void bignum_add_p448 (uint64_t z[S2N_BIGNUM_STATIC 7], const uint64_t x[S2N_BIGNUM_STATIC 7], const uint64_t y[S2N_BIGNUM_STATIC 7]);
+
 // Add modulo p_521, z := (x + y) mod p_521, assuming x and y reduced
 // Inputs x[9], y[9]; output z[9]
 extern void bignum_add_p521 (uint64_t z[S2N_BIGNUM_STATIC 9], const uint64_t x[S2N_BIGNUM_STATIC 9], const uint64_t y[S2N_BIGNUM_STATIC 9]);
@@ -234,6 +238,11 @@ extern void bignum_cmul_p256k1_alt (uint64_t z[S2N_BIGNUM_STATIC 4], uint64_t c,
 // Inputs c, x[6]; output z[6]
 extern void bignum_cmul_p384 (uint64_t z[S2N_BIGNUM_STATIC 6], uint64_t c, const uint64_t x[S2N_BIGNUM_STATIC 6]);
 extern void bignum_cmul_p384_alt (uint64_t z[S2N_BIGNUM_STATIC 6], uint64_t c, const uint64_t x[S2N_BIGNUM_STATIC 6]);
+
+// Multiply by a single word modulo p_448, z := (c * x) mod p_448
+// Inputs c, x[7]; output z[7]
+extern void bignum_cmul_p448 (uint64_t z[S2N_BIGNUM_STATIC 7], uint64_t c, const uint64_t x[S2N_BIGNUM_STATIC 7]);
+extern void bignum_cmul_p448_alt (uint64_t z[S2N_BIGNUM_STATIC 7], uint64_t c, const uint64_t x[S2N_BIGNUM_STATIC 7]);
 
 // Multiply by a single word modulo p_521, z := (c * x) mod p_521, assuming x reduced
 // Inputs c, x[9]; output z[9]
@@ -371,6 +380,10 @@ extern void bignum_double_p256k1 (uint64_t z[S2N_BIGNUM_STATIC 4], const uint64_
 // Input x[6]; output z[6]
 extern void bignum_double_p384 (uint64_t z[S2N_BIGNUM_STATIC 6], const uint64_t x[S2N_BIGNUM_STATIC 6]);
 
+// Double modulo p_448, z := (2 * x) mod p_448, assuming x reduced
+// Input x[7]; output z[7]
+extern void bignum_double_p448 (uint64_t z[S2N_BIGNUM_STATIC 7], const uint64_t x[S2N_BIGNUM_STATIC 7]);
+
 // Double modulo p_521, z := (2 * x) mod p_521, assuming x reduced
 // Input x[9]; output z[9]
 extern void bignum_double_p521 (uint64_t z[S2N_BIGNUM_STATIC 9], const uint64_t x[S2N_BIGNUM_STATIC 9]);
@@ -438,6 +451,10 @@ extern void bignum_half_p256k1 (uint64_t z[S2N_BIGNUM_STATIC 4], const uint64_t 
 // Halve modulo p_384, z := (x / 2) mod p_384, assuming x reduced
 // Input x[6]; output z[6]
 extern void bignum_half_p384 (uint64_t z[S2N_BIGNUM_STATIC 6], const uint64_t x[S2N_BIGNUM_STATIC 6]);
+
+// Halve modulo p_448, z := (x / 2) mod p_448, assuming x reduced
+// Input x[7]; output z[7]
+extern void bignum_half_p448 (uint64_t z[S2N_BIGNUM_STATIC 7], const uint64_t x[S2N_BIGNUM_STATIC 7]);
 
 // Halve modulo p_521, z := (x / 2) mod p_521, assuming x reduced
 // Input x[9]; output z[9]
@@ -602,6 +619,10 @@ extern void bignum_mod_p384_alt (uint64_t z[S2N_BIGNUM_STATIC 6], uint64_t k, co
 // Reduce modulo field characteristic, z := x mod p_384
 // Input x[6]; output z[6]
 extern void bignum_mod_p384_6 (uint64_t z[S2N_BIGNUM_STATIC 6], const uint64_t x[S2N_BIGNUM_STATIC 6]);
+
+// Reduce modulo field characteristic, z := x mod p_448
+// Input x[7]; output z[7]
+extern void bignum_mod_p448_7 (uint64_t z[S2N_BIGNUM_STATIC 7], const uint64_t x[S2N_BIGNUM_STATIC 7]);
 
 // Reduce modulo field characteristic, z := x mod p_521
 // Input x[9]; output z[9]
@@ -801,6 +822,10 @@ extern void bignum_neg_p256k1 (uint64_t z[S2N_BIGNUM_STATIC 4], const uint64_t x
 // Input x[6]; output z[6]
 extern void bignum_neg_p384 (uint64_t z[S2N_BIGNUM_STATIC 6], const uint64_t x[S2N_BIGNUM_STATIC 6]);
 
+// Negate modulo p_448, z := (-x) mod p_448, assuming x reduced
+// Input x[7]; output z[7]
+extern void bignum_neg_p448 (uint64_t z[S2N_BIGNUM_STATIC 7], const uint64_t x[S2N_BIGNUM_STATIC 7]);
+
 // Negate modulo p_521, z := (-x) mod p_521, assuming x reduced
 // Input x[9]; output z[9]
 extern void bignum_neg_p521 (uint64_t z[S2N_BIGNUM_STATIC 9], const uint64_t x[S2N_BIGNUM_STATIC 9]);
@@ -860,6 +885,10 @@ extern void bignum_optneg_p256k1 (uint64_t z[S2N_BIGNUM_STATIC 4], uint64_t p, c
 // Optionally negate modulo p_384, z := (-x) mod p_384 (if p nonzero) or z := x (if p zero), assuming x reduced
 // Inputs p, x[6]; output z[6]
 extern void bignum_optneg_p384 (uint64_t z[S2N_BIGNUM_STATIC 6], uint64_t p, const uint64_t x[S2N_BIGNUM_STATIC 6]);
+
+// Optionally negate modulo p_448, z := (-x) mod p_448 (if p nonzero) or z := x (if p zero), assuming x reduced
+// Inputs p, x[7]; output z[7]
+extern void bignum_optneg_p448 (uint64_t z[S2N_BIGNUM_STATIC 7], uint64_t p, const uint64_t x[S2N_BIGNUM_STATIC 7]);
 
 // Optionally negate modulo p_521, z := (-x) mod p_521 (if p nonzero) or z := x (if p zero), assuming x reduced
 // Inputs p, x[9]; output z[9]
@@ -958,6 +987,10 @@ extern void bignum_sub_p256k1 (uint64_t z[S2N_BIGNUM_STATIC 4], const uint64_t x
 // Inputs x[6], y[6]; output z[6]
 extern void bignum_sub_p384 (uint64_t z[S2N_BIGNUM_STATIC 6], const uint64_t x[S2N_BIGNUM_STATIC 6], const uint64_t y[S2N_BIGNUM_STATIC 6]);
 
+// Subtract modulo p_448, z := (x - y) mod p_448, assuming x and y reduced
+// Inputs x[7], y[7]; output z[7]
+extern void bignum_sub_p448 (uint64_t z[S2N_BIGNUM_STATIC 7], const uint64_t x[S2N_BIGNUM_STATIC 7], const uint64_t y[S2N_BIGNUM_STATIC 7]);
+
 // Subtract modulo p_521, z := (x - y) mod p_521, assuming x and y reduced
 // Inputs x[9], y[9]; output z[9]
 extern void bignum_sub_p521 (uint64_t z[S2N_BIGNUM_STATIC 9], const uint64_t x[S2N_BIGNUM_STATIC 9], const uint64_t y[S2N_BIGNUM_STATIC 9]);
@@ -1023,6 +1056,11 @@ extern void bignum_triple_p256k1_alt (uint64_t z[S2N_BIGNUM_STATIC 4], const uin
 // Input x[6]; output z[6]
 extern void bignum_triple_p384 (uint64_t z[S2N_BIGNUM_STATIC 6], const uint64_t x[S2N_BIGNUM_STATIC 6]);
 extern void bignum_triple_p384_alt (uint64_t z[S2N_BIGNUM_STATIC 6], const uint64_t x[S2N_BIGNUM_STATIC 6]);
+
+// Triple modulo p_448, z := (3 * x) mod p_448
+// Input x[7]; output z[7]
+extern void bignum_triple_p448 (uint64_t z[S2N_BIGNUM_STATIC 7], const uint64_t x[S2N_BIGNUM_STATIC 7]);
+extern void bignum_triple_p448_alt (uint64_t z[S2N_BIGNUM_STATIC 7], const uint64_t x[S2N_BIGNUM_STATIC 7]);
 
 // Triple modulo p_521, z := (3 * x) mod p_521, assuming x reduced
 // Input x[9]; output z[9]

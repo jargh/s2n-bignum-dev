@@ -4209,6 +4209,464 @@ int test_bignum_add_p384(void)
   return 0;
 }
 
+// The simple p_448 field operations only exist on x86 for now. Those that
+// assume reduced inputs (add, sub, neg, optneg, double, half) get reduced
+// inputs; the others (triple, cmul, mod_p448_7) take any 7-word values.
+// Besides random and sparse inputs, all the following edge-case values (all
+// pairs of them for the binary operations) are tried, and every case is also
+// run in place (z = x and z = y, and for the binary operations z = x = y).
+
+static uint64_t p448_simple_edges[24][7] =
+ { // 0
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // 1
+   { UINT64_C(0x0000000000000001), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // 2
+   { UINT64_C(0x0000000000000002), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // 3
+   { UINT64_C(0x0000000000000003), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // p_448 - 2
+   { UINT64_C(0xfffffffffffffffd), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xfffffffeffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // p_448 - 1
+   { UINT64_C(0xfffffffffffffffe), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xfffffffeffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // (p_448 - 1) / 2
+   { UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffff7fffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0x7fffffffffffffff) },
+   // (p_448 + 1) / 2
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0xffffffff80000000),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0x7fffffffffffffff) },
+   // 2^224 - 1
+   { UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0x00000000ffffffff),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // 2^224
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000100000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // 2^224 + 1
+   { UINT64_C(0x0000000000000001), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000100000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // 3 * 2^224
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000300000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // 2^447
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x8000000000000000) },
+   // 2^448 - 2^256 - 2^192
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xfffffffffffffffe), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // p_448 - 2^224 = 2^448 - 2^225 - 1
+   { UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xfffffffdffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // 2^448 - 2^224 - 2^192
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0xfffffffeffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // The values from here on are not reduced: p_448
+   { UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xfffffffeffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // p_448 + 1 = 2^448 - 2^224
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0xffffffff00000000),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // p_448 + 2
+   { UINT64_C(0x0000000000000001), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0xffffffff00000000),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // 2^448 - 2^224 + 2^192
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0xffffffff00000001),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // 2^448 - 2^223
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0xffffffff80000000),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // 2^448 - 2^64
+   { UINT64_C(0x0000000000000000), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // 2^448 - 2
+   { UINT64_C(0xfffffffffffffffe), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // 2^448 - 1
+   { UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) }
+ };
+
+// The first P448_SIMPLE_REDUCED edge values are < p_448
+
+#define P448_SIMPLE_EDGES (sizeof(p448_simple_edges) / sizeof(p448_simple_edges[0]))
+#define P448_SIMPLE_REDUCED 16
+
+// Some multipliers for the scalar multiplications (39081 is -d for edwards448)
+
+static uint64_t p448_simple_words[12] =
+ { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000001),
+   UINT64_C(0x0000000000000002), UINT64_C(0x0000000000000003),
+   UINT64_C(0x00000000000098a9), UINT64_C(0x00000000ffffffff),
+   UINT64_C(0x0000000100000000), UINT64_C(0x0000000100000001),
+   UINT64_C(0x7fffffffffffffff), UINT64_C(0x8000000000000000),
+   UINT64_C(0xfffffffffffffffe), UINT64_C(0xffffffffffffffff)
+ };
+
+#define P448_SIMPLE_WORDS (sizeof(p448_simple_words) / sizeof(p448_simple_words[0]))
+
+// Fill x[7] with a test value: an edge case, a sparse or a random value,
+// reduced modulo p_448 if "reduced" is set (an unreduced edge case is
+// then replaced by p_448 - 1, a sparse or random value reduced)
+
+void p448_simple_testvalue(uint64_t *x,int reduced)
+{ uint64_t r = (unsigned) rand() % 8;
+  if (r == 0)
+    reference_copy(7,x,7,p448_simple_edges[(unsigned) rand() %
+                     (reduced ? P448_SIMPLE_REDUCED : P448_SIMPLE_EDGES)]);
+  else
+   { if (r <= 2) random_sparse_bignum(7,x);
+     else random_bignum(7,x);
+     if ((rand() & 3) == 0) x[3] ^= UINT64_C(0xffffffff00000000);
+     if (reduced && reference_le_samelen(7,p_448,x))
+      { reference_copy(7,b8,7,x);
+        reference_mod(7,x,b8,p_448);
+      }
+   }
+}
+
+uint64_t p448_simple_word(void)
+{ if ((rand() & 3) == 0)
+    return p448_simple_words[(unsigned) rand() % P448_SIMPLE_WORDS];
+  else return random64();
+}
+
+// Reference answer z = ((a * x + b * y) + p_448 * w) mod p_448 for
+// word multipliers a, b (or b subtracted if bneg) and small w. The
+// buffers b9, b10 and b11 are used.
+
+void p448_simple_reference(uint64_t *z,uint64_t a,uint64_t *x,
+                           uint64_t b,uint64_t *y,int bneg,uint64_t w)
+{ uint64_t k = 7;
+  reference_cmul(k+2,b9,a,k,x);
+  reference_cmul(k+2,b10,w,k,p_448);
+  reference_adc(k+2,b9,k+2,b9,k+2,b10,0);
+  reference_cmul(k+2,b10,b,k,y);
+  if (bneg) reference_sbb(k+2,b9,k+2,b9,k+2,b10,0);
+  else reference_adc(k+2,b9,k+2,b9,k+2,b10,0);
+  reference_copy(k+2,b11,k,p_448);
+  reference_mod(k+2,b10,b9,b11);
+  reference_copy(k,z,k+2,b10);
+}
+
+// Check f(z,x,y) = (x + y) or (x - y) mod p_448 including the in-place forms;
+// x and y must not overlap b2,...,b11
+
+int p448_simple_check_xy(const char *name,
+                         void (*f)(uint64_t *z, const uint64_t *x,
+                                   const uint64_t *y),
+                         int sub,uint64_t *x,uint64_t *y)
+{ uint64_t k = 7;
+  p448_simple_reference(b5,1,x,1,y,sub,sub);
+  f(b2,x,y);
+  reference_copy(k,b6,k,x); f(b6,b6,y);
+  reference_copy(k,b7,k,y); f(b7,x,b7);
+  if (reference_compare(k,b2,k,b5) != 0 ||
+      reference_compare(k,b6,k,b5) != 0 ||
+      reference_compare(k,b7,k,b5) != 0)
+   { printf("### Disparity: [size %4"PRIu64"] "
+            "...0x%016"PRIx64" %s ...0x%016"PRIx64" mod ....0x%016"PRIx64" = "
+            "...0x%016"PRIx64" (z = x ...0x%016"PRIx64", z = y ...0x%016"PRIx64") "
+            "not ...0x%016"PRIx64"\n",
+            k,x[0],(sub ? "-" : "+"),y[0],p_448[0],b2[0],b6[0],b7[0],b5[0]);
+     return 1;
+   }
+  p448_simple_reference(b5,1,x,1,x,sub,sub);
+  reference_copy(k,b6,k,x); f(b6,b6,b6);
+  if (reference_compare(k,b6,k,b5) != 0)
+   { printf("### Disparity: [size %4"PRIu64"] "
+            "...0x%016"PRIx64" %s ...0x%016"PRIx64" mod ....0x%016"PRIx64" = "
+            "...0x%016"PRIx64" (z = x = y) not ...0x%016"PRIx64"\n",
+            k,x[0],(sub ? "-" : "+"),x[0],p_448[0],b6[0],b5[0]);
+     return 1;
+   }
+  else if (VERBOSE)
+   { printf("OK: [size %4"PRIu64"] "
+            "...0x%016"PRIx64" %s ...0x%016"PRIx64" mod ....0x%016"PRIx64" = "
+            "...0x%016"PRIx64"\n",
+            k,x[0],(sub ? "-" : "+"),y[0],p_448[0],b2[0]);
+   }
+  return 0;
+}
+
+int test_p448_simple_xy(const char *name,
+                        void (*f)(uint64_t *z, const uint64_t *x,
+                                  const uint64_t *y),
+                        int sub)
+{ uint64_t i, j;
+  printf("Testing %s with %d cases\n",name,
+         (int) (P448_SIMPLE_REDUCED * P448_SIMPLE_REDUCED) + tests);
+  for (i = 0; i < P448_SIMPLE_REDUCED; ++i)
+    for (j = 0; j < P448_SIMPLE_REDUCED; ++j)
+      if (p448_simple_check_xy(name,f,sub,p448_simple_edges[i],
+                               p448_simple_edges[j])) return 1;
+  for (i = 0; i < tests; ++i)
+   { p448_simple_testvalue(b0,1);
+     p448_simple_testvalue(b1,1);
+     if (p448_simple_check_xy(name,f,sub,b0,b1)) return 1;
+   }
+  printf("All OK\n");
+  return 0;
+}
+
+// Check f(z,c,x) or f(z,x) against the reference including the in-place
+// form, for the operations "z := c * x" (cmul), "z := +/- x" (optneg),
+// "z := m * x" for fixed m (mod, double, triple), "z := -x" (neg) and
+// "z := x / 2" (half). The value x must not overlap b2,...,b11.
+
+#define P448_KIND_CMUL 0
+#define P448_KIND_OPTNEG 1
+#define P448_KIND_MUL 2
+#define P448_KIND_NEG 3
+#define P448_KIND_HALF 4
+
+int p448_simple_check_x(const char *name,int kind,
+                        void (*f2)(uint64_t *z, uint64_t c, const uint64_t *x),
+                        void (*f1)(uint64_t *z, const uint64_t *x),
+                        uint64_t c,uint64_t *x)
+{ uint64_t k = 7;
+  switch (kind)
+   { case P448_KIND_CMUL:
+       p448_simple_reference(b5,c,x,0,x,0,0);
+       break;
+     case P448_KIND_OPTNEG:
+       p448_simple_reference(b5,(c == 0),x,(c != 0),x,1,(c != 0));
+       break;
+     case P448_KIND_MUL:
+       p448_simple_reference(b5,c,x,0,x,0,0);
+       break;
+     case P448_KIND_NEG:
+       p448_simple_reference(b5,0,x,1,x,1,1);
+       break;
+     default:
+       // The answer is x / 2 if x is even, otherwise (x + p_448) / 2
+       reference_copy(k+1,b9,k,x);
+       if (x[0] & 1)
+        { reference_copy(k+1,b10,k,p_448);
+          reference_adc(k+1,b9,k+1,b9,k+1,b10,0);
+        }
+       reference_shr_samelen(k+1,b9,b9,0);
+       reference_copy(k,b5,k+1,b9);
+   }
+
+  if (kind == P448_KIND_CMUL || kind == P448_KIND_OPTNEG)
+   { f2(b2,c,x);
+     reference_copy(k,b6,k,x); f2(b6,c,b6);
+   }
+  else
+   { f1(b2,x);
+     reference_copy(k,b6,k,x); f1(b6,b6);
+   }
+
+  if (reference_compare(k,b2,k,b5) != 0 ||
+      reference_compare(k,b6,k,b5) != 0)
+   { printf("### Disparity: [size %4"PRIu64"] %s "
+            "0x%016"PRIx64", ...0x%016"PRIx64" mod ....0x%016"PRIx64" = "
+            "...0x%016"PRIx64" (z = x ...0x%016"PRIx64") "
+            "not ...0x%016"PRIx64"\n",
+            k,name,c,x[0],p_448[0],b2[0],b6[0],b5[0]);
+     return 1;
+   }
+  else if (VERBOSE)
+   { printf("OK: [size %4"PRIu64"] %s "
+            "0x%016"PRIx64", ...0x%016"PRIx64" mod ....0x%016"PRIx64" = "
+            "...0x%016"PRIx64"\n",
+            k,name,c,x[0],p_448[0],b2[0]);
+   }
+  return 0;
+}
+
+// For kind P448_KIND_MUL the multiplier m is fixed; for P448_KIND_CMUL and
+// P448_KIND_OPTNEG it is chosen at random, also from p448_simple_words.
+
+int test_p448_simple_x(const char *name,int kind,int reduced,
+                       void (*f2)(uint64_t *z, uint64_t c, const uint64_t *x),
+                       void (*f1)(uint64_t *z, const uint64_t *x),
+                       uint64_t m)
+{ uint64_t i, j, n, w;
+  n = reduced ? P448_SIMPLE_REDUCED : P448_SIMPLE_EDGES;
+  // Negation also allows x = p_448, the first unreduced edge value
+  if (kind == P448_KIND_NEG) n = P448_SIMPLE_REDUCED + 1;
+  w = (kind == P448_KIND_CMUL || kind == P448_KIND_OPTNEG) ?
+      P448_SIMPLE_WORDS : 1;
+  printf("Testing %s with %d cases\n",name,(int) (n * w) + tests);
+  for (i = 0; i < n; ++i)
+    for (j = 0; j < w; ++j)
+      if (p448_simple_check_x(name,kind,f2,f1,
+                              (w == 1 ? m : p448_simple_words[j]),
+                              p448_simple_edges[i])) return 1;
+  for (i = 0; i < tests; ++i)
+   { p448_simple_testvalue(b0,reduced);
+     if (kind == P448_KIND_NEG && (rand() & 31) == 0)
+       reference_copy(7,b0,7,p_448);
+     if (p448_simple_check_x(name,kind,f2,f1,
+                             (w == 1 ? m : p448_simple_word()),b0))
+       return 1;
+   }
+  printf("All OK\n");
+  return 0;
+}
+
+int test_bignum_add_p448(void)
+{
+#ifdef __x86_64__
+  return test_p448_simple_xy("bignum_add_p448",bignum_add_p448,0);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_cmul_p448(void)
+{
+#ifdef __x86_64__
+  return test_p448_simple_x("bignum_cmul_p448",P448_KIND_CMUL,0,
+                            bignum_cmul_p448,NULL,0);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_cmul_p448_alt(void)
+{
+#ifdef __x86_64__
+  return test_p448_simple_x("bignum_cmul_p448_alt",P448_KIND_CMUL,0,
+                            bignum_cmul_p448_alt,NULL,0);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_double_p448(void)
+{
+#ifdef __x86_64__
+  return test_p448_simple_x("bignum_double_p448",P448_KIND_MUL,1,
+                            NULL,bignum_double_p448,2);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_half_p448(void)
+{
+#ifdef __x86_64__
+  return test_p448_simple_x("bignum_half_p448",P448_KIND_HALF,1,
+                            NULL,bignum_half_p448,0);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_mod_p448_7(void)
+{
+#ifdef __x86_64__
+  return test_p448_simple_x("bignum_mod_p448_7",P448_KIND_MUL,0,
+                            NULL,bignum_mod_p448_7,1);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_neg_p448(void)
+{
+#ifdef __x86_64__
+  return test_p448_simple_x("bignum_neg_p448",P448_KIND_NEG,1,
+                            NULL,bignum_neg_p448,0);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_optneg_p448(void)
+{
+#ifdef __x86_64__
+  return test_p448_simple_x("bignum_optneg_p448",P448_KIND_OPTNEG,1,
+                            bignum_optneg_p448,NULL,0);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_sub_p448(void)
+{
+#ifdef __x86_64__
+  return test_p448_simple_xy("bignum_sub_p448",bignum_sub_p448,1);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_triple_p448(void)
+{
+#ifdef __x86_64__
+  return test_p448_simple_x("bignum_triple_p448",P448_KIND_MUL,0,
+                            NULL,bignum_triple_p448,3);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_triple_p448_alt(void)
+{
+#ifdef __x86_64__
+  return test_p448_simple_x("bignum_triple_p448_alt",P448_KIND_MUL,0,
+                            NULL,bignum_triple_p448_alt,3);
+#else
+  return 0;
+#endif
+}
+
 int test_bignum_add_p521(void)
 { uint64_t i, k;
   printf("Testing bignum_add_p521 with %d cases\n",tests);
@@ -20713,6 +21171,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_add_p256",test_bignum_add_p256);
   functionaltest(all,"bignum_add_p256k1",test_bignum_add_p256k1);
   functionaltest(all,"bignum_add_p384",test_bignum_add_p384);
+  functionaltest(!arm,"bignum_add_p448",test_bignum_add_p448);
   functionaltest(all,"bignum_add_p521",test_bignum_add_p521);
   functionaltest(all,"bignum_add_sm2",test_bignum_add_sm2);
   functionaltest(all,"bignum_amontifier",test_bignum_amontifier);
@@ -20739,6 +21198,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_cmul_p256k1_alt",test_bignum_cmul_p256k1_alt);
   functionaltest(bmi,"bignum_cmul_p384",test_bignum_cmul_p384);
   functionaltest(all,"bignum_cmul_p384_alt",test_bignum_cmul_p384_alt);
+  functionaltest(!arm && bmi,"bignum_cmul_p448",test_bignum_cmul_p448);
+  functionaltest(!arm,"bignum_cmul_p448_alt",test_bignum_cmul_p448_alt);
   functionaltest(bmi,"bignum_cmul_p521",test_bignum_cmul_p521);
   functionaltest(all,"bignum_cmul_p521_alt",test_bignum_cmul_p521_alt);
   functionaltest(bmi,"bignum_cmul_sm2",test_bignum_cmul_sm2);
@@ -20770,6 +21231,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_double_p256",test_bignum_double_p256);
   functionaltest(all,"bignum_double_p256k1",test_bignum_double_p256k1);
   functionaltest(all,"bignum_double_p384",test_bignum_double_p384);
+  functionaltest(!arm,"bignum_double_p448",test_bignum_double_p448);
   functionaltest(all,"bignum_double_p521",test_bignum_double_p521);
   functionaltest(all,"bignum_double_sm2",test_bignum_double_sm2);
   functionaltest(all,"bignum_emontredc",test_bignum_emontredc);
@@ -20786,6 +21248,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_half_p256",test_bignum_half_p256);
   functionaltest(all,"bignum_half_p256k1",test_bignum_half_p256k1);
   functionaltest(all,"bignum_half_p384",test_bignum_half_p384);
+  functionaltest(!arm,"bignum_half_p448",test_bignum_half_p448);
   functionaltest(all,"bignum_half_p521",test_bignum_half_p521);
   functionaltest(all,"bignum_half_sm2",test_bignum_half_sm2);
   functionaltest(all,"bignum_inv_p25519",test_bignum_inv_p25519);
@@ -20832,6 +21295,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_mod_p256k1_4",test_bignum_mod_p256k1_4);
   functionaltest(bmi,"bignum_mod_p384",test_bignum_mod_p384);
   functionaltest(all,"bignum_mod_p384_6",test_bignum_mod_p384_6);
+  functionaltest(!arm,"bignum_mod_p448_7",test_bignum_mod_p448_7);
   functionaltest(all,"bignum_mod_p384_alt",test_bignum_mod_p384_alt);
   functionaltest(all,"bignum_mod_p521_9",test_bignum_mod_p521_9);
   functionaltest(all,"bignum_mod_sm2",test_bignum_mod_sm2);
@@ -20896,6 +21360,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_neg_p256",test_bignum_neg_p256);
   functionaltest(all,"bignum_neg_p256k1",test_bignum_neg_p256k1);
   functionaltest(all,"bignum_neg_p384",test_bignum_neg_p384);
+  functionaltest(!arm,"bignum_neg_p448",test_bignum_neg_p448);
   functionaltest(all,"bignum_neg_p521",test_bignum_neg_p521);
   functionaltest(all,"bignum_neg_sm2",test_bignum_neg_sm2);
   functionaltest(all,"bignum_negmodinv",test_bignum_negmodinv);
@@ -20911,6 +21376,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_optneg_p256",test_bignum_optneg_p256);
   functionaltest(all,"bignum_optneg_p256k1",test_bignum_optneg_p256k1);
   functionaltest(all,"bignum_optneg_p384",test_bignum_optneg_p384);
+  functionaltest(!arm,"bignum_optneg_p448",test_bignum_optneg_p448);
   functionaltest(all,"bignum_optneg_p521",test_bignum_optneg_p521);
   functionaltest(all,"bignum_optneg_sm2",test_bignum_optneg_sm2);
   functionaltest(all,"bignum_optsub",test_bignum_optsub);
@@ -20942,6 +21408,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_sub_p256",test_bignum_sub_p256);
   functionaltest(all,"bignum_sub_p256k1",test_bignum_sub_p256k1);
   functionaltest(all,"bignum_sub_p384",test_bignum_sub_p384);
+  functionaltest(!arm,"bignum_sub_p448",test_bignum_sub_p448);
   functionaltest(all,"bignum_sub_p521",test_bignum_sub_p521);
   functionaltest(all,"bignum_sub_sm2",test_bignum_sub_sm2);
   functionaltest(all,"bignum_tobebytes_4",test_bignum_tobebytes_4);
@@ -20963,6 +21430,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_triple_p256k1_alt",test_bignum_triple_p256k1_alt);
   functionaltest(bmi,"bignum_triple_p384",test_bignum_triple_p384);
   functionaltest(all,"bignum_triple_p384_alt",test_bignum_triple_p384_alt);
+  functionaltest(!arm && bmi,"bignum_triple_p448",test_bignum_triple_p448);
+  functionaltest(!arm,"bignum_triple_p448_alt",test_bignum_triple_p448_alt);
   functionaltest(bmi,"bignum_triple_p521",test_bignum_triple_p521);
   functionaltest(all,"bignum_triple_p521_alt",test_bignum_triple_p521_alt);
   functionaltest(bmi,"bignum_triple_sm2",test_bignum_triple_sm2);
