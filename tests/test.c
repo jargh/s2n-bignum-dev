@@ -241,6 +241,16 @@ static uint64_t gen_p384[12] =
    UINT64_C(0x5d9e98bf9292dc29), UINT64_C(0x3617de4a96262c6f)
  };
 
+uint64_t p_448[7] =
+ { UINT64_C(0xffffffffffffffff),
+   UINT64_C(0xffffffffffffffff),
+   UINT64_C(0xffffffffffffffff),
+   UINT64_C(0xfffffffeffffffff),
+   UINT64_C(0xffffffffffffffff),
+   UINT64_C(0xffffffffffffffff),
+   UINT64_C(0xffffffffffffffff)
+ };
+
 uint64_t p_521[9] =
  { UINT64_C(0xffffffffffffffff),
    UINT64_C(0xffffffffffffffff),
@@ -9626,6 +9636,202 @@ int test_bignum_mul_p384_alt(void) {
                                        bignum_mul_p384_alt);
 }
 
+// The p_448 field multiplication and squaring only exist on x86 for now.
+// Their inputs need not be reduced: they may be any 7-word values. Besides
+// random and sparse inputs, all the following edge-case values (all pairs
+// of them for the multiplication) are tried, and every case is also run in
+// place (z = x and z = y, and for the multiplication also z = x = y).
+
+static uint64_t p448_mulsqr_edges[16][7] =
+ { // 0
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // 1
+   { UINT64_C(0x0000000000000001), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // 2
+   { UINT64_C(0x0000000000000002), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // p_448 - 1
+   { UINT64_C(0xfffffffffffffffe), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xfffffffeffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // p_448
+   { UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xfffffffeffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // p_448 + 1
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0xffffffff00000000),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // p_448 + 2
+   { UINT64_C(0x0000000000000001), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0xffffffff00000000),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // 2^448 - 2
+   { UINT64_C(0xfffffffffffffffe), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // 2^448 - 1
+   { UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // 2^224 - 1
+   { UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0x00000000ffffffff),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // 2^224
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000100000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // 2^224 + 1
+   { UINT64_C(0x0000000000000001), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000100000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000) },
+   // 2^447
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x8000000000000000) },
+   // 2 * p_448 - 2^448
+   { UINT64_C(0xfffffffffffffffe), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xfffffffdffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) },
+   // (p_448 - 1) / 2
+   { UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffff7fffffff),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0x7fffffffffffffff) },
+   // 2^448 - 2^256 - 2^192
+   { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000),
+     UINT64_C(0x0000000000000000), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xfffffffffffffffe), UINT64_C(0xffffffffffffffff),
+     UINT64_C(0xffffffffffffffff) }
+ };
+
+#define P448_MULSQR_EDGES (sizeof(p448_mulsqr_edges) / sizeof(p448_mulsqr_edges[0]))
+
+// Fill x[7] with a test value: an edge case, a sparse or a random value
+
+void p448_mulsqr_testvalue(uint64_t *x)
+{ uint64_t r = (unsigned) rand() % 8;
+  if (r == 0)
+    reference_copy(7,x,7,p448_mulsqr_edges[(unsigned) rand() % P448_MULSQR_EDGES]);
+  else if (r <= 2)
+    random_sparse_bignum(7,x);
+  else
+    random_bignum(7,x);
+}
+
+// Check f(z,x,y) = (x * y) mod p_448 against the reference, including the
+// in-place forms; x and y must not overlap b2,...,b7
+
+int p448_mul_check(const char *name,
+                   void (*f)(uint64_t *z, const uint64_t *x,
+                             const uint64_t *y),
+                   uint64_t *x,uint64_t *y)
+{ uint64_t k = 7;
+  reference_mul(2*k,b4,k,x,k,y);
+  reference_copy(2*k,b3,k,p_448);
+  reference_mod(2*k,b5,b4,b3);
+
+  f(b2,x,y);
+  reference_copy(k,b6,k,x); f(b6,b6,y);
+  reference_copy(k,b7,k,y); f(b7,x,b7);
+
+  if (reference_compare(k,b2,k,b5) != 0 ||
+      reference_compare(k,b6,k,b5) != 0 ||
+      reference_compare(k,b7,k,b5) != 0)
+   { printf("### Disparity: [size %4"PRIu64"] "
+            "...0x%016"PRIx64" * ...0x%016"PRIx64" mod ....0x%016"PRIx64" = "
+            "...0x%016"PRIx64" (z = x ...0x%016"PRIx64", z = y ...0x%016"PRIx64") "
+            "not ...0x%016"PRIx64"\n",
+            k,x[0],y[0],p_448[0],b2[0],b6[0],b7[0],b5[0]);
+     return 1;
+   }
+
+  // The squaring case x = y, also with z = x = y
+
+  reference_mul(2*k,b4,k,x,k,x);
+  reference_copy(2*k,b3,k,p_448);
+  reference_mod(2*k,b5,b4,b3);
+  f(b2,x,x);
+  reference_copy(k,b6,k,x); f(b6,b6,b6);
+
+  if (reference_compare(k,b2,k,b5) != 0 ||
+      reference_compare(k,b6,k,b5) != 0)
+   { printf("### Disparity: [size %4"PRIu64"] "
+            "...0x%016"PRIx64" * ...0x%016"PRIx64" mod ....0x%016"PRIx64" = "
+            "...0x%016"PRIx64" (z = x = y ...0x%016"PRIx64") "
+            "not ...0x%016"PRIx64"\n",
+            k,x[0],x[0],p_448[0],b2[0],b6[0],b5[0]);
+     return 1;
+   }
+  else if (VERBOSE)
+   { printf("OK: [size %4"PRIu64"] "
+            "...0x%016"PRIx64" * ...0x%016"PRIx64" mod ....0x%016"PRIx64" = "
+            "...0x%016"PRIx64"\n",
+            k,x[0],y[0],p_448[0],b2[0]);
+   }
+  return 0;
+}
+
+int test_bignum_mul_p448_specific(const char *name,
+                                  void (*f)(uint64_t *z, const uint64_t *x,
+                                            const uint64_t *y))
+{
+#ifdef __x86_64__
+  uint64_t i, j;
+  printf("Testing %s with %d cases\n",name,
+         (int) (P448_MULSQR_EDGES * P448_MULSQR_EDGES) + tests);
+  for (i = 0; i < P448_MULSQR_EDGES; ++i)
+    for (j = 0; j < P448_MULSQR_EDGES; ++j)
+      if (p448_mul_check(name,f,p448_mulsqr_edges[i],p448_mulsqr_edges[j])) return 1;
+  for (i = 0; i < tests; ++i)
+   { p448_mulsqr_testvalue(b0);
+     p448_mulsqr_testvalue(b1);
+     if (p448_mul_check(name,f,b0,b1)) return 1;
+   }
+  printf("All OK\n");
+#endif
+  return 0;
+}
+
+int test_bignum_mul_p448(void)
+{
+#ifdef __x86_64__
+  return test_bignum_mul_p448_specific("bignum_mul_p448", bignum_mul_p448);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_mul_p448_alt(void)
+{
+#ifdef __x86_64__
+  return test_bignum_mul_p448_specific("bignum_mul_p448_alt",
+                                       bignum_mul_p448_alt);
+#else
+  return 0;
+#endif
+}
+
 int test_bignum_mul_p521_specific(const char *name,
                                   void (*f)(uint64_t *z, const uint64_t *x,
                                             const uint64_t *y))
@@ -10955,6 +11161,77 @@ int test_bignum_sqr_p384(void) {
 int test_bignum_sqr_p384_alt(void) {
   return test_bignum_sqr_p384_specific("bignum_sqr_p384_alt",
                                        bignum_sqr_p384_alt);
+}
+
+// The p_448 field squaring only exists on x86 for now (see the tests of
+// bignum_mul_p448 for the test values)
+
+// Check f(z,x) = (x^2) mod p_448 against the reference, including the
+// in-place form z = x; x must not overlap b2,...,b6
+
+int p448_sqr_check(const char *name,
+                   void (*f)(uint64_t *z, const uint64_t *x),
+                   uint64_t *x)
+{ uint64_t k = 7;
+  reference_mul(2*k,b4,k,x,k,x);
+  reference_copy(2*k,b3,k,p_448);
+  reference_mod(2*k,b5,b4,b3);
+
+  f(b2,x);
+  reference_copy(k,b6,k,x); f(b6,b6);
+
+  if (reference_compare(k,b2,k,b5) != 0 ||
+      reference_compare(k,b6,k,b5) != 0)
+   { printf("### Disparity: [size %4"PRIu64"] "
+            "...0x%016"PRIx64" ^ 2 mod ....0x%016"PRIx64" = "
+            "...0x%016"PRIx64" (z = x ...0x%016"PRIx64") "
+            "not ...0x%016"PRIx64"\n",
+            k,x[0],p_448[0],b2[0],b6[0],b5[0]);
+     return 1;
+   }
+  else if (VERBOSE)
+   { printf("OK: [size %4"PRIu64"] "
+            "...0x%016"PRIx64" ^ 2 mod ....0x%016"PRIx64" = "
+            "...0x%016"PRIx64"\n",
+            k,x[0],p_448[0],b2[0]);
+   }
+  return 0;
+}
+
+int test_bignum_sqr_p448_specific(const char *name,
+                                  void (*f)(uint64_t *z, const uint64_t *x))
+{
+#ifdef __x86_64__
+  uint64_t i;
+  printf("Testing %s with %d cases\n",name,(int) P448_MULSQR_EDGES + tests);
+  for (i = 0; i < P448_MULSQR_EDGES; ++i)
+    if (p448_sqr_check(name,f,p448_mulsqr_edges[i])) return 1;
+  for (i = 0; i < tests; ++i)
+   { p448_mulsqr_testvalue(b0);
+     if (p448_sqr_check(name,f,b0)) return 1;
+   }
+  printf("All OK\n");
+#endif
+  return 0;
+}
+
+int test_bignum_sqr_p448(void)
+{
+#ifdef __x86_64__
+  return test_bignum_sqr_p448_specific("bignum_sqr_p448", bignum_sqr_p448);
+#else
+  return 0;
+#endif
+}
+
+int test_bignum_sqr_p448_alt(void)
+{
+#ifdef __x86_64__
+  return test_bignum_sqr_p448_specific("bignum_sqr_p448_alt",
+                                       bignum_sqr_p448_alt);
+#else
+  return 0;
+#endif
 }
 
 int test_bignum_sqr_p521_specific(const char *name, void (*f)(uint64_t*, const uint64_t*))
@@ -20606,6 +20883,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_mul_p256k1_alt",test_bignum_mul_p256k1_alt);
   functionaltest(bmi,"bignum_mul_p384",test_bignum_mul_p384);
   functionaltest(all,"bignum_mul_p384_alt",test_bignum_mul_p384_alt);
+  functionaltest(!arm && bmi,"bignum_mul_p448",test_bignum_mul_p448);
+  functionaltest(!arm,"bignum_mul_p448_alt",test_bignum_mul_p448_alt);
   functionaltest(bmi,"bignum_mul_p521",test_bignum_mul_p521);
   functionaltest(all,"bignum_mul_p521_alt",test_bignum_mul_p521_alt);
   functionaltest(all,"bignum_muladd10",test_bignum_muladd10);
@@ -20652,6 +20931,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_sqr_p256k1_alt",test_bignum_sqr_p256k1_alt);
   functionaltest(bmi,"bignum_sqr_p384",test_bignum_sqr_p384);
   functionaltest(all,"bignum_sqr_p384_alt",test_bignum_sqr_p384_alt);
+  functionaltest(!arm && bmi,"bignum_sqr_p448",test_bignum_sqr_p448);
+  functionaltest(!arm,"bignum_sqr_p448_alt",test_bignum_sqr_p448_alt);
   functionaltest(bmi,"bignum_sqr_p521",test_bignum_sqr_p521);
   functionaltest(all,"bignum_sqr_p521_alt",test_bignum_sqr_p521_alt);
   functionaltest(bmi,"bignum_sqrt_p25519",test_bignum_sqrt_p25519);

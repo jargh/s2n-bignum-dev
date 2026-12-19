@@ -1529,6 +1529,13 @@ void call_aes256_gcm_enc_alt_256(void) {}
 void call_aes256_gcm_enc_alt_1024(void) {}
 void call_aes256_gcm_enc_alt_4096(void) {}
 
+// The p_448 field multiplications and squarings (only on x86 for now)
+
+void call_bignum_mul_p448(void) repeat(bignum_mul_p448(b0,b1,b2))
+void call_bignum_mul_p448_alt(void) repeat(bignum_mul_p448_alt(b0,b1,b2))
+void call_bignum_sqr_p448(void) repeat(bignum_sqr_p448(b0,b1))
+void call_bignum_sqr_p448_alt(void) repeat(bignum_sqr_p448_alt(b0,b1))
+
 #else
 
 void call_mldsa_caddq(void) repeat(mldsa_caddq((int32_t*)b0))
@@ -1688,6 +1695,11 @@ void call_aes256_gcm_enc_alt_64(void) { aes_gcm_setup(14); repeat(aes256_gcm_enc
 void call_aes256_gcm_enc_alt_256(void) { aes_gcm_setup(14); repeat(aes256_gcm_enc_alt((uint8_t*)b0, 256 * 8, (uint8_t*)b2, (uint64_t*)b3, aes_iv, &aes_gcm_key, bb[0])); }
 void call_aes256_gcm_enc_alt_1024(void) { aes_gcm_setup(14); repeatfewer(10,aes256_gcm_enc_alt((uint8_t*)b0, 1024 * 8, (uint8_t*)b2, (uint64_t*)b3, aes_iv, &aes_gcm_key, bb[0])); }
 void call_aes256_gcm_enc_alt_4096(void) { aes_gcm_setup(14); repeatfewer(40,aes256_gcm_enc_alt((uint8_t*)b0, 4096 * 8, (uint8_t*)b2, (uint64_t*)b3, aes_iv, &aes_gcm_key, bb[0])); }
+
+void call_bignum_mul_p448(void) {}
+void call_bignum_mul_p448_alt(void) {}
+void call_bignum_sqr_p448(void) {}
+void call_bignum_sqr_p448_alt(void) {}
 
 #endif
 
@@ -1969,6 +1981,8 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_mul_p256k1_alt",call_bignum_mul_p256k1_alt);
   timingtest(bmi,"bignum_mul_p384",call_bignum_mul_p384);
   timingtest(all,"bignum_mul_p384_alt",call_bignum_mul_p384_alt);
+  timingtest(!arm && bmi,"bignum_mul_p448",call_bignum_mul_p448);
+  timingtest(!arm,"bignum_mul_p448_alt",call_bignum_mul_p448_alt);
   timingtest(bmi,"bignum_mul_p521",call_bignum_mul_p521);
   timingtest(all,"bignum_mul_p521_alt",call_bignum_mul_p521_alt);
   timingtest(all,"bignum_muladd10 (32 -> 32)",call_bignum_muladd10__32);
@@ -2020,6 +2034,8 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_sqr_p256k1_alt",call_bignum_sqr_p256k1_alt);
   timingtest(bmi,"bignum_sqr_p384",call_bignum_sqr_p384);
   timingtest(all,"bignum_sqr_p384_alt",call_bignum_sqr_p384_alt);
+  timingtest(!arm && bmi,"bignum_sqr_p448",call_bignum_sqr_p448);
+  timingtest(!arm,"bignum_sqr_p448_alt",call_bignum_sqr_p448_alt);
   timingtest(bmi,"bignum_sqr_p521",call_bignum_sqr_p521);
   timingtest(all,"bignum_sqr_p521_alt",call_bignum_sqr_p521_alt);
   timingtest(bmi,"bignum_sqrt_p25519",call_bignum_sqrt_p25519);

@@ -3017,6 +3017,42 @@ let subroutine_signatures = [
    ])
 );
 
+("bignum_mul_p448",
+  ([(*args*)
+     ("z", "uint64_t[static 7]", (*is const?*)"false");
+     ("x", "uint64_t[static 7]", (*is const?*)"true");
+     ("y", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "7"(* num elems *), 8(* elem bytesize *));
+    ("y", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("bignum_mul_p448_alt",
+  ([(*args*)
+     ("z", "uint64_t[static 7]", (*is const?*)"false");
+     ("x", "uint64_t[static 7]", (*is const?*)"true");
+     ("y", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "7"(* num elems *), 8(* elem bytesize *));
+    ("y", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("bignum_mul_p521",
   ([(*args*)
      ("z", "uint64_t[static 9]", (*is const?*)"false");
@@ -3788,6 +3824,38 @@ let subroutine_signatures = [
    ],
    [(* output buffers *)
     ("z", "6"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("bignum_sqr_p448",
+  ([(*args*)
+     ("z", "uint64_t[static 7]", (*is const?*)"false");
+     ("x", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("bignum_sqr_p448_alt",
+  ([(*args*)
+     ("z", "uint64_t[static 7]", (*is const?*)"false");
+     ("x", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "7"(* num elems *), 8(* elem bytesize *));
    ],
    [(* temporary buffers *)
    ])

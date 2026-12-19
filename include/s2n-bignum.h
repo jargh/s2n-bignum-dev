@@ -755,6 +755,11 @@ extern void bignum_mul_p256k1_alt (uint64_t z[S2N_BIGNUM_STATIC 4], const uint64
 extern void bignum_mul_p384 (uint64_t z[S2N_BIGNUM_STATIC 6], const uint64_t x[S2N_BIGNUM_STATIC 6], const uint64_t y[S2N_BIGNUM_STATIC 6]);
 extern void bignum_mul_p384_alt (uint64_t z[S2N_BIGNUM_STATIC 6], const uint64_t x[S2N_BIGNUM_STATIC 6], const uint64_t y[S2N_BIGNUM_STATIC 6]);
 
+// Multiply modulo p_448, z := (x * y) mod p_448
+// Inputs x[7], y[7]; output z[7]
+extern void bignum_mul_p448 (uint64_t z[S2N_BIGNUM_STATIC 7], const uint64_t x[S2N_BIGNUM_STATIC 7], const uint64_t y[S2N_BIGNUM_STATIC 7]);
+extern void bignum_mul_p448_alt (uint64_t z[S2N_BIGNUM_STATIC 7], const uint64_t x[S2N_BIGNUM_STATIC 7], const uint64_t y[S2N_BIGNUM_STATIC 7]);
+
 // Multiply modulo p_521, z := (x * y) mod p_521, assuming x and y reduced
 // Inputs x[9], y[9]; output z[9]
 extern void bignum_mul_p521 (uint64_t z[S2N_BIGNUM_STATIC 9], const uint64_t x[S2N_BIGNUM_STATIC 9], const uint64_t y[S2N_BIGNUM_STATIC 9]);
@@ -917,6 +922,11 @@ extern void bignum_sqr_p256k1_alt (uint64_t z[S2N_BIGNUM_STATIC 4], const uint64
 // Input x[6]; output z[6]
 extern void bignum_sqr_p384 (uint64_t z[S2N_BIGNUM_STATIC 6], const uint64_t x[S2N_BIGNUM_STATIC 6]);
 extern void bignum_sqr_p384_alt (uint64_t z[S2N_BIGNUM_STATIC 6], const uint64_t x[S2N_BIGNUM_STATIC 6]);
+
+// Square modulo p_448, z := (x^2) mod p_448
+// Input x[7]; output z[7]
+extern void bignum_sqr_p448 (uint64_t z[S2N_BIGNUM_STATIC 7], const uint64_t x[S2N_BIGNUM_STATIC 7]);
+extern void bignum_sqr_p448_alt (uint64_t z[S2N_BIGNUM_STATIC 7], const uint64_t x[S2N_BIGNUM_STATIC 7]);
 
 // Square modulo p_521, z := (x^2) mod p_521, assuming x reduced
 // Input x[9]; output z[9]
