@@ -405,7 +405,6 @@ onlyInX86 = [
   "mlkem_ntt_x86",
   "mlkem_intt_x86",
   "mlkem_unpack",
-  "p521_jscalarmulbase",
   "p521_jscalarmulbase_alt",
   "p521_jscalarmuldouble_VARIABLE_TIME",
   "p521_jscalarmuldouble_VARIABLE_TIME_alt",

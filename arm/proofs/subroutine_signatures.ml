@@ -6023,6 +6023,22 @@ let subroutine_signatures = [
    ])
 );
 
+("p521_jscalarmulbase",
+  ([(*args*)
+     ("res", "uint64_t[static 27]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 9]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "9"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "27"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("secp256k1_jadd",
   ([(*args*)
      ("p3", "uint64_t[static 12]", (*is const?*)"false");

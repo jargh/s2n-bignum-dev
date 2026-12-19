@@ -139,6 +139,7 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             p521/p521_jmixadd_alt.o \
             p521/p521_jscalarmul.o \
             p521/p521_jscalarmul_alt.o \
+            p521/p521_jscalarmulbase.o \
             secp256k1/secp256k1_jadd.o \
             secp256k1/secp256k1_jadd_alt.o \
             secp256k1/secp256k1_jdouble.o \
@@ -531,6 +532,12 @@ proofs/subroutine_signatures.ml: ../include/s2n-bignum.h ; cd .. && python3 tool
 P384_SCALARMULBASE_PROOF_UTILS = proofs/utils/p384_scalarmulbase_common.ml \
                                  ../common/p384_signed_comb.ml
 
+# The P-521 signed-comb fixed-base proofs share the proofs in
+# arm/proofs/utils/p521_scalarmulbase_common.ml, which loads the comb
+# mathematics in common/p521_signed_comb.ml.
+P521_SCALARMULBASE_PROOF_UTILS = proofs/utils/p521_scalarmulbase_common.ml \
+                                 ../common/p521_signed_comb.ml
+
 p256/bignum_montmul_p256.native: p256/unopt/bignum_montmul_p256_base.o
 p384/bignum_montmul_p384.native: p384/unopt/bignum_montmul_p384_base.o
 p521/bignum_montmul_p521.native: p521/unopt/bignum_montmul_p521_base.o
@@ -610,6 +617,8 @@ p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: \
 p521/p521_jadd.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
 p521/p521_jdouble.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
 p521/p521_jscalarmul.native: p521/bignum_mod_n521_9.native p521/p521_jadd.native p521/p521_jdouble.native
+p521/p521_jscalarmulbase.native: $(P521_SCALARMULBASE_PROOF_UTILS) \
+    p521/bignum_mod_n521_9.native p521/p521_jdouble.native
 p521/p521_jscalarmul_alt.native: \
     p521/bignum_mod_n521_9.native p521/bignum_mod_p521_9.native \
     p521/bignum_inv_p521.native
