@@ -381,8 +381,6 @@ onlyInX86 = [
   "bignum_mod_nsm2_alt",
   "bignum_mod_p256_alt",
   "bignum_mod_p384_alt",
-  "bignum_mul_p448",
-  "bignum_sqr_p448",
   "bignum_tomont_p256_alt",
   "bignum_tomont_p256k1_alt",
   "bignum_tomont_p384_alt",

@@ -185,9 +185,11 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              curve448/bignum_mod_n448.o \
              curve448/bignum_mod_n448_7.o \
              curve448/bignum_mod_p448_7.o \
+             curve448/bignum_mul_p448.o \
              curve448/bignum_mul_p448_alt.o \
              curve448/bignum_neg_p448.o \
              curve448/bignum_optneg_p448.o \
+             curve448/bignum_sqr_p448.o \
              curve448/bignum_sqr_p448_alt.o \
              curve448/bignum_sub_p448.o \
              curve448/bignum_triple_p448.o \

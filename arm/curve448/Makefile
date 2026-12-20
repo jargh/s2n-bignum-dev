@@ -30,9 +30,11 @@ OBJ = bignum_add_p448.o \
       bignum_mod_n448.o \
       bignum_mod_n448_7.o \
       bignum_mod_p448_7.o \
+      bignum_mul_p448.o \
       bignum_mul_p448_alt.o \
       bignum_neg_p448.o \
       bignum_optneg_p448.o \
+      bignum_sqr_p448.o \
       bignum_sqr_p448_alt.o \
       bignum_sub_p448.o \
       bignum_triple_p448.o

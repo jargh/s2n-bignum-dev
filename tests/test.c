@@ -10340,11 +10340,11 @@ int test_bignum_mul_p384_alt(void) {
                                        bignum_mul_p384_alt);
 }
 
-// The non-alt p_448 field multiplication and squaring only exist on x86
-// for now. The inputs need not be reduced: they may be any 7-word values.
-// Besides random and sparse inputs, all the following edge-case values (all
-// pairs of them for the multiplication) are tried, and every case is also
-// run in place (z = x and z = y, and for the multiplication also z = x = y).
+// The inputs of the p_448 field multiplication and squaring need not be
+// reduced: they may be any 7-word values. Besides random and sparse inputs,
+// all the following edge-case values (all pairs of them for the
+// multiplication) are tried, and every case is also run in place (z = x and
+// z = y, and for the multiplication also z = x = y).
 
 static uint64_t p448_mulsqr_edges[16][7] =
  { // 0
@@ -10515,12 +10515,7 @@ int test_bignum_mul_p448_specific(const char *name,
 }
 
 int test_bignum_mul_p448(void)
-{
-#ifdef __x86_64__
-  return test_bignum_mul_p448_specific("bignum_mul_p448", bignum_mul_p448);
-#else
-  return 0;
-#endif
+{ return test_bignum_mul_p448_specific("bignum_mul_p448", bignum_mul_p448);
 }
 
 int test_bignum_mul_p448_alt(void)
@@ -11859,8 +11854,8 @@ int test_bignum_sqr_p384_alt(void) {
                                        bignum_sqr_p384_alt);
 }
 
-// The p_448 field squaring only exists on x86 for now (see the tests of
-// bignum_mul_p448 for the test values)
+// The p_448 field squaring (see the tests of bignum_mul_p448 for the test
+// values)
 
 // Check f(z,x) = (x^2) mod p_448 against the reference, including the
 // in-place form z = x; x must not overlap b2,...,b6
@@ -11909,12 +11904,7 @@ int test_bignum_sqr_p448_specific(const char *name,
 }
 
 int test_bignum_sqr_p448(void)
-{
-#ifdef __x86_64__
-  return test_bignum_sqr_p448_specific("bignum_sqr_p448", bignum_sqr_p448);
-#else
-  return 0;
-#endif
+{ return test_bignum_sqr_p448_specific("bignum_sqr_p448", bignum_sqr_p448);
 }
 
 int test_bignum_sqr_p448_alt(void)
@@ -22085,7 +22075,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_mul_p256k1_alt",test_bignum_mul_p256k1_alt);
   functionaltest(bmi,"bignum_mul_p384",test_bignum_mul_p384);
   functionaltest(all,"bignum_mul_p384_alt",test_bignum_mul_p384_alt);
-  functionaltest(!arm && bmi,"bignum_mul_p448",test_bignum_mul_p448);
+  functionaltest(bmi,"bignum_mul_p448",test_bignum_mul_p448);
   functionaltest(all,"bignum_mul_p448_alt",test_bignum_mul_p448_alt);
   functionaltest(bmi,"bignum_mul_p521",test_bignum_mul_p521);
   functionaltest(all,"bignum_mul_p521_alt",test_bignum_mul_p521_alt);
@@ -22135,7 +22125,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_sqr_p256k1_alt",test_bignum_sqr_p256k1_alt);
   functionaltest(bmi,"bignum_sqr_p384",test_bignum_sqr_p384);
   functionaltest(all,"bignum_sqr_p384_alt",test_bignum_sqr_p384_alt);
-  functionaltest(!arm && bmi,"bignum_sqr_p448",test_bignum_sqr_p448);
+  functionaltest(bmi,"bignum_sqr_p448",test_bignum_sqr_p448);
   functionaltest(all,"bignum_sqr_p448_alt",test_bignum_sqr_p448_alt);
   functionaltest(bmi,"bignum_sqr_p521",test_bignum_sqr_p521);
   functionaltest(all,"bignum_sqr_p521_alt",test_bignum_sqr_p521_alt);
