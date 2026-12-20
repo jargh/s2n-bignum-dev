@@ -1449,6 +1449,13 @@ void call_bignum_sub_p448(void) repeat(bignum_sub_p448(b0,b1,b2))
 void call_bignum_triple_p448(void) repeat(bignum_triple_p448(b0,b1))
 void call_bignum_triple_p448_alt(void) repeat(bignum_triple_p448_alt(b0,b1))
 
+// The scalar operations modulo the edwards448 basepoint order n_448
+
+void call_bignum_madd_n448(void) repeat(bignum_madd_n448(b0,b1,b2,b3))
+void call_bignum_madd_n448_alt(void) repeat(bignum_madd_n448_alt(b0,b1,b2,b3))
+void call_bignum_mod_n448__15(void) repeat(bignum_mod_n448(b0,15,b1))
+void call_bignum_mod_n448_7(void) repeat(bignum_mod_n448_7(b0,b1))
+
 #ifdef __x86_64__
 
 static int32_t __attribute__((aligned(32))) mldsa_avx2_qdata[16] = {
@@ -1568,14 +1575,6 @@ void call_edwards448_scalarmulbase_alt(void) repeatfewer(10,edwards448_scalarmul
 
 void call_curve448_x448(void) repeatfewer(10,curve448_x448(b0,b1,b2))
 void call_curve448_x448_alt(void) repeatfewer(10,curve448_x448_alt(b0,b1,b2))
-
-// The scalar operations modulo the edwards448 basepoint order n_448
-// (only on x86 for now)
-
-void call_bignum_madd_n448(void) repeat(bignum_madd_n448(b0,b1,b2,b3))
-void call_bignum_madd_n448_alt(void) repeat(bignum_madd_n448_alt(b0,b1,b2,b3))
-void call_bignum_mod_n448__15(void) repeat(bignum_mod_n448(b0,15,b1))
-void call_bignum_mod_n448_7(void) repeat(bignum_mod_n448_7(b0,b1))
 
 #else
 
@@ -1748,11 +1747,6 @@ void call_edwards448_scalarmulbase_alt(void) {}
 
 void call_curve448_x448(void) {}
 void call_curve448_x448_alt(void) {}
-
-void call_bignum_madd_n448(void) {}
-void call_bignum_madd_n448_alt(void) {}
-void call_bignum_mod_n448__15(void) {}
-void call_bignum_mod_n448_7(void) {}
 
 #endif
 
@@ -1955,8 +1949,8 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_madd (32x32 -> 64)",call_bignum_madd__32_64);
   timingtest(bmi,"bignum_madd_n25519",call_bignum_madd_n25519);
   timingtest(all,"bignum_madd_n25519_alt",call_bignum_madd_n25519_alt);
-  timingtest(!arm && bmi,"bignum_madd_n448",call_bignum_madd_n448);
-  timingtest(!arm,"bignum_madd_n448_alt",call_bignum_madd_n448_alt);
+  timingtest(bmi,"bignum_madd_n448",call_bignum_madd_n448);
+  timingtest(all,"bignum_madd_n448_alt",call_bignum_madd_n448_alt);
   timingtest(all,"bignum_mod_m25519 (8 -> 4)",call_bignum_mod_m25519__8);
   timingtest(all,"bignum_mod_m25519_4",call_bignum_mod_m25519_4);
   timingtest(all,"bignum_mod_n25519 (8 -> 4)",call_bignum_mod_n25519__8);
@@ -1969,8 +1963,8 @@ int main(int argc, char *argv[])
   timingtest(bmi,"bignum_mod_n384 (12 -> 6)",call_bignum_mod_n384__12);
   timingtest(all,"bignum_mod_n384_alt (12 -> 6)",call_bignum_mod_n384_alt__12);
   timingtest(all,"bignum_mod_n384_6",call_bignum_mod_n384_6);
-  timingtest(!arm,"bignum_mod_n448 (15 -> 7)",call_bignum_mod_n448__15);
-  timingtest(!arm,"bignum_mod_n448_7",call_bignum_mod_n448_7);
+  timingtest(all,"bignum_mod_n448 (15 -> 7)",call_bignum_mod_n448__15);
+  timingtest(all,"bignum_mod_n448_7",call_bignum_mod_n448_7);
   timingtest(bmi,"bignum_mod_n521_9",call_bignum_mod_n521_9);
   timingtest(all,"bignum_mod_n521_9_alt",call_bignum_mod_n521_9_alt);
   timingtest(bmi,"bignum_mod_nsm2 (8 -> 4)",call_bignum_mod_nsm2__8);

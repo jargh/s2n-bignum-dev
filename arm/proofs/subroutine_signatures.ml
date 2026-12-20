@@ -1944,6 +1944,26 @@ let subroutine_signatures = [
    ])
 );
 
+("bignum_madd_n448",
+  ([(*args*)
+     ("z", "uint64_t[static 7]", (*is const?*)"false");
+     ("x", "uint64_t[static 7]", (*is const?*)"true");
+     ("y", "uint64_t[static 7]", (*is const?*)"true");
+     ("c", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "7"(* num elems *), 8(* elem bytesize *));
+    ("y", "7"(* num elems *), 8(* elem bytesize *));
+    ("c", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("bignum_mod_m25519",
   ([(*args*)
      ("z", "uint64_t[static 4]", (*is const?*)"false");
@@ -2104,6 +2124,39 @@ let subroutine_signatures = [
    ],
    [(* output buffers *)
     ("z", "6"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("bignum_mod_n448",
+  ([(*args*)
+     ("z", "uint64_t[static 7]", (*is const?*)"false");
+     ("k", "uint64_t", (*is const?*)"false");
+     ("x", "uint64_t*", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "k"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("bignum_mod_n448_7",
+  ([(*args*)
+     ("z", "uint64_t[static 7]", (*is const?*)"false");
+     ("x", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "7"(* num elems *), 8(* elem bytesize *));
    ],
    [(* temporary buffers *)
    ])

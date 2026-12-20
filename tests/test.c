@@ -8393,27 +8393,18 @@ int test_bignum_madd_n448_specific(const char *name,
 
 int test_bignum_madd_n448(void)
 {
-#ifdef __x86_64__
   return test_bignum_madd_n448_specific("bignum_madd_n448",
                                         bignum_madd_n448);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_madd_n448_alt(void)
 {
-#ifdef __x86_64__
   return test_bignum_madd_n448_specific("bignum_madd_n448_alt",
                                         bignum_madd_n448_alt);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_mod_n448(void)
 {
-#ifdef __x86_64__
   uint64_t t, k, kk;
   printf("Testing bignum_mod_n448 with %d cases\n",tests);
   for (t = 0; t < tests; ++t)
@@ -8446,14 +8437,10 @@ int test_bignum_mod_n448(void)
    }
   printf("All OK\n");
   return 0;
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_mod_n448_7(void)
 {
-#ifdef __x86_64__
   uint64_t t, k = 7;
   printf("Testing bignum_mod_n448_7 with %d cases\n",tests);
   for (t = 0; t < tests; ++t)
@@ -8479,9 +8466,6 @@ int test_bignum_mod_n448_7(void)
    }
   printf("All OK\n");
   return 0;
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_mod_n521_9(void)
@@ -22020,8 +22004,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_madd",test_bignum_madd);
   functionaltest(bmi,"bignum_madd_n25519",test_bignum_madd_n25519);
   functionaltest(all,"bignum_madd_n25519_alt",test_bignum_madd_n25519_alt);
-  functionaltest(!arm && bmi,"bignum_madd_n448",test_bignum_madd_n448);
-  functionaltest(!arm,"bignum_madd_n448_alt",test_bignum_madd_n448_alt);
+  functionaltest(bmi,"bignum_madd_n448",test_bignum_madd_n448);
+  functionaltest(all,"bignum_madd_n448_alt",test_bignum_madd_n448_alt);
   functionaltest(all,"bignum_mod_m25519",test_bignum_mod_m25519);
   functionaltest(all,"bignum_mod_m25519_4",test_bignum_mod_m25519_4);
   functionaltest(all,"bignum_mod_n25519",test_bignum_mod_n25519);
@@ -22033,8 +22017,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_mod_n256k1_4",test_bignum_mod_n256k1_4);
   functionaltest(bmi,"bignum_mod_n384",test_bignum_mod_n384);
   functionaltest(all,"bignum_mod_n384_6",test_bignum_mod_n384_6);
-  functionaltest(!arm,"bignum_mod_n448",test_bignum_mod_n448);
-  functionaltest(!arm,"bignum_mod_n448_7",test_bignum_mod_n448_7);
+  functionaltest(all,"bignum_mod_n448",test_bignum_mod_n448);
+  functionaltest(all,"bignum_mod_n448_7",test_bignum_mod_n448_7);
   functionaltest(all,"bignum_mod_n384_alt",test_bignum_mod_n384_alt);
   functionaltest(bmi,"bignum_mod_n521_9",test_bignum_mod_n521_9);
   functionaltest(all,"bignum_mod_n521_9_alt",test_bignum_mod_n521_9_alt);
