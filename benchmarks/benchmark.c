@@ -883,6 +883,8 @@ void call_bignum_montinv_p256(void) repeat(bignum_montinv_p256(b0,b1))
 void call_bignum_inv_p384(void) repeat(bignum_inv_p384(b0,b1))
 void call_bignum_montinv_p384(void) repeat(bignum_montinv_p384(b0,b1))
 
+void call_bignum_inv_p448(void) repeat(bignum_inv_p448(b0,b1))
+
 void call_bignum_inv_p521(void) repeat(bignum_inv_p521(b0,b1))
 
 void call_bignum_inv_sm2(void) repeat(bignum_inv_sm2(b0,b1))
@@ -1553,9 +1555,8 @@ void call_aes256_gcm_enc_alt_4096(void) {}
 void call_bignum_mul_p448(void) repeat(bignum_mul_p448(b0,b1,b2))
 void call_bignum_sqr_p448(void) repeat(bignum_sqr_p448(b0,b1))
 
-// The p_448 field inverse (only on x86 for now)
-
-void call_bignum_inv_p448(void) repeat(bignum_inv_p448(b0,b1))
+// The basepoint scalar multiplications for curve448 and edwards448
+// (only on x86 for now)
 
 void call_curve448_x448base(void) repeatfewer(10,curve448_x448base(b0,b1))
 void call_curve448_x448base_alt(void) repeatfewer(10,curve448_x448base_alt(b0,b1))
@@ -1738,8 +1739,6 @@ void call_aes256_gcm_enc_alt_4096(void) { aes_gcm_setup(14); repeatfewer(40,aes2
 
 void call_bignum_mul_p448(void) {}
 void call_bignum_sqr_p448(void) {}
-
-void call_bignum_inv_p448(void) {}
 
 void call_curve448_x448base(void) {}
 void call_curve448_x448base_alt(void) {}
@@ -1935,7 +1934,7 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_inv_p25519",call_bignum_inv_p25519);
   timingtest(all,"bignum_inv_p256",call_bignum_inv_p256);
   timingtest(all,"bignum_inv_p384",call_bignum_inv_p384);
-  timingtest(!arm,"bignum_inv_p448",call_bignum_inv_p448);
+  timingtest(all,"bignum_inv_p448",call_bignum_inv_p448);
   timingtest(all,"bignum_inv_p521",call_bignum_inv_p521);
   timingtest(all,"bignum_inv_sm2",call_bignum_inv_sm2);
   timingtest(bmi,"bignum_invsqrt_p25519",call_bignum_invsqrt_p25519);
