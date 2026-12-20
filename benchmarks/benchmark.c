@@ -1433,6 +1433,20 @@ void call_sm2_montjmixadd_alt(void) repeat(sm2_montjmixadd_alt(b1,b2,b3))
 void call_sm2_montjscalarmul(void) repeatfewer(10,sm2_montjscalarmul(b1,b2,b3))
 void call_sm2_montjscalarmul_alt(void) repeatfewer(10,sm2_montjscalarmul_alt(b1,b2,b3))
 
+// The simple p_448 field operations
+
+void call_bignum_add_p448(void) repeat(bignum_add_p448(b0,b1,b2))
+void call_bignum_cmul_p448(void) repeat(bignum_cmul_p448(b0,b1[0],b2))
+void call_bignum_cmul_p448_alt(void) repeat(bignum_cmul_p448_alt(b0,b1[0],b2))
+void call_bignum_double_p448(void) repeat(bignum_double_p448(b0,b1))
+void call_bignum_half_p448(void) repeat(bignum_half_p448(b0,b1))
+void call_bignum_mod_p448_7(void) repeat(bignum_mod_p448_7(b0,b1))
+void call_bignum_neg_p448(void) repeat(bignum_neg_p448(b0,b1))
+void call_bignum_optneg_p448(void) repeat(bignum_optneg_p448(b0,b1[0],b2))
+void call_bignum_sub_p448(void) repeat(bignum_sub_p448(b0,b1,b2))
+void call_bignum_triple_p448(void) repeat(bignum_triple_p448(b0,b1))
+void call_bignum_triple_p448_alt(void) repeat(bignum_triple_p448_alt(b0,b1))
+
 #ifdef __x86_64__
 
 static int32_t __attribute__((aligned(32))) mldsa_avx2_qdata[16] = {
@@ -1538,20 +1552,6 @@ void call_aes256_gcm_enc_alt_4096(void) {}
 
 void call_bignum_mul_p448(void) repeat(bignum_mul_p448(b0,b1,b2))
 void call_bignum_sqr_p448(void) repeat(bignum_sqr_p448(b0,b1))
-
-// The simple p_448 field operations (only on x86 for now)
-
-void call_bignum_add_p448(void) repeat(bignum_add_p448(b0,b1,b2))
-void call_bignum_cmul_p448(void) repeat(bignum_cmul_p448(b0,b1[0],b2))
-void call_bignum_cmul_p448_alt(void) repeat(bignum_cmul_p448_alt(b0,b1[0],b2))
-void call_bignum_double_p448(void) repeat(bignum_double_p448(b0,b1))
-void call_bignum_half_p448(void) repeat(bignum_half_p448(b0,b1))
-void call_bignum_mod_p448_7(void) repeat(bignum_mod_p448_7(b0,b1))
-void call_bignum_neg_p448(void) repeat(bignum_neg_p448(b0,b1))
-void call_bignum_optneg_p448(void) repeat(bignum_optneg_p448(b0,b1[0],b2))
-void call_bignum_sub_p448(void) repeat(bignum_sub_p448(b0,b1,b2))
-void call_bignum_triple_p448(void) repeat(bignum_triple_p448(b0,b1))
-void call_bignum_triple_p448_alt(void) repeat(bignum_triple_p448_alt(b0,b1))
 
 // The p_448 field inverse (only on x86 for now)
 
@@ -1739,18 +1739,6 @@ void call_aes256_gcm_enc_alt_4096(void) { aes_gcm_setup(14); repeatfewer(40,aes2
 void call_bignum_mul_p448(void) {}
 void call_bignum_sqr_p448(void) {}
 
-void call_bignum_add_p448(void) {}
-void call_bignum_cmul_p448(void) {}
-void call_bignum_cmul_p448_alt(void) {}
-void call_bignum_double_p448(void) {}
-void call_bignum_half_p448(void) {}
-void call_bignum_mod_p448_7(void) {}
-void call_bignum_neg_p448(void) {}
-void call_bignum_optneg_p448(void) {}
-void call_bignum_sub_p448(void) {}
-void call_bignum_triple_p448(void) {}
-void call_bignum_triple_p448_alt(void) {}
-
 void call_bignum_inv_p448(void) {}
 
 void call_curve448_x448base(void) {}
@@ -1837,7 +1825,7 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_add_p256",call_bignum_add_p256);
   timingtest(all,"bignum_add_p256k1",call_bignum_add_p256k1);
   timingtest(all,"bignum_add_p384",call_bignum_add_p384);
-  timingtest(!arm,"bignum_add_p448",call_bignum_add_p448);
+  timingtest(all,"bignum_add_p448",call_bignum_add_p448);
   timingtest(all,"bignum_add_p521",call_bignum_add_p521);
   timingtest(all,"bignum_add_sm2",call_bignum_add_sm2);
   timingtest(all,"bignum_amontifier (32)",call_bignum_amontifier__32);
@@ -1876,8 +1864,8 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_cmul_p256k1_alt",call_bignum_cmul_p256k1_alt);
   timingtest(bmi,"bignum_cmul_p384",call_bignum_cmul_p384);
   timingtest(all,"bignum_cmul_p384_alt",call_bignum_cmul_p384_alt);
-  timingtest(!arm && bmi,"bignum_cmul_p448",call_bignum_cmul_p448);
-  timingtest(!arm,"bignum_cmul_p448_alt",call_bignum_cmul_p448_alt);
+  timingtest(bmi,"bignum_cmul_p448",call_bignum_cmul_p448);
+  timingtest(all,"bignum_cmul_p448_alt",call_bignum_cmul_p448_alt);
   timingtest(bmi,"bignum_cmul_p521",call_bignum_cmul_p521);
   timingtest(all,"bignum_cmul_p521_alt",call_bignum_cmul_p521_alt);
   timingtest(bmi,"bignum_cmul_sm2",call_bignum_cmul_sm2);
@@ -1920,7 +1908,7 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_double_p256",call_bignum_double_p256);
   timingtest(all,"bignum_double_p256k1",call_bignum_double_p256k1);
   timingtest(all,"bignum_double_p384",call_bignum_double_p384);
-  timingtest(!arm,"bignum_double_p448",call_bignum_double_p448);
+  timingtest(all,"bignum_double_p448",call_bignum_double_p448);
   timingtest(all,"bignum_double_p521",call_bignum_double_p521);
   timingtest(all,"bignum_double_sm2",call_bignum_double_sm2);
   timingtest(all,"bignum_emontredc (8 -> 4)",call_bignum_emontredc__4);
@@ -1941,7 +1929,7 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_half_p256",call_bignum_half_p256);
   timingtest(all,"bignum_half_p256k1",call_bignum_half_p256k1);
   timingtest(all,"bignum_half_p384",call_bignum_half_p384);
-  timingtest(!arm,"bignum_half_p448",call_bignum_half_p448);
+  timingtest(all,"bignum_half_p448",call_bignum_half_p448);
   timingtest(all,"bignum_half_p521",call_bignum_half_p521);
   timingtest(all,"bignum_half_sm2",call_bignum_half_sm2);
   timingtest(all,"bignum_inv_p25519",call_bignum_inv_p25519);
@@ -1998,7 +1986,7 @@ int main(int argc, char *argv[])
   timingtest(bmi,"bignum_mod_p384 (12 -> 6)",call_bignum_mod_p384__12);
   timingtest(all,"bignum_mod_p384_alt (12 -> 6)",call_bignum_mod_p384_alt__12);
   timingtest(all,"bignum_mod_p384_6",call_bignum_mod_p384_6);
-  timingtest(!arm,"bignum_mod_p448_7",call_bignum_mod_p448_7);
+  timingtest(all,"bignum_mod_p448_7",call_bignum_mod_p448_7);
   timingtest(all,"bignum_mod_p521_9",call_bignum_mod_p521_9);
   timingtest(all,"bignum_mod_sm2 (8 -> 4)",call_bignum_mod_sm2__8);
   timingtest(all,"bignum_mod_sm2_4",call_bignum_mod_sm2_4);
@@ -2073,7 +2061,7 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_neg_p256",call_bignum_neg_p256);
   timingtest(all,"bignum_neg_p256k1",call_bignum_neg_p256k1);
   timingtest(all,"bignum_neg_p384",call_bignum_neg_p384);
-  timingtest(!arm,"bignum_neg_p448",call_bignum_neg_p448);
+  timingtest(all,"bignum_neg_p448",call_bignum_neg_p448);
   timingtest(all,"bignum_neg_p521",call_bignum_neg_p521);
   timingtest(all,"bignum_neg_sm2",call_bignum_neg_sm2);
   timingtest(all,"bignum_negmodinv (32)" ,call_bignum_negmodinv__32);
@@ -2089,7 +2077,7 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_optneg_p256",call_bignum_optneg_p256);
   timingtest(all,"bignum_optneg_p256k1",call_bignum_optneg_p256k1);
   timingtest(all,"bignum_optneg_p384",call_bignum_optneg_p384);
-  timingtest(!arm,"bignum_optneg_p448",call_bignum_optneg_p448);
+  timingtest(all,"bignum_optneg_p448",call_bignum_optneg_p448);
   timingtest(all,"bignum_optneg_p521",call_bignum_optneg_p521);
   timingtest(all,"bignum_optneg_sm2",call_bignum_optneg_sm2);
   timingtest(all,"bignum_optsub (32x32 -> 32)",call_bignum_optsub__32);
@@ -2127,7 +2115,7 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_sub_p256",call_bignum_sub_p256);
   timingtest(all,"bignum_sub_p256k1",call_bignum_sub_p256k1);
   timingtest(all,"bignum_sub_p384",call_bignum_sub_p384);
-  timingtest(!arm,"bignum_sub_p448",call_bignum_sub_p448);
+  timingtest(all,"bignum_sub_p448",call_bignum_sub_p448);
   timingtest(all,"bignum_sub_p521",call_bignum_sub_p521);
   timingtest(all,"bignum_sub_sm2",call_bignum_sub_sm2);
   timingtest(all,"bignum_tobebytes_4",call_bignum_tobebytes_4);
@@ -2149,8 +2137,8 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_triple_p256k1_alt",call_bignum_triple_p256k1_alt);
   timingtest(bmi,"bignum_triple_p384",call_bignum_triple_p384);
   timingtest(all,"bignum_triple_p384_alt",call_bignum_triple_p384_alt);
-  timingtest(!arm && bmi,"bignum_triple_p448",call_bignum_triple_p448);
-  timingtest(!arm,"bignum_triple_p448_alt",call_bignum_triple_p448_alt);
+  timingtest(bmi,"bignum_triple_p448",call_bignum_triple_p448);
+  timingtest(all,"bignum_triple_p448_alt",call_bignum_triple_p448_alt);
   timingtest(bmi,"bignum_triple_p521",call_bignum_triple_p521);
   timingtest(all,"bignum_triple_p521_alt",call_bignum_triple_p521_alt);
   timingtest(bmi,"bignum_triple_sm2",call_bignum_triple_sm2);

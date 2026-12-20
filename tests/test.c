@@ -4270,12 +4270,12 @@ int test_bignum_add_p384(void)
   return 0;
 }
 
-// The simple p_448 field operations only exist on x86 for now. Those that
-// assume reduced inputs (add, sub, neg, optneg, double, half) get reduced
-// inputs; the others (triple, cmul, mod_p448_7) take any 7-word values.
-// Besides random and sparse inputs, all the following edge-case values (all
-// pairs of them for the binary operations) are tried, and every case is also
-// run in place (z = x and z = y, and for the binary operations z = x = y).
+// The simple p_448 field operations. Those that assume reduced inputs (add,
+// sub, neg, optneg, double, half) get reduced inputs; the others (triple,
+// cmul, mod_p448_7) take any 7-word values. Besides random and sparse
+// inputs, all the following edge-case values (all pairs of them for the
+// binary operations) are tried, and every case is also run in place (z = x
+// and z = y, and for the binary operations z = x = y).
 
 static uint64_t p448_simple_edges[24][7] =
  { // 0
@@ -4622,110 +4622,66 @@ int test_p448_simple_x(const char *name,int kind,int reduced,
 
 int test_bignum_add_p448(void)
 {
-#ifdef __x86_64__
   return test_p448_simple_xy("bignum_add_p448",bignum_add_p448,0);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_cmul_p448(void)
 {
-#ifdef __x86_64__
   return test_p448_simple_x("bignum_cmul_p448",P448_KIND_CMUL,0,
                             bignum_cmul_p448,NULL,0);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_cmul_p448_alt(void)
 {
-#ifdef __x86_64__
   return test_p448_simple_x("bignum_cmul_p448_alt",P448_KIND_CMUL,0,
                             bignum_cmul_p448_alt,NULL,0);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_double_p448(void)
 {
-#ifdef __x86_64__
   return test_p448_simple_x("bignum_double_p448",P448_KIND_MUL,1,
                             NULL,bignum_double_p448,2);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_half_p448(void)
 {
-#ifdef __x86_64__
   return test_p448_simple_x("bignum_half_p448",P448_KIND_HALF,1,
                             NULL,bignum_half_p448,0);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_mod_p448_7(void)
 {
-#ifdef __x86_64__
   return test_p448_simple_x("bignum_mod_p448_7",P448_KIND_MUL,0,
                             NULL,bignum_mod_p448_7,1);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_neg_p448(void)
 {
-#ifdef __x86_64__
   return test_p448_simple_x("bignum_neg_p448",P448_KIND_NEG,1,
                             NULL,bignum_neg_p448,0);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_optneg_p448(void)
 {
-#ifdef __x86_64__
   return test_p448_simple_x("bignum_optneg_p448",P448_KIND_OPTNEG,1,
                             bignum_optneg_p448,NULL,0);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_sub_p448(void)
 {
-#ifdef __x86_64__
   return test_p448_simple_xy("bignum_sub_p448",bignum_sub_p448,1);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_triple_p448(void)
 {
-#ifdef __x86_64__
   return test_p448_simple_x("bignum_triple_p448",P448_KIND_MUL,0,
                             NULL,bignum_triple_p448,3);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_triple_p448_alt(void)
 {
-#ifdef __x86_64__
   return test_p448_simple_x("bignum_triple_p448_alt",P448_KIND_MUL,0,
                             NULL,bignum_triple_p448_alt,3);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_add_p521(void)
@@ -21934,7 +21890,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_add_p256",test_bignum_add_p256);
   functionaltest(all,"bignum_add_p256k1",test_bignum_add_p256k1);
   functionaltest(all,"bignum_add_p384",test_bignum_add_p384);
-  functionaltest(!arm,"bignum_add_p448",test_bignum_add_p448);
+  functionaltest(all,"bignum_add_p448",test_bignum_add_p448);
   functionaltest(all,"bignum_add_p521",test_bignum_add_p521);
   functionaltest(all,"bignum_add_sm2",test_bignum_add_sm2);
   functionaltest(all,"bignum_amontifier",test_bignum_amontifier);
@@ -21961,8 +21917,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_cmul_p256k1_alt",test_bignum_cmul_p256k1_alt);
   functionaltest(bmi,"bignum_cmul_p384",test_bignum_cmul_p384);
   functionaltest(all,"bignum_cmul_p384_alt",test_bignum_cmul_p384_alt);
-  functionaltest(!arm && bmi,"bignum_cmul_p448",test_bignum_cmul_p448);
-  functionaltest(!arm,"bignum_cmul_p448_alt",test_bignum_cmul_p448_alt);
+  functionaltest(bmi,"bignum_cmul_p448",test_bignum_cmul_p448);
+  functionaltest(all,"bignum_cmul_p448_alt",test_bignum_cmul_p448_alt);
   functionaltest(bmi,"bignum_cmul_p521",test_bignum_cmul_p521);
   functionaltest(all,"bignum_cmul_p521_alt",test_bignum_cmul_p521_alt);
   functionaltest(bmi,"bignum_cmul_sm2",test_bignum_cmul_sm2);
@@ -21994,7 +21950,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_double_p256",test_bignum_double_p256);
   functionaltest(all,"bignum_double_p256k1",test_bignum_double_p256k1);
   functionaltest(all,"bignum_double_p384",test_bignum_double_p384);
-  functionaltest(!arm,"bignum_double_p448",test_bignum_double_p448);
+  functionaltest(all,"bignum_double_p448",test_bignum_double_p448);
   functionaltest(all,"bignum_double_p521",test_bignum_double_p521);
   functionaltest(all,"bignum_double_sm2",test_bignum_double_sm2);
   functionaltest(all,"bignum_emontredc",test_bignum_emontredc);
@@ -22011,7 +21967,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_half_p256",test_bignum_half_p256);
   functionaltest(all,"bignum_half_p256k1",test_bignum_half_p256k1);
   functionaltest(all,"bignum_half_p384",test_bignum_half_p384);
-  functionaltest(!arm,"bignum_half_p448",test_bignum_half_p448);
+  functionaltest(all,"bignum_half_p448",test_bignum_half_p448);
   functionaltest(all,"bignum_half_p521",test_bignum_half_p521);
   functionaltest(all,"bignum_half_sm2",test_bignum_half_sm2);
   functionaltest(all,"bignum_inv_p25519",test_bignum_inv_p25519);
@@ -22063,7 +22019,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_mod_p256k1_4",test_bignum_mod_p256k1_4);
   functionaltest(bmi,"bignum_mod_p384",test_bignum_mod_p384);
   functionaltest(all,"bignum_mod_p384_6",test_bignum_mod_p384_6);
-  functionaltest(!arm,"bignum_mod_p448_7",test_bignum_mod_p448_7);
+  functionaltest(all,"bignum_mod_p448_7",test_bignum_mod_p448_7);
   functionaltest(all,"bignum_mod_p384_alt",test_bignum_mod_p384_alt);
   functionaltest(all,"bignum_mod_p521_9",test_bignum_mod_p521_9);
   functionaltest(all,"bignum_mod_sm2",test_bignum_mod_sm2);
@@ -22128,7 +22084,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_neg_p256",test_bignum_neg_p256);
   functionaltest(all,"bignum_neg_p256k1",test_bignum_neg_p256k1);
   functionaltest(all,"bignum_neg_p384",test_bignum_neg_p384);
-  functionaltest(!arm,"bignum_neg_p448",test_bignum_neg_p448);
+  functionaltest(all,"bignum_neg_p448",test_bignum_neg_p448);
   functionaltest(all,"bignum_neg_p521",test_bignum_neg_p521);
   functionaltest(all,"bignum_neg_sm2",test_bignum_neg_sm2);
   functionaltest(all,"bignum_negmodinv",test_bignum_negmodinv);
@@ -22144,7 +22100,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_optneg_p256",test_bignum_optneg_p256);
   functionaltest(all,"bignum_optneg_p256k1",test_bignum_optneg_p256k1);
   functionaltest(all,"bignum_optneg_p384",test_bignum_optneg_p384);
-  functionaltest(!arm,"bignum_optneg_p448",test_bignum_optneg_p448);
+  functionaltest(all,"bignum_optneg_p448",test_bignum_optneg_p448);
   functionaltest(all,"bignum_optneg_p521",test_bignum_optneg_p521);
   functionaltest(all,"bignum_optneg_sm2",test_bignum_optneg_sm2);
   functionaltest(all,"bignum_optsub",test_bignum_optsub);
@@ -22176,7 +22132,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_sub_p256",test_bignum_sub_p256);
   functionaltest(all,"bignum_sub_p256k1",test_bignum_sub_p256k1);
   functionaltest(all,"bignum_sub_p384",test_bignum_sub_p384);
-  functionaltest(!arm,"bignum_sub_p448",test_bignum_sub_p448);
+  functionaltest(all,"bignum_sub_p448",test_bignum_sub_p448);
   functionaltest(all,"bignum_sub_p521",test_bignum_sub_p521);
   functionaltest(all,"bignum_sub_sm2",test_bignum_sub_sm2);
   functionaltest(all,"bignum_tobebytes_4",test_bignum_tobebytes_4);
@@ -22198,8 +22154,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_triple_p256k1_alt",test_bignum_triple_p256k1_alt);
   functionaltest(bmi,"bignum_triple_p384",test_bignum_triple_p384);
   functionaltest(all,"bignum_triple_p384_alt",test_bignum_triple_p384_alt);
-  functionaltest(!arm && bmi,"bignum_triple_p448",test_bignum_triple_p448);
-  functionaltest(!arm,"bignum_triple_p448_alt",test_bignum_triple_p448_alt);
+  functionaltest(bmi,"bignum_triple_p448",test_bignum_triple_p448);
+  functionaltest(all,"bignum_triple_p448_alt",test_bignum_triple_p448_alt);
   functionaltest(bmi,"bignum_triple_p521",test_bignum_triple_p521);
   functionaltest(all,"bignum_triple_p521_alt",test_bignum_triple_p521_alt);
   functionaltest(bmi,"bignum_triple_sm2",test_bignum_triple_sm2);

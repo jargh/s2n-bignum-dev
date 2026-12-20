@@ -176,8 +176,17 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              curve25519/bignum_sqrt_p25519.o \
              curve25519/bignum_sqrt_p25519_alt.o \
              curve25519/bignum_sub_p25519.o \
+             curve448/bignum_add_p448.o \
+             curve448/bignum_cmul_p448.o \
+             curve448/bignum_double_p448.o \
+             curve448/bignum_half_p448.o \
+             curve448/bignum_mod_p448_7.o \
              curve448/bignum_mul_p448_alt.o \
+             curve448/bignum_neg_p448.o \
+             curve448/bignum_optneg_p448.o \
              curve448/bignum_sqr_p448_alt.o \
+             curve448/bignum_sub_p448.o \
+             curve448/bignum_triple_p448.o \
              fastmul/bignum_emontredc_8n.o \
              fastmul/bignum_emontredc_8n_cdiff.o \
              fastmul/bignum_kmul_16_32.o \
