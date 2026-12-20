@@ -10400,11 +10400,11 @@ int test_bignum_mul_p384_alt(void) {
                                        bignum_mul_p384_alt);
 }
 
-// The p_448 field multiplication and squaring only exist on x86 for now.
-// Their inputs need not be reduced: they may be any 7-word values. Besides
-// random and sparse inputs, all the following edge-case values (all pairs
-// of them for the multiplication) are tried, and every case is also run in
-// place (z = x and z = y, and for the multiplication also z = x = y).
+// The non-alt p_448 field multiplication and squaring only exist on x86
+// for now. The inputs need not be reduced: they may be any 7-word values.
+// Besides random and sparse inputs, all the following edge-case values (all
+// pairs of them for the multiplication) are tried, and every case is also
+// run in place (z = x and z = y, and for the multiplication also z = x = y).
 
 static uint64_t p448_mulsqr_edges[16][7] =
  { // 0
@@ -10559,9 +10559,7 @@ int p448_mul_check(const char *name,
 int test_bignum_mul_p448_specific(const char *name,
                                   void (*f)(uint64_t *z, const uint64_t *x,
                                             const uint64_t *y))
-{
-#ifdef __x86_64__
-  uint64_t i, j;
+{ uint64_t i, j;
   printf("Testing %s with %d cases\n",name,
          (int) (P448_MULSQR_EDGES * P448_MULSQR_EDGES) + tests);
   for (i = 0; i < P448_MULSQR_EDGES; ++i)
@@ -10573,7 +10571,6 @@ int test_bignum_mul_p448_specific(const char *name,
      if (p448_mul_check(name,f,b0,b1)) return 1;
    }
   printf("All OK\n");
-#endif
   return 0;
 }
 
@@ -10587,13 +10584,8 @@ int test_bignum_mul_p448(void)
 }
 
 int test_bignum_mul_p448_alt(void)
-{
-#ifdef __x86_64__
-  return test_bignum_mul_p448_specific("bignum_mul_p448_alt",
+{ return test_bignum_mul_p448_specific("bignum_mul_p448_alt",
                                        bignum_mul_p448_alt);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_mul_p521_specific(const char *name,
@@ -11964,9 +11956,7 @@ int p448_sqr_check(const char *name,
 
 int test_bignum_sqr_p448_specific(const char *name,
                                   void (*f)(uint64_t *z, const uint64_t *x))
-{
-#ifdef __x86_64__
-  uint64_t i;
+{ uint64_t i;
   printf("Testing %s with %d cases\n",name,(int) P448_MULSQR_EDGES + tests);
   for (i = 0; i < P448_MULSQR_EDGES; ++i)
     if (p448_sqr_check(name,f,p448_mulsqr_edges[i])) return 1;
@@ -11975,7 +11965,6 @@ int test_bignum_sqr_p448_specific(const char *name,
      if (p448_sqr_check(name,f,b0)) return 1;
    }
   printf("All OK\n");
-#endif
   return 0;
 }
 
@@ -11989,13 +11978,8 @@ int test_bignum_sqr_p448(void)
 }
 
 int test_bignum_sqr_p448_alt(void)
-{
-#ifdef __x86_64__
-  return test_bignum_sqr_p448_specific("bignum_sqr_p448_alt",
+{ return test_bignum_sqr_p448_specific("bignum_sqr_p448_alt",
                                        bignum_sqr_p448_alt);
-#else
-  return 0;
-#endif
 }
 
 int test_bignum_sqr_p521_specific(const char *name, void (*f)(uint64_t*, const uint64_t*))
@@ -22132,7 +22116,7 @@ int main(int argc, char *argv[])
   functionaltest(bmi,"bignum_mul_p384",test_bignum_mul_p384);
   functionaltest(all,"bignum_mul_p384_alt",test_bignum_mul_p384_alt);
   functionaltest(!arm && bmi,"bignum_mul_p448",test_bignum_mul_p448);
-  functionaltest(!arm,"bignum_mul_p448_alt",test_bignum_mul_p448_alt);
+  functionaltest(all,"bignum_mul_p448_alt",test_bignum_mul_p448_alt);
   functionaltest(bmi,"bignum_mul_p521",test_bignum_mul_p521);
   functionaltest(all,"bignum_mul_p521_alt",test_bignum_mul_p521_alt);
   functionaltest(all,"bignum_muladd10",test_bignum_muladd10);
@@ -22182,7 +22166,7 @@ int main(int argc, char *argv[])
   functionaltest(bmi,"bignum_sqr_p384",test_bignum_sqr_p384);
   functionaltest(all,"bignum_sqr_p384_alt",test_bignum_sqr_p384_alt);
   functionaltest(!arm && bmi,"bignum_sqr_p448",test_bignum_sqr_p448);
-  functionaltest(!arm,"bignum_sqr_p448_alt",test_bignum_sqr_p448_alt);
+  functionaltest(all,"bignum_sqr_p448_alt",test_bignum_sqr_p448_alt);
   functionaltest(bmi,"bignum_sqr_p521",test_bignum_sqr_p521);
   functionaltest(all,"bignum_sqr_p521_alt",test_bignum_sqr_p521_alt);
   functionaltest(bmi,"bignum_sqrt_p25519",test_bignum_sqrt_p25519);
