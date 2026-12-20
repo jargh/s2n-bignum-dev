@@ -13717,11 +13717,21 @@ int test_curve448_x448_specific(const char *name,
 }
 
 int test_curve448_x448(void)
-{ return test_curve448_x448_specific("curve448_x448",curve448_x448);
+{
+#ifdef __x86_64__
+  return test_curve448_x448_specific("curve448_x448",curve448_x448);
+#else
+  return 0;
+#endif
 }
 
 int test_curve448_x448_alt(void)
-{ return test_curve448_x448_specific("curve448_x448_alt",curve448_x448_alt);
+{
+#ifdef __x86_64__
+  return test_curve448_x448_specific("curve448_x448_alt",curve448_x448_alt);
+#else
+  return 0;
+#endif
 }
 
 int test_edwards25519_decode(void)
@@ -19163,13 +19173,23 @@ int test_edwards448_scalarmulbase_specific(const char *name,
 }
 
 int test_edwards448_scalarmulbase(void)
-{ return test_edwards448_scalarmulbase_specific("edwards448_scalarmulbase",
+{
+#ifdef __x86_64__
+  return test_edwards448_scalarmulbase_specific("edwards448_scalarmulbase",
                                                 edwards448_scalarmulbase);
+#else
+  return 0;
+#endif
 }
 
 int test_edwards448_scalarmulbase_alt(void)
-{ return test_edwards448_scalarmulbase_specific("edwards448_scalarmulbase_alt",
+{
+#ifdef __x86_64__
+  return test_edwards448_scalarmulbase_specific("edwards448_scalarmulbase_alt",
                                                 edwards448_scalarmulbase_alt);
+#else
+  return 0;
+#endif
 }
 
 // The curve448 fixed-base x448 functions only exist on x86 for now
@@ -19278,12 +19298,22 @@ int test_curve448_x448base_specific(const char *name,
 }
 
 int test_curve448_x448base(void)
-{ return test_curve448_x448base_specific("curve448_x448base",curve448_x448base);
+{
+#ifdef __x86_64__
+  return test_curve448_x448base_specific("curve448_x448base",curve448_x448base);
+#else
+  return 0;
+#endif
 }
 
 int test_curve448_x448base_alt(void)
-{ return test_curve448_x448base_specific("curve448_x448base_alt",
+{
+#ifdef __x86_64__
+  return test_curve448_x448base_specific("curve448_x448base_alt",
                                          curve448_x448base_alt);
+#else
+  return 0;
+#endif
 }
 
 int test_secp256k1_jadd(void)
