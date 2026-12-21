@@ -18973,8 +18973,6 @@ int test_p521_jscalarmul_alt(void)
 }
 
 
-// The edwards448 fixed-base scalar multiplications only exist on x86 for now
-
 // The edwards448 (Ed448) basepoint of RFC 8032 (x then y), the curve
 // constant d = -39081 mod p_448 and the order n_448 of the basepoint
 
@@ -18987,8 +18985,6 @@ uint64_t d_edwards448[7] =
 
 uint64_t n_edwards448[7] =
  { UINT64_C(0x2378c292ab5844f3), UINT64_C(0x216cc2728dc58f55), UINT64_C(0xc44edb49aed63690), UINT64_C(0xffffffff7cca23e9), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0x3fffffffffffffff) };
-
-#ifdef __x86_64__
 
 // Complete extended-projective addition on edwards448 (a = 1), points
 // (X,Y,Z,T) of 7-word coordinates, reduced mod p_448
@@ -19098,12 +19094,9 @@ struct { uint64_t s[7]; uint64_t y[7]; uint64_t xlow; } rfc8032_edwards448[] = {
    {{UINT64_C(0x8c39389849d1aa98), UINT64_C(0x80da038bdf365476), UINT64_C(0x6a67b312110c4137), UINT64_C(0x9384b1b6e405eca1), UINT64_C(0xa0296546f90e2d7b), UINT64_C(0xc7d27bb9db7918c5), UINT64_C(0xc1879c4fa5bb009e)},
     {UINT64_C(0x77ef839fc1719b25), UINT64_C(0x31dbcb2465d2aba7), UINT64_C(0xde177d8fa490b561), UINT64_C(0x43b7be529cbae03e), UINT64_C(0xb5b1d631a12894c0), UINT64_C(0x76c232810dd90373), UINT64_C(0x38f5c0015d3dedd5)}, 1} };
 
-#endif
-
 int test_edwards448_scalarmulbase_specific(const char *name,
   void (*f)(uint64_t *res,const uint64_t *scalar))
 {
-#ifdef __x86_64__
   uint64_t t, i, k = 7;
   printf("Testing %s with %d cases\n",name,tests);
 
@@ -19137,9 +19130,6 @@ int test_edwards448_scalarmulbase_specific(const char *name,
    }
   printf("All OK\n");
   return 0;
-#else
-  return 1;
-#endif
 }
 
 int test_edwards448_scalarmulbase(void)
@@ -19154,17 +19144,9 @@ int test_edwards448_scalarmulbase(void)
 
 int test_edwards448_scalarmulbase_alt(void)
 {
-#ifdef __x86_64__
   return test_edwards448_scalarmulbase_specific("edwards448_scalarmulbase_alt",
                                                 edwards448_scalarmulbase_alt);
-#else
-  return 0;
-#endif
 }
-
-// The curve448 fixed-base x448 functions only exist on x86 for now
-
-#ifdef __x86_64__
 
 // The RFC 7748 X448 key-generation values (section 6.2) and the first
 // iteration of section 5.2, k = 5, all on the basepoint u = 5
@@ -19214,12 +19196,9 @@ void reference_curve448x448base(uint64_t res[7],uint64_t scalar[7])
    }
 }
 
-#endif
-
 int test_curve448_x448base_specific(const char *name,
   void (*f)(uint64_t *res,const uint64_t *scalar))
 {
-#ifdef __x86_64__
   uint64_t t, i, k = 7;
   printf("Testing %s with %d cases\n",name,tests);
 
@@ -19262,9 +19241,6 @@ int test_curve448_x448base_specific(const char *name,
    }
   printf("All OK\n");
   return 0;
-#else
-  return 1;
-#endif
 }
 
 int test_curve448_x448base(void)
@@ -19278,12 +19254,8 @@ int test_curve448_x448base(void)
 
 int test_curve448_x448base_alt(void)
 {
-#ifdef __x86_64__
   return test_curve448_x448base_specific("curve448_x448base_alt",
                                          curve448_x448base_alt);
-#else
-  return 0;
-#endif
 }
 
 int test_secp256k1_jadd(void)
@@ -22173,7 +22145,7 @@ int main(int argc, char *argv[])
   functionaltest(bmi,"curve25519_x25519base_byte",test_curve25519_x25519base_byte);
   functionaltest(all,"curve25519_x25519base_byte_alt",test_curve25519_x25519base_byte_alt);
   functionaltest(!arm && bmi && avx2,"curve448_x448base",test_curve448_x448base);
-  functionaltest(!arm,"curve448_x448base_alt",test_curve448_x448base_alt);
+  functionaltest(all,"curve448_x448base_alt",test_curve448_x448base_alt);
   functionaltest(!arm && bmi,"curve448_x448",test_curve448_x448);
   functionaltest(all,"curve448_x448_alt",test_curve448_x448_alt);
   functionaltest(bmi,"edwards25519_decode",test_edwards25519_decode);
@@ -22192,7 +22164,7 @@ int main(int argc, char *argv[])
   functionaltest(bmi,"edwards25519_scalarmuldouble",test_edwards25519_scalarmuldouble);
   functionaltest(all,"edwards25519_scalarmuldouble_alt",test_edwards25519_scalarmuldouble_alt);
   functionaltest(!arm && bmi && avx2,"edwards448_scalarmulbase",test_edwards448_scalarmulbase);
-  functionaltest(!arm,"edwards448_scalarmulbase_alt",test_edwards448_scalarmulbase_alt);
+  functionaltest(all,"edwards448_scalarmulbase_alt",test_edwards448_scalarmulbase_alt);
   functionaltest(avx2,"mldsa_caddq",test_mldsa_caddq);
   functionaltest(avx2,"mldsa_chknorm",test_mldsa_chknorm);
   functionaltest(avx2,"mldsa_decompose_32",test_mldsa_decompose_32);

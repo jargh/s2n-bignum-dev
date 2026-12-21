@@ -95,6 +95,8 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             curve25519/edwards25519_scalarmulbase_alt.o \
             curve25519/edwards25519_scalarmuldouble.o \
             curve25519/edwards25519_scalarmuldouble_alt.o \
+            curve448/curve448_x448base_alt.o \
+            curve448/edwards448_scalarmulbase_alt.o \
             p256/p256_montjadd.o \
             p256/p256_montjadd_alt.o \
             p256/p256_montjdouble.o \
@@ -573,6 +575,8 @@ curve25519/edwards25519_scalarmulbase_alt.native: curve25519/bignum_inv_p25519.n
 curve25519/edwards25519_scalarmuldouble.native: curve25519/bignum_inv_p25519.native
 curve25519/edwards25519_scalarmuldouble_alt.native: curve25519/bignum_inv_p25519.native
 curve448/curve448_x448_alt.native: curve448/bignum_inv_p448.native
+curve448/curve448_x448base_alt.native: curve448/bignum_inv_p448.native
+curve448/edwards448_scalarmulbase_alt.native: curve448/bignum_inv_p448.native
 generic/bignum_modexp.native: generic/bignum_amontifier.native generic/bignum_amontmul.native generic/bignum_demont.native generic/bignum_mux.native
 p256/p256_montjadd.native: p256/unopt/p256_montjadd.o p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native
 p256/p256_montjdouble.native: p256/unopt/p256_montjdouble.o p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native p256/bignum_add_p256.native
@@ -647,6 +651,17 @@ p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
 # support in arm/proofs/utils/p448_radix56.ml.
 P448_RADIX56_UTILS = proofs/utils/p448_radix56.ml
 curve448/curve448_x448_alt.native: $(P448_RADIX56_UTILS)
+
+# The edwards448 and curve448 fixed-base proofs share the proofs in
+# arm/proofs/utils/edwards448_scalarmulbase_common.ml, which loads the comb
+# mathematics in common/edwards448_signed_comb.ml and uses the radix-2^56
+# support.
+EDWARDS448_SCALARMULBASE_PROOF_UTILS = \
+    proofs/utils/edwards448_scalarmulbase_common.ml \
+    ../common/edwards448_signed_comb.ml $(P448_RADIX56_UTILS)
+curve448/curve448_x448base_alt.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS)
+curve448/edwards448_scalarmulbase_alt.native: \
+    $(EDWARDS448_SCALARMULBASE_PROOF_UTILS)
 
 # Tutorial
 
