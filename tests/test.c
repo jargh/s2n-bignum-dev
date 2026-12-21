@@ -13701,11 +13701,7 @@ int test_curve448_x448(void)
 
 int test_curve448_x448_alt(void)
 {
-#ifdef __x86_64__
   return test_curve448_x448_specific("curve448_x448_alt",curve448_x448_alt);
-#else
-  return 0;
-#endif
 }
 
 int test_edwards25519_decode(void)
@@ -22179,7 +22175,7 @@ int main(int argc, char *argv[])
   functionaltest(!arm && bmi && avx2,"curve448_x448base",test_curve448_x448base);
   functionaltest(!arm,"curve448_x448base_alt",test_curve448_x448base_alt);
   functionaltest(!arm && bmi,"curve448_x448",test_curve448_x448);
-  functionaltest(!arm,"curve448_x448_alt",test_curve448_x448_alt);
+  functionaltest(all,"curve448_x448_alt",test_curve448_x448_alt);
   functionaltest(bmi,"edwards25519_decode",test_edwards25519_decode);
   functionaltest(all,"edwards25519_decode_alt",test_edwards25519_decode_alt);
   functionaltest(all,"edwards25519_encode",test_edwards25519_encode);

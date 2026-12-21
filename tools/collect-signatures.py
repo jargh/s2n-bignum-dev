@@ -393,7 +393,6 @@ onlyInX86 = [
   "curve448_x448base",
   "curve448_x448base_alt",
   "curve448_x448",
-  "curve448_x448_alt",
   "edwards448_scalarmulbase",
   "edwards448_scalarmulbase_alt",
   "mldsa_intt",

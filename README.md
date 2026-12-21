@@ -300,7 +300,8 @@ the field characteristic modulus, up to basic point operations, and even in
 some cases full scalar multiplication (e.g. `curve25519_x25519`).
 
 - curve25519/edwards25519
-- curve448/edwards448 (only modular arithmetic on ARM so far)
+- curve448/edwards448 (only modular arithmetic and `curve448_x448_alt` on ARM
+  so far)
 - NIST P-256
 - NIST P-384
 - NIST P-521

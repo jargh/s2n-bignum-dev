@@ -37,7 +37,8 @@ OBJ = bignum_add_p448.o \
       bignum_sqr_p448.o \
       bignum_sqr_p448_alt.o \
       bignum_sub_p448.o \
-      bignum_triple_p448.o
+      bignum_triple_p448.o \
+      curve448_x448_alt.o
 
 %.o : %.S ; $(CC) -E -I../../include $< | $(GAS) -o $@ -
 

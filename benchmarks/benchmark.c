@@ -1314,6 +1314,8 @@ void call_curve25519_x25519base_alt(void) repeatfewer(10,curve25519_x25519base_a
 void call_curve25519_x25519base_byte(void) repeatfewer(10,curve25519_x25519base_byte((unsigned char *) b0,(unsigned char *) b1))
 void call_curve25519_x25519base_byte_alt(void) repeatfewer(10,curve25519_x25519base_byte_alt((unsigned char *) b0,(unsigned char *) b1))
 
+void call_curve448_x448_alt(void) repeatfewer(10,curve448_x448_alt(b0,b1,b2))
+
 void call_curve25519_ladderstep(void) repeat(curve25519_ladderstep(b0,b1,b2,*b3))
 void call_curve25519_ladderstep_alt(void) repeat(curve25519_ladderstep_alt(b0,b1,b2,*b3))
 void call_curve25519_pxscalarmul(void) repeatfewer(10,curve25519_pxscalarmul(b0,b1,b2))
@@ -1570,10 +1572,9 @@ void call_curve448_x448base_alt(void) repeatfewer(10,curve448_x448base_alt(b0,b1
 void call_edwards448_scalarmulbase(void) repeatfewer(10,edwards448_scalarmulbase(b0,b1))
 void call_edwards448_scalarmulbase_alt(void) repeatfewer(10,edwards448_scalarmulbase_alt(b0,b1))
 
-// The X448 function for curve448 (only on x86 for now)
+// The non-alt X448 function for curve448 (only on x86 for now)
 
 void call_curve448_x448(void) repeatfewer(10,curve448_x448(b0,b1,b2))
-void call_curve448_x448_alt(void) repeatfewer(10,curve448_x448_alt(b0,b1,b2))
 
 #else
 
@@ -1743,7 +1744,6 @@ void call_edwards448_scalarmulbase(void) {}
 void call_edwards448_scalarmulbase_alt(void) {}
 
 void call_curve448_x448(void) {}
-void call_curve448_x448_alt(void) {}
 
 #endif
 
@@ -2148,7 +2148,7 @@ int main(int argc, char *argv[])
   timingtest(!arm && bmi && avx2,"curve448_x448base",call_curve448_x448base);
   timingtest(!arm,"curve448_x448base_alt",call_curve448_x448base_alt);
   timingtest(!arm && bmi,"curve448_x448",call_curve448_x448);
-  timingtest(!arm,"curve448_x448_alt",call_curve448_x448_alt);
+  timingtest(all,"curve448_x448_alt",call_curve448_x448_alt);
   timingtest(bmi,"edwards25519_decode",call_edwards25519_decode);
   timingtest(all,"edwards25519_decode_alt",call_edwards25519_decode_alt);
   timingtest(all,"edwards25519_encode",call_edwards25519_encode);
