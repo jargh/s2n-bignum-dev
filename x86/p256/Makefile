@@ -47,6 +47,8 @@ OBJ = bignum_add_p256.o \
       p256_montjscalarmul_alt.o \
       p256_montjscalarmulbase.o \
       p256_montjscalarmulbase_alt.o \
+      p256_montjscalarmuldouble_VARIABLE_TIME.o \
+      p256_montjscalarmuldouble_VARIABLE_TIME_alt.o \
       p256_scalarmul.o \
       p256_scalarmul_alt.o \
       p256_scalarmulbase.o \

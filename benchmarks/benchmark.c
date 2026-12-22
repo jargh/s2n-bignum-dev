@@ -1534,6 +1534,30 @@ void call_aes256_gcm_enc_alt_4096(void) {}
 void call_p256_montjscalarmulbase(void) repeatfewer(10,p256_montjscalarmulbase(b1,b2))
 void call_p256_montjscalarmulbase_alt(void) repeatfewer(10,p256_montjscalarmulbase_alt(b1,b2))
 
+// The P-256 double scalar multiplications (only on x86 for now) are
+// not constant-time, so as for P-384 they are timed with a fixed valid
+// point, here a multiple of the generator in Montgomery-Jacobian form,
+// and with the scalars from the randomized buffers
+
+static uint64_t p256_dmul_montpoint[12];
+
+void p256_prepare_dmul_point(void)
+{ uint64_t g[12] =
+   { UINT64_C(0x79e730d418a9143c), UINT64_C(0x75ba95fc5fedb601),
+     UINT64_C(0x79fb732b77622510), UINT64_C(0x18905f76a53755c6),
+     UINT64_C(0xddf25357ce95560a), UINT64_C(0x8b4ab8e4ba19e45c),
+     UINT64_C(0xd2e88688dd21f325), UINT64_C(0x8571ff1825885d85),
+     UINT64_C(0x0000000000000001), UINT64_C(0xffffffff00000000),
+     UINT64_C(0xffffffffffffffff), UINT64_C(0x00000000fffffffe) };
+  uint64_t s[4] =
+   { UINT64_C(0x0123456789abcdef), UINT64_C(0xfedcba9876543210),
+     UINT64_C(0x0f1e2d3c4b5a6978), UINT64_C(0x8796a5b4c3d2e1f0) };
+  p256_montjscalarmul_alt(p256_dmul_montpoint,s,g);
+}
+
+void call_p256_montjscalarmuldouble_VARIABLE_TIME(void) repeatfewer(10,p256_montjscalarmuldouble_VARIABLE_TIME(b1,b2,p256_dmul_montpoint,b3))
+void call_p256_montjscalarmuldouble_VARIABLE_TIME_alt(void) repeatfewer(10,p256_montjscalarmuldouble_VARIABLE_TIME_alt(b1,b2,p256_dmul_montpoint,b3))
+
 #else
 
 void call_mldsa_caddq(void) repeat(mldsa_caddq((int32_t*)b0))
@@ -1696,6 +1720,9 @@ void call_aes256_gcm_enc_alt_4096(void) { aes_gcm_setup(14); repeatfewer(40,aes2
 
 void call_p256_montjscalarmulbase(void) {}
 void call_p256_montjscalarmulbase_alt(void) {}
+void p256_prepare_dmul_point(void) {}
+void call_p256_montjscalarmuldouble_VARIABLE_TIME(void) {}
+void call_p256_montjscalarmuldouble_VARIABLE_TIME_alt(void) {}
 
 #endif
 
@@ -1757,6 +1784,7 @@ int main(int argc, char *argv[])
   // Fixed valid points for the P-384 double scalar multiplications
 
   p384_prepare_dmul_points();
+  p256_prepare_dmul_point();
 
   // Now the main tests
 
@@ -2133,6 +2161,8 @@ int main(int argc, char *argv[])
   timingtest(all,"p256_montjscalarmul_alt",call_p256_montjscalarmul_alt);
   timingtest(!arm && bmi && avx2,"p256_montjscalarmulbase",call_p256_montjscalarmulbase);
   timingtest(!arm,"p256_montjscalarmulbase_alt",call_p256_montjscalarmulbase_alt);
+  timingtest(!arm && bmi,"p256_montjscalarmuldouble_VARIABLE_TIME",call_p256_montjscalarmuldouble_VARIABLE_TIME);
+  timingtest(!arm,"p256_montjscalarmuldouble_VARIABLE_TIME_alt",call_p256_montjscalarmuldouble_VARIABLE_TIME_alt);
   timingtest(bmi,"p256_scalarmul",call_p256_scalarmul);
   timingtest(all,"p256_scalarmul_alt",call_p256_scalarmul_alt);
   timingtest(bmi,"p256_scalarmulbase (block size 4)",call_p256_scalarmulbase__4);

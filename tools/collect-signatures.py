@@ -407,6 +407,8 @@ onlyInX86 = [
   "mlkem_unpack",
   "p256_montjscalarmulbase",
   "p256_montjscalarmulbase_alt",
+  "p256_montjscalarmuldouble_VARIABLE_TIME",
+  "p256_montjscalarmuldouble_VARIABLE_TIME_alt",
 ]
 
 for arch in ["arm","x86"]:

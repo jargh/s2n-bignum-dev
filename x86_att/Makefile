@@ -211,6 +211,8 @@ OBJ = curve25519/bignum_add_p25519.o \
       p256/p256_montjscalarmul_alt.o \
       p256/p256_montjscalarmulbase.o \
       p256/p256_montjscalarmulbase_alt.o \
+      p256/p256_montjscalarmuldouble_VARIABLE_TIME.o \
+      p256/p256_montjscalarmuldouble_VARIABLE_TIME_alt.o \
       p256/p256_scalarmul.o \
       p256/p256_scalarmul_alt.o \
       p256/p256_scalarmulbase.o \

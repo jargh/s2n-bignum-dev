@@ -1311,6 +1311,12 @@ extern void p256_montjscalarmul_alt(uint64_t res[12],const uint64_t scalar[4],co
 extern void p256_montjscalarmulbase(uint64_t res[12],const uint64_t scalar[4]);
 extern void p256_montjscalarmulbase_alt(uint64_t res[12],const uint64_t scalar[4]);
 
+/* Montgomery-Jacobian form double scalar multiplication for P-256, scalar * point + bscalar * G, variable time */
+/* NOT constant-time: run time and memory accesses depend on the inputs, for public data only */
+/* Inputs scalar[4], point[12], bscalar[4]; output res[12] */
+extern void p256_montjscalarmuldouble_VARIABLE_TIME(uint64_t res[12],const uint64_t scalar[4],const uint64_t point[12],const uint64_t bscalar[4]);
+extern void p256_montjscalarmuldouble_VARIABLE_TIME_alt(uint64_t res[12],const uint64_t scalar[4],const uint64_t point[12],const uint64_t bscalar[4]);
+
 /* Scalar multiplication for NIST curve P-256 */
 /* Input scalar[4], point[8]; output res[8] */
 extern void p256_scalarmul(uint64_t res[8],const uint64_t scalar[4],const uint64_t point[8]);
