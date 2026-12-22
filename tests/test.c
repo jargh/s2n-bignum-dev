@@ -19140,6 +19140,221 @@ int test_edwards448_scalarmulbase_alt(void)
                                                 edwards448_scalarmulbase_alt);
 }
 
+// Reference encoding of an edwards448 point (x,y) in the compressed form
+// of RFC 8032 as the 57-byte little-endian number 2^455 * x_0 + y, and
+// decoding with the same return code as edwards448_decode (0 for success
+// and 1 for failure)
+
+void reference_edwards448encode(uint8_t z[57], uint64_t p[14])
+{ uint64_t q[8];
+  bignum_copy(7,q,7,p+7);
+  q[7] = (p[0] & 1) << 7;
+  reference_tolebytes(57,z,8,q);
+}
+
+// (p_448 - 3) / 4 = 2^446 - 2^222 - 1, the exponent for the square root
+
+uint64_t e_edwards448decode[7] =
+ { UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffbfffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0xffffffffffffffff), UINT64_C(0x3fffffffffffffff) };
+
+uint64_t reference_edwards448decode(uint64_t z[14],uint8_t c[57])
+{ uint64_t y[8], one[7], u[7], v[7], w[7], s[7], x[7];
+  uint64_t sgnbit, zerox, flip;
+
+  // This tracks the invalidity of the input.
+  // It is set if any of three different conditions holds:
+  //
+  //   * y >= p_448 (initial y coordinate not reduced)
+  //   * (y^2 - 1) / (d * y^2 - 1) has no square root modulo p_448
+  //   * x = 0 (equivalently y^2 = 1) and negative sign is requested
+
+  uint64_t badun;
+
+  // Let y be the lowest 455 bits of input and sgnbit the desired parity
+  // If y >= p_448 then already flag the input as invalid
+
+  reference_fromlebytes(8,y,57,c);
+  sgnbit = (y[7] >> 7) & 1;
+  badun = ((y[7] & 0x7F) != 0) | reference_ge_samelen(7,y,p_448);
+
+  // u = y^2 - 1
+  // v = d * y^2 - 1
+
+  bignum_sqr_p448_alt(w,y);
+  bignum_of_word(7,one,1);
+  bignum_sub_p448(u,w,one);
+  bignum_mul_p448_alt(v,d_edwards448,w);
+  bignum_sub_p448(v,v,one);
+
+  // The candidate x = u^3 * v * (u^5 * v^3)^((p_448 - 3) / 4)
+
+  bignum_sqr_p448_alt(s,u);
+  bignum_mul_p448_alt(s,s,u);
+  bignum_mul_p448_alt(s,s,v);
+  bignum_mul_p448_alt(w,u,v);
+  bignum_sqr_p448_alt(w,w);
+  bignum_mul_p448_alt(w,w,s);
+  reference_modexp(7,x,w,e_edwards448decode,p_448);
+  bignum_mul_p448_alt(x,x,s);
+
+  // If v * x^2 != u there is no square root, so flag as invalid
+
+  bignum_sqr_p448_alt(w,x);
+  bignum_mul_p448_alt(w,v,w);
+  badun |= (reference_compare(7,w,7,u) != 0);
+
+  // zerox = (x = 0)
+  // flip = (x_0 <=> sgnbit)
+
+  zerox = bignum_iszero(7,x);
+  flip = ((x[0] & 1) != sgnbit);
+  badun |= (flip && zerox);
+
+  // Return sign-adjusted square root
+
+  bignum_optneg_p448(z,(flip && !zerox),x);
+  bignum_copy(7,z+7,7,y);
+  return badun;
+}
+
+int test_edwards448_decode_specific(const char *name,
+                                    uint64_t (*f)(uint64_t*,const uint8_t*))
+{ uint64_t t, k;
+  printf("Testing %s with %d cases\n",name,tests);
+  k = 7;
+
+  uint64_t b, b_ref;
+  int c, d;
+  for (t = 0; t < tests; ++t)
+   { // Mostly a random y < 2^448 with a random sign bit (about half of
+     // them are valid encodings), but also some y >= p_448, some values
+     // with nonzero bits 448..454, and the y = +/-1 cases with x = 0
+
+     random_bignum(k,b0);
+     b0[7] = random64() & UINT64_C(0x80);
+     switch (random64() % 16)
+      { case 0: b0[3] |= UINT64_C(0xffffffff00000000);
+                b0[4] = b0[5] = b0[6] = ~UINT64_C(0); break;
+        case 1: b0[7] |= (random64() & UINT64_C(0x7f)) | 1; break;
+        case 2: bignum_of_word(k,b0,1); break;
+        case 3: bignum_of_word(k,b4,1);
+                bignum_sub(k,b0,k,p_448,k,b4); break;
+      }
+
+     b = f(b1,(uint8_t*)b0);
+     b_ref = reference_edwards448decode(b3,(uint8_t*)b0);
+
+     if (b != b_ref)
+      { printf("Disparity: [size %4"PRIu64"] "
+               "0x%02"PRIx64"%016"PRIx64"...%016"PRIx64" "
+               "should be %s but isn't\n",
+               k,b0[7]&0xFF,b0[6],b0[0],
+               (b_ref ? "invalid" : "valid"));
+        return 1;
+      }
+
+     reference_edwards448encode((uint8_t*)b2,b1);
+     c = memcmp(b2,b0,57);
+     d = reference_compare(2*k,b3,2*k,b1);
+
+     if ((b == 0) && (c != 0))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "encode <...0x%016"PRIx64",...%016"PRIx64"> = "
+               "0x%02"PRIx64"%016"PRIx64"...%016"PRIx64", input = "
+               "0x%02"PRIx64"%016"PRIx64"...%016"PRIx64"\n",
+               k,b1[0],b1[7],b2[7]&0xFF,b2[6],b2[0],b0[7]&0xFF,b0[6],b0[0]);
+        return 1;
+      }
+
+     if ((b == 0) && (d != 0))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "decode 0x%02"PRIx64"%016"PRIx64"...%016"PRIx64" = "
+               "<...0x%016"PRIx64",...0x%016"PRIx64"> not "
+               "<...0x%016"PRIx64",...0x%016"PRIx64">\n",
+               k,b0[7]&0xFF,b0[6],b0[0],b1[0],b1[7],b3[0],b3[7]);
+        return 1;
+      }
+
+     else if (VERBOSE && (b != 0))
+      { printf("OK: [size %4"PRIu64"] "
+               "0x%02"PRIx64"%016"PRIx64"...%016"PRIx64
+               " is correctly flagged as invalid\n",
+               k,b0[7]&0xFF,b0[6],b0[0]);
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] "
+               "encode <...0x%016"PRIx64",...%016"PRIx64"> = "
+               "0x%02"PRIx64"%016"PRIx64"...%016"PRIx64"\n",
+               k,b1[0],b1[7],b0[7]&0xFF,b0[6],b0[0]);
+      }
+   }
+  printf("All OK\n");
+  return 0;
+}
+
+// The edwards448 decoding and encoding functions only exist on ARM for now
+
+int test_edwards448_decode(void)
+{
+#ifdef __x86_64__
+  return 0;
+#else
+  return test_edwards448_decode_specific("edwards448_decode",
+                                         edwards448_decode);
+#endif
+}
+
+int test_edwards448_decode_alt(void)
+{
+#ifdef __x86_64__
+  return 0;
+#else
+  return test_edwards448_decode_specific("edwards448_decode_alt",
+                                         edwards448_decode_alt);
+#endif
+}
+
+int test_edwards448_encode(void)
+{
+#ifdef __x86_64__
+  return 0;
+#else
+  uint64_t t, k;
+  printf("Testing edwards448_encode with %d cases\n",tests);
+  k = 7;
+
+  int c;
+  for (t = 0; t < tests; ++t)
+   { random_bignum(2*k,b0);
+     reference_mod(k,b1,b0,p_448);
+     reference_mod(k,b1+k,b0+k,p_448);
+     memset(b3,0,64);
+     memset(b4,0,64);
+
+     edwards448_encode((uint8_t*)b3,b1);
+     reference_edwards448encode((uint8_t*)b4,b1);
+
+     c = reference_compare(8,b3,8,b4);
+     if (c != 0)
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "encode <...0x%016"PRIx64",...%016"PRIx64"> = "
+               "0x%02"PRIx64"%016"PRIx64"...%016"PRIx64" not "
+               "0x%02"PRIx64"%016"PRIx64"...%016"PRIx64"\n",
+               k,b1[0],b1[7],b3[7],b3[6],b3[0],b4[7],b4[6],b4[0]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] "
+               "encode <...0x%016"PRIx64",...%016"PRIx64"> = "
+               "0x%02"PRIx64"%016"PRIx64"...%016"PRIx64"\n",
+               k,b1[0],b1[7],b3[7],b3[6],b3[0]);
+      }
+   }
+  printf("All OK\n");
+  return 0;
+#endif
+}
+
 // The RFC 7748 X448 key-generation values (section 6.2) and the first
 // iteration of section 5.2, k = 5, all on the basepoint u = 5
 
@@ -22151,6 +22366,9 @@ int main(int argc, char *argv[])
   functionaltest(all,"edwards25519_scalarmulbase_alt",test_edwards25519_scalarmulbase_alt);
   functionaltest(bmi,"edwards25519_scalarmuldouble",test_edwards25519_scalarmuldouble);
   functionaltest(all,"edwards25519_scalarmuldouble_alt",test_edwards25519_scalarmuldouble_alt);
+  functionaltest(arm,"edwards448_decode",test_edwards448_decode);
+  functionaltest(arm,"edwards448_decode_alt",test_edwards448_decode_alt);
+  functionaltest(arm,"edwards448_encode",test_edwards448_encode);
   functionaltest(bmi && avx2,"edwards448_scalarmulbase",test_edwards448_scalarmulbase);
   functionaltest(all,"edwards448_scalarmulbase_alt",test_edwards448_scalarmulbase_alt);
   functionaltest(avx2,"mldsa_caddq",test_mldsa_caddq);

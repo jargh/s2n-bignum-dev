@@ -5118,6 +5118,54 @@ let subroutine_signatures = [
    ])
 );
 
+("edwards448_decode",
+  ([(*args*)
+     ("z", "uint64_t[static 14]", (*is const?*)"false");
+     ("c", "uint8_t[static 57]", (*is const?*)"true");
+   ],
+   "uint64_t",
+   [(* input buffers *)
+    ("c", "57"(* num elems *), 1(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "14"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("edwards448_decode_alt",
+  ([(*args*)
+     ("z", "uint64_t[static 14]", (*is const?*)"false");
+     ("c", "uint8_t[static 57]", (*is const?*)"true");
+   ],
+   "uint64_t",
+   [(* input buffers *)
+    ("c", "57"(* num elems *), 1(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "14"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("edwards448_encode",
+  ([(*args*)
+     ("z", "uint8_t[static 57]", (*is const?*)"false");
+     ("p", "uint64_t[static 14]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("p", "14"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "57"(* num elems *), 1(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("edwards448_scalarmulbase",
   ([(*args*)
      ("res", "uint64_t[static 14]", (*is const?*)"false");

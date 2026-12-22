@@ -1169,6 +1169,15 @@ extern void edwards25519_scalarmulbase_alt(uint64_t res[S2N_BIGNUM_STATIC 8],con
 extern void edwards25519_scalarmuldouble(uint64_t res[S2N_BIGNUM_STATIC 8],const uint64_t scalar[S2N_BIGNUM_STATIC 4], const uint64_t point[S2N_BIGNUM_STATIC 8],const uint64_t bscalar[S2N_BIGNUM_STATIC 4]);
 extern void edwards25519_scalarmuldouble_alt(uint64_t res[S2N_BIGNUM_STATIC 8],const uint64_t scalar[S2N_BIGNUM_STATIC 4], const uint64_t point[S2N_BIGNUM_STATIC 8],const uint64_t bscalar[S2N_BIGNUM_STATIC 4]);
 
+// Decode compressed 456-bit form of edwards448 point
+// Input c[57] (bytes); output function return and z[14]
+extern uint64_t edwards448_decode(uint64_t z[S2N_BIGNUM_STATIC 14], const uint8_t c[S2N_BIGNUM_STATIC 57]);
+extern uint64_t edwards448_decode_alt(uint64_t z[S2N_BIGNUM_STATIC 14], const uint8_t c[S2N_BIGNUM_STATIC 57]);
+
+// Encode edwards448 point into compressed form as 456-bit number
+// Input p[14]; output z[57] (bytes)
+extern void edwards448_encode(uint8_t z[S2N_BIGNUM_STATIC 57], const uint64_t p[S2N_BIGNUM_STATIC 14]);
+
 // Scalar multiplication by standard basepoint for edwards448 (Ed448)
 // On x86 the non-alt form also requires AVX2 (the _alt form needs neither BMI/ADX nor AVX2)
 // Input scalar[7]; output res[14]

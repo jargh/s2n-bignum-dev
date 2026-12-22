@@ -97,6 +97,9 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             curve25519/edwards25519_scalarmuldouble_alt.o \
             curve448/curve448_x448base.o \
             curve448/curve448_x448base_alt.o \
+            curve448/edwards448_decode.o \
+            curve448/edwards448_decode_alt.o \
+            curve448/edwards448_encode.o \
             curve448/edwards448_scalarmulbase.o \
             curve448/edwards448_scalarmulbase_alt.o \
             p256/p256_montjadd.o \
@@ -581,6 +584,8 @@ curve448/curve448_x448.native: curve448/bignum_inv_p448.native
 curve448/curve448_x448_alt.native: curve448/bignum_inv_p448.native
 curve448/curve448_x448base.native: curve448/bignum_inv_p448.native
 curve448/curve448_x448base_alt.native: curve448/bignum_inv_p448.native
+curve448/edwards448_decode.native: curve448/bignum_mul_p448.native curve448/bignum_sqr_p448.native
+curve448/edwards448_decode_alt.native: curve448/bignum_mul_p448_alt.native curve448/bignum_sqr_p448_alt.native
 curve448/edwards448_scalarmulbase.native: curve448/bignum_inv_p448.native
 curve448/edwards448_scalarmulbase_alt.native: curve448/bignum_inv_p448.native
 generic/bignum_modexp.native: generic/bignum_amontifier.native generic/bignum_amontmul.native generic/bignum_demont.native generic/bignum_mux.native
