@@ -195,6 +195,7 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              curve448/bignum_sqr_p448_alt.o \
              curve448/bignum_sub_p448.o \
              curve448/bignum_triple_p448.o \
+             curve448/curve448_x448.o \
              curve448/curve448_x448_alt.o \
              fastmul/bignum_emontredc_8n.o \
              fastmul/bignum_emontredc_8n_cdiff.o \
@@ -574,6 +575,7 @@ curve25519/edwards25519_scalarmulbase.native: curve25519/bignum_inv_p25519.nativ
 curve25519/edwards25519_scalarmulbase_alt.native: curve25519/bignum_inv_p25519.native
 curve25519/edwards25519_scalarmuldouble.native: curve25519/bignum_inv_p25519.native
 curve25519/edwards25519_scalarmuldouble_alt.native: curve25519/bignum_inv_p25519.native
+curve448/curve448_x448.native: curve448/bignum_inv_p448.native
 curve448/curve448_x448_alt.native: curve448/bignum_inv_p448.native
 curve448/curve448_x448base_alt.native: curve448/bignum_inv_p448.native
 curve448/edwards448_scalarmulbase_alt.native: curve448/bignum_inv_p448.native
@@ -647,9 +649,12 @@ p384/p384_jscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
 p384/p384_montjscalarmuldouble_VARIABLE_TIME.native: $(P384_DMUL_UTILS)
 p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
 
-# The curve448 x448 proof uses the radix-2^56 (and NEON radix-2^28) proof
-# support in arm/proofs/utils/p448_radix56.ml.
+# The curve448 x448 proofs use the radix-2^56 (and NEON radix-2^28) proof
+# support in arm/proofs/utils/p448_radix56.ml, and the non-alt one also the
+# scalar radix-2^28 support in arm/proofs/utils/p448_radix28.ml.
 P448_RADIX56_UTILS = proofs/utils/p448_radix56.ml
+P448_RADIX28_UTILS = proofs/utils/p448_radix28.ml $(P448_RADIX56_UTILS)
+curve448/curve448_x448.native: $(P448_RADIX28_UTILS)
 curve448/curve448_x448_alt.native: $(P448_RADIX56_UTILS)
 
 # The edwards448 and curve448 fixed-base proofs share the proofs in
