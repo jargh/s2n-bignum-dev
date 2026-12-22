@@ -102,6 +102,7 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             curve448/edwards448_encode.o \
             curve448/edwards448_scalarmulbase.o \
             curve448/edwards448_scalarmulbase_alt.o \
+            curve448/edwards448_scalarmuldouble_VARIABLE_TIME_alt.o \
             p256/p256_montjadd.o \
             p256/p256_montjadd_alt.o \
             p256/p256_montjdouble.o \
@@ -588,6 +589,7 @@ curve448/edwards448_decode.native: curve448/bignum_mul_p448.native curve448/bign
 curve448/edwards448_decode_alt.native: curve448/bignum_mul_p448_alt.native curve448/bignum_sqr_p448_alt.native
 curve448/edwards448_scalarmulbase.native: curve448/bignum_inv_p448.native
 curve448/edwards448_scalarmulbase_alt.native: curve448/bignum_inv_p448.native
+curve448/edwards448_scalarmuldouble_VARIABLE_TIME_alt.native: curve448/bignum_inv_p448.native
 generic/bignum_modexp.native: generic/bignum_amontifier.native generic/bignum_amontmul.native generic/bignum_demont.native generic/bignum_mux.native
 p256/p256_montjadd.native: p256/unopt/p256_montjadd.o p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native
 p256/p256_montjdouble.native: p256/unopt/p256_montjdouble.o p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native p256/bignum_add_p256.native
@@ -685,6 +687,12 @@ curve448/edwards448_scalarmulbase.native: \
     $(EDWARDS448_SCALARMULBASE_R28_PROOF_UTILS)
 curve448/edwards448_scalarmulbase_alt.native: \
     $(EDWARDS448_SCALARMULBASE_PROOF_UTILS)
+
+# The edwards448 double scalar multiplication uses the comb proof support
+# (point representations, field operations, the end of the computation)
+# and the generic wNAF material of the P-384 double scalar multiplications.
+curve448/edwards448_scalarmuldouble_VARIABLE_TIME_alt.native: \
+    $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) $(P384_DMUL_UTILS)
 
 # Tutorial
 

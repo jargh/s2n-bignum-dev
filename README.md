@@ -303,8 +303,9 @@ some cases full scalar multiplication (e.g. `curve25519_x25519`).
 - curve448/edwards448 (only modular arithmetic, `curve448_x448`,
   `curve448_x448_alt`, `curve448_x448base`, `curve448_x448base_alt`,
   `edwards448_scalarmulbase` and `edwards448_scalarmulbase_alt` on ARM so
-  far; conversely `edwards448_decode`, `edwards448_decode_alt` and
-  `edwards448_encode` are not yet on x86)
+  far; conversely `edwards448_decode`, `edwards448_decode_alt`,
+  `edwards448_encode` and `edwards448_scalarmuldouble_VARIABLE_TIME_alt`
+  are not yet on x86)
 - NIST P-256
 - NIST P-384
 - NIST P-521
@@ -559,9 +560,11 @@ for s2n-bignum described above are as follows:
    `mlkem_rej_uniform_VARIABLE_TIME`, `mldsa_rej_uniform_VARIABLE_TIME`,
    `mldsa_rej_uniform_eta2_VARIABLE_TIME` and
    `mldsa_rej_uniform_eta4_VARIABLE_TIME` (and the `_x86` forms of the ML-DSA
-   ones), and the P-384 double scalar multiplications
+   ones), the P-384 double scalar multiplications
    `p384_jscalarmuldouble_VARIABLE_TIME` and
-   `p384_montjscalarmuldouble_VARIABLE_TIME` (and their `_alt` forms). The
+   `p384_montjscalarmuldouble_VARIABLE_TIME` (and their `_alt` forms), and
+   the edwards448 double scalar multiplication
+   `edwards448_scalarmuldouble_VARIABLE_TIME_alt` (only on ARM so far). The
    double scalar multiplications are intended for public data only, as in
    signature verification. For these functions the formal safety proofs
    establish memory safety, but not constant time.

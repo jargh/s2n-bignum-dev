@@ -19355,6 +19355,109 @@ int test_edwards448_encode(void)
 #endif
 }
 
+// res = scalar * point + bscalar * basepoint
+
+void reference_edwards448scalarmuldouble
+ (uint64_t res[14],uint64_t scalar[7],uint64_t point[14],uint64_t bscalar[7])
+{ uint64_t res1[28], res2[28], res3[28], zinv[7], tmpspace[21];
+
+  // res1 = scalar * point and res2 = bscalar * basepoint, both mapped
+  // to extended projective coordinates with Z = 1
+
+  reference_edwards448scalarmul(res1,scalar,point);
+  bignum_of_word(7,res1+14,UINT64_C(1));
+  bignum_mul_p448_alt(res1+21,res1,res1+7);
+
+  reference_edwards448scalarmul(res2,bscalar,g_edwards448);
+  bignum_of_word(7,res2+14,UINT64_C(1));
+  bignum_mul_p448_alt(res2+21,res2,res2+7);
+
+  // Add them, so res3 = scalar * point + bscalar * basepoint
+
+  reference_edwards448epadd(res3,res1,res2);
+
+  // Map out of the projective representation into res
+
+  bignum_modinv(7,zinv,res3+14,p_448,tmpspace);
+  bignum_mul_p448_alt(res,res3,zinv);
+  bignum_mul_p448_alt(res+7,res3+7,zinv);
+}
+
+// A test point: a multiple s * B of the basepoint (the identity in some
+// cases), possibly moved out of the prime-order subgroup by adding one of
+// the torsion points (0,-1), (1,0) and (-1,0) of orders 2, 4 and 4, using
+// (x,y) + (0,-1) = (-x,-y), (x,y) + (1,0) = (y,-x), (x,y) + (-1,0) = (-y,x)
+
+void edwards448_testpoint(uint64_t p[14])
+{ uint64_t s[7], q[14];
+  edwards448_testscalar(s);
+  if ((rand() & 7) == 0) bignum_of_word(7,s,0);
+  reference_edwards448scalarmul(q,s,g_edwards448);
+  switch (rand() & 3)
+   { case 0:
+       bignum_copy(14,p,14,q);
+       break;
+     case 1:
+       bignum_neg_p448(p,q);
+       bignum_neg_p448(p+7,q+7);
+       break;
+     case 2:
+       bignum_copy(7,p,7,q+7);
+       bignum_neg_p448(p+7,q);
+       break;
+     case 3:
+       bignum_neg_p448(p,q+7);
+       bignum_copy(7,p+7,7,q);
+       break;
+   }
+}
+
+// The edwards448 double scalar multiplication only exists on ARM for now
+
+int test_edwards448_scalarmuldouble_VARIABLE_TIME_alt(void)
+{
+#ifdef __x86_64__
+  return 0;
+#else
+  uint64_t t, k;
+  printf("Testing edwards448_scalarmuldouble_VARIABLE_TIME_alt with %d cases\n",
+         tests);
+  k = 7;
+
+  int c;
+  for (t = 0; t < tests; ++t)
+   { edwards448_testscalar(b0);
+     edwards448_testpoint(b1);
+     edwards448_testscalar(b2);
+
+     edwards448_scalarmuldouble_VARIABLE_TIME_alt(b3,b0,b1,b2);
+     reference_edwards448scalarmuldouble(b4,b0,b1,b2);
+
+     c = reference_compare(14,b3,14,b4);
+     if (c != 0)
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "0x%016"PRIx64"...%016"PRIx64" * "
+               "<0x%016"PRIx64"...%016"PRIx64"> + "
+               "0x%016"PRIx64"...%016"PRIx64" * base = "
+               "<...0x%016"PRIx64"...%016"PRIx64"> not "
+               "<...0x%016"PRIx64"...%016"PRIx64">\n",
+               k,b0[6],b0[0],b1[13],b1[0],b2[6],b2[0],
+               b3[13],b3[0],b4[13],b4[0]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] "
+               "0x%016"PRIx64"...%016"PRIx64" * "
+               "<0x%016"PRIx64"...%016"PRIx64"> + ... * base = "
+               "<...0x%016"PRIx64"...%016"PRIx64">\n",
+               k,b0[6],b0[0],b1[13],b1[0],b3[13],b3[0]);
+      }
+   }
+  printf("All OK\n");
+  return 0;
+#endif
+}
+
 // The RFC 7748 X448 key-generation values (section 6.2) and the first
 // iteration of section 5.2, k = 5, all on the basepoint u = 5
 
@@ -22371,6 +22474,7 @@ int main(int argc, char *argv[])
   functionaltest(arm,"edwards448_encode",test_edwards448_encode);
   functionaltest(bmi && avx2,"edwards448_scalarmulbase",test_edwards448_scalarmulbase);
   functionaltest(all,"edwards448_scalarmulbase_alt",test_edwards448_scalarmulbase_alt);
+  functionaltest(arm,"edwards448_scalarmuldouble_VARIABLE_TIME_alt",test_edwards448_scalarmuldouble_VARIABLE_TIME_alt);
   functionaltest(avx2,"mldsa_caddq",test_mldsa_caddq);
   functionaltest(avx2,"mldsa_chknorm",test_mldsa_chknorm);
   functionaltest(avx2,"mldsa_decompose_32",test_mldsa_decompose_32);

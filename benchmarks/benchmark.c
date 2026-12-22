@@ -1394,6 +1394,20 @@ void p384_prepare_dmul_points(void)
   p384_montjscalarmulbase_alt(p384_dmul_montpoint,s);
 }
 
+// The same for the edwards448 double scalar multiplication, with an
+// affine multiple of the basepoint
+
+static uint64_t edwards448_dmul_point[14];
+
+void edwards448_prepare_dmul_point(void)
+{ uint64_t s[7] =
+   { UINT64_C(0x0123456789abcdef), UINT64_C(0xfedcba9876543210),
+     UINT64_C(0x0f1e2d3c4b5a6978), UINT64_C(0x8796a5b4c3d2e1f0),
+     UINT64_C(0x1122334455667788), UINT64_C(0x99aabbccddeeff00),
+     UINT64_C(0x0011223344556677) };
+  edwards448_scalarmulbase_alt(edwards448_dmul_point,s);
+}
+
 void call_p384_jadd(void) repeat(p384_jadd(b1,b2,b3))
 void call_p384_jadd_alt(void) repeat(p384_jadd_alt(b1,b2,b3))
 void call_p384_jdouble(void) repeat(p384_jdouble(b1,b2))
@@ -1510,6 +1524,7 @@ void call_bignum_emontredc_8n_cdiff__32(void) {}
 void call_edwards448_decode(void) {}
 void call_edwards448_decode_alt(void) {}
 void call_edwards448_encode(void) {}
+void call_edwards448_scalarmuldouble_VARIABLE_TIME_alt(void) {}
 void call_sha3_keccak_f1600_alt(void) {}
 void call_sha3_keccak_f1600_alt2(void) {}
 void call_sha3_keccak2_f1600(void) {}
@@ -1608,6 +1623,7 @@ void call_bignum_emontredc_8n_cdiff__32(void) repeat(bignum_emontredc_8n_cdiff(3
 void call_edwards448_decode(void) repeatfewer(10,edwards448_decode(b1,(unsigned char *)b2))
 void call_edwards448_decode_alt(void) repeatfewer(10,edwards448_decode_alt(b1,(unsigned char *)b2))
 void call_edwards448_encode(void) repeat(edwards448_encode((unsigned char *)b1,b2))
+void call_edwards448_scalarmuldouble_VARIABLE_TIME_alt(void) repeatfewer(10,edwards448_scalarmuldouble_VARIABLE_TIME_alt(b1,b2,edwards448_dmul_point,b3))
 
 void call_mlkem_intt(void) repeat(mlkem_intt((int16_t*)b0,(int16_t*)b1,(int16_t*)b2))
 void call_mlkem_mulcache_compute(void) repeat(mlkem_mulcache_compute((int16_t*)b0,(int16_t*)b1,(int16_t*)b2,(int16_t*)b3))
@@ -1793,9 +1809,11 @@ int main(int argc, char *argv[])
   int i;
   for (i = 0; i < 1000000; ++i) bignum_montmul(12,b0,b1,b2,b3);
 
-  // Fixed valid points for the P-384 double scalar multiplications
+  // Fixed valid points for the P-384 and edwards448 double scalar
+  // multiplications
 
   p384_prepare_dmul_points();
+  edwards448_prepare_dmul_point();
 
   // Now the main tests
 
@@ -2160,6 +2178,7 @@ int main(int argc, char *argv[])
   timingtest(arm,"edwards448_encode",call_edwards448_encode);
   timingtest(bmi && avx2,"edwards448_scalarmulbase",call_edwards448_scalarmulbase);
   timingtest(all,"edwards448_scalarmulbase_alt",call_edwards448_scalarmulbase_alt);
+  timingtest(arm,"edwards448_scalarmuldouble_VARIABLE_TIME_alt",call_edwards448_scalarmuldouble_VARIABLE_TIME_alt);
   timingtest(avx2,"mlkem_basemul_k2",call_mlkem_basemul_k2);
   timingtest(avx2,"mlkem_basemul_k3",call_mlkem_basemul_k3);
   timingtest(avx2,"mlkem_basemul_k4",call_mlkem_basemul_k4);
