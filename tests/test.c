@@ -15378,6 +15378,160 @@ int test_p256_montjscalarmul_alt(void)
   return 0;
 }
 
+// The P-256 fixed-base scalar multiplications only exist on x86 for now
+
+int test_p256_montjscalarmulbase_specific(const char *name,
+  void (*f)(uint64_t *res,const uint64_t *scalar))
+{
+#ifdef __x86_64__
+  uint64_t t, k;
+  printf("Testing %s with %d cases\n",name,tests);
+  k = 4;
+
+  int c;
+  for (t = 0; t < tests; ++t)
+   {
+     // The first cases are fixed: 0, 1, 2, n_256 - 2, n_256 - 1, n_256,
+     // n_256 + 1, 2^256 - 1, (n_256 - 1) / 2 and (n_256 + 1) / 2 (the
+     // two sides of the folding, both giving the even folded scalar
+     // (n_256 - 1) / 2) and the scalars whose first digit (that of block
+     // 8 in the first round, bits 228, 232, ..., 252 of the scalar) has
+     // all its teeth clear or set. Then, with reasonable probability,
+     // try scalars near the group order and its negation, and small
+     // scalars and their negations, i.e. scalars near 2^256, powers of 2
+     // and their negations, and scalars near (n_256 - 1) / 2, where the
+     // folding of the scalar changes. Any 256-bit scalar is accepted (the
+     // function reduces it mod n_256), so unreduced scalars are worth
+     // testing too.
+
+     random_bignum(k,b1);
+     if (t < 12)
+      { bignum_of_word(k,b1,0);
+        switch (t)
+         { case 0: break;
+           case 1: b1[0] = 1; break;
+           case 2: b1[0] = 2; break;
+           case 3: bignum_copy(k,b1,k,n_256); b1[0] -= 2; break;
+           case 4: bignum_copy(k,b1,k,n_256); b1[0] -= 1; break;
+           case 5: bignum_copy(k,b1,k,n_256); break;
+           case 6: bignum_copy(k,b1,k,n_256); b1[0] += 1; break;
+           case 7: for (c = 0; c < 4; ++c) b1[c] = ~UINT64_C(0); break;
+           case 8: bignum_shr_small(k,b1,k,n_256,1); break;
+           case 9: bignum_shr_small(k,b1,k,n_256,1); b1[0] += 1; break;
+           case 10: b1[0] = 0x1234567; break;
+           case 11: b1[0] = 0x1234567;
+                    for (c = 0; c < 7; ++c)
+                      b1[(228 + 4 * c) / 64] |= UINT64_C(1) << ((228 + 4 * c) % 64);
+                    break;
+         }
+      }
+     else switch (rand() & 31)
+      { case 0:
+        case 1:
+          bignum_copy(k,b1,k,n_256);
+          if (rand() & 1)
+            b1[0] += ((rand() & 1) ? random64d(5) : rand() & 63);
+          else
+            b1[0] -= ((rand() & 1) ? random64d(5) : rand() & 63);
+          if (rand() & 1) bignum_sub(k,b1,0,NULL,k,b1);
+          break;
+        case 2:
+          bignum_of_word(k,b1,rand() & 255);
+          if (rand() & 1) bignum_sub(k,b1,0,NULL,k,b1);
+          break;
+        case 3:
+          bignum_of_word(k,b1,rand() & 255);
+          for (c = 0; c < 4; ++c) b1[c] = ~b1[c];
+          break;
+        case 4:
+          bignum_of_word(k,b1,0);
+          b1[(rand() & 0xff) % 4] = UINT64_C(1) << (rand() & 63);
+          if (rand() & 1) bignum_sub(k,b1,0,NULL,k,b1);
+          break;
+        case 5:
+          bignum_shr_small(k,b1,k,n_256,1);
+          if (rand() & 1)
+            b1[0] += ((rand() & 1) ? random64d(5) : rand() & 63);
+          else
+            b1[0] -= ((rand() & 1) ? random64d(5) : rand() & 63);
+          break;
+      }
+
+     // Every other call is in place, the result overwriting the scalar
+
+     if (t & 1)
+      { bignum_copy(k,b5,k,b1);
+        f(b5,b5);
+      }
+     else f(b5,b1);
+
+     // The output coordinates should all be reduced mod p_256
+
+     if (!bignum_lt(k,b5,k,p_256) ||
+         !bignum_lt(k,b5+k,k,p_256) ||
+         !bignum_lt(k,b5+2*k,k,p_256))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "base * ...0x%016"PRIx64" has unreduced coordinates\n",
+               k,b1[0]);
+        return 1;
+      }
+
+     // z should be zero exactly when the scalar is 0 mod n_256, i.e. for
+     // the point at infinity, which the affine comparison below cannot
+     // tell from (0,0,1)
+
+     reference_mod(k,b6,b1,n_256);
+     if ((bignum_iszero(k,b5+2*k) != 0) != (bignum_iszero(k,b6) != 0))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "base * ...0x%016"PRIx64" has z %s0\n",
+               k,b1[0],bignum_iszero(k,b5+2*k) ? "= " : "/= ");
+        return 1;
+      }
+
+     reference_to_affine(k,b3,b5,p_256);
+     reference_scalarmul(k,b4,b1,gen_p256,p_256,n_256,a_256);
+
+     c = reference_compare(2*k,b3,2*k,b4);
+     if (c != 0)
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "base * ...0x%016"PRIx64" = "
+               "<...0x%016"PRIx64",...0x%016"PRIx64"> not "
+               "<...0x%016"PRIx64",...0x%016"PRIx64">\n",
+               k,b1[0],b3[0],b3[k],b4[0],b4[k]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] "
+               "base * ...0x%016"PRIx64" = "
+               "<...0x%016"PRIx64",...0x%016"PRIx64">\n",
+               k,b1[0],b3[0],b3[k]);
+      }
+   }
+  printf("All OK\n");
+#endif
+  return 0;
+}
+
+int test_p256_montjscalarmulbase(void)
+{
+#ifdef __x86_64__
+  return test_p256_montjscalarmulbase_specific("p256_montjscalarmulbase",
+                                               p256_montjscalarmulbase);
+#else
+  return 0;
+#endif
+}
+
+int test_p256_montjscalarmulbase_alt(void)
+{
+#ifdef __x86_64__
+  return test_p256_montjscalarmulbase_specific("p256_montjscalarmulbase_alt",
+                                               p256_montjscalarmulbase_alt);
+#else
+  return 0;
+#endif
+}
+
 int test_p256_scalarmul(void)
 { uint64_t t, k;
   printf("Testing p256_scalarmul with %d cases\n",tests);
@@ -20752,6 +20906,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"p256_montjmixadd_alt",test_p256_montjmixadd_alt);
   functionaltest(bmi,"p256_montjscalarmul",test_p256_montjscalarmul);
   functionaltest(all,"p256_montjscalarmul_alt",test_p256_montjscalarmul_alt);
+  functionaltest(!arm && bmi && avx2,"p256_montjscalarmulbase",test_p256_montjscalarmulbase);
+  functionaltest(!arm,"p256_montjscalarmulbase_alt",test_p256_montjscalarmulbase_alt);
   functionaltest(bmi,"p256_scalarmul",test_p256_scalarmul);
   functionaltest(all,"p256_scalarmul_alt",test_p256_scalarmul_alt);
   functionaltest(bmi,"p256_scalarmulbase",test_p256_scalarmulbase);

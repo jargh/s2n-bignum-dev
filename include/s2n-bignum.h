@@ -1310,6 +1310,12 @@ extern void p256_montjmixadd_alt(uint64_t p3[S2N_BIGNUM_STATIC 12],const uint64_
 extern void p256_montjscalarmul(uint64_t res[S2N_BIGNUM_STATIC 12],const uint64_t scalar[S2N_BIGNUM_STATIC 4],const uint64_t point[S2N_BIGNUM_STATIC 12]);
 extern void p256_montjscalarmul_alt(uint64_t res[S2N_BIGNUM_STATIC 12],const uint64_t scalar[S2N_BIGNUM_STATIC 4],const uint64_t point[S2N_BIGNUM_STATIC 12]);
 
+// Montgomery-Jacobian form scalar multiplication for the P-256 generator
+// On x86 the non-alt form also requires AVX2 (the _alt form needs neither BMI/ADX nor AVX2)
+// Input scalar[4]; output res[12]
+extern void p256_montjscalarmulbase(uint64_t res[S2N_BIGNUM_STATIC 12],const uint64_t scalar[S2N_BIGNUM_STATIC 4]);
+extern void p256_montjscalarmulbase_alt(uint64_t res[S2N_BIGNUM_STATIC 12],const uint64_t scalar[S2N_BIGNUM_STATIC 4]);
+
 // Scalar multiplication for NIST curve P-256
 // Input scalar[4], point[8]; output res[8]
 extern void p256_scalarmul(uint64_t res[S2N_BIGNUM_STATIC 8],const uint64_t scalar[S2N_BIGNUM_STATIC 4],const uint64_t point[S2N_BIGNUM_STATIC 8]);
