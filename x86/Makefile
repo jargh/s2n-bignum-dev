@@ -159,7 +159,9 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             sm2/sm2_montjscalarmul.o \
             sm2/sm2_montjscalarmul_alt.o \
             sm2/sm2_montjscalarmulbase.o \
-            sm2/sm2_montjscalarmulbase_alt.o
+            sm2/sm2_montjscalarmulbase_alt.o \
+            sm2/sm2_montjscalarmuldouble_VARIABLE_TIME.o \
+            sm2/sm2_montjscalarmuldouble_VARIABLE_TIME_alt.o
 
 BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              curve25519/bignum_cmul_p25519.o \
@@ -572,6 +574,14 @@ P256_SCALARMULDOUBLE_PROOF_UTILS = \
 SM2_SCALARMULBASE_PROOF_UTILS = proofs/utils/sm2_scalarmulbase_common.ml \
                                 ../common/sm2_signed_comb.ml
 
+# The two SM2 double scalar multiplication proofs share the proofs in
+# x86/proofs/utils/sm2_scalarmuldouble_common.ml and
+# common/sm2_scalarmuldouble.ml (which uses common/sm2_signed_comb.ml).
+SM2_SCALARMULDOUBLE_PROOF_UTILS = \
+    proofs/utils/sm2_scalarmuldouble_common.ml \
+    ../common/sm2_scalarmuldouble.ml \
+    ../common/sm2_signed_comb.ml
+
 curve25519/curve25519_x25519.native: curve25519/bignum_inv_p25519.native
 curve25519/curve25519_x25519_alt.native: curve25519/bignum_inv_p25519.native
 curve25519/curve25519_x25519_byte.native: curve25519/bignum_inv_p25519.native
@@ -657,6 +667,14 @@ sm2/sm2_montjscalarmulbase.native: $(SM2_SCALARMULBASE_PROOF_UTILS) \
     sm2/bignum_montmul_sm2.native sm2/bignum_montsqr_sm2.native
 sm2/sm2_montjscalarmulbase_alt.native: $(SM2_SCALARMULBASE_PROOF_UTILS) \
     sm2/bignum_montmul_sm2_alt.native sm2/bignum_montsqr_sm2_alt.native
+sm2/sm2_montjscalarmuldouble_VARIABLE_TIME.native: \
+    $(SM2_SCALARMULDOUBLE_PROOF_UTILS) sm2/sm2_montjdouble.native \
+    sm2/bignum_montinv_sm2.native sm2/bignum_montmul_sm2.native \
+    sm2/bignum_montsqr_sm2.native
+sm2/sm2_montjscalarmuldouble_VARIABLE_TIME_alt.native: \
+    $(SM2_SCALARMULDOUBLE_PROOF_UTILS) sm2/sm2_montjdouble_alt.native \
+    sm2/bignum_montinv_sm2.native sm2/bignum_montmul_sm2_alt.native \
+    sm2/bignum_montsqr_sm2_alt.native
 
 # Tutorial
 

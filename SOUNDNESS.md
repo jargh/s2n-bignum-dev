@@ -98,9 +98,10 @@ by the suffix `_VARIABLE_TIME` in their names: the ML-KEM and ML-DSA
 rejection samplers, the P-384 double scalar multiplications
 `p384_jscalarmuldouble_VARIABLE_TIME` and
 `p384_montjscalarmuldouble_VARIABLE_TIME` (with their `_alt` forms) and the
-P-256 double scalar multiplication `p256_montjscalarmuldouble_VARIABLE_TIME`
-(with its `_alt` form), which are intended for public data only, as in
-signature verification.
+P-256 and SM2 double scalar multiplications
+`p256_montjscalarmuldouble_VARIABLE_TIME` and
+`sm2_montjscalarmuldouble_VARIABLE_TIME` (with their `_alt` forms), which
+are intended for public data only, as in signature verification.
 
 **Formal proofs.** Since late 2025, s2n-bignum has included formal HOL Light
 proofs of the constant-time property alongside functional correctness. The

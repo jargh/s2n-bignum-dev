@@ -380,7 +380,9 @@ OBJ = curve25519/bignum_add_p25519.o \
       sm2/sm2_montjscalarmul.o \
       sm2/sm2_montjscalarmul_alt.o \
       sm2/sm2_montjscalarmulbase.o \
-      sm2/sm2_montjscalarmulbase_alt.o
+      sm2/sm2_montjscalarmulbase_alt.o \
+      sm2/sm2_montjscalarmuldouble_VARIABLE_TIME.o \
+      sm2/sm2_montjscalarmuldouble_VARIABLE_TIME_alt.o
 
 # The AT&T syntax source files
 

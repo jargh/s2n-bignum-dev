@@ -1475,6 +1475,11 @@ extern void sm2_montjscalarmul_alt(uint64_t res[12],const uint64_t scalar[4],con
 /* Input scalar[4]; output res[12] */
 extern void sm2_montjscalarmulbase(uint64_t res[12],const uint64_t scalar[4]);
 extern void sm2_montjscalarmulbase_alt(uint64_t res[12],const uint64_t scalar[4]);
+/* Montgomery-Jacobian form double scalar multiplication for SM2, scalar * point + bscalar * G, variable time */
+/* NOT constant-time: run time and memory accesses depend on the inputs, for public data only */
+/* Inputs scalar[4], point[12], bscalar[4]; output res[12] */
+extern void sm2_montjscalarmuldouble_VARIABLE_TIME(uint64_t res[12],const uint64_t scalar[4],const uint64_t point[12],const uint64_t bscalar[4]);
+extern void sm2_montjscalarmuldouble_VARIABLE_TIME_alt(uint64_t res[12],const uint64_t scalar[4],const uint64_t point[12],const uint64_t bscalar[4]);
 
 /* Reverse the bytes in a single word */
 /* Input a; output function return */

@@ -19051,8 +19051,6 @@ int test_sm2_montjscalarmul_alt(void)
   return 0;
 }
 
-// The SM2 fixed-base scalar multiplications only exist on x86 for now
-
 int test_sm2_montjscalarmulbase_specific(const char *name,
   void (*f)(uint64_t *res,const uint64_t *scalar))
 {
@@ -19200,6 +19198,221 @@ int test_sm2_montjscalarmulbase_alt(void)
 #ifdef __x86_64__
   return test_sm2_montjscalarmulbase_specific("sm2_montjscalarmulbase_alt",
                                                sm2_montjscalarmulbase_alt);
+#else
+  return 0;
+#endif
+}
+
+int test_sm2_montjscalarmuldouble_VARIABLE_TIME_specific(const char *name,
+  void (*f)(uint64_t *res,const uint64_t *scalar,const uint64_t *point,
+            const uint64_t *bscalar))
+{
+#ifdef __x86_64__
+  uint64_t t, k;
+  printf("Testing %s with %d cases\n",name,tests);
+  k = 4;
+
+  int c, special;
+  for (t = 0; t < tests; ++t)
+   {
+     // In 1/16 of the cases take the point P = G or -G, or a small
+     // multiple of G or its negation, and small scalars, so that the
+     // additions in the main loop hit equal points (needing a doubling)
+     // or opposite points (giving infinity).
+
+     special = ((rand() & 15) == 0);
+
+     // The scalar for the point, any 256-bit number, with reasonable
+     // probability 0, 1, 2^256 - 1, near the group order or its negation,
+     // or small or the negation of small (modulo 2^256).
+
+     random_bignum(k,b1);
+     if (special) bignum_of_word(k,b1,1 + (rand() & 255));
+     else switch (rand() & 31)
+      { case 0:
+        case 1:
+          bignum_copy(k,b1,k,n_sm2);
+          if (rand() & 1)
+            b1[0] += ((rand() & 1) ? random64d(5) : rand() & 63);
+          else
+            b1[0] -= ((rand() & 1) ? random64d(5) : rand() & 63);
+          if (rand() & 1) bignum_sub(k,b1,0,NULL,k,b1);
+          break;
+        case 2:
+          bignum_of_word(k,b1,rand() & 255);
+          if (rand() & 1) bignum_sub(k,b1,0,NULL,k,b1);
+          break;
+        case 3:
+          bignum_of_word(k,b1,rand() & 1);
+          break;
+        case 4:
+          b1[0] = b1[1] = b1[2] = b1[3] = ~UINT64_C(0);
+          break;
+      }
+
+     // The point is r * G with r random, or sometimes (and always in
+     // the special cases above) G, -G or a small multiple of G or of -G.
+
+     random_bignum(k,b0);
+     switch (special ? (rand() & 3) : (rand() & 15))
+      { case 0: bignum_of_word(k,b0,1); break;
+        case 1: bignum_copy(k,b0,k,n_sm2); b0[0] -= 1; break;
+        case 2: bignum_of_word(k,b0,1 + (rand() & 63)); break;
+        case 3: bignum_copy(k,b0,k,n_sm2); b0[0] -= 1 + (rand() & 63); break;
+      }
+     reference_scalarmul(k,b2,b0,gen_sm2,p_sm2,n_sm2,a_sm2);
+
+     // Map (x,y) into Montgomery form (x',y')
+
+     bignum_tomont_sm2(b2,b2);
+     bignum_tomont_sm2(b2+k,b2+k);
+
+     // Pick a nonzero z coordinate and scale things, except if z = 0
+     // or r = 0 (mod n_sm2), when the affine form returned above is not
+     // on the curve. In those cases use instead a representation of the
+     // point at infinity (group identity) with z = 0 and randomized
+     // x and y (reduced mod p_sm2, as the specification requires), and
+     // take r = 0 below.
+
+     random_bignum(k,b3);
+     reference_mod(k,b2+2*k,b3,p_sm2);
+     reference_mod(k,b7,b0,n_sm2);
+     if (bignum_iszero(k,b2+2*k) || bignum_iszero(k,b7))
+      { random_bignum(k,b3); reference_mod(k,b2,b3,p_sm2);
+        random_bignum(k,b3); reference_mod(k,b2+k,b3,p_sm2);
+        bignum_of_word(k,b2+2*k,0);
+        bignum_of_word(k,b0,0);
+      }
+     else
+      { bignum_montsqr_sm2_alt(b3,b2+2*k);
+        bignum_montmul_sm2_alt(b2,b2,b3);
+        bignum_montmul_sm2_alt(b3,b3,b2+2*k);
+        bignum_montmul_sm2_alt(b2+k,b2+k,b3);
+      }
+
+     // nr = scalar * r mod n_sm2, using double-length arithmetic
+
+     reference_mul(2*k,b7,k,b1,k,b0);
+     reference_copy(2*k,b9,k,n_sm2);
+     reference_mod(2*k,b8,b7,b9);
+
+     // The scalar for the generator, with similar special cases, and
+     // sometimes the same as the other scalar or n_sm2 - nr, giving
+     // the point at infinity as the result, or nr itself, so that the
+     // two parts of the result are the same point
+
+     random_bignum(k,b6);
+     if (special)
+      { if (rand() & 1) bignum_copy(k,b6,k,b1);
+        else bignum_of_word(k,b6,1 + (rand() & 255));
+      }
+     else switch (rand() & 31)
+      { case 0:
+        case 1:
+          bignum_copy(k,b6,k,n_sm2);
+          if (rand() & 1)
+            b6[0] += ((rand() & 1) ? random64d(5) : rand() & 63);
+          else
+            b6[0] -= ((rand() & 1) ? random64d(5) : rand() & 63);
+          if (rand() & 1) bignum_sub(k,b6,0,NULL,k,b6);
+          break;
+        case 2:
+          bignum_of_word(k,b6,rand() & 255);
+          if (rand() & 1) bignum_sub(k,b6,0,NULL,k,b6);
+          break;
+        case 3:
+        case 4:
+          bignum_copy(k,b6,k,b1);
+          break;
+        case 5:
+          bignum_sub(k,b6,k,n_sm2,k,b8);
+          break;
+        case 6:
+          bignum_copy(k,b6,k,b8);
+          break;
+        case 7:
+          bignum_of_word(k,b6,rand() & 1);
+          break;
+        case 8:
+          b6[0] = b6[1] = b6[2] = b6[3] = ~UINT64_C(0);
+          break;
+      }
+
+     (*f)(b5,b1,b2,b6);
+
+     // The output coordinates should all be reduced mod p_sm2
+
+     if (!bignum_lt(k,b5,k,p_sm2) ||
+         !bignum_lt(k,b5+k,k,p_sm2) ||
+         !bignum_lt(k,b5+2*k,k,p_sm2))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "...0x%016"PRIx64" * P + ...0x%016"PRIx64" * G "
+               "has unreduced coordinates\n",
+               k,b1[0],b6[0]);
+        return 1;
+      }
+
+     // The reference is (nr + bscalar) * G
+
+     reference_copy(2*k,b7,k,b6);
+     reference_add_samelen(2*k,b7,b7,b8);
+     reference_mod(2*k,b10,b7,b9);
+
+     // z should be zero exactly when nr + bscalar = 0 (mod n_sm2), i.e.
+     // for the point at infinity, which the affine comparison below
+     // cannot tell from (0,0,1)
+
+     if ((bignum_iszero(k,b5+2*k) != 0) != (bignum_iszero(2*k,b10) != 0))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "...0x%016"PRIx64" * P + ...0x%016"PRIx64" * G "
+               "has z %s0\n",
+               k,b1[0],b6[0],bignum_iszero(k,b5+2*k) ? "= " : "/= ");
+        return 1;
+      }
+
+     reference_to_affine(k,b3,b5,p_sm2);
+     reference_scalarmul(k,b4,b10,gen_sm2,p_sm2,n_sm2,a_sm2);
+
+     c = reference_compare(2*k,b3,2*k,b4);
+     if (c != 0)
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "...0x%016"PRIx64" * <...0x%016"PRIx64",-> + "
+               "...0x%016"PRIx64" * G = "
+               "<...0x%016"PRIx64",...0x%016"PRIx64"> not "
+               "<...0x%016"PRIx64",...0x%016"PRIx64">\n",
+               k,b1[0],b2[0],b6[0],b3[0],b3[k],b4[0],b4[k]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] "
+               "...0x%016"PRIx64" * <...0x%016"PRIx64",-> + "
+               "...0x%016"PRIx64" * G = "
+               "<...0x%016"PRIx64",...0x%016"PRIx64">\n",
+               k,b1[0],b2[0],b6[0],b3[0],b3[k]);
+      }
+   }
+  printf("All OK\n");
+#endif
+  return 0;
+}
+
+int test_sm2_montjscalarmuldouble_VARIABLE_TIME(void)
+{
+#ifdef __x86_64__
+  return test_sm2_montjscalarmuldouble_VARIABLE_TIME_specific
+          ("sm2_montjscalarmuldouble_VARIABLE_TIME",
+           sm2_montjscalarmuldouble_VARIABLE_TIME);
+#else
+  return 0;
+#endif
+}
+
+int test_sm2_montjscalarmuldouble_VARIABLE_TIME_alt(void)
+{
+#ifdef __x86_64__
+  return test_sm2_montjscalarmuldouble_VARIABLE_TIME_specific
+          ("sm2_montjscalarmuldouble_VARIABLE_TIME_alt",
+           sm2_montjscalarmuldouble_VARIABLE_TIME_alt);
 #else
   return 0;
 #endif
@@ -21336,6 +21549,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"sm2_montjscalarmul_alt",test_sm2_montjscalarmul_alt);
   functionaltest(!arm && bmi && avx2,"sm2_montjscalarmulbase",test_sm2_montjscalarmulbase);
   functionaltest(!arm,"sm2_montjscalarmulbase_alt",test_sm2_montjscalarmulbase_alt);
+  functionaltest(!arm && bmi,"sm2_montjscalarmuldouble_VARIABLE_TIME",test_sm2_montjscalarmuldouble_VARIABLE_TIME);
+  functionaltest(!arm,"sm2_montjscalarmuldouble_VARIABLE_TIME_alt",test_sm2_montjscalarmuldouble_VARIABLE_TIME_alt);
   functionaltest(all,"word_bytereverse",test_word_bytereverse);
   functionaltest(all,"word_clz",test_word_clz);
   functionaltest(all,"word_ctz",test_word_ctz);
