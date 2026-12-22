@@ -4830,6 +4830,22 @@ let subroutine_signatures = [
    ])
 );
 
+("curve448_x448base",
+  ([(*args*)
+     ("res", "uint64_t[static 7]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("curve448_x448base_alt",
   ([(*args*)
      ("res", "uint64_t[static 7]", (*is const?*)"false");
@@ -5097,6 +5113,22 @@ let subroutine_signatures = [
    ],
    [(* output buffers *)
     ("res", "8"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("edwards448_scalarmulbase",
+  ([(*args*)
+     ("res", "uint64_t[static 14]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "14"(* num elems *), 8(* elem bytesize *));
    ],
    [(* temporary buffers *)
    ])

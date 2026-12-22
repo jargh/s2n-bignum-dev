@@ -301,8 +301,9 @@ some cases full scalar multiplication (e.g. `curve25519_x25519`).
 
 - curve25519/edwards25519
 - curve448/edwards448 (only modular arithmetic, `curve448_x448`,
-  `curve448_x448_alt`, `curve448_x448base_alt` and
-  `edwards448_scalarmulbase_alt` on ARM so far)
+  `curve448_x448_alt`, `curve448_x448base`, `curve448_x448base_alt`,
+  `edwards448_scalarmulbase` and `edwards448_scalarmulbase_alt` on ARM so
+  far)
 - NIST P-256
 - NIST P-384
 - NIST P-521

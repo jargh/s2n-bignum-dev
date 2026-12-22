@@ -19130,12 +19130,8 @@ int test_edwards448_scalarmulbase_specific(const char *name,
 
 int test_edwards448_scalarmulbase(void)
 {
-#ifdef __x86_64__
   return test_edwards448_scalarmulbase_specific("edwards448_scalarmulbase",
                                                 edwards448_scalarmulbase);
-#else
-  return 0;
-#endif
 }
 
 int test_edwards448_scalarmulbase_alt(void)
@@ -19241,11 +19237,7 @@ int test_curve448_x448base_specific(const char *name,
 
 int test_curve448_x448base(void)
 {
-#ifdef __x86_64__
   return test_curve448_x448base_specific("curve448_x448base",curve448_x448base);
-#else
-  return 0;
-#endif
 }
 
 int test_curve448_x448base_alt(void)
@@ -22140,7 +22132,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"curve25519_x25519base_alt",test_curve25519_x25519base_alt);
   functionaltest(bmi,"curve25519_x25519base_byte",test_curve25519_x25519base_byte);
   functionaltest(all,"curve25519_x25519base_byte_alt",test_curve25519_x25519base_byte_alt);
-  functionaltest(!arm && bmi && avx2,"curve448_x448base",test_curve448_x448base);
+  functionaltest(bmi && avx2,"curve448_x448base",test_curve448_x448base);
   functionaltest(all,"curve448_x448base_alt",test_curve448_x448base_alt);
   functionaltest(bmi,"curve448_x448",test_curve448_x448);
   functionaltest(all,"curve448_x448_alt",test_curve448_x448_alt);
@@ -22159,7 +22151,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"edwards25519_scalarmulbase_alt",test_edwards25519_scalarmulbase_alt);
   functionaltest(bmi,"edwards25519_scalarmuldouble",test_edwards25519_scalarmuldouble);
   functionaltest(all,"edwards25519_scalarmuldouble_alt",test_edwards25519_scalarmuldouble_alt);
-  functionaltest(!arm && bmi && avx2,"edwards448_scalarmulbase",test_edwards448_scalarmulbase);
+  functionaltest(bmi && avx2,"edwards448_scalarmulbase",test_edwards448_scalarmulbase);
   functionaltest(all,"edwards448_scalarmulbase_alt",test_edwards448_scalarmulbase_alt);
   functionaltest(avx2,"mldsa_caddq",test_mldsa_caddq);
   functionaltest(avx2,"mldsa_chknorm",test_mldsa_chknorm);
