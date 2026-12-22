@@ -19051,6 +19051,160 @@ int test_sm2_montjscalarmul_alt(void)
   return 0;
 }
 
+// The SM2 fixed-base scalar multiplications only exist on x86 for now
+
+int test_sm2_montjscalarmulbase_specific(const char *name,
+  void (*f)(uint64_t *res,const uint64_t *scalar))
+{
+#ifdef __x86_64__
+  uint64_t t, k;
+  printf("Testing %s with %d cases\n",name,tests);
+  k = 4;
+
+  int c;
+  for (t = 0; t < tests; ++t)
+   {
+     // The first cases are fixed: 0, 1, 2, n_sm2 - 2, n_sm2 - 1, n_sm2,
+     // n_sm2 + 1, 2^256 - 1, (n_sm2 - 1) / 2 and (n_sm2 + 1) / 2 (the
+     // two sides of the folding, both giving the even folded scalar
+     // (n_sm2 - 1) / 2) and the scalars whose first digit (that of block
+     // 8 in the first round, bits 228, 232, ..., 252 of the scalar) has
+     // all its teeth clear or set. Then, with reasonable probability,
+     // try scalars near the group order and its negation, and small
+     // scalars and their negations, i.e. scalars near 2^256, powers of 2
+     // and their negations, and scalars near (n_sm2 - 1) / 2, where the
+     // folding of the scalar changes. Any 256-bit scalar is accepted (the
+     // function reduces it mod n_sm2), so unreduced scalars are worth
+     // testing too.
+
+     random_bignum(k,b1);
+     if (t < 12)
+      { bignum_of_word(k,b1,0);
+        switch (t)
+         { case 0: break;
+           case 1: b1[0] = 1; break;
+           case 2: b1[0] = 2; break;
+           case 3: bignum_copy(k,b1,k,n_sm2); b1[0] -= 2; break;
+           case 4: bignum_copy(k,b1,k,n_sm2); b1[0] -= 1; break;
+           case 5: bignum_copy(k,b1,k,n_sm2); break;
+           case 6: bignum_copy(k,b1,k,n_sm2); b1[0] += 1; break;
+           case 7: for (c = 0; c < 4; ++c) b1[c] = ~UINT64_C(0); break;
+           case 8: bignum_shr_small(k,b1,k,n_sm2,1); break;
+           case 9: bignum_shr_small(k,b1,k,n_sm2,1); b1[0] += 1; break;
+           case 10: b1[0] = 0x1234567; break;
+           case 11: b1[0] = 0x1234567;
+                    for (c = 0; c < 7; ++c)
+                      b1[(228 + 4 * c) / 64] |= UINT64_C(1) << ((228 + 4 * c) % 64);
+                    break;
+         }
+      }
+     else switch (rand() & 31)
+      { case 0:
+        case 1:
+          bignum_copy(k,b1,k,n_sm2);
+          if (rand() & 1)
+            b1[0] += ((rand() & 1) ? random64d(5) : rand() & 63);
+          else
+            b1[0] -= ((rand() & 1) ? random64d(5) : rand() & 63);
+          if (rand() & 1) bignum_sub(k,b1,0,NULL,k,b1);
+          break;
+        case 2:
+          bignum_of_word(k,b1,rand() & 255);
+          if (rand() & 1) bignum_sub(k,b1,0,NULL,k,b1);
+          break;
+        case 3:
+          bignum_of_word(k,b1,rand() & 255);
+          for (c = 0; c < 4; ++c) b1[c] = ~b1[c];
+          break;
+        case 4:
+          bignum_of_word(k,b1,0);
+          b1[(rand() & 0xff) % 4] = UINT64_C(1) << (rand() & 63);
+          if (rand() & 1) bignum_sub(k,b1,0,NULL,k,b1);
+          break;
+        case 5:
+          bignum_shr_small(k,b1,k,n_sm2,1);
+          if (rand() & 1)
+            b1[0] += ((rand() & 1) ? random64d(5) : rand() & 63);
+          else
+            b1[0] -= ((rand() & 1) ? random64d(5) : rand() & 63);
+          break;
+      }
+
+     // Every other call is in place, the result overwriting the scalar
+
+     if (t & 1)
+      { bignum_copy(k,b5,k,b1);
+        f(b5,b5);
+      }
+     else f(b5,b1);
+
+     // The output coordinates should all be reduced mod p_sm2
+
+     if (!bignum_lt(k,b5,k,p_sm2) ||
+         !bignum_lt(k,b5+k,k,p_sm2) ||
+         !bignum_lt(k,b5+2*k,k,p_sm2))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "base * ...0x%016"PRIx64" has unreduced coordinates\n",
+               k,b1[0]);
+        return 1;
+      }
+
+     // z should be zero exactly when the scalar is 0 mod n_sm2, i.e. for
+     // the point at infinity, which the affine comparison below cannot
+     // tell from (0,0,1)
+
+     reference_mod(k,b6,b1,n_sm2);
+     if ((bignum_iszero(k,b5+2*k) != 0) != (bignum_iszero(k,b6) != 0))
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "base * ...0x%016"PRIx64" has z %s0\n",
+               k,b1[0],bignum_iszero(k,b5+2*k) ? "= " : "/= ");
+        return 1;
+      }
+
+     reference_to_affine(k,b3,b5,p_sm2);
+     reference_scalarmul(k,b4,b1,gen_sm2,p_sm2,n_sm2,a_sm2);
+
+     c = reference_compare(2*k,b3,2*k,b4);
+     if (c != 0)
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "base * ...0x%016"PRIx64" = "
+               "<...0x%016"PRIx64",...0x%016"PRIx64"> not "
+               "<...0x%016"PRIx64",...0x%016"PRIx64">\n",
+               k,b1[0],b3[0],b3[k],b4[0],b4[k]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] "
+               "base * ...0x%016"PRIx64" = "
+               "<...0x%016"PRIx64",...0x%016"PRIx64">\n",
+               k,b1[0],b3[0],b3[k]);
+      }
+   }
+  printf("All OK\n");
+#endif
+  return 0;
+}
+
+int test_sm2_montjscalarmulbase(void)
+{
+#ifdef __x86_64__
+  return test_sm2_montjscalarmulbase_specific("sm2_montjscalarmulbase",
+                                               sm2_montjscalarmulbase);
+#else
+  return 0;
+#endif
+}
+
+int test_sm2_montjscalarmulbase_alt(void)
+{
+#ifdef __x86_64__
+  return test_sm2_montjscalarmulbase_specific("sm2_montjscalarmulbase_alt",
+                                               sm2_montjscalarmulbase_alt);
+#else
+  return 0;
+#endif
+}
+
 int test_word_clz(void)
 { uint64_t i, a, x, y;
   printf("Testing word_clz with %d cases\n",tests);
@@ -21180,6 +21334,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"sm2_montjmixadd_alt",test_sm2_montjmixadd_alt);
   functionaltest(bmi,"sm2_montjscalarmul",test_sm2_montjscalarmul);
   functionaltest(all,"sm2_montjscalarmul_alt",test_sm2_montjscalarmul_alt);
+  functionaltest(!arm && bmi && avx2,"sm2_montjscalarmulbase",test_sm2_montjscalarmulbase);
+  functionaltest(!arm,"sm2_montjscalarmulbase_alt",test_sm2_montjscalarmulbase_alt);
   functionaltest(all,"word_bytereverse",test_word_bytereverse);
   functionaltest(all,"word_clz",test_word_clz);
   functionaltest(all,"word_ctz",test_word_ctz);

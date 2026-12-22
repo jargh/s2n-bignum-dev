@@ -1475,6 +1475,12 @@ extern void sm2_montjmixadd_alt(uint64_t p3[S2N_BIGNUM_STATIC 12],const uint64_t
 extern void sm2_montjscalarmul(uint64_t res[S2N_BIGNUM_STATIC 12],const uint64_t scalar[S2N_BIGNUM_STATIC 4],const uint64_t point[S2N_BIGNUM_STATIC 12]);
 extern void sm2_montjscalarmul_alt(uint64_t res[S2N_BIGNUM_STATIC 12],const uint64_t scalar[S2N_BIGNUM_STATIC 4],const uint64_t point[S2N_BIGNUM_STATIC 12]);
 
+// Montgomery-Jacobian form scalar multiplication for the SM2 generator
+// On x86 the non-alt form also requires AVX2 (the _alt form needs neither BMI/ADX nor AVX2)
+// Input scalar[4]; output res[12]
+extern void sm2_montjscalarmulbase(uint64_t res[S2N_BIGNUM_STATIC 12],const uint64_t scalar[S2N_BIGNUM_STATIC 4]);
+extern void sm2_montjscalarmulbase_alt(uint64_t res[S2N_BIGNUM_STATIC 12],const uint64_t scalar[S2N_BIGNUM_STATIC 4]);
+
 // Reverse the bytes in a single word
 // Input a; output function return
 extern uint64_t word_bytereverse (uint64_t a);

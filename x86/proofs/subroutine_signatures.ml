@@ -6501,6 +6501,38 @@ let subroutine_signatures = [
    ])
 );
 
+("sm2_montjscalarmulbase",
+  ([(*args*)
+     ("res", "uint64_t[static 12]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 4]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "12"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("sm2_montjscalarmulbase_alt",
+  ([(*args*)
+     ("res", "uint64_t[static 12]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 4]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "12"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("word_bytereverse",
   ([(*args*)
      ("a", "uint64_t", (*is const?*)"false");

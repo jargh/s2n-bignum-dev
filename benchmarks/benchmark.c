@@ -1558,6 +1558,11 @@ void p256_prepare_dmul_point(void)
 void call_p256_montjscalarmuldouble_VARIABLE_TIME(void) repeatfewer(10,p256_montjscalarmuldouble_VARIABLE_TIME(b1,b2,p256_dmul_montpoint,b3))
 void call_p256_montjscalarmuldouble_VARIABLE_TIME_alt(void) repeatfewer(10,p256_montjscalarmuldouble_VARIABLE_TIME_alt(b1,b2,p256_dmul_montpoint,b3))
 
+// The SM2 fixed-base scalar multiplications (only on x86 for now)
+
+void call_sm2_montjscalarmulbase(void) repeatfewer(10,sm2_montjscalarmulbase(b1,b2))
+void call_sm2_montjscalarmulbase_alt(void) repeatfewer(10,sm2_montjscalarmulbase_alt(b1,b2))
+
 #else
 
 void call_mldsa_caddq(void) repeat(mldsa_caddq((int32_t*)b0))
@@ -1723,6 +1728,8 @@ void call_p256_montjscalarmulbase_alt(void) {}
 void p256_prepare_dmul_point(void) {}
 void call_p256_montjscalarmuldouble_VARIABLE_TIME(void) {}
 void call_p256_montjscalarmuldouble_VARIABLE_TIME_alt(void) {}
+void call_sm2_montjscalarmulbase(void) {}
+void call_sm2_montjscalarmulbase_alt(void) {}
 
 #endif
 
@@ -2225,6 +2232,8 @@ int main(int argc, char *argv[])
   timingtest(all,"sm2_montjmixadd_alt",call_sm2_montjmixadd_alt);
   timingtest(bmi,"sm2_montjscalarmul",call_sm2_montjscalarmul);
   timingtest(all,"sm2_montjscalarmul_alt",call_sm2_montjscalarmul_alt);
+  timingtest(!arm && bmi && avx2,"sm2_montjscalarmulbase",call_sm2_montjscalarmulbase);
+  timingtest(!arm,"sm2_montjscalarmulbase_alt",call_sm2_montjscalarmulbase_alt);
   timingtest(all,"word_bytereverse",call_word_bytereverse);
   timingtest(all,"word_clz",call_word_clz);
   timingtest(all,"word_ctz",call_word_ctz);

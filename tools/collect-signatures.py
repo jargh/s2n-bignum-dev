@@ -409,6 +409,8 @@ onlyInX86 = [
   "p256_montjscalarmulbase_alt",
   "p256_montjscalarmuldouble_VARIABLE_TIME",
   "p256_montjscalarmuldouble_VARIABLE_TIME_alt",
+  "sm2_montjscalarmulbase",
+  "sm2_montjscalarmulbase_alt",
 ]
 
 for arch in ["arm","x86"]:
