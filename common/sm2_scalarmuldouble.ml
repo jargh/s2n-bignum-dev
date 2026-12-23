@@ -5,7 +5,7 @@
 
 (* ========================================================================= *)
 (* Proof material shared by the SM2 double scalar multiplications            *)
-(* sm2_montjscalarmuldouble_VARIABLE_TIME{_alt,} (so far on x86 only).       *)
+(* sm2_montjscalarmuldouble_VARIABLE_TIME{_alt,}.                            *)
 (* Architecture-independent: load it after arm/proofs/base.ml or             *)
 (* x86/proofs/base.ml and the architecture's consttime.ml. It is the SM2     *)
 (* counterpart of common/p256_scalarmuldouble.ml (and so of Parts 1 and 3 of *)

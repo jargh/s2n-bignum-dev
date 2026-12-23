@@ -405,8 +405,6 @@ onlyInX86 = [
   "mlkem_ntt_x86",
   "mlkem_intt_x86",
   "mlkem_unpack",
-  "sm2_montjscalarmuldouble_VARIABLE_TIME",
-  "sm2_montjscalarmuldouble_VARIABLE_TIME_alt",
 ]
 
 for arch in ["arm","x86"]:

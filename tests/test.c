@@ -19169,9 +19169,7 @@ int test_sm2_montjscalarmulbase_alt(void)
 int test_sm2_montjscalarmuldouble_VARIABLE_TIME_specific(const char *name,
   void (*f)(uint64_t *res,const uint64_t *scalar,const uint64_t *point,
             const uint64_t *bscalar))
-{
-#ifdef __x86_64__
-  uint64_t t, k;
+{ uint64_t t, k;
   printf("Testing %s with %d cases\n",name,tests);
   k = 4;
 
@@ -19355,30 +19353,19 @@ int test_sm2_montjscalarmuldouble_VARIABLE_TIME_specific(const char *name,
       }
    }
   printf("All OK\n");
-#endif
   return 0;
 }
 
 int test_sm2_montjscalarmuldouble_VARIABLE_TIME(void)
-{
-#ifdef __x86_64__
-  return test_sm2_montjscalarmuldouble_VARIABLE_TIME_specific
+{ return test_sm2_montjscalarmuldouble_VARIABLE_TIME_specific
           ("sm2_montjscalarmuldouble_VARIABLE_TIME",
            sm2_montjscalarmuldouble_VARIABLE_TIME);
-#else
-  return 0;
-#endif
 }
 
 int test_sm2_montjscalarmuldouble_VARIABLE_TIME_alt(void)
-{
-#ifdef __x86_64__
-  return test_sm2_montjscalarmuldouble_VARIABLE_TIME_specific
+{ return test_sm2_montjscalarmuldouble_VARIABLE_TIME_specific
           ("sm2_montjscalarmuldouble_VARIABLE_TIME_alt",
            sm2_montjscalarmuldouble_VARIABLE_TIME_alt);
-#else
-  return 0;
-#endif
 }
 
 int test_word_clz(void)
@@ -21512,8 +21499,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"sm2_montjscalarmul_alt",test_sm2_montjscalarmul_alt);
   functionaltest(bmi && avx2,"sm2_montjscalarmulbase",test_sm2_montjscalarmulbase);
   functionaltest(all,"sm2_montjscalarmulbase_alt",test_sm2_montjscalarmulbase_alt);
-  functionaltest(!arm && bmi,"sm2_montjscalarmuldouble_VARIABLE_TIME",test_sm2_montjscalarmuldouble_VARIABLE_TIME);
-  functionaltest(!arm,"sm2_montjscalarmuldouble_VARIABLE_TIME_alt",test_sm2_montjscalarmuldouble_VARIABLE_TIME_alt);
+  functionaltest(bmi,"sm2_montjscalarmuldouble_VARIABLE_TIME",test_sm2_montjscalarmuldouble_VARIABLE_TIME);
+  functionaltest(all,"sm2_montjscalarmuldouble_VARIABLE_TIME_alt",test_sm2_montjscalarmuldouble_VARIABLE_TIME_alt);
   functionaltest(all,"word_bytereverse",test_word_bytereverse);
   functionaltest(all,"word_clz",test_word_clz);
   functionaltest(all,"word_ctz",test_word_ctz);

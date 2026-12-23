@@ -158,7 +158,9 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             sm2/sm2_montjscalarmul.o \
             sm2/sm2_montjscalarmul_alt.o \
             sm2/sm2_montjscalarmulbase.o \
-            sm2/sm2_montjscalarmulbase_alt.o
+            sm2/sm2_montjscalarmulbase_alt.o \
+            sm2/sm2_montjscalarmuldouble_VARIABLE_TIME.o \
+            sm2/sm2_montjscalarmuldouble_VARIABLE_TIME_alt.o
 
 BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              curve25519/bignum_cmul_p25519.o \
@@ -645,6 +647,12 @@ sm2/sm2_montjscalarmulbase.native: $(SM2_SCALARMULBASE_PROOF_UTILS) \
     sm2/sm2_montjdouble.native
 sm2/sm2_montjscalarmulbase_alt.native: $(SM2_SCALARMULBASE_PROOF_UTILS) \
     sm2/sm2_montjdouble_alt.native
+sm2/sm2_montjscalarmuldouble_VARIABLE_TIME.native: \
+    sm2/sm2_montjadd.native sm2/sm2_montjdouble.native sm2/sm2_montjmixadd.native \
+    sm2/bignum_montinv_sm2.native sm2/bignum_montmul_sm2.native
+sm2/sm2_montjscalarmuldouble_VARIABLE_TIME_alt.native: \
+    sm2/sm2_montjadd_alt.native sm2/sm2_montjdouble_alt.native sm2/sm2_montjmixadd_alt.native \
+    sm2/bignum_montinv_sm2.native sm2/bignum_montmul_sm2_alt.native
 
 # The P-256 double scalar multiplications share the proofs in
 # arm/proofs/utils/p256_scalarmuldouble_common.ml and
@@ -663,6 +671,14 @@ p384/p384_jscalarmuldouble_VARIABLE_TIME.native: $(P384_DMUL_UTILS)
 p384/p384_jscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
 p384/p384_montjscalarmuldouble_VARIABLE_TIME.native: $(P384_DMUL_UTILS)
 p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
+
+# The SM2 double scalar multiplications share the proofs in
+# arm/proofs/utils/sm2_scalarmuldouble_common.ml and
+# common/sm2_scalarmuldouble.ml, which loads common/sm2_signed_comb.ml.
+SM2_DMUL_UTILS = proofs/utils/sm2_scalarmuldouble_common.ml \
+                 ../common/sm2_scalarmuldouble.ml ../common/sm2_signed_comb.ml
+sm2/sm2_montjscalarmuldouble_VARIABLE_TIME.native: $(SM2_DMUL_UTILS)
+sm2/sm2_montjscalarmuldouble_VARIABLE_TIME_alt.native: $(SM2_DMUL_UTILS)
 
 # Tutorial
 
