@@ -24,10 +24,16 @@
 #define f x2
 #define g x3
 
-#define fuv x4
+// During the divsteps the register for d holds c = (d - 1) / 2 instead,
+// and the register for fuv holds hfuv = floor(fuv / 2) instead of fuv,
+// while grs is held as it is.
+
+#define c x1
+#define hfuv x4
 #define grs x5
 #define t x6
 #define n x7
+#define h x16
 
 #define m00 x8
 #define m01 x9
@@ -42,20 +48,24 @@
 S2N_BN_SYMBOL(word_divstep59):
         CFI_START
 
+// Replace d by c = (d - 1) / 2, which is exact since d is assumed odd
+
+        asr     c, d, #1
+
 // Pack f and g into single registers with (negated) update matrices,
 // initially the identity matrix. The f_lo and g_lo are initially
 // the 20 lowest bits of f and g.
 //
 // fuv = f_lo - 2^41 * 1 - 2^62 * 0
 // grs = g_lo - 2^41 * 0 - 2^62 * 1
+//
+// and we actually keep hfuv = floor(fuv / 2) = floor(f_lo / 2) - 2^40.
 
-        and     fuv, f, #0xFFFFF
-        orr     fuv, fuv, 0xFFFFFE0000000000
+        ubfx    hfuv, f, #1, #19
+        orr     hfuv, hfuv, 0xFFFFFF0000000000
 
         and     grs, g, #0xFFFFF
         orr     grs, grs, 0xc000000000000000
-
-        tst     grs, #1
 
 // Now do 20 divsteps on that packed format.
 //
@@ -70,42 +80,45 @@ S2N_BN_SYMBOL(word_divstep59):
 //
 // [m00 m01] * [f_0] = [f_i]
 // [m10 m11]   [g_0]   [g_i]
+//
+// In terms of c, a divstep swaps when grs is odd and c >= 0 (i.e. d > 0),
+// mapping c to -c, and otherwise maps c to c + 1. Since fuv is odd, the
+// new grs is floor(grs / 2) - t where t is 0 if grs is even and is
+// otherwise hfuv if c >= 0, ~hfuv = floor(-fuv / 2) if c < 0.
+//
+// The ccmp gives "lt" (no swap) either from c < 0 or, if grs is even,
+// from the immediate NZCV = 0b1010. This also sets the carry, as does
+// the comparison of c with zero, so the carry is always set after a
+// divstep, which the final "adc" uses to recover d = 2 * c + 1.
 
-.set i, 0
 .rep 20
-
-        csel    t, fuv, xzr, ne
-        ccmp    d, xzr, #8, ne
-
-        cneg    d, d, ge
-        cneg    t, t, ge
-        csel    fuv, grs, fuv, ge
-
-        add     grs, grs, t
-        add     d, d, #2
-
-.if (i< 19)
-        tst     grs, #2
-.endif
-        asr     grs, grs, #1
-
-.set i, (i+1)
+        tst     grs, #1
+        eor     t, hfuv, c, asr #63
+        asr     h, grs, #1
+        csel    t, t, xzr, ne
+        add     n, c, #1
+        ccmp    c, xzr, #0xa, ne
+        sub     grs, h, t
+        csneg   c, n, c, lt
+        csel    hfuv, hfuv, h, lt
 .endr
 
 // Extract the matrix entries, but keep them in negated form.
+// The entries for fuv are read from hfuv, so the shifts and
+// offsets are one less than for grs.
 
-        add     m00, fuv, #1048576
-        sbfx    m00, m00, #21, #21
+        add     m00, hfuv, #524288
+        sbfx    m00, m00, #20, #21
 
-        mov     m11, #1048576
+        mov     m11, #524288
         add     m11, m11, m11, lsl #21
-        add     m01, fuv, m11
-        asr     m01, m01, #42
+        add     m01, hfuv, m11
+        asr     m01, m01, #41
 
         add     m10, grs, #1048576
         sbfx    m10, m10, #21, #21
 
-        add     m11, grs, m11
+        add     m11, grs, m11, lsl #1
         asr     m11, m11, #42
 
 // Compute updated f and g using the negated matrix entries;
@@ -122,59 +135,48 @@ S2N_BN_SYMBOL(word_divstep59):
         mul     f, m10, f
         mul     g, m11, g
 
-        add     fuv, t, n
+        add     hfuv, t, n
         add     grs, f, g
 
-        asr     f, fuv, #20
+        asr     f, hfuv, #20
         asr     g, grs, #20
 
 // Re-pack for 20 more rounds
 
-        and     fuv, f, #0xFFFFF
-        orr     fuv, fuv, 0xFFFFFE0000000000
+        ubfx    hfuv, f, #1, #19
+        orr     hfuv, hfuv, 0xFFFFFF0000000000
 
         and     grs, g, #0xFFFFF
         orr     grs, grs, 0xc000000000000000
 
-        tst     grs, #1
-
 // Second block of 20 divsteps in the same style
 
-.set i, 0
 .rep 20
-
-        csel    t, fuv, xzr, ne
-        ccmp    d, xzr, #8, ne
-
-        cneg    d, d, ge
-        cneg    t, t, ge
-        csel    fuv, grs, fuv, ge
-
-        add     grs, grs, t
-        add     d, d, #2
-
-.if (i< 19)
-        tst     grs, #2
-.endif
-        asr     grs, grs, #1
-
-.set i, (i+1)
+        tst     grs, #1
+        eor     t, hfuv, c, asr #63
+        asr     h, grs, #1
+        csel    t, t, xzr, ne
+        add     n, c, #1
+        ccmp    c, xzr, #0xa, ne
+        sub     grs, h, t
+        csneg   c, n, c, lt
+        csel    hfuv, hfuv, h, lt
 .endr
 
 // Extract the next matrix entries, in negated form again
 
-        add     n00, fuv, #1048576
-        sbfx    n00, n00, #21, #21
+        add     n00, hfuv, #524288
+        sbfx    n00, n00, #20, #21
 
-        mov     n11, #1048576
+        mov     n11, #524288
         add     n11, n11, n11, lsl #21
-        add     n01, fuv, n11
-        asr     n01, n01, #42
+        add     n01, hfuv, n11
+        asr     n01, n01, #41
 
         add     n10, grs, #1048576
         sbfx    n10, n10, #21, #21
 
-        add     n11, grs, n11
+        add     n11, grs, n11, lsl #1
         asr     n11, n11, #42
 
 // Compute updated f and g using the negated matrix entries,
@@ -188,42 +190,33 @@ S2N_BN_SYMBOL(word_divstep59):
         mul     f, n10, f
         mul     g, n11, g
 
-        add     fuv, t, n
+        add     hfuv, t, n
         add     grs, f, g
 
-        asr     f, fuv, #20
+        asr     f, hfuv, #20
         asr     g, grs, #20
 
 // Re-pack for 19 more rounds
 
-        and     fuv, f, #0xFFFFF
-        orr     fuv, fuv, 0xFFFFFE0000000000
+        ubfx    hfuv, f, #1, #19
+        orr     hfuv, hfuv, 0xFFFFFF0000000000
 
         and     grs, g, #0xFFFFF
         orr     grs, grs, 0xc000000000000000
 
-        tst     grs, #1
-
 // Split the last divsteps into two blocks of 10 and 9 to insert the matrix
 // multiplication in between them. The first ten iterations:
 
-.set i, 0
 .rep 10
-
-        csel    t, fuv, xzr, ne
-        ccmp    d, xzr, #8, ne
-
-        cneg    d, d, ge
-        cneg    t, t, ge
-        csel    fuv, grs, fuv, ge
-
-        add     grs, grs, t
-        add     d, d, #2
-
-        tst     grs, #2
-        asr     grs, grs, #1
-
-.set i, (i+1)
+        tst     grs, #1
+        eor     t, hfuv, c, asr #63
+        asr     h, grs, #1
+        csel    t, t, xzr, ne
+        add     n, c, #1
+        ccmp    c, xzr, #0xa, ne
+        sub     grs, h, t
+        csneg   c, n, c, lt
+        csel    hfuv, hfuv, h, lt
 .endr
 
 // Multiply the first two matrices.
@@ -251,39 +244,31 @@ S2N_BN_SYMBOL(word_divstep59):
 // Now the final 9 divsteps
 
 .rep 9
-
-        csel    t, fuv, xzr, ne
-        ccmp    d, xzr, #8, ne
-
-        cneg    d, d, ge
-        cneg    t, t, ge
-        csel    fuv, grs, fuv, ge
-
-        add     grs, grs, t
-        add     d, d, #2
-
-.if (i< 18)
-        tst     grs, #2
-.endif
-        asr     grs, grs, #1
-
-.set i, (i+1)
+        tst     grs, #1
+        eor     t, hfuv, c, asr #63
+        asr     h, grs, #1
+        csel    t, t, xzr, ne
+        add     n, c, #1
+        ccmp    c, xzr, #0xa, ne
+        sub     grs, h, t
+        csneg   c, n, c, lt
+        csel    hfuv, hfuv, h, lt
 .endr
 
 // Extract the matrix entries from the final 19 divsteps
 
-        add     n00, fuv, #1048576
-        sbfx    n00, n00, #22, #21
+        add     n00, hfuv, #524288
+        sbfx    n00, n00, #21, #21
 
-        mov     n11, #1048576
+        mov     n11, #524288
         add     n11, n11, n11, lsl #21
-        add     n01, fuv, n11
-        asr     n01, n01, #43
+        add     n01, hfuv, n11
+        asr     n01, n01, #42
 
         add     n10, grs, #1048576
         sbfx    n10, n10, #22, #21
 
-        add     n11, grs, n11
+        add     n11, grs, n11, lsl #1
         asr     n11, n11, #43
 
 // Multiply by this new matrix
@@ -304,20 +289,21 @@ S2N_BN_SYMBOL(word_divstep59):
 
         mneg    f, n00, m00
         mneg    g, n00, m01
-        mneg    fuv, n10, m00
+        mneg    hfuv, n10, m00
         mneg    grs, n10, m01
 
         msub    m00, n01, m10, f
         msub    m01, n01, m11, g
-        msub    m10, n11, m10, fuv
+        msub    m10, n11, m10, hfuv
         msub    m11, n11, m11, grs
 
-// Finally store back and return final d.
+// Finally store back and return final d = 2 * c + 1, using the fact
+// that the carry flag is set after the last divstep.
 
         stp     m00, m01, [m]
         stp     m10, m11, [m, #16]
 
-        mov     x0, d
+        adc     x0, c, c
 
         CFI_RET
 
