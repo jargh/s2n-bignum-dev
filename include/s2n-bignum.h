@@ -1187,6 +1187,7 @@ extern void edwards448_scalarmulbase_alt(uint64_t res[S2N_BIGNUM_STATIC 14],cons
 // Double scalar multiplication for edwards448, fresh and base point, variable time
 // NOT constant-time: run time and memory accesses depend on the inputs, for public data only
 // Input scalar[7], point[14], bscalar[7]; output res[14]
+extern void edwards448_scalarmuldouble_VARIABLE_TIME(uint64_t res[S2N_BIGNUM_STATIC 14],const uint64_t scalar[S2N_BIGNUM_STATIC 7], const uint64_t point[S2N_BIGNUM_STATIC 14],const uint64_t bscalar[S2N_BIGNUM_STATIC 7]);
 extern void edwards448_scalarmuldouble_VARIABLE_TIME_alt(uint64_t res[S2N_BIGNUM_STATIC 14],const uint64_t scalar[S2N_BIGNUM_STATIC 7], const uint64_t point[S2N_BIGNUM_STATIC 14],const uint64_t bscalar[S2N_BIGNUM_STATIC 7]);
 
 // Forward number-theoretic transform for ML-DSA

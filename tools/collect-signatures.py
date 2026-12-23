@@ -346,6 +346,7 @@ onlyInArm = [
   "edwards448_decode",
   "edwards448_decode_alt",
   "edwards448_encode",
+  "edwards448_scalarmuldouble_VARIABLE_TIME",
   "edwards448_scalarmuldouble_VARIABLE_TIME_alt",
   "sha3_",
   "mldsa_intt_arm",

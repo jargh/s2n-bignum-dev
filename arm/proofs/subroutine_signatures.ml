@@ -5198,6 +5198,26 @@ let subroutine_signatures = [
    ])
 );
 
+("edwards448_scalarmuldouble_VARIABLE_TIME",
+  ([(*args*)
+     ("res", "uint64_t[static 14]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 7]", (*is const?*)"true");
+     ("point", "uint64_t[static 14]", (*is const?*)"true");
+     ("bscalar", "uint64_t[static 7]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "7"(* num elems *), 8(* elem bytesize *));
+    ("point", "14"(* num elems *), 8(* elem bytesize *));
+    ("bscalar", "7"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "14"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("edwards448_scalarmuldouble_VARIABLE_TIME_alt",
   ([(*args*)
      ("res", "uint64_t[static 14]", (*is const?*)"false");

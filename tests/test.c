@@ -19412,7 +19412,51 @@ void edwards448_testpoint(uint64_t p[14])
    }
 }
 
-// The edwards448 double scalar multiplication only exists on ARM for now
+// The edwards448 double scalar multiplications only exist on ARM for now
+
+int test_edwards448_scalarmuldouble_VARIABLE_TIME(void)
+{
+#ifdef __x86_64__
+  return 0;
+#else
+  uint64_t t, k;
+  printf("Testing edwards448_scalarmuldouble_VARIABLE_TIME with %d cases\n",
+         tests);
+  k = 7;
+
+  int c;
+  for (t = 0; t < tests; ++t)
+   { edwards448_testscalar(b0);
+     edwards448_testpoint(b1);
+     edwards448_testscalar(b2);
+
+     edwards448_scalarmuldouble_VARIABLE_TIME(b3,b0,b1,b2);
+     reference_edwards448scalarmuldouble(b4,b0,b1,b2);
+
+     c = reference_compare(14,b3,14,b4);
+     if (c != 0)
+      { printf("### Disparity: [size %4"PRIu64"] "
+               "0x%016"PRIx64"...%016"PRIx64" * "
+               "<0x%016"PRIx64"...%016"PRIx64"> + "
+               "0x%016"PRIx64"...%016"PRIx64" * base = "
+               "<...0x%016"PRIx64"...%016"PRIx64"> not "
+               "<...0x%016"PRIx64"...%016"PRIx64">\n",
+               k,b0[6],b0[0],b1[13],b1[0],b2[6],b2[0],
+               b3[13],b3[0],b4[13],b4[0]);
+        return 1;
+      }
+     else if (VERBOSE)
+      { printf("OK: [size %4"PRIu64"] "
+               "0x%016"PRIx64"...%016"PRIx64" * "
+               "<0x%016"PRIx64"...%016"PRIx64"> + ... * base = "
+               "<...0x%016"PRIx64"...%016"PRIx64">\n",
+               k,b0[6],b0[0],b1[13],b1[0],b3[13],b3[0]);
+      }
+   }
+  printf("All OK\n");
+  return 0;
+#endif
+}
 
 int test_edwards448_scalarmuldouble_VARIABLE_TIME_alt(void)
 {
@@ -22474,6 +22518,7 @@ int main(int argc, char *argv[])
   functionaltest(arm,"edwards448_encode",test_edwards448_encode);
   functionaltest(bmi && avx2,"edwards448_scalarmulbase",test_edwards448_scalarmulbase);
   functionaltest(all,"edwards448_scalarmulbase_alt",test_edwards448_scalarmulbase_alt);
+  functionaltest(arm,"edwards448_scalarmuldouble_VARIABLE_TIME",test_edwards448_scalarmuldouble_VARIABLE_TIME);
   functionaltest(arm,"edwards448_scalarmuldouble_VARIABLE_TIME_alt",test_edwards448_scalarmuldouble_VARIABLE_TIME_alt);
   functionaltest(avx2,"mldsa_caddq",test_mldsa_caddq);
   functionaltest(avx2,"mldsa_chknorm",test_mldsa_chknorm);

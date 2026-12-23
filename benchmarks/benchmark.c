@@ -1524,6 +1524,7 @@ void call_bignum_emontredc_8n_cdiff__32(void) {}
 void call_edwards448_decode(void) {}
 void call_edwards448_decode_alt(void) {}
 void call_edwards448_encode(void) {}
+void call_edwards448_scalarmuldouble_VARIABLE_TIME(void) {}
 void call_edwards448_scalarmuldouble_VARIABLE_TIME_alt(void) {}
 void call_sha3_keccak_f1600_alt(void) {}
 void call_sha3_keccak_f1600_alt2(void) {}
@@ -1623,6 +1624,7 @@ void call_bignum_emontredc_8n_cdiff__32(void) repeat(bignum_emontredc_8n_cdiff(3
 void call_edwards448_decode(void) repeatfewer(10,edwards448_decode(b1,(unsigned char *)b2))
 void call_edwards448_decode_alt(void) repeatfewer(10,edwards448_decode_alt(b1,(unsigned char *)b2))
 void call_edwards448_encode(void) repeat(edwards448_encode((unsigned char *)b1,b2))
+void call_edwards448_scalarmuldouble_VARIABLE_TIME(void) repeatfewer(10,edwards448_scalarmuldouble_VARIABLE_TIME(b1,b2,edwards448_dmul_point,b3))
 void call_edwards448_scalarmuldouble_VARIABLE_TIME_alt(void) repeatfewer(10,edwards448_scalarmuldouble_VARIABLE_TIME_alt(b1,b2,edwards448_dmul_point,b3))
 
 void call_mlkem_intt(void) repeat(mlkem_intt((int16_t*)b0,(int16_t*)b1,(int16_t*)b2))
@@ -2178,6 +2180,7 @@ int main(int argc, char *argv[])
   timingtest(arm,"edwards448_encode",call_edwards448_encode);
   timingtest(bmi && avx2,"edwards448_scalarmulbase",call_edwards448_scalarmulbase);
   timingtest(all,"edwards448_scalarmulbase_alt",call_edwards448_scalarmulbase_alt);
+  timingtest(arm,"edwards448_scalarmuldouble_VARIABLE_TIME",call_edwards448_scalarmuldouble_VARIABLE_TIME);
   timingtest(arm,"edwards448_scalarmuldouble_VARIABLE_TIME_alt",call_edwards448_scalarmuldouble_VARIABLE_TIME_alt);
   timingtest(avx2,"mlkem_basemul_k2",call_mlkem_basemul_k2);
   timingtest(avx2,"mlkem_basemul_k3",call_mlkem_basemul_k3);

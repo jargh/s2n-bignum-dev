@@ -47,6 +47,7 @@ OBJ = bignum_add_p448.o \
       edwards448_encode.o \
       edwards448_scalarmulbase.o \
       edwards448_scalarmulbase_alt.o \
+      edwards448_scalarmuldouble_VARIABLE_TIME.o \
       edwards448_scalarmuldouble_VARIABLE_TIME_alt.o
 
 %.o : %.S ; $(CC) -E -I../../include $< | $(GAS) -o $@ -
