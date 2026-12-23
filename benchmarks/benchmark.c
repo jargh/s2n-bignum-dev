@@ -1346,6 +1346,8 @@ void call_p256_montjmixadd(void) repeat(p256_montjmixadd(b1,b2,b3))
 void call_p256_montjmixadd_alt(void) repeat(p256_montjmixadd_alt(b1,b2,b3))
 void call_p256_montjscalarmul(void) repeatfewer(10,p256_montjscalarmul(b1,b2,b3))
 void call_p256_montjscalarmul_alt(void) repeatfewer(10,p256_montjscalarmul_alt(b1,b2,b3))
+void call_p256_montjscalarmulbase(void) repeatfewer(10,p256_montjscalarmulbase(b1,b2))
+void call_p256_montjscalarmulbase_alt(void) repeatfewer(10,p256_montjscalarmulbase_alt(b1,b2))
 void call_p256_scalarmul(void) repeatfewer(10,p256_scalarmul(b1,b2,b3))
 void call_p256_scalarmul_alt(void) repeatfewer(10,p256_scalarmul_alt(b1,b2,b3))
 
@@ -1528,11 +1530,6 @@ void call_aes256_gcm_enc_alt_64(void) {}
 void call_aes256_gcm_enc_alt_256(void) {}
 void call_aes256_gcm_enc_alt_1024(void) {}
 void call_aes256_gcm_enc_alt_4096(void) {}
-
-// The P-256 fixed-base scalar multiplications (only on x86 for now)
-
-void call_p256_montjscalarmulbase(void) repeatfewer(10,p256_montjscalarmulbase(b1,b2))
-void call_p256_montjscalarmulbase_alt(void) repeatfewer(10,p256_montjscalarmulbase_alt(b1,b2))
 
 // The P-256 double scalar multiplications (only on x86 for now) are
 // not constant-time, so as for P-384 they are timed with a fixed valid
@@ -1745,8 +1742,6 @@ void call_aes256_gcm_enc_alt_256(void) { aes_gcm_setup(14); repeat(aes256_gcm_en
 void call_aes256_gcm_enc_alt_1024(void) { aes_gcm_setup(14); repeatfewer(10,aes256_gcm_enc_alt((uint8_t*)b0, 1024 * 8, (uint8_t*)b2, (uint64_t*)b3, aes_iv, &aes_gcm_key, bb[0])); }
 void call_aes256_gcm_enc_alt_4096(void) { aes_gcm_setup(14); repeatfewer(40,aes256_gcm_enc_alt((uint8_t*)b0, 4096 * 8, (uint8_t*)b2, (uint64_t*)b3, aes_iv, &aes_gcm_key, bb[0])); }
 
-void call_p256_montjscalarmulbase(void) {}
-void call_p256_montjscalarmulbase_alt(void) {}
 void p256_prepare_dmul_point(void) {}
 void call_p256_montjscalarmuldouble_VARIABLE_TIME(void) {}
 void call_p256_montjscalarmuldouble_VARIABLE_TIME_alt(void) {}
@@ -2192,8 +2187,8 @@ int main(int argc, char *argv[])
   timingtest(all,"p256_montjmixadd_alt",call_p256_montjmixadd_alt);
   timingtest(bmi,"p256_montjscalarmul",call_p256_montjscalarmul);
   timingtest(all,"p256_montjscalarmul_alt",call_p256_montjscalarmul_alt);
-  timingtest(!arm && bmi && avx2,"p256_montjscalarmulbase",call_p256_montjscalarmulbase);
-  timingtest(!arm,"p256_montjscalarmulbase_alt",call_p256_montjscalarmulbase_alt);
+  timingtest(bmi && avx2,"p256_montjscalarmulbase",call_p256_montjscalarmulbase);
+  timingtest(all,"p256_montjscalarmulbase_alt",call_p256_montjscalarmulbase_alt);
   timingtest(!arm && bmi,"p256_montjscalarmuldouble_VARIABLE_TIME",call_p256_montjscalarmuldouble_VARIABLE_TIME);
   timingtest(!arm,"p256_montjscalarmuldouble_VARIABLE_TIME_alt",call_p256_montjscalarmuldouble_VARIABLE_TIME_alt);
   timingtest(bmi,"p256_scalarmul",call_p256_scalarmul);

@@ -15378,12 +15378,9 @@ int test_p256_montjscalarmul_alt(void)
   return 0;
 }
 
-// The P-256 fixed-base scalar multiplications only exist on x86 for now
-
 int test_p256_montjscalarmulbase_specific(const char *name,
   void (*f)(uint64_t *res,const uint64_t *scalar))
 {
-#ifdef __x86_64__
   uint64_t t, k;
   printf("Testing %s with %d cases\n",name,tests);
   k = 4;
@@ -15508,28 +15505,19 @@ int test_p256_montjscalarmulbase_specific(const char *name,
       }
    }
   printf("All OK\n");
-#endif
   return 0;
 }
 
 int test_p256_montjscalarmulbase(void)
 {
-#ifdef __x86_64__
   return test_p256_montjscalarmulbase_specific("p256_montjscalarmulbase",
                                                p256_montjscalarmulbase);
-#else
-  return 0;
-#endif
 }
 
 int test_p256_montjscalarmulbase_alt(void)
 {
-#ifdef __x86_64__
   return test_p256_montjscalarmulbase_specific("p256_montjscalarmulbase_alt",
                                                p256_montjscalarmulbase_alt);
-#else
-  return 0;
-#endif
 }
 
 int test_p256_scalarmul(void)
@@ -21490,8 +21478,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"p256_montjmixadd_alt",test_p256_montjmixadd_alt);
   functionaltest(bmi,"p256_montjscalarmul",test_p256_montjscalarmul);
   functionaltest(all,"p256_montjscalarmul_alt",test_p256_montjscalarmul_alt);
-  functionaltest(!arm && bmi && avx2,"p256_montjscalarmulbase",test_p256_montjscalarmulbase);
-  functionaltest(!arm,"p256_montjscalarmulbase_alt",test_p256_montjscalarmulbase_alt);
+  functionaltest(bmi && avx2,"p256_montjscalarmulbase",test_p256_montjscalarmulbase);
+  functionaltest(all,"p256_montjscalarmulbase_alt",test_p256_montjscalarmulbase_alt);
   functionaltest(!arm && bmi,"p256_montjscalarmuldouble_VARIABLE_TIME",test_p256_montjscalarmuldouble_VARIABLE_TIME);
   functionaltest(!arm,"p256_montjscalarmuldouble_VARIABLE_TIME_alt",test_p256_montjscalarmuldouble_VARIABLE_TIME_alt);
   functionaltest(bmi,"p256_scalarmul",test_p256_scalarmul);

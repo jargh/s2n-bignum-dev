@@ -5385,6 +5385,38 @@ let subroutine_signatures = [
    ])
 );
 
+("p256_montjscalarmulbase",
+  ([(*args*)
+     ("res", "uint64_t[static 12]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 4]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "12"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("p256_montjscalarmulbase_alt",
+  ([(*args*)
+     ("res", "uint64_t[static 12]", (*is const?*)"false");
+     ("scalar", "uint64_t[static 4]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("scalar", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("res", "12"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("p256_scalarmul",
   ([(*args*)
      ("res", "uint64_t[static 8]", (*is const?*)"false");

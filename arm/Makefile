@@ -103,6 +103,8 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             p256/p256_montjmixadd_alt.o \
             p256/p256_montjscalarmul.o \
             p256/p256_montjscalarmul_alt.o \
+            p256/p256_montjscalarmulbase.o \
+            p256/p256_montjscalarmulbase_alt.o \
             p256/p256_scalarmul.o \
             p256/p256_scalarmul_alt.o \
             p256/p256_scalarmulbase.o \
@@ -525,6 +527,12 @@ proofs/subroutine_signatures.ml: ../include/s2n-bignum.h ; cd .. && python3 tool
 
 # Cases where a proof uses other proofs for lemmas and/or subroutines
 
+# The two P-256 signed-comb fixed-base proofs share the proofs in
+# arm/proofs/utils/p256_scalarmulbase_common.ml, which loads the comb
+# mathematics in common/p256_signed_comb.ml.
+P256_SCALARMULBASE_PROOF_UTILS = proofs/utils/p256_scalarmulbase_common.ml \
+                                 ../common/p256_signed_comb.ml
+
 # The four P-384 signed-comb fixed-base proofs share the proofs in
 # arm/proofs/utils/p384_scalarmulbase_common.ml, which loads the comb
 # mathematics in common/p384_signed_comb.ml.
@@ -559,6 +567,10 @@ p256/p256_montjadd.native: p256/unopt/p256_montjadd.o p256/bignum_montsqr_p256.n
 p256/p256_montjdouble.native: p256/unopt/p256_montjdouble.o p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native p256/bignum_add_p256.native
 p256/p256_montjscalarmul.native: p256/p256_montjadd.native p256/p256_montjdouble.native
 p256/p256_montjscalarmul_alt.native: p256/p256_montjadd_alt.native p256/p256_montjdouble_alt.native
+p256/p256_montjscalarmulbase.native: $(P256_SCALARMULBASE_PROOF_UTILS) \
+    p256/p256_montjdouble.native
+p256/p256_montjscalarmulbase_alt.native: $(P256_SCALARMULBASE_PROOF_UTILS) \
+    p256/p256_montjdouble_alt.native
 p256/p256_scalarmul.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/bignum_tomont_p256.native p256/p256_montjadd.native p256/p256_montjdouble.native p256/p256_montjmixadd.native
 p256/p256_scalarmul_alt.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/p256_montjadd_alt.native p256/p256_montjdouble_alt.native p256/p256_montjmixadd_alt.native
 p256/p256_scalarmulbase.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/p256_montjmixadd.native
