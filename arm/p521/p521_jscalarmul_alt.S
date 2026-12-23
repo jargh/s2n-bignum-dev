@@ -15708,199 +15708,200 @@ S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_alt_bignum_inv_p521)
 // [ m10  m11]
 
 #define divstep59()                                                     \
-        and     x4, x2, #0xfffff __LF                                      \
-        orr     x4, x4, #0xfffffe0000000000 __LF                           \
+        asr     x1, x1, #1 __LF                                            \
+        mov     x17, #0x80000 __LF                                         \
+        add     x17, x17, x17, lsl #21 __LF                                \
+        ubfx    x4, x2, #1, #19 __LF                                       \
+        orr     x4, x4, #0xffffff0000000000 __LF                           \
         and     x5, x3, #0xfffff __LF                                      \
         orr     x5, x5, #0xc000000000000000 __LF                           \
         tst     x5, #0x1 __LF                                              \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        asr     x5, x5, #1 __LF                                            \
-        add     x8, x4, #0x100, lsl #12 __LF                               \
-        sbfx    x8, x8, #21, #21 __LF                                      \
-        mov     x11, #0x100000 __LF                                        \
-        add     x11, x11, x11, lsl #21 __LF                                \
-        add     x9, x4, x11 __LF                                           \
-        asr     x9, x9, #42 __LF                                           \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        add     x8, x4, #0x80, lsl #12 __LF                                \
+        sbfx    x8, x8, #20, #21 __LF                                      \
+        add     x9, x4, x17 __LF                                           \
+        asr     x9, x9, #41 __LF                                           \
         add     x10, x5, #0x100, lsl #12 __LF                              \
         sbfx    x10, x10, #21, #21 __LF                                    \
-        add     x11, x5, x11 __LF                                          \
+        add     x11, x5, x17, lsl #1 __LF                                  \
         asr     x11, x11, #42 __LF                                         \
         mul     x6, x8, x2 __LF                                            \
         mul     x7, x9, x3 __LF                                            \
@@ -15910,199 +15911,197 @@ S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_alt_bignum_inv_p521)
         add     x5, x2, x3 __LF                                            \
         asr     x2, x4, #20 __LF                                           \
         asr     x3, x5, #20 __LF                                           \
-        and     x4, x2, #0xfffff __LF                                      \
-        orr     x4, x4, #0xfffffe0000000000 __LF                           \
+        ubfx    x4, x2, #1, #19 __LF                                       \
+        orr     x4, x4, #0xffffff0000000000 __LF                           \
         and     x5, x3, #0xfffff __LF                                      \
         orr     x5, x5, #0xc000000000000000 __LF                           \
         tst     x5, #0x1 __LF                                              \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        asr     x5, x5, #1 __LF                                            \
-        add     x12, x4, #0x100, lsl #12 __LF                              \
-        sbfx    x12, x12, #21, #21 __LF                                    \
-        mov     x15, #0x100000 __LF                                        \
-        add     x15, x15, x15, lsl #21 __LF                                \
-        add     x13, x4, x15 __LF                                          \
-        asr     x13, x13, #42 __LF                                         \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        add     x12, x4, #0x80, lsl #12 __LF                               \
+        sbfx    x12, x12, #20, #21 __LF                                    \
+        add     x13, x4, x17 __LF                                          \
+        asr     x13, x13, #41 __LF                                         \
         add     x14, x5, #0x100, lsl #12 __LF                              \
         sbfx    x14, x14, #21, #21 __LF                                    \
-        add     x15, x5, x15 __LF                                          \
+        add     x15, x5, x17, lsl #1 __LF                                  \
         asr     x15, x15, #42 __LF                                         \
         mul     x6, x12, x2 __LF                                           \
         mul     x7, x13, x3 __LF                                           \
@@ -16112,101 +16111,100 @@ S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_alt_bignum_inv_p521)
         add     x5, x2, x3 __LF                                            \
         asr     x2, x4, #20 __LF                                           \
         asr     x3, x5, #20 __LF                                           \
-        and     x4, x2, #0xfffff __LF                                      \
-        orr     x4, x4, #0xfffffe0000000000 __LF                           \
+        ubfx    x4, x2, #1, #19 __LF                                       \
+        orr     x4, x4, #0xffffff0000000000 __LF                           \
         and     x5, x3, #0xfffff __LF                                      \
         orr     x5, x5, #0xc000000000000000 __LF                           \
         tst     x5, #0x1 __LF                                              \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
         mul     x2, x12, x8 __LF                                           \
         mul     x3, x12, x9 __LF                                           \
         mul     x6, x14, x8 __LF                                           \
@@ -16215,95 +16213,96 @@ S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_alt_bignum_inv_p521)
         madd    x9, x13, x11, x3 __LF                                      \
         madd    x16, x15, x10, x6 __LF                                     \
         madd    x17, x15, x11, x7 __LF                                     \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        tst     x5, #0x2 __LF                                              \
-        asr     x5, x5, #1 __LF                                            \
-        csel    x6, x4, xzr, ne __LF                                       \
-        ccmp    x1, xzr, #0x8, ne __LF                                     \
-        cneg    x1, x1, ge __LF                                            \
-        cneg    x6, x6, ge __LF                                            \
-        csel    x4, x5, x4, ge __LF                                        \
-        add     x5, x5, x6 __LF                                            \
-        add     x1, x1, #0x2 __LF                                          \
-        asr     x5, x5, #1 __LF                                            \
-        add     x12, x4, #0x100, lsl #12 __LF                              \
-        sbfx    x12, x12, #22, #21 __LF                                    \
-        mov     x15, #0x100000 __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        tst     x5, #0x1 __LF                                              \
+        eor     x6, x4, x1, asr #63 __LF                                   \
+        asr     x0, x5, #1 __LF                                            \
+        csel    x6, x6, xzr, ne __LF                                       \
+        add     x7, x1, #0x1 __LF                                          \
+        ccmp    x1, xzr, #0xa, ne __LF                                     \
+        sub     x5, x0, x6 __LF                                            \
+        csneg   x1, x7, x1, lt __LF                                        \
+        csel    x4, x4, x0, lt __LF                                        \
+        add     x12, x4, #0x80, lsl #12 __LF                               \
+        sbfx    x12, x12, #21, #21 __LF                                    \
+        mov     x15, #0x80000 __LF                                         \
         add     x15, x15, x15, lsl #21 __LF                                \
         add     x13, x4, x15 __LF                                          \
-        asr     x13, x13, #43 __LF                                         \
+        asr     x13, x13, #42 __LF                                         \
         add     x14, x5, #0x100, lsl #12 __LF                              \
         sbfx    x14, x14, #22, #21 __LF                                    \
-        add     x15, x5, x15 __LF                                          \
+        add     x15, x5, x15, lsl #1 __LF                                  \
         asr     x15, x15, #43 __LF                                         \
         mneg    x2, x12, x8 __LF                                           \
         mneg    x3, x12, x9 __LF                                           \
@@ -16312,7 +16311,8 @@ S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_alt_bignum_inv_p521)
         msub    m00, x13, x16, x2 __LF                                     \
         msub    m01, x13, x17, x3 __LF                                     \
         msub    m10, x15, x16, x4 __LF                                     \
-        msub    m11, x15, x17, x5
+        msub    m11, x15, x17, x5 __LF                                     \
+        adc     x1, x1, x1
 
 // Loading large constants
 
