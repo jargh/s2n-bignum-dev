@@ -156,7 +156,9 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             sm2/sm2_montjmixadd.o \
             sm2/sm2_montjmixadd_alt.o \
             sm2/sm2_montjscalarmul.o \
-            sm2/sm2_montjscalarmul_alt.o
+            sm2/sm2_montjscalarmul_alt.o \
+            sm2/sm2_montjscalarmulbase.o \
+            sm2/sm2_montjscalarmulbase_alt.o
 
 BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              curve25519/bignum_cmul_p25519.o \
@@ -541,6 +543,12 @@ P256_SCALARMULBASE_PROOF_UTILS = proofs/utils/p256_scalarmulbase_common.ml \
 P384_SCALARMULBASE_PROOF_UTILS = proofs/utils/p384_scalarmulbase_common.ml \
                                  ../common/p384_signed_comb.ml
 
+# The two SM2 signed-comb fixed-base proofs share the proofs in
+# arm/proofs/utils/sm2_scalarmulbase_common.ml, which loads the comb
+# mathematics in common/sm2_signed_comb.ml.
+SM2_SCALARMULBASE_PROOF_UTILS = proofs/utils/sm2_scalarmulbase_common.ml \
+                                ../common/sm2_signed_comb.ml
+
 p256/bignum_montmul_p256.native: p256/unopt/bignum_montmul_p256_base.o
 p384/bignum_montmul_p384.native: p384/unopt/bignum_montmul_p384_base.o
 p521/bignum_montmul_p521.native: p521/unopt/bignum_montmul_p521_base.o
@@ -633,6 +641,10 @@ p521/p521_jscalarmul.native: p521/bignum_mod_n521_9.native p521/p521_jadd.native
 p521/p521_jscalarmul_alt.native: p521/bignum_mod_n521_9.native
 sm2/sm2_montjscalarmul.native: sm2/sm2_montjadd.native sm2/sm2_montjdouble.native
 sm2/sm2_montjscalarmul_alt.native: sm2/sm2_montjadd_alt.native sm2/sm2_montjdouble_alt.native
+sm2/sm2_montjscalarmulbase.native: $(SM2_SCALARMULBASE_PROOF_UTILS) \
+    sm2/sm2_montjdouble.native
+sm2/sm2_montjscalarmulbase_alt.native: $(SM2_SCALARMULBASE_PROOF_UTILS) \
+    sm2/sm2_montjdouble_alt.native
 
 # The P-256 double scalar multiplications share the proofs in
 # arm/proofs/utils/p256_scalarmuldouble_common.ml and

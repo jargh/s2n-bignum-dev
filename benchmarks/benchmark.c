@@ -1453,6 +1453,8 @@ void call_sm2_montjmixadd(void) repeat(sm2_montjmixadd(b1,b2,b3))
 void call_sm2_montjmixadd_alt(void) repeat(sm2_montjmixadd_alt(b1,b2,b3))
 void call_sm2_montjscalarmul(void) repeatfewer(10,sm2_montjscalarmul(b1,b2,b3))
 void call_sm2_montjscalarmul_alt(void) repeatfewer(10,sm2_montjscalarmul_alt(b1,b2,b3))
+void call_sm2_montjscalarmulbase(void) repeatfewer(10,sm2_montjscalarmulbase(b1,b2))
+void call_sm2_montjscalarmulbase_alt(void) repeatfewer(10,sm2_montjscalarmulbase_alt(b1,b2))
 
 #ifdef __x86_64__
 
@@ -1555,10 +1557,6 @@ void call_aes256_gcm_enc_alt_256(void) {}
 void call_aes256_gcm_enc_alt_1024(void) {}
 void call_aes256_gcm_enc_alt_4096(void) {}
 
-// The SM2 fixed-base scalar multiplications (only on x86 for now)
-
-void call_sm2_montjscalarmulbase(void) repeatfewer(10,sm2_montjscalarmulbase(b1,b2))
-void call_sm2_montjscalarmulbase_alt(void) repeatfewer(10,sm2_montjscalarmulbase_alt(b1,b2))
 // The SM2 double scalar multiplications (only on x86 for now), timed
 // like the P-256 ones with a fixed valid point and the scalars from the
 // randomized buffers
@@ -1742,8 +1740,6 @@ void call_aes256_gcm_enc_alt_256(void) { aes_gcm_setup(14); repeat(aes256_gcm_en
 void call_aes256_gcm_enc_alt_1024(void) { aes_gcm_setup(14); repeatfewer(10,aes256_gcm_enc_alt((uint8_t*)b0, 1024 * 8, (uint8_t*)b2, (uint64_t*)b3, aes_iv, &aes_gcm_key, bb[0])); }
 void call_aes256_gcm_enc_alt_4096(void) { aes_gcm_setup(14); repeatfewer(40,aes256_gcm_enc_alt((uint8_t*)b0, 4096 * 8, (uint8_t*)b2, (uint64_t*)b3, aes_iv, &aes_gcm_key, bb[0])); }
 
-void call_sm2_montjscalarmulbase(void) {}
-void call_sm2_montjscalarmulbase_alt(void) {}
 void sm2_prepare_dmul_point(void) {}
 void call_sm2_montjscalarmuldouble_VARIABLE_TIME(void) {}
 void call_sm2_montjscalarmuldouble_VARIABLE_TIME_alt(void) {}
@@ -2250,8 +2246,8 @@ int main(int argc, char *argv[])
   timingtest(all,"sm2_montjmixadd_alt",call_sm2_montjmixadd_alt);
   timingtest(bmi,"sm2_montjscalarmul",call_sm2_montjscalarmul);
   timingtest(all,"sm2_montjscalarmul_alt",call_sm2_montjscalarmul_alt);
-  timingtest(!arm && bmi && avx2,"sm2_montjscalarmulbase",call_sm2_montjscalarmulbase);
-  timingtest(!arm,"sm2_montjscalarmulbase_alt",call_sm2_montjscalarmulbase_alt);
+  timingtest(bmi && avx2,"sm2_montjscalarmulbase",call_sm2_montjscalarmulbase);
+  timingtest(all,"sm2_montjscalarmulbase_alt",call_sm2_montjscalarmulbase_alt);
   timingtest(!arm && bmi,"sm2_montjscalarmuldouble_VARIABLE_TIME",call_sm2_montjscalarmuldouble_VARIABLE_TIME);
   timingtest(!arm,"sm2_montjscalarmuldouble_VARIABLE_TIME_alt",call_sm2_montjscalarmuldouble_VARIABLE_TIME_alt);
   timingtest(all,"word_bytereverse",call_word_bytereverse);
