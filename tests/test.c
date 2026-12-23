@@ -19292,33 +19292,20 @@ int test_edwards448_decode_specific(const char *name,
   return 0;
 }
 
-// The edwards448 decoding and encoding functions only exist on ARM for now
-
 int test_edwards448_decode(void)
 {
-#ifdef __x86_64__
-  return 0;
-#else
   return test_edwards448_decode_specific("edwards448_decode",
                                          edwards448_decode);
-#endif
 }
 
 int test_edwards448_decode_alt(void)
 {
-#ifdef __x86_64__
-  return 0;
-#else
   return test_edwards448_decode_specific("edwards448_decode_alt",
                                          edwards448_decode_alt);
-#endif
 }
 
 int test_edwards448_encode(void)
 {
-#ifdef __x86_64__
-  return 0;
-#else
   uint64_t t, k;
   printf("Testing edwards448_encode with %d cases\n",tests);
   k = 7;
@@ -19352,7 +19339,6 @@ int test_edwards448_encode(void)
    }
   printf("All OK\n");
   return 0;
-#endif
 }
 
 // res = scalar * point + bscalar * basepoint
@@ -22513,9 +22499,9 @@ int main(int argc, char *argv[])
   functionaltest(all,"edwards25519_scalarmulbase_alt",test_edwards25519_scalarmulbase_alt);
   functionaltest(bmi,"edwards25519_scalarmuldouble",test_edwards25519_scalarmuldouble);
   functionaltest(all,"edwards25519_scalarmuldouble_alt",test_edwards25519_scalarmuldouble_alt);
-  functionaltest(arm,"edwards448_decode",test_edwards448_decode);
-  functionaltest(arm,"edwards448_decode_alt",test_edwards448_decode_alt);
-  functionaltest(arm,"edwards448_encode",test_edwards448_encode);
+  functionaltest(bmi,"edwards448_decode",test_edwards448_decode);
+  functionaltest(all,"edwards448_decode_alt",test_edwards448_decode_alt);
+  functionaltest(all,"edwards448_encode",test_edwards448_encode);
   functionaltest(bmi && avx2,"edwards448_scalarmulbase",test_edwards448_scalarmulbase);
   functionaltest(all,"edwards448_scalarmulbase_alt",test_edwards448_scalarmulbase_alt);
   functionaltest(arm,"edwards448_scalarmuldouble_VARIABLE_TIME",test_edwards448_scalarmuldouble_VARIABLE_TIME);

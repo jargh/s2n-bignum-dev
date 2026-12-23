@@ -29,6 +29,9 @@ OBJ = bignum_add_p448.o \
       curve448_x448_alt.o \
       curve448_x448base.o \
       curve448_x448base_alt.o \
+      edwards448_decode.o \
+      edwards448_decode_alt.o \
+      edwards448_encode.o \
       edwards448_scalarmulbase.o \
       edwards448_scalarmulbase_alt.o
 

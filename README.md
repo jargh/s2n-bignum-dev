@@ -303,8 +303,7 @@ some cases full scalar multiplication (e.g. `curve25519_x25519`).
 - curve448/edwards448 (only modular arithmetic, `curve448_x448`,
   `curve448_x448_alt`, `curve448_x448base`, `curve448_x448base_alt`,
   `edwards448_scalarmulbase` and `edwards448_scalarmulbase_alt` on ARM so
-  far; conversely `edwards448_decode`, `edwards448_decode_alt`,
-  `edwards448_encode`, `edwards448_scalarmuldouble_VARIABLE_TIME` and
+  far; conversely `edwards448_scalarmuldouble_VARIABLE_TIME` and
   `edwards448_scalarmuldouble_VARIABLE_TIME_alt` are not yet on x86)
 - NIST P-256
 - NIST P-384
