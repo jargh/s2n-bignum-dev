@@ -560,10 +560,10 @@ for s2n-bignum described above are as follows:
    `p384_montjscalarmuldouble_VARIABLE_TIME` (and their `_alt` forms), and the
    P-256 and SM2 double scalar multiplications
    `p256_montjscalarmuldouble_VARIABLE_TIME` and
-   `sm2_montjscalarmuldouble_VARIABLE_TIME` (and their `_alt` forms, so far
-   only on x86). The double scalar multiplications are intended for public
-   data only, as in signature verification. For these functions the formal
-   safety proofs establish memory safety, but not constant time.
+   `sm2_montjscalarmuldouble_VARIABLE_TIME` (and their `_alt` forms, the SM2
+   ones so far only on x86). The double scalar multiplications are intended
+   for public data only, as in signature verification. For these functions
+   the formal safety proofs establish memory safety, but not constant time.
 
 ## AES code
 

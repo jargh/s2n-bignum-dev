@@ -405,8 +405,6 @@ onlyInX86 = [
   "mlkem_ntt_x86",
   "mlkem_intt_x86",
   "mlkem_unpack",
-  "p256_montjscalarmuldouble_VARIABLE_TIME",
-  "p256_montjscalarmuldouble_VARIABLE_TIME_alt",
   "sm2_montjscalarmulbase",
   "sm2_montjscalarmulbase_alt",
   "sm2_montjscalarmuldouble_VARIABLE_TIME",

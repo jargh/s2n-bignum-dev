@@ -5,7 +5,7 @@
 
 (* ========================================================================= *)
 (* Proof material shared by the P-256 double scalar multiplications          *)
-(* p256_montjscalarmuldouble_VARIABLE_TIME{_alt,} (so far on x86 only).      *)
+(* p256_montjscalarmuldouble_VARIABLE_TIME{_alt,}.                           *)
 (* Architecture-independent: load it after arm/proofs/base.ml or             *)
 (* x86/proofs/base.ml and the architecture's consttime.ml. It is the P-256   *)
 (* counterpart of Parts 1 and 3 of common/p384_scalarmuldouble.ml, with the  *)

@@ -17974,14 +17974,10 @@ int test_p521_jscalarmul_alt(void)
 }
 
 
-// The P-256 double scalar multiplications only exist on x86 for now
-
 int test_p256_montjscalarmuldouble_VARIABLE_TIME_specific(const char *name,
   void (*f)(uint64_t *res,const uint64_t *scalar,const uint64_t *point,
             const uint64_t *bscalar))
-{
-#ifdef __x86_64__
-  uint64_t t, k;
+{ uint64_t t, k;
   printf("Testing %s with %d cases\n",name,tests);
   k = 4;
 
@@ -18165,30 +18161,19 @@ int test_p256_montjscalarmuldouble_VARIABLE_TIME_specific(const char *name,
       }
    }
   printf("All OK\n");
-#endif
   return 0;
 }
 
 int test_p256_montjscalarmuldouble_VARIABLE_TIME(void)
-{
-#ifdef __x86_64__
-  return test_p256_montjscalarmuldouble_VARIABLE_TIME_specific
+{ return test_p256_montjscalarmuldouble_VARIABLE_TIME_specific
           ("p256_montjscalarmuldouble_VARIABLE_TIME",
            p256_montjscalarmuldouble_VARIABLE_TIME);
-#else
-  return 0;
-#endif
 }
 
 int test_p256_montjscalarmuldouble_VARIABLE_TIME_alt(void)
-{
-#ifdef __x86_64__
-  return test_p256_montjscalarmuldouble_VARIABLE_TIME_specific
+{ return test_p256_montjscalarmuldouble_VARIABLE_TIME_specific
           ("p256_montjscalarmuldouble_VARIABLE_TIME_alt",
            p256_montjscalarmuldouble_VARIABLE_TIME_alt);
-#else
-  return 0;
-#endif
 }
 
 int test_secp256k1_jadd(void)
@@ -21480,8 +21465,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"p256_montjscalarmul_alt",test_p256_montjscalarmul_alt);
   functionaltest(bmi && avx2,"p256_montjscalarmulbase",test_p256_montjscalarmulbase);
   functionaltest(all,"p256_montjscalarmulbase_alt",test_p256_montjscalarmulbase_alt);
-  functionaltest(!arm && bmi,"p256_montjscalarmuldouble_VARIABLE_TIME",test_p256_montjscalarmuldouble_VARIABLE_TIME);
-  functionaltest(!arm,"p256_montjscalarmuldouble_VARIABLE_TIME_alt",test_p256_montjscalarmuldouble_VARIABLE_TIME_alt);
+  functionaltest(bmi,"p256_montjscalarmuldouble_VARIABLE_TIME",test_p256_montjscalarmuldouble_VARIABLE_TIME);
+  functionaltest(all,"p256_montjscalarmuldouble_VARIABLE_TIME_alt",test_p256_montjscalarmuldouble_VARIABLE_TIME_alt);
   functionaltest(bmi,"p256_scalarmul",test_p256_scalarmul);
   functionaltest(all,"p256_scalarmul_alt",test_p256_scalarmul_alt);
   functionaltest(bmi,"p256_scalarmulbase",test_p256_scalarmulbase);

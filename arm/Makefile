@@ -105,6 +105,8 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             p256/p256_montjscalarmul_alt.o \
             p256/p256_montjscalarmulbase.o \
             p256/p256_montjscalarmulbase_alt.o \
+            p256/p256_montjscalarmuldouble_VARIABLE_TIME.o \
+            p256/p256_montjscalarmuldouble_VARIABLE_TIME_alt.o \
             p256/p256_scalarmul.o \
             p256/p256_scalarmul_alt.o \
             p256/p256_scalarmulbase.o \
@@ -571,6 +573,12 @@ p256/p256_montjscalarmulbase.native: $(P256_SCALARMULBASE_PROOF_UTILS) \
     p256/p256_montjdouble.native
 p256/p256_montjscalarmulbase_alt.native: $(P256_SCALARMULBASE_PROOF_UTILS) \
     p256/p256_montjdouble_alt.native
+p256/p256_montjscalarmuldouble_VARIABLE_TIME.native: \
+    p256/p256_montjadd.native p256/p256_montjdouble.native p256/p256_montjmixadd.native \
+    p256/bignum_montinv_p256.native p256/bignum_montmul_p256.native
+p256/p256_montjscalarmuldouble_VARIABLE_TIME_alt.native: \
+    p256/p256_montjadd_alt.native p256/p256_montjdouble_alt.native p256/p256_montjmixadd_alt.native \
+    p256/bignum_montinv_p256.native p256/bignum_montmul_p256_alt.native
 p256/p256_scalarmul.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/bignum_tomont_p256.native p256/p256_montjadd.native p256/p256_montjdouble.native p256/p256_montjmixadd.native
 p256/p256_scalarmul_alt.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/p256_montjadd_alt.native p256/p256_montjdouble_alt.native p256/p256_montjmixadd_alt.native
 p256/p256_scalarmulbase.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/p256_montjmixadd.native
@@ -625,6 +633,14 @@ p521/p521_jscalarmul.native: p521/bignum_mod_n521_9.native p521/p521_jadd.native
 p521/p521_jscalarmul_alt.native: p521/bignum_mod_n521_9.native
 sm2/sm2_montjscalarmul.native: sm2/sm2_montjadd.native sm2/sm2_montjdouble.native
 sm2/sm2_montjscalarmul_alt.native: sm2/sm2_montjadd_alt.native sm2/sm2_montjdouble_alt.native
+
+# The P-256 double scalar multiplications share the proofs in
+# arm/proofs/utils/p256_scalarmuldouble_common.ml and
+# common/p256_scalarmuldouble.ml, which loads common/p256_signed_comb.ml.
+P256_DMUL_UTILS = proofs/utils/p256_scalarmuldouble_common.ml \
+                  ../common/p256_scalarmuldouble.ml ../common/p256_signed_comb.ml
+p256/p256_montjscalarmuldouble_VARIABLE_TIME.native: $(P256_DMUL_UTILS)
+p256/p256_montjscalarmuldouble_VARIABLE_TIME_alt.native: $(P256_DMUL_UTILS)
 
 # The P-384 double scalar multiplications share the proofs in
 # arm/proofs/utils/p384_scalarmuldouble_common.ml and
