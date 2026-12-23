@@ -1412,6 +1412,9 @@ void edwards448_prepare_dmul_point(void)
   edwards448_scalarmulbase_alt(edwards448_dmul_point,s);
 }
 
+void call_edwards448_scalarmuldouble_VARIABLE_TIME(void) repeatfewer(10,edwards448_scalarmuldouble_VARIABLE_TIME(b1,b2,edwards448_dmul_point,b3))
+void call_edwards448_scalarmuldouble_VARIABLE_TIME_alt(void) repeatfewer(10,edwards448_scalarmuldouble_VARIABLE_TIME_alt(b1,b2,edwards448_dmul_point,b3))
+
 void call_p384_jadd(void) repeat(p384_jadd(b1,b2,b3))
 void call_p384_jadd_alt(void) repeat(p384_jadd_alt(b1,b2,b3))
 void call_p384_jdouble(void) repeat(p384_jdouble(b1,b2))
@@ -1525,8 +1528,6 @@ void call_bignum_copy_row_from_table_16__32(void) {}
 void call_bignum_copy_row_from_table_32__32(void) {}
 
 void call_bignum_emontredc_8n_cdiff__32(void) {}
-void call_edwards448_scalarmuldouble_VARIABLE_TIME(void) {}
-void call_edwards448_scalarmuldouble_VARIABLE_TIME_alt(void) {}
 void call_sha3_keccak_f1600_alt(void) {}
 void call_sha3_keccak_f1600_alt2(void) {}
 void call_sha3_keccak2_f1600(void) {}
@@ -1621,9 +1622,6 @@ void call_bignum_copy_row_from_table_32__32(void) \
     repeat(bignum_copy_row_from_table_32(b0,b1,32,0))
 
 void call_bignum_emontredc_8n_cdiff__32(void) repeat(bignum_emontredc_8n_cdiff(32,b0,b1,b2[0],b3))
-
-void call_edwards448_scalarmuldouble_VARIABLE_TIME(void) repeatfewer(10,edwards448_scalarmuldouble_VARIABLE_TIME(b1,b2,edwards448_dmul_point,b3))
-void call_edwards448_scalarmuldouble_VARIABLE_TIME_alt(void) repeatfewer(10,edwards448_scalarmuldouble_VARIABLE_TIME_alt(b1,b2,edwards448_dmul_point,b3))
 
 void call_mlkem_intt(void) repeat(mlkem_intt((int16_t*)b0,(int16_t*)b1,(int16_t*)b2))
 void call_mlkem_mulcache_compute(void) repeat(mlkem_mulcache_compute((int16_t*)b0,(int16_t*)b1,(int16_t*)b2,(int16_t*)b3))
@@ -2178,8 +2176,8 @@ int main(int argc, char *argv[])
   timingtest(all,"edwards448_encode",call_edwards448_encode);
   timingtest(bmi && avx2,"edwards448_scalarmulbase",call_edwards448_scalarmulbase);
   timingtest(all,"edwards448_scalarmulbase_alt",call_edwards448_scalarmulbase_alt);
-  timingtest(arm,"edwards448_scalarmuldouble_VARIABLE_TIME",call_edwards448_scalarmuldouble_VARIABLE_TIME);
-  timingtest(arm,"edwards448_scalarmuldouble_VARIABLE_TIME_alt",call_edwards448_scalarmuldouble_VARIABLE_TIME_alt);
+  timingtest(bmi,"edwards448_scalarmuldouble_VARIABLE_TIME",call_edwards448_scalarmuldouble_VARIABLE_TIME);
+  timingtest(all,"edwards448_scalarmuldouble_VARIABLE_TIME_alt",call_edwards448_scalarmuldouble_VARIABLE_TIME_alt);
   timingtest(avx2,"mlkem_basemul_k2",call_mlkem_basemul_k2);
   timingtest(avx2,"mlkem_basemul_k3",call_mlkem_basemul_k3);
   timingtest(avx2,"mlkem_basemul_k4",call_mlkem_basemul_k4);

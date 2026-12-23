@@ -80,6 +80,8 @@ OBJ = curve25519/bignum_add_p25519.o \
       curve448/edwards448_encode.o \
       curve448/edwards448_scalarmulbase.o \
       curve448/edwards448_scalarmulbase_alt.o \
+      curve448/edwards448_scalarmuldouble_VARIABLE_TIME.o \
+      curve448/edwards448_scalarmuldouble_VARIABLE_TIME_alt.o \
       fastmul/bignum_emontredc_8n.o \
       fastmul/bignum_kmul_16_32.o \
       fastmul/bignum_kmul_32_64.o \

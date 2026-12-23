@@ -19398,13 +19398,8 @@ void edwards448_testpoint(uint64_t p[14])
    }
 }
 
-// The edwards448 double scalar multiplications only exist on ARM for now
-
 int test_edwards448_scalarmuldouble_VARIABLE_TIME(void)
 {
-#ifdef __x86_64__
-  return 0;
-#else
   uint64_t t, k;
   printf("Testing edwards448_scalarmuldouble_VARIABLE_TIME with %d cases\n",
          tests);
@@ -19441,14 +19436,10 @@ int test_edwards448_scalarmuldouble_VARIABLE_TIME(void)
    }
   printf("All OK\n");
   return 0;
-#endif
 }
 
 int test_edwards448_scalarmuldouble_VARIABLE_TIME_alt(void)
 {
-#ifdef __x86_64__
-  return 0;
-#else
   uint64_t t, k;
   printf("Testing edwards448_scalarmuldouble_VARIABLE_TIME_alt with %d cases\n",
          tests);
@@ -19485,7 +19476,6 @@ int test_edwards448_scalarmuldouble_VARIABLE_TIME_alt(void)
    }
   printf("All OK\n");
   return 0;
-#endif
 }
 
 // The RFC 7748 X448 key-generation values (section 6.2) and the first
@@ -22504,8 +22494,8 @@ int main(int argc, char *argv[])
   functionaltest(all,"edwards448_encode",test_edwards448_encode);
   functionaltest(bmi && avx2,"edwards448_scalarmulbase",test_edwards448_scalarmulbase);
   functionaltest(all,"edwards448_scalarmulbase_alt",test_edwards448_scalarmulbase_alt);
-  functionaltest(arm,"edwards448_scalarmuldouble_VARIABLE_TIME",test_edwards448_scalarmuldouble_VARIABLE_TIME);
-  functionaltest(arm,"edwards448_scalarmuldouble_VARIABLE_TIME_alt",test_edwards448_scalarmuldouble_VARIABLE_TIME_alt);
+  functionaltest(bmi,"edwards448_scalarmuldouble_VARIABLE_TIME",test_edwards448_scalarmuldouble_VARIABLE_TIME);
+  functionaltest(all,"edwards448_scalarmuldouble_VARIABLE_TIME_alt",test_edwards448_scalarmuldouble_VARIABLE_TIME_alt);
   functionaltest(avx2,"mldsa_caddq",test_mldsa_caddq);
   functionaltest(avx2,"mldsa_chknorm",test_mldsa_chknorm);
   functionaltest(avx2,"mldsa_decompose_32",test_mldsa_decompose_32);

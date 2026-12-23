@@ -343,8 +343,6 @@ onlyInArm = [
   "bignum_mod_p256k1",
   "curve25519_x25519_byte",
   "curve25519_x25519_byte_alt",
-  "edwards448_scalarmuldouble_VARIABLE_TIME",
-  "edwards448_scalarmuldouble_VARIABLE_TIME_alt",
   "sha3_",
   "mldsa_intt_arm",
   "mldsa_pointwise",

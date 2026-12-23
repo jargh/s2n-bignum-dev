@@ -300,11 +300,7 @@ the field characteristic modulus, up to basic point operations, and even in
 some cases full scalar multiplication (e.g. `curve25519_x25519`).
 
 - curve25519/edwards25519
-- curve448/edwards448 (only modular arithmetic, `curve448_x448`,
-  `curve448_x448_alt`, `curve448_x448base`, `curve448_x448base_alt`,
-  `edwards448_scalarmulbase` and `edwards448_scalarmulbase_alt` on ARM so
-  far; conversely `edwards448_scalarmuldouble_VARIABLE_TIME` and
-  `edwards448_scalarmuldouble_VARIABLE_TIME_alt` are not yet on x86)
+- curve448/edwards448
 - NIST P-256
 - NIST P-384
 - NIST P-521
@@ -564,10 +560,10 @@ for s2n-bignum described above are as follows:
    `p384_montjscalarmuldouble_VARIABLE_TIME` (and their `_alt` forms), and
    the edwards448 double scalar multiplications
    `edwards448_scalarmuldouble_VARIABLE_TIME` and
-   `edwards448_scalarmuldouble_VARIABLE_TIME_alt` (only on ARM so far). The
-   double scalar multiplications are intended for public data only, as in
-   signature verification. For these functions the formal safety proofs
-   establish memory safety, but not constant time.
+   `edwards448_scalarmuldouble_VARIABLE_TIME_alt`. The double scalar
+   multiplications are intended for public data only, as in signature
+   verification. For these functions the formal safety proofs establish memory
+   safety, but not constant time.
 
 ## AES code
 

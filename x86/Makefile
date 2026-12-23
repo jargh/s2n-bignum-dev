@@ -105,6 +105,8 @@ POINT_OBJ = curve25519/curve25519_ladderstep.o \
             curve448/edwards448_encode.o \
             curve448/edwards448_scalarmulbase.o \
             curve448/edwards448_scalarmulbase_alt.o \
+            curve448/edwards448_scalarmuldouble_VARIABLE_TIME.o \
+            curve448/edwards448_scalarmuldouble_VARIABLE_TIME_alt.o \
             p256/p256_montjadd.o \
             p256/p256_montjadd_alt.o \
             p256/p256_montjdouble.o \
@@ -582,6 +584,14 @@ P384_SCALARMULDOUBLE_PROOF_UTILS = \
     ../common/p384_scalarmuldouble.ml \
     ../common/p384_signed_comb.ml
 
+# The two edwards448 double scalar multiplication proofs share the proofs
+# in x86/proofs/utils/edwards448_scalarmuldouble_common.ml, which uses
+# both of the above.
+EDWARDS448_SCALARMULDOUBLE_PROOF_UTILS = \
+    proofs/utils/edwards448_scalarmuldouble_common.ml \
+    $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
+    $(P384_SCALARMULDOUBLE_PROOF_UTILS)
+
 curve25519/curve25519_x25519.native: curve25519/bignum_inv_p25519.native
 curve25519/curve25519_x25519_alt.native: curve25519/bignum_inv_p25519.native
 curve25519/curve25519_x25519_byte.native: curve25519/bignum_inv_p25519.native
@@ -611,6 +621,14 @@ curve448/edwards448_scalarmulbase.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS
     curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
     curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
 curve448/edwards448_scalarmulbase_alt.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
+    curve448/bignum_mul_p448_alt.native curve448/bignum_sqr_p448_alt.native \
+    curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
+    curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
+curve448/edwards448_scalarmuldouble_VARIABLE_TIME.native: $(EDWARDS448_SCALARMULDOUBLE_PROOF_UTILS) \
+    curve448/bignum_mul_p448.native curve448/bignum_sqr_p448.native \
+    curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
+    curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
+curve448/edwards448_scalarmuldouble_VARIABLE_TIME_alt.native: $(EDWARDS448_SCALARMULDOUBLE_PROOF_UTILS) \
     curve448/bignum_mul_p448_alt.native curve448/bignum_sqr_p448_alt.native \
     curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
     curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
