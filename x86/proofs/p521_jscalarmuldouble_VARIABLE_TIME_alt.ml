@@ -23,7 +23,7 @@ prioritize_real();;
 prioritize_num();;
 
 needs "x86/proofs/p521_jdouble_alt.ml";;
-needs "x86/proofs/bignum_inv_p521.ml";;
+needs "x86/proofs/bignum_inv_p521_alt.ml";;
 needs "x86/proofs/bignum_mod_n521_9_alt.ml";;
 needs "x86/proofs/bignum_mul_p521_alt.ml";;
 needs "x86/proofs/bignum_sqr_p521_alt.ml";;
@@ -12297,12 +12297,12 @@ let LOCAL_JMIXADD_STRONG_TAC =
 
 let LOCAL_INV_TAC =
   let th =
-    X86_SIMD_SHARPEN_RULE BIGNUM_INV_P521_NOIBT_SUBROUTINE_CORRECT
-    (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p521_tmc
-      BIGNUM_INV_P521_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 408) in
+    X86_SIMD_SHARPEN_RULE BIGNUM_INV_P521_ALT_NOIBT_SUBROUTINE_CORRECT
+    (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p521_alt_tmc
+      BIGNUM_INV_P521_ALT_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 408) in
   X86_SUBROUTINE_SIM_TAC
    (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_ALT_EXEC,
-    0x70ce,bignum_inv_p521_tmc,th)
+    0x70ce,bignum_inv_p521_alt_tmc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 9)) s`;
    `pc + 0x70ce`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
@@ -13368,9 +13368,9 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_ALT_WINDOWS_SUBROUTINE_CORRECT =
 (* ------------------------------------------------------------------------- *)
 
 let P521_DMUL_INV_MS = P521_DMUL_MEMSAFE_OF_SAFE
-  (X86_SIMD_SHARPEN_RULE BIGNUM_INV_P521_NOIBT_SUBROUTINE_SAFE
-    (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p521_tmc
-       BIGNUM_INV_P521_SAFE `[RBX; RBP; R12; R13; R14; R15]` 408 THEN
+  (X86_SIMD_SHARPEN_RULE BIGNUM_INV_P521_ALT_NOIBT_SUBROUTINE_SAFE
+    (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p521_alt_tmc
+       BIGNUM_INV_P521_ALT_SAFE `[RBX; RBP; R12; R13; R14; R15]` 408 THEN
      DISCHARGE_SAFETY_PROPERTY_TAC));;
 
 let P521_DMUL_MOD_N521_MS = P521_DMUL_MEMSAFE_OF_SAFE
@@ -13502,7 +13502,7 @@ let LOCAL_JMIXADD_MS_TAC =
 let LOCAL_INV_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
    (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_ALT_EXEC,
-    0x70ce,bignum_inv_p521_tmc,P521_DMUL_INV_MS)
+    0x70ce,bignum_inv_p521_alt_tmc,P521_DMUL_INV_MS)
   [`read events s`; `read RDI s`; `read RSI s`;
    `pc + 0x70ce`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 

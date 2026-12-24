@@ -18,7 +18,7 @@ prioritize_num();;
 
 needs "x86/proofs/bignum_mod_n521_9_alt.ml";;
 needs "x86/proofs/bignum_mod_p521_9.ml";;
-needs "x86/proofs/bignum_inv_p521.ml";;
+needs "x86/proofs/bignum_inv_p521_alt.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* Code.                                                                     *)
@@ -11837,12 +11837,12 @@ let LOCAL_JMIXADD_TAC =
 
 let LOCAL_INV_TAC =
   let th =
-    X86_SIMD_SHARPEN_RULE BIGNUM_INV_P521_NOIBT_SUBROUTINE_CORRECT
-    (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p521_tmc
-      BIGNUM_INV_P521_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 408) in
+    X86_SIMD_SHARPEN_RULE BIGNUM_INV_P521_ALT_NOIBT_SUBROUTINE_CORRECT
+    (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p521_alt_tmc
+      BIGNUM_INV_P521_ALT_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 408) in
   X86_SUBROUTINE_SIM_TAC
    (p521_jscalarmul_alt_tmc,P521_JSCALARMUL_ALT_EXEC,
-    0x58af,bignum_inv_p521_tmc,th)
+    0x58af,bignum_inv_p521_alt_tmc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 9)) s`;
    `pc + 0x58af`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
@@ -13944,7 +13944,7 @@ let LOCAL_INV_SAFETY_TAC (assump_name:string) (n:int) =
   REMOVE_THEN assump_name (fun safety_th ->
     X86_SUBROUTINE_SIM_TAC ~is_safety_thm:true
       (p521_jscalarmul_alt_tmc,P521_JSCALARMUL_ALT_EXEC,
-        0x58af,bignum_inv_p521_tmc,safety_th)
+        0x58af,bignum_inv_p521_alt_tmc,safety_th)
       [`e:(uarch_event)list`; `read RDI s`; `read RSI s`;
       `pc + 0x58af`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`] n
     THENL [
@@ -14065,8 +14065,8 @@ let P521_JSCALARMUL_ALT_SAFE = time prove
        LOCAL_JMIXADD_SUBR_SAFE))
     "H_JMIXADD_SAFE" THEN
   ASSUME_CALLEE_SAFETY_TAILED_TAC
-    (X86_SIMD_SHARPEN_RULE BIGNUM_INV_P521_NOIBT_SUBROUTINE_SAFE
-      (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p521_tmc BIGNUM_INV_P521_SAFE
+    (X86_SIMD_SHARPEN_RULE BIGNUM_INV_P521_ALT_NOIBT_SUBROUTINE_SAFE
+      (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p521_alt_tmc BIGNUM_INV_P521_ALT_SAFE
          `[RBX; RBP; R12; R13; R14; R15]` 408 THEN
        DISCHARGE_SAFETY_PROPERTY_TAC))
     "H_INV_SAFE" THEN
