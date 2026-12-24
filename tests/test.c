@@ -22331,7 +22331,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_inv_p25519",test_bignum_inv_p25519);
   functionaltest(all,"bignum_inv_p256",test_bignum_inv_p256);
   functionaltest(all,"bignum_inv_p384",test_bignum_inv_p384);
-  functionaltest(all,"bignum_inv_p448",test_bignum_inv_p448);
+  functionaltest(bmi,"bignum_inv_p448",test_bignum_inv_p448);
   functionaltest(all,"bignum_inv_p448_alt",test_bignum_inv_p448_alt);
   functionaltest(all,"bignum_inv_p521",test_bignum_inv_p521);
   functionaltest(all,"bignum_inv_sm2",test_bignum_inv_sm2);
