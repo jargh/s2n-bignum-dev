@@ -405,6 +405,7 @@ onlyInX86 = [
   "mlkem_ntt_x86",
   "mlkem_intt_x86",
   "mlkem_unpack",
+  "word_divstep59_alt",
 ]
 
 for arch in ["arm","x86"]:

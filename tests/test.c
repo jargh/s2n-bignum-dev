@@ -18754,6 +18754,42 @@ int test_word_divstep59(void)
   return 0;
 }
 
+int test_word_divstep59_alt(void)
+{ uint64_t i;
+  printf("Testing word_divstep59_alt with %d cases\n",tests);
+  for (i = 0; i < tests; ++i)
+   { int64_t m1[2][2], m2[2][2];
+
+     int64_t d = random64(); d &= 0xFFFFFFFFFFFFFFF; d |= 1;
+     if ((rand() & 15) < 14) d &= 0xF;
+     if (rand() & 1) d = -d;
+     int64_t f = random64(); f |= 1;
+     int64_t g = random64();
+
+     int64_t d1 = word_divstep59_alt(m1,d,f,g);
+     int64_t d2 = reference_divstep(m2,59,d,f,g);
+
+     if (!((d1 == d2) && (m1[0][0] == m2[0][0]) && (m1[0][1] == m2[0][1]) &&
+           (m1[1][0] == m2[1][0]) && (m1[1][1] == m2[1][1])))
+      { printf("### Inputs divstep59(0x%016"PRIx64",0x%016"PRIx64",0x%016"PRIx64"\n",d,f,g);
+        printf("### Disparity-d: d = 0x%016"PRIx64" not 0x%016"PRIx64"\n",d1,d2);
+        printf("### Disparity-m00: m1[0][0] = 0x%016"PRIx64" not 0x%016"PRIx64"\n",m1[0][0],m2[0][0]);
+        printf("### Disparity-m01: m1[0][1] = 0x%016"PRIx64" not 0x%016"PRIx64"\n",m1[0][1],m2[0][1]);
+        printf("### Disparity-m10: m1[1][0] = 0x%016"PRIx64" not 0x%016"PRIx64"\n",m1[1][0],m2[1][0]);
+        printf("### Disparity-m11: m1[1][1] = 0x%016"PRIx64" not 0x%016"PRIx64"\n",m1[1][1],m2[1][1]);
+        return 1;
+
+      }
+    else if (VERBOSE)
+      { printf("### OK: m1[0][0] * f + m1[0][1] * g = 0x%016"PRIx64" * 0x%016"PRIx64" + 0x%016"PRIx64" * 0x%016"PRIx64
+               " = 0x%016"PRIx64"\n",m1[0][0],f,m1[0][1],g,m1[0][0] * f + m1[0][1] * g);
+      }
+
+    }
+  printf("All OK\n");
+  return 0;
+}
+
 int test_word_max(void)
 { uint64_t i, a, b, x, y;
   printf("Testing word_max with %d cases\n",tests);
@@ -20809,6 +20845,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"word_clz",test_word_clz);
   functionaltest(all,"word_ctz",test_word_ctz);
   functionaltest(all,"word_divstep59",test_word_divstep59);
+  functionaltest(all,"word_divstep59_alt",test_word_divstep59_alt);
   functionaltest(all,"word_max",test_word_max);
   functionaltest(all,"word_min",test_word_min);
   functionaltest(all,"word_negmodinv",test_word_negmodinv);

@@ -6485,6 +6485,23 @@ let subroutine_signatures = [
    ])
 );
 
+("word_divstep59_alt",
+  ([(*args*)
+     ("m", "int64_t[2][2]", (*is const?*)"false");
+     ("d", "int64_t", (*is const?*)"false");
+     ("f", "uint64_t", (*is const?*)"false");
+     ("g", "uint64_t", (*is const?*)"false");
+   ],
+   "int64_t",
+   [(* input buffers *)
+   ],
+   [(* output buffers *)
+    ("m", "2][2"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("word_max",
   ([(*args*)
      ("a", "uint64_t", (*is const?*)"false");

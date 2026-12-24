@@ -16,6 +16,9 @@
         S2N_BN_SYM_VISIBILITY_DIRECTIVE(word_divstep59)
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(word_divstep59)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(word_divstep59)
+        S2N_BN_SYM_VISIBILITY_DIRECTIVE(word_divstep59_alt)
+        S2N_BN_FUNCTION_TYPE_DIRECTIVE(word_divstep59_alt)
+        S2N_BN_SYM_PRIVACY_DIRECTIVE(word_divstep59_alt)
         .text
         .balign 4
 
@@ -46,6 +49,7 @@
 #define n11 x15
 
 S2N_BN_SYMBOL(word_divstep59):
+S2N_BN_SYMBOL(word_divstep59_alt):
         CFI_START
 
 // Replace d by c = (d - 1) / 2, which is exact since d is assumed odd
@@ -308,6 +312,7 @@ S2N_BN_SYMBOL(word_divstep59):
         CFI_RET
 
 S2N_BN_SIZE_DIRECTIVE(word_divstep59)
+S2N_BN_SIZE_DIRECTIVE(word_divstep59_alt)
 
 #if defined(__linux__) && defined(__ELF__)
 .section .note.GNU-stack,"",%progbits
