@@ -132,6 +132,17 @@ and correlation, providing a complementary empirical check.
   mechanism. Even with DIT or DOITM enabled, coverage is limited to a
   specific set of instructions, and power/frequency-based side channels
   remain outside scope.
+- On x86, PEXT and POPCNT, which are not in Intel's Data Operand
+  Independent Timing table, raise events that record their operands. BZHI
+  (BMI2) is not in that table either but deliberately raises no event: the
+  proofs assume that its timing depends neither on its data nor on its
+  index. BZHI is a single-uop, one-cycle ALU operation on Intel processors
+  since Haswell and on AMD Zen. On an Intel Xeon 6975P-C (Granite Rapids)
+  its latency, through the data and through the index, and its throughput
+  were the same for every index from 0 to 255, also with bits above 7 set,
+  and every data value tried, and dudect-style tests found no timing
+  difference between indices {0,1} and {128,129}, nor between fixed and
+  random inputs to a `word_divstep59` that uses BZHI.
 
 ### A4. Memory safety
 

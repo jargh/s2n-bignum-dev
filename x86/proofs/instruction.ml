@@ -316,6 +316,7 @@ let instruction_INDUCTION,instruction_RECURSION = define_type
    | BTC operand operand
    | BTR operand operand
    | BTS operand operand
+   | BZHI operand operand operand
    | CALL operand
    | CALL_ABSOLUTE (64 word)
    | CLC

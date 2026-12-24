@@ -965,6 +965,27 @@ let x86_BTS = new_definition
          CF := b ,,
          UNDEFINED_VALUES[ZF;SF;PF;OF;AF]) s`;;
 
+(*** The BMI2 BZHI clears the bits of the source from bit n upwards, where
+ *** n is bits 7:0 of the index register, which x86_execute passes in as
+ *** its value MOD 256. If n is at least the operand size the source is
+ *** unchanged and CF is set. BZHI is not in Intel's Data Operand
+ *** Independent Timing table, but unlike PEXT and POPCNT it raises no
+ *** microarchitectural event: this is a deliberate assumption that its
+ *** timing depends on neither the data nor the index (see A3 in
+ *** SOUNDNESS.md).
+ ***)
+
+let x86_BZHI = new_definition
+ `x86_BZHI dest src n s =
+        let x:N word = read src s in
+        let z:N word = word_subword x (0,n) in
+        (dest := z ,,
+         CF := (dimindex(:N) <= n) ,,
+         ZF := (val z = 0) ,,
+         SF := (ival z < &0) ,,
+         OF := F ,,
+         UNDEFINED_VALUES[PF;AF]) s`;;
+
 let x86_CLC = new_definition
  `x86_CLC s =
         (CF := F) s`;;
@@ -3328,6 +3349,14 @@ let x86_execute = define
          | 32 -> x86_BTS (OPERAND32 dest s) (OPERAND32 src s)
          | 16 -> x86_BTS (OPERAND16 dest s) (OPERAND16 src s)
          | 8 -> x86_BTS (OPERAND8 dest s) (OPERAND8 src s)) s)) s
+    | BZHI dest src idx ->
+       (add_load_event src s ,, add_load_event idx s ,,
+        add_store_event dest s ,,
+       (\s. (match operand_size dest with
+           64 -> x86_BZHI (OPERAND64 dest s) (OPERAND64 src s)
+                          (val(read (OPERAND64 idx s) s) MOD 256)
+         | 32 -> x86_BZHI (OPERAND32 dest s) (OPERAND32 src s)
+                          (val(read (OPERAND32 idx s) s) MOD 256)) s)) s
     | CALL off ->
         (let ip' = word_add (read RIP s)
                             (read (OPERAND64 off s) s) in
@@ -5777,7 +5806,7 @@ let X86_OPERATION_CLAUSES =
     x86_AESDEC; x86_AESDECLAST; x86_AESENC; x86_AESENCLAST;
     x86_AESKEYGENASSIST; x86_AND;
     x86_BSF; x86_BSR; x86_BSWAP; x86_BT; x86_BTC_ALT; x86_BTR_ALT; x86_BTS_ALT;
-    x86_CALL_ALT; x86_CLC; x86_CLD; x86_CMC; x86_CMOV; x86_CMP_ALT; x86_DEC;
+    x86_BZHI; x86_CALL_ALT; x86_CLC; x86_CLD; x86_CMC; x86_CMOV; x86_CMP_ALT; x86_DEC;
     x86_ENDBR64; x86_IMUL; x86_IMUL2; x86_IMUL3; x86_INC; x86_LEA; x86_LEAVE; x86_LZCNT;
     x86_MOV; x86_MOVAPS; x86_MOVDQA; x86_MOVDQU; x86_MOVD; x86_MOVQ; x86_VMOVD; x86_VMOVQ;
     x86_VMOVHPD; x86_MOVSX; x86_MOVUPS; x86_MOVSB_ALT;
