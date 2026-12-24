@@ -20844,7 +20844,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"word_bytereverse",test_word_bytereverse);
   functionaltest(all,"word_clz",test_word_clz);
   functionaltest(all,"word_ctz",test_word_ctz);
-  functionaltest(all,"word_divstep59",test_word_divstep59);
+  functionaltest(bmi,"word_divstep59",test_word_divstep59);
   functionaltest(all,"word_divstep59_alt",test_word_divstep59_alt);
   functionaltest(all,"word_max",test_word_max);
   functionaltest(all,"word_min",test_word_min);

@@ -19,29 +19,106 @@
         S2N_BN_SYM_PRIVACY_DIRECTIVE(word_divstep59)
         .text
 
-#define mat rdi
+// This version uses the BMI2 instruction BZHI. The function
+// word_divstep59_alt does the same without BMI2 or ADX.
+//
+// Assuming d and f are odd and |d| < 2^62, the 59 divsteps are done in
+// batches of 17, 17, 17 and 8, each on the low bits of the current f and g
+// packed into single registers with the update matrix of the batch so far.
+// With n the number of divsteps in the batch and the field positions
+// (a,b) = (36,55) for the 17-step batches, (a,b) = (18,28) for the last
+// one, the packed values after i divsteps of a batch are
+//
+//   fuv = 2^6 * (f_i + 2^(a-i) * m00 + 2^(b-i) * m01)
+//   grs = 2^7 * (g_i + 2^(a-i) * m10 + 2^(b-i) * m11) + e
+//
+// where f_0 and g_0 are the low n bits of f and g at the start of the batch,
+// [m00 m01; m10 m11] * [f_0; g_0] = 2^i * [f_i; g_i], and e is 0 or 1. And
+// throughout, the register for d holds c = (d - 1) / 2 instead, so d = 2c + 1.
+//
+// The low 8 bits of grs are thus 128 * (g_i mod 2) + e, and BZHI with grs
+// as the index gives t = fuv if g_i is odd, and t = 0 if g_i is even, since
+// fuv is a multiple of 2^6. With z = 0 if c >= 0 and z = -1 if c < 0, the
+// swap condition (c >= 0 and g_i odd) is then just z < t (unsigned), and
+//
+//   fuv' = if swap then grs >> 1 else fuv
+//   grs' = (grs >> 1) - (t XOR z)
+//   c'   = if swap then -c else c + 1
+//
+// in all cases, the new e being 1 just when c < 0.
 
-#define d rsi
-#define fuv rbx
-#define grs rcx
+#define mat rdi
 
 #define f r12
 #define g r13
 
-#define m r8
-#define t r9
+#define fuv r8
+#define t rcx
+#define z rdx
 
-#define zero rbp
-#define zeroe ebp
-#define minus2 rax
-#define minus2e eax
-#define plus2 rdx
-#define plus2e edx
+// The registers for grs and c alternate between grs0 and grs1, and between
+// c0 and c1, from one divstep to the next.
 
-#define m00 r8
-#define m01 r9
-#define m10 r10
-#define m11 r11
+#define grs0 r9
+#define grs1 r10
+#define c0 rsi
+#define c1 r11
+
+// The update matrix of a batch [m00 m01; m10 m11], using whichever
+// of grs0 and grs1 is free for m11
+
+#define m00 rax
+#define m01 rbx
+#define m10 rbp
+
+// One divstep from (fuv,grs,c) to (fuv,h,n), using t and z as temporaries.
+// This order of the instructions was the fastest of those measured.
+
+#define divstep(grs,h,c,n)                                              \
+        mov     z, c;                                                   \
+        sar     z, 63;                                                  \
+        mov     h, grs;                                                 \
+        lea     n, [c+1];                                               \
+        bzhi    t, fuv, grs;                                            \
+        neg     c;                                                      \
+        sar     h, 1;                                                   \
+        cmp     z, t;                                                   \
+        cmovc   n, c;                                                   \
+        cmovc   fuv, h;                                                 \
+        xor     t, z;                                                   \
+        sub     h, t
+
+#define divstep2(grs,h,c,n)                                             \
+        divstep(grs,h,c,n);                                             \
+        divstep(h,grs,n,c)
+
+// Multiply the batch matrix [m00 m01; m10 m11] into the stored one
+// [n00 n01; n10 n11], i.e.
+//
+// [n00 n01] := [m00 m01] * [n00 n01]
+// [n10 n11]    [m10 m11]   [n10 n11]
+
+#define matmul(m11)                                                     \
+        mov     t, [mat];                                               \
+        imul    t, m00;                                                 \
+        mov     z, [mat+16];                                            \
+        imul    z, m01;                                                 \
+        add     t, z;                                                   \
+        imul    m00, [mat+8];                                           \
+        imul    m01, [mat+24];                                          \
+        add     m00, m01;                                               \
+        mov     m01, [mat];                                             \
+        imul    m01, m10;                                               \
+        mov     z, [mat+16];                                            \
+        imul    z, m11;                                                 \
+        add     m01, z;                                                 \
+        imul    m10, [mat+8];                                           \
+        imul    m11, [mat+24];                                          \
+        add     m10, m11;                                               \
+        mov     [mat], t;                                               \
+        mov     [mat+8], m00;                                           \
+        mov     [mat+16], m01;                                          \
+        mov     [mat+24], m10
 
 S2N_BN_SYMBOL(word_divstep59):
         CFI_START
@@ -63,327 +140,211 @@ S2N_BN_SYMBOL(word_divstep59):
         CFI_PUSH(r12)
         CFI_PUSH(r13)
 
-// Pack f and g into single registers with (negated) update matrices,
-// initially the identity matrix. The f_lo and g_lo are initially
-// the 20 lowest bits of f and g.
-//
-// fuv = f_lo - 2^41 * 1 - 2^62 * 0
-// grs = g_lo - 2^41 * 0 - 2^62 * 1
+// Copy f and g and replace d by c = (d - 1) / 2, exact since d is odd
 
-        mov     fuv, rdx
         mov     f, rdx
-        and     fuv, 0xFFFFF
-        mov     rax, 0xFFFFFE0000000000
-        or      fuv, rax
-
         mov     g, rcx
-        and     grs, 0xFFFFF
-        mov     rax, 0xc000000000000000
-        or      grs, rax
+        sar     c0, 1
 
-// Now do 20 divsteps on that packed format.
+// Pack the low 17 bits of f and g with the identity matrix for the first
+// batch of 17 divsteps:
 //
-// At the i'th iteration (starting at i = 0, ending at i = 20)
-// the intermediate packed values are of the form
-//
-// fuv = f_lo - 2^{41-i} * m00 - 2^{62-i} * m01
-// grs = g_lo - 2^{41-i} * m10 - 2^{62-i} * m11
-//
-// where the following matrix indicates the updates to apply
-// to the original (full-sized) f and g for those iterations.
-//
-// [m00 m01] * [f_0] = [f_i]
-// [m10 m11]   [g_0]   [g_i]
-
-        mov     minus2, -2
-        xor     zeroe, zeroe
-        mov     plus2e, 2
-        mov     t, fuv
-        mov     m, minus2
-        test    d, d
-        cmovs   m, zero
-        test    grs, 1
-.set i, 0
-.rep 20
-        cmovz  m, zero
-        cmovz  t, zero
-.if (i != 0)
-        sar     grs, 1
-.endif
-        xor     t, m
-        xor     d, m
-        bt      m, 63
-        cmovc   fuv, grs
-        mov     m, minus2
-        add     d, plus2
-        lea     grs, [grs+t]
-.if (i != 19)
-        cmovs   m, zero
-        mov     t, fuv
-        test    grs, plus2
-.endif
-.set i, (i+1)
-.endr
-        sar     grs, 1
-
-// Extract the matrix entries, but keep them in negated form.
-// Store them in the output buffer temporarily.
-
-        mov     eax,  1048576
-        lea     m00, [fuv+rax]
-        lea     m10, [grs+rax]
-        shl     m00, 22
-        shl     m10, 22
-        sar     m00, 43
-        sar     m10, 43
-
-        mov     rax, 2199024304128
-        lea     m01, [fuv+rax]
-        lea     m11, [grs+rax]
-        sar     m01, 42
-        sar     m11, 42
-
-        mov     [mat], m00
-        mov     [mat+8], m01
-        mov     [mat+16], m10
-        mov     [mat+24], m11
-
-// Compute updated f and g using the negated matrix entries;
-// this flips the signs of f and g but it doesn't matter.
-//
-//   f = (m00 * f + m01 * g) / 2^20
-//   g = (m10 * f + m11 * g) / 2^20
-//
-// Since we only need another 40 bits, we can do all of that
-// computation naively using (implicitly signed) 64-bit words.
-
-        imul    m10, f
-        imul    f, m00
-        imul    m01, g
-        imul    g, m11
-        add     f, m01
-        add     g, m10
-        sar     f, 20
-        sar     g, 20
-
-// Re-pack for 20 more rounds
+// fuv = 2^6 * (f_lo + 2^36 * 1 + 2^55 * 0)
+// grs = 2^7 * (g_lo + 2^36 * 0 + 2^55 * 1)
 
         mov     fuv, f
-        and     fuv, 0xFFFFF
-        mov     rax, 0xFFFFFE0000000000
-        or      fuv, rax
+        and     fuv, 0x1FFFF
+        shl     fuv, 6
+        mov     rax, 0x0000040000000000
+        add     fuv, rax
+        mov     grs0, g
+        and     grs0, 0x1FFFF
+        shl     grs0, 7
+        mov     rax, 0x4000000000000000
+        add     grs0, rax
 
-        mov     grs, g
-        and     grs, 0xFFFFF
-        mov     rax, 0xc000000000000000
-        or      grs, rax
+// First batch of 17 divsteps
 
-// Second block of 20 divsteps in the same style
+        .rep 8
+        divstep2(grs0,grs1,c0,c1)
+        .endr
+        divstep(grs0,grs1,c0,c1)
 
-        mov     minus2, -2
-        mov     plus2e, 2
-        mov     t, fuv
-        mov     m, minus2
-        test    d, d
-        cmovs   m, zero
-        test    grs, 1
-.set i, 0
-.rep 20
-        cmovz  m, zero
-        cmovz  t, zero
-.if (i != 0)
-        sar     grs, 1
-.endif
-        xor     t, m
-        xor     d, m
-        bt      m, 63
-        cmovc   fuv, grs
-        mov     m, minus2
-        add     d, plus2
-        lea     grs, [grs+t]
-.if (i != 19)
-        cmovs   m, zero
-        mov     t, fuv
-        test    grs, plus2
-.endif
-.set i, (i+1)
-.endr
-        sar     grs, 1
+// Extract the matrix entries, rounding the fields to the nearest integer,
+// and store the matrix in the output buffer
 
-// Extract the next matrix entries, in negated form again
+        mov     m01, 0x0000080000000000
+        add     m01, fuv
+        sar     m01, 44
+        mov     grs0, 0x0000100000000000
+        add     grs0, grs1
+        sar     grs0, 45
+        mov     m00, 0x1000000
+        add     m00, fuv
+        shl     m00, 20
+        sar     m00, 45
+        mov     m10, 0x2000000
+        add     m10, grs1
+        shl     m10, 19
+        sar     m10, 45
 
-        mov     eax,  1048576
-        lea     m00, [fuv+rax]
-        lea     m10, [grs+rax]
-        shl     m00, 22
-        shl     m10, 22
-        sar     m00, 43
-        sar     m10, 43
-
-        mov     rax, 2199024304128
-        lea     m01, [fuv+rax]
-        lea     m11, [grs+rax]
-        sar     m01, 42
-        sar     m11, 42
-
-// Compute updated f and g using the negated matrix entries,
-// and so again flipping (thus actually restoring) the signs.
+// Compute the new f and g for the next batch using 64-bit arithmetic:
 //
-//   f = (n00 * f + n01 * g) / 2^20
-//   g = (n10 * f + n11 * g) / 2^20
+//   f = (m00 * f + m01 * g) / 2^17
+//   g = (m10 * f + m11 * g) / 2^17
 
-        mov     fuv, g
-        mov     grs, f
-        imul    f, m00
-        imul    fuv, m01
-        add     f, fuv
-        imul    g, m11
-        imul    grs, m10
-        add     g, grs
-        sar     f, 20
-        sar     g, 20
+        mov     t, f
+        imul    t, m00
+        mov     z, g
+        imul    z, m01
+        add     t, z
+        imul    f, m10
+        imul    g, grs0
+        add     g, f
+        sar     g, 17
+        mov     f, t
+        sar     f, 17
 
-// Re-pack for 20 more rounds
+        mov     [mat], m00
+        mov     [mat+8], m01
+        mov     [mat+16], m10
+        mov     [mat+24], grs0
+
+// Second batch of 17 divsteps, in the same style
 
         mov     fuv, f
-        and     fuv, 0xFFFFF
-        mov     rax, 0xFFFFFE0000000000
-        or      fuv, rax
+        and     fuv, 0x1FFFF
+        shl     fuv, 6
+        mov     rax, 0x0000040000000000
+        add     fuv, rax
+        mov     grs1, g
+        and     grs1, 0x1FFFF
+        shl     grs1, 7
+        mov     rax, 0x4000000000000000
+        add     grs1, rax
 
-        mov     grs, g
-        and     grs, 0xFFFFF
-        mov     rax, 0xc000000000000000
-        or      grs, rax
+        .rep 8
+        divstep2(grs1,grs0,c1,c0)
+        .endr
+        divstep(grs1,grs0,c1,c0)
 
-// Multiply the first two matrices, and re-store in the output buffer.
+        mov     m01, 0x0000080000000000
+        add     m01, fuv
+        sar     m01, 44
+        mov     grs1, 0x0000100000000000
+        add     grs1, grs0
+        sar     grs1, 45
+        mov     m00, 0x1000000
+        add     m00, fuv
+        shl     m00, 20
+        sar     m00, 45
+        mov     m10, 0x2000000
+        add     m10, grs0
+        shl     m10, 19
+        sar     m10, 45
+
+        mov     t, f
+        imul    t, m00
+        mov     z, g
+        imul    z, m01
+        add     t, z
+        imul    f, m10
+        imul    g, grs1
+        add     g, f
+        sar     g, 17
+        mov     f, t
+        sar     f, 17
+
+        matmul(grs1)
+
+// Third batch of 17 divsteps, in the same style
+
+        mov     fuv, f
+        and     fuv, 0x1FFFF
+        shl     fuv, 6
+        mov     rax, 0x0000040000000000
+        add     fuv, rax
+        mov     grs0, g
+        and     grs0, 0x1FFFF
+        shl     grs0, 7
+        mov     rax, 0x4000000000000000
+        add     grs0, rax
+
+        .rep 8
+        divstep2(grs0,grs1,c0,c1)
+        .endr
+        divstep(grs0,grs1,c0,c1)
+
+        mov     m01, 0x0000080000000000
+        add     m01, fuv
+        sar     m01, 44
+        mov     grs0, 0x0000100000000000
+        add     grs0, grs1
+        sar     grs0, 45
+        mov     m00, 0x1000000
+        add     m00, fuv
+        shl     m00, 20
+        sar     m00, 45
+        mov     m10, 0x2000000
+        add     m10, grs1
+        shl     m10, 19
+        sar     m10, 45
+
+        mov     t, f
+        imul    t, m00
+        mov     z, g
+        imul    z, m01
+        add     t, z
+        imul    f, m10
+        imul    g, grs0
+        add     g, f
+        sar     g, 17
+        mov     f, t
+        sar     f, 17
+
+        matmul(grs0)
+
+// Final batch of 8 divsteps, with the fields at 2^18 and 2^28:
 //
-// [m00_new  m01_new] = [m00  m01] * [m00_prev  m01_prev]
-// [m10_new  m11_new]   [m10  m11]   [m10_prev  m11_prev]
-//
-// The resulting matrix entries are:
-//
-//   m00_new = m00 * m00_prev + m01 * m10_prev
-//   m01_new = m00 * m01_prev + m01 * m11_prev
-//   m10_new = m10 * m00_prev + m11 * m10_prev
-//   m11_new = m10 * m01_prev + m11 * m11_prev
-//
-// At this point the sign is right since both matrices were negated.
+// fuv = 2^6 * (f_lo + 2^18 * 1 + 2^28 * 0)
+// grs = 2^7 * (g_lo + 2^18 * 0 + 2^28 * 1)
 
-        mov     rax, [mat]
-        imul    rax, m00
-        mov     rdx, [mat+16]
-        imul    rdx, m01
-        imul    m00, [mat+8]
-        imul    m01, [mat+24]
-        add     m01, m00
-        lea     m00, [rax+rdx]
+        mov     fuv, f
+        and     fuv, 0xFF
+        shl     fuv, 6
+        mov     rax, 0x1000000
+        add     fuv, rax
+        mov     grs1, g
+        and     grs1, 0xFF
+        shl     grs1, 7
+        mov     rax, 0x800000000
+        add     grs1, rax
 
-        mov     rax, [mat]
-        imul    rax, m10
-        mov     rdx, [mat+16]
-        imul    rdx, m11
-        imul    m10, [mat+8]
-        imul    m11, [mat+24]
-        add     m11, m10
-        lea     m10, [rax+rdx]
+        .rep 4
+        divstep2(grs1,grs0,c1,c0)
+        .endr
 
-        mov     [mat], m00
-        mov     [mat+8], m01
-        mov     [mat+16], m10
-        mov     [mat+24], m11
+        mov     m01, 0x2000000
+        add     m01, fuv
+        sar     m01, 26
+        mov     grs0, 0x4000000
+        add     grs0, grs1
+        sar     grs0, 27
+        mov     m00, 0x8000
+        add     m00, fuv
+        shl     m00, 38
+        sar     m00, 54
+        mov     m10, 0x10000
+        add     m10, grs1
+        shl     m10, 37
+        sar     m10, 54
 
-// Third block of divsteps, same style but a total of 19 not 20
+// Multiply in the matrix of the final batch, write back the matrix for
+// all 59 divsteps and return d = 2 * c + 1
 
-        mov     minus2, -2
-        mov     plus2e, 2
-        mov     t, fuv
-        mov     m, minus2
-        test    d, d
-        cmovs   m, zero
-        test    grs, 1
-.set i, 0
-.rep 19
-        cmovz  m, zero
-        cmovz  t, zero
-.if (i != 0)
-        sar     grs, 1
-.endif
-        xor     t, m
-        xor     d, m
-        bt      m, 63
-        cmovc   fuv, grs
-        mov     m, minus2
-        add     d, plus2
-        lea     grs, [grs+t]
-.if (i != 18)
-        cmovs   m, zero
-        mov     t, fuv
-        test    grs, plus2
-.endif
-.set i, (i+1)
-.endr
-        sar     grs, 1
+        matmul(grs0)
 
-// Extract the matrix entries from the final 19 divsteps
-
-        mov     eax,  1048576
-        lea     m00, [fuv+rax]
-        lea     m10, [grs+rax]
-        shl     m00, 21
-        shl     m10, 21
-        sar     m00, 43
-        sar     m10, 43
-
-        mov     rax, 2199024304128
-        lea     m01, [fuv+rax]
-        lea     m11, [grs+rax]
-        sar     m01, 43
-        sar     m11, 43
-
-// Multiply by this new matrix
-//
-// [m00_new  m01_new] = [m00  m01] * [m00_prev  m01_prev]
-// [m10_new  m11_new]   [m10  m11]   [m10_prev  m11_prev]
-//
-// The resulting matrix entries are:
-//
-//   m00_new = m00 * m00_prev + m01 * m10_prev
-//   m01_new = m00 * m01_prev + m01 * m11_prev
-//   m10_new = m10 * m00_prev + m11 * m10_prev
-//   m11_new = m10 * m01_prev + m11 * m11_prev
-//
-// Since we didn't negate the n matrix, all products are negated
-// and so we insert negations
-
-        mov     rax, [mat]
-        imul    rax, m00
-        mov     rdx, [mat+16]
-        imul    rdx, m01
-        imul    m00, [mat+8]
-        imul    m01, [mat+24]
-        add     m01, m00
-        lea     m00, [rax+rdx]
-        neg     m01
-        neg     m00
-
-        mov     rax, [mat]
-        imul    rax, m10
-        mov     rdx, [mat+16]
-        imul    rdx, m11
-        imul    m10, [mat+8]
-        imul    m11, [mat+24]
-        add     m11, m10
-        lea     m10, [rax+rdx]
-        neg     m11
-        neg     m10
-
-// Now write back the final matrix and d for the whole 59 steps
-
-        mov     [mat], m00
-        mov     [mat+8], m01
-        mov     [mat+16], m10
-        mov     [mat+24], m11
-        mov     rax, d
+        lea     rax, [c1+c1+1]
 
 // Restore registers and return
 

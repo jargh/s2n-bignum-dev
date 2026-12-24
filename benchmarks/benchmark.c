@@ -2190,7 +2190,7 @@ int main(int argc, char *argv[])
   timingtest(all,"word_bytereverse",call_word_bytereverse);
   timingtest(all,"word_clz",call_word_clz);
   timingtest(all,"word_ctz",call_word_ctz);
-  timingtest(all,"word_divstep59",call_word_divstep59);
+  timingtest(bmi,"word_divstep59",call_word_divstep59);
   timingtest(all,"word_divstep59_alt",call_word_divstep59_alt);
   timingtest(all,"word_max",call_word_max);
   timingtest(all,"word_min",call_word_min);
