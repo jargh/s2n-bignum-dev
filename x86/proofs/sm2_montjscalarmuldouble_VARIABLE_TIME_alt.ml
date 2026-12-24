@@ -21,7 +21,7 @@ prioritize_real();;
 prioritize_num();;
 
 needs "x86/proofs/sm2_montjdouble_alt.ml";;
-needs "x86/proofs/bignum_montinv_sm2.ml";;
+needs "x86/proofs/bignum_montinv_sm2_alt.ml";;
 needs "x86/proofs/bignum_montmul_sm2_alt.ml";;
 needs "x86/proofs/bignum_montsqr_sm2_alt.ml";;
 needs "x86/proofs/consttime.ml";;
@@ -6471,12 +6471,12 @@ let LOCAL_JMIXADD_STRONG_TAC =
 
 let LOCAL_MONTINV_TAC =
   let th =
-    X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_SM2_NOIBT_SUBROUTINE_CORRECT
-    (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_sm2_tmc
-      BIGNUM_MONTINV_SM2_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 288) in
+    X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_SM2_ALT_NOIBT_SUBROUTINE_CORRECT
+    (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_sm2_alt_tmc
+      BIGNUM_MONTINV_SM2_ALT_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 288) in
   X86_SUBROUTINE_SIM_TAC
    (dm_tmc',SM2_MONTJSCALARMULDOUBLE_VARIABLE_TIME_ALT_EXEC,
-    0x2d41,bignum_montinv_sm2_tmc,th)
+    0x2d41,bignum_montinv_sm2_alt_tmc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 4)) s`;
    `pc + 0x2d41`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
@@ -7751,7 +7751,7 @@ let SM2_DMUL_MONTINV_SM2_DIVSTEP59_SAFE = prove
     nonoverlapping (stackpointer,240) (word pc,0x1569)
     ==> ensures x86
         (\s. bytes_loaded s (word pc)
-                  (TRIM_LIST (17,18) bignum_montinv_sm2_tmc) /\
+                  (TRIM_LIST (17,18) bignum_montinv_sm2_alt_tmc) /\
              read RIP s = word(pc + 0x60e) /\
              read RSP s = stackpointer /\
              read events s = e)
@@ -7764,7 +7764,7 @@ let SM2_DMUL_MONTINV_SM2_DIVSTEP59_SAFE = prove
                   R8; R9; R10; R11; R12; R13; R14; R15] ,,
         MAYCHANGE [memory :> bytes(word_add stackpointer (word 192),32)] ,,
         MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events])`,
-  PROVE_SAFETY_SPEC_TAC CORE_MONTINV_SM2_EXEC);;
+  PROVE_SAFETY_SPEC_TAC CORE_MONTINV_SM2_ALT_EXEC);;
 
 let SM2_DMUL_MONTINV_SM2_CORE_SAFE = time prove
  (`exists f_events. forall e z x pc stackpointer.
@@ -7773,7 +7773,7 @@ let SM2_DMUL_MONTINV_SM2_CORE_SAFE = time prove
         nonoverlapping (word pc,0x1569) (z,8 * 4)
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    (TRIM_LIST (17,18) bignum_montinv_sm2_tmc) /\
+                    (TRIM_LIST (17,18) bignum_montinv_sm2_alt_tmc) /\
                   read RIP s = word pc /\
                   read RSP s = stackpointer /\
                   C_ARGUMENTS [z; x] s /\
@@ -7829,7 +7829,7 @@ let SM2_DMUL_MONTINV_SM2_CORE_SAFE = time prove
     (*** Initial holding of the invariant ***)
 
     X86_SIM_TAC ~preprocess_tac:(TRY STRIP_EXISTS_ASSUM_TAC)
-        ~canonicalize_pc_diff:false CORE_MONTINV_SM2_EXEC (1--51) THEN
+        ~canonicalize_pc_diff:false CORE_MONTINV_SM2_ALT_EXEC (1--51) THEN
     CONJ_TAC THENL [WORD_ARITH_TAC; ALL_TAC] THEN
     DISCHARGE_SAFETY_PROPERTY_TAC;
 
@@ -7850,7 +7850,7 @@ let SM2_DMUL_MONTINV_SM2_CORE_SAFE = time prove
     META_EXISTS_TAC THEN
     REWRITE_TAC[SOME_FLAGS] THEN
     ANTS_TAC THENL [FIRST_ASSUM MATCH_ACCEPT_TAC; ALL_TAC] THEN
-    X86_BIGSTEP_TAC CORE_MONTINV_SM2_EXEC "s1" THENL [
+    X86_BIGSTEP_TAC CORE_MONTINV_SM2_ALT_EXEC "s1" THENL [
       BINOP_TAC THENL [ UNIFY_REFL_TAC; REFL_TAC ] THEN
       NO_TAC;
       ALL_TAC
@@ -7858,7 +7858,7 @@ let SM2_DMUL_MONTINV_SM2_CORE_SAFE = time prove
 
     (*** The trivial fact that we loop back ***)
 
-    X86_STEPS_TAC CORE_MONTINV_SM2_EXEC (2--4) THEN
+    X86_STEPS_TAC CORE_MONTINV_SM2_ALT_EXEC (2--4) THEN
     SUBGOAL_THEN
      `word_sub (word (10 - i)) (word 1):int64 = word(10 - (i + 1))`
     SUBST_ALL_TAC THENL
@@ -7873,7 +7873,7 @@ let SM2_DMUL_MONTINV_SM2_CORE_SAFE = time prove
       UNDISCH_TAC `i < 9` THEN ARITH_TAC;
       ALL_TAC] THEN
 
-    X86_STEPS_TAC CORE_MONTINV_SM2_EXEC (5--334) THEN
+    X86_STEPS_TAC CORE_MONTINV_SM2_ALT_EXEC (5--334) THEN
 
     (*** Finish the simulation before proceeding ***)
 
@@ -7910,7 +7910,7 @@ let SM2_DMUL_MONTINV_SM2_CORE_SAFE = time prove
   META_EXISTS_TAC THEN
   REWRITE_TAC[SOME_FLAGS] THEN
   ANTS_TAC THENL [FIRST_ASSUM MATCH_ACCEPT_TAC; ALL_TAC] THEN
-  X86_BIGSTEP_TAC CORE_MONTINV_SM2_EXEC "s1" THENL [
+  X86_BIGSTEP_TAC CORE_MONTINV_SM2_ALT_EXEC "s1" THENL [
     BINOP_TAC THENL [ UNIFY_REFL_TAC; REFL_TAC ] THEN
     NO_TAC;
     ALL_TAC
@@ -7918,7 +7918,7 @@ let SM2_DMUL_MONTINV_SM2_CORE_SAFE = time prove
 
   (*** Complete all the simulation first ***)
 
-  X86_STEPS_TAC CORE_MONTINV_SM2_EXEC (2--145) THEN
+  X86_STEPS_TAC CORE_MONTINV_SM2_ALT_EXEC (2--145) THEN
   ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
   (* since automation of DISCHARGE_SAFETY_PROPERTY_TAC is insufficient,
       manually write the proof here *)
@@ -7938,7 +7938,7 @@ let SM2_DMUL_MONTINV_SM2_SAFE = time prove
             [(word pc,0x158c); (z,8 * 4); (x,8 * 4)] /\
         nonoverlapping (word pc,0x158c) (z,8 * 4)
         ==> ensures x86
-             (\s. bytes_loaded s (word pc) (BUTLAST bignum_montinv_sm2_tmc) /\
+             (\s. bytes_loaded s (word pc) (BUTLAST bignum_montinv_sm2_alt_tmc) /\
                   read RIP s = word(pc + 0x11) /\
                   read RSP s = stackpointer /\
                   C_ARGUMENTS [z; x] s /\
@@ -7966,14 +7966,14 @@ let SM2_DMUL_MONTINV_SM2_SAFE = time prove
   REWRITE_TAC(!simulation_precanon_thms) THEN ENSURES_INIT_TAC "s0" THEN
   REMOVE_THEN "H_CORE_SAFE" (fun safe_th ->
     X86_SUBROUTINE_SIM_TAC
-      ((GEN_REWRITE_CONV RAND_CONV [bignum_montinv_sm2_tmc] THENC
+      ((GEN_REWRITE_CONV RAND_CONV [bignum_montinv_sm2_alt_tmc] THENC
         REWRITE_CONV[BUTLAST_CLAUSES])
-       `BUTLAST bignum_montinv_sm2_tmc`,
-       BIGNUM_MONTINV_SM2_EXEC,
+       `BUTLAST bignum_montinv_sm2_alt_tmc`,
+       BIGNUM_MONTINV_SM2_ALT_EXEC,
        0x11,
-       (GEN_REWRITE_CONV RAND_CONV [bignum_montinv_sm2_tmc] THENC
+       (GEN_REWRITE_CONV RAND_CONV [bignum_montinv_sm2_alt_tmc] THENC
         TRIM_LIST_CONV)
-       `TRIM_LIST (17,18) bignum_montinv_sm2_tmc`,
+       `TRIM_LIST (17,18) bignum_montinv_sm2_alt_tmc`,
        safe_th)
       [`e:(uarch_event)list`; `read RDI s`; `read RSI s`;
        `pc + 0x11`; `stackpointer:int64`] 1) THEN
@@ -7983,12 +7983,12 @@ let SM2_DMUL_MONTINV_SM2_SAFE = time prove
 let SM2_DMUL_MONTINV_SM2_CALL_SAFE = time prove
  (`exists f_events. forall e z x pc stackpointer returnaddress.
         ALL (nonoverlapping (word_sub stackpointer (word 288),288))
-            [(word pc,LENGTH bignum_montinv_sm2_tmc); (x,8 * 4)] /\
+            [(word pc,LENGTH bignum_montinv_sm2_alt_tmc); (x,8 * 4)] /\
         ALL (nonoverlapping (z,8 * 4))
             [(word_sub stackpointer (word 288),296);
-             (word pc,LENGTH bignum_montinv_sm2_tmc)]
+             (word pc,LENGTH bignum_montinv_sm2_alt_tmc)]
         ==> ensures x86
-             (\s. bytes_loaded s (word pc) bignum_montinv_sm2_tmc /\
+             (\s. bytes_loaded s (word pc) bignum_montinv_sm2_alt_tmc /\
                   read RIP s = word pc /\
                   read RSP s = stackpointer /\
                   read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -8008,7 +8008,7 @@ let SM2_DMUL_MONTINV_SM2_CALL_SAFE = time prove
              (MAYCHANGE [RSP] ,, MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
               MAYCHANGE [memory :> bytes(z,8 * 4);
                     memory :> bytes(word_sub stackpointer (word 288),288)])`,
-  X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_sm2_tmc
+  X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_sm2_alt_tmc
      SM2_DMUL_MONTINV_SM2_SAFE
       `[RBX; RBP; R12; R13; R14; R15]` 288 THEN
   DISCHARGE_SAFETY_PROPERTY_TAC);;
@@ -8016,7 +8016,7 @@ let SM2_DMUL_MONTINV_SM2_CALL_SAFE = time prove
 
 let SM2_DMUL_MONTINV_MS = SM2_DMUL_MEMSAFE_OF_SAFE
   (X86_SIMD_SHARPEN_RULE SM2_DMUL_MONTINV_SM2_CALL_SAFE
-    (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_sm2_tmc
+    (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_sm2_alt_tmc
        SM2_DMUL_MONTINV_SM2_SAFE `[RBX; RBP; R12; R13; R14; R15]` 288 THEN
      DISCHARGE_SAFETY_PROPERTY_TAC));;
 
@@ -8147,7 +8147,7 @@ let LOCAL_JMIXADD_MS_TAC =
 let LOCAL_MONTINV_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
    (dm_tmc',SM2_MONTJSCALARMULDOUBLE_VARIABLE_TIME_ALT_EXEC,
-    0x2d41,bignum_montinv_sm2_tmc,SM2_DMUL_MONTINV_MS)
+    0x2d41,bignum_montinv_sm2_alt_tmc,SM2_DMUL_MONTINV_MS)
   [`read events s`; `read RDI s`; `read RSI s`;
    `pc + 0x2d41`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 

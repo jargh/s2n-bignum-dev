@@ -609,7 +609,7 @@ p256/p256_montjscalarmuldouble_VARIABLE_TIME.native: \
     p256/bignum_montsqr_p256.native
 p256/p256_montjscalarmuldouble_VARIABLE_TIME_alt.native: \
     $(P256_SCALARMULDOUBLE_PROOF_UTILS) p256/p256_montjdouble_alt.native \
-    p256/bignum_montinv_p256.native p256/bignum_montmul_p256_alt.native \
+    p256/bignum_montinv_p256_alt.native p256/bignum_montmul_p256_alt.native \
     p256/bignum_montsqr_p256_alt.native
 p256/p256_scalarmul.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/bignum_tomont_p256.native p256/p256_montjadd.native p256/p256_montjdouble.native p256/p256_montjmixadd.native
 p256/p256_scalarmul_alt.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/p256_montjadd_alt.native p256/p256_montjdouble_alt.native p256/p256_montjmixadd_alt.native
@@ -673,7 +673,7 @@ sm2/sm2_montjscalarmuldouble_VARIABLE_TIME.native: \
     sm2/bignum_montsqr_sm2.native
 sm2/sm2_montjscalarmuldouble_VARIABLE_TIME_alt.native: \
     $(SM2_SCALARMULDOUBLE_PROOF_UTILS) sm2/sm2_montjdouble_alt.native \
-    sm2/bignum_montinv_sm2.native sm2/bignum_montmul_sm2_alt.native \
+    sm2/bignum_montinv_sm2_alt.native sm2/bignum_montmul_sm2_alt.native \
     sm2/bignum_montsqr_sm2_alt.native
 
 # Tutorial

@@ -21,7 +21,7 @@ prioritize_real();;
 prioritize_num();;
 
 needs "x86/proofs/p256_montjdouble_alt.ml";;
-needs "x86/proofs/bignum_montinv_p256.ml";;
+needs "x86/proofs/bignum_montinv_p256_alt.ml";;
 needs "x86/proofs/bignum_montmul_p256_alt.ml";;
 needs "x86/proofs/bignum_montsqr_p256_alt.ml";;
 needs "x86/proofs/consttime.ml";;
@@ -6484,12 +6484,12 @@ let LOCAL_JMIXADD_STRONG_TAC =
 
 let LOCAL_MONTINV_TAC =
   let th =
-    X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_P256_NOIBT_SUBROUTINE_CORRECT
-    (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_p256_tmc
-      BIGNUM_MONTINV_P256_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 288) in
+    X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_P256_ALT_NOIBT_SUBROUTINE_CORRECT
+    (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_p256_alt_tmc
+      BIGNUM_MONTINV_P256_ALT_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 288) in
   X86_SUBROUTINE_SIM_TAC
    (dm_tmc',P256_MONTJSCALARMULDOUBLE_VARIABLE_TIME_ALT_EXEC,
-    0x2d45,bignum_montinv_p256_tmc,th)
+    0x2d45,bignum_montinv_p256_alt_tmc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 4)) s`;
    `pc + 0x2d45`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
@@ -7674,9 +7674,9 @@ let P256_DMUL_MONTSQR_P256_ALT_NOIBT_SUBROUTINE_SAFE = time prove
    `[RBX; R12; R13; R14; R15]` 40 THEN DISCHARGE_SAFETY_PROPERTY_TAC);;
 
 let P256_DMUL_MONTINV_MS = P256_DMUL_MEMSAFE_OF_SAFE
-  (X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_P256_NOIBT_SUBROUTINE_SAFE
-    (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_p256_tmc
-       BIGNUM_MONTINV_P256_SAFE `[RBX; RBP; R12; R13; R14; R15]` 288 THEN
+  (X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_P256_ALT_NOIBT_SUBROUTINE_SAFE
+    (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_p256_alt_tmc
+       BIGNUM_MONTINV_P256_ALT_SAFE `[RBX; RBP; R12; R13; R14; R15]` 288 THEN
      DISCHARGE_SAFETY_PROPERTY_TAC));;
 
 let P256_DMUL_MONTMUL_MS = P256_DMUL_MEMSAFE_OF_SAFE
@@ -7806,7 +7806,7 @@ let LOCAL_JMIXADD_MS_TAC =
 let LOCAL_MONTINV_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
    (dm_tmc',P256_MONTJSCALARMULDOUBLE_VARIABLE_TIME_ALT_EXEC,
-    0x2d45,bignum_montinv_p256_tmc,P256_DMUL_MONTINV_MS)
+    0x2d45,bignum_montinv_p256_alt_tmc,P256_DMUL_MONTINV_MS)
   [`read events s`; `read RDI s`; `read RSI s`;
    `pc + 0x2d45`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
