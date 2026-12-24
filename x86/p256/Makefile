@@ -16,6 +16,7 @@ OBJ = bignum_add_p256.o \
       bignum_double_p256.o \
       bignum_half_p256.o \
       bignum_inv_p256.o \
+      bignum_inv_p256_alt.o \
       bignum_littleendian_4.o \
       bignum_mod_n256.o \
       bignum_mod_n256_alt.o \
@@ -24,6 +25,7 @@ OBJ = bignum_add_p256.o \
       bignum_mod_p256_alt.o \
       bignum_mod_p256_4.o \
       bignum_montinv_p256.o \
+      bignum_montinv_p256_alt.o \
       bignum_montmul_p256.o \
       bignum_montmul_p256_alt.o \
       bignum_montsqr_p256.o \

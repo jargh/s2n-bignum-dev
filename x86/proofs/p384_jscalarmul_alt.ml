@@ -19,7 +19,7 @@ prioritize_num();;
 needs "x86/proofs/p384_jadd_alt.ml";;
 needs "x86/proofs/p384_jdouble_alt.ml";;
 needs "x86/proofs/p384_jmixadd_alt.ml";;
-needs "x86/proofs/bignum_inv_p384.ml";;
+needs "x86/proofs/bignum_inv_p384_alt.ml";;
 needs "x86/proofs/bignum_mul_p384_alt.ml";;
 
 (* ------------------------------------------------------------------------- *)
@@ -18453,12 +18453,12 @@ let LOCAL_JMIXADD_TAC =
 
 let LOCAL_INV_TAC =
   let th =
-    X86_SIMD_SHARPEN_RULE BIGNUM_INV_P384_NOIBT_SUBROUTINE_CORRECT
-    (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p384_tmc
-      BIGNUM_INV_P384_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 384) in
+    X86_SIMD_SHARPEN_RULE BIGNUM_INV_P384_ALT_NOIBT_SUBROUTINE_CORRECT
+    (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p384_alt_tmc
+      BIGNUM_INV_P384_ALT_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 384) in
   X86_SUBROUTINE_SIM_TAC
    (p384_jscalarmul_alt_tmc,P384_JSCALARMUL_ALT_EXEC,
-    0xd54a,bignum_inv_p384_tmc,th)
+    0xd54a,bignum_inv_p384_alt_tmc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 6)) s`;
    `pc + 0xd54a`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
@@ -20067,7 +20067,7 @@ let LOCAL_INV_SAFETY_TAC (assump_name:string) (n:int) =
   REMOVE_THEN assump_name (fun safety_th ->
     X86_SUBROUTINE_SIM_TAC ~is_safety_thm:true
         (p384_jscalarmul_alt_tmc,P384_JSCALARMUL_ALT_EXEC,
-          0xd54a,bignum_inv_p384_tmc,safety_th)
+          0xd54a,bignum_inv_p384_alt_tmc,safety_th)
         ([`e:(uarch_event)list`] @ [`read RDI s`; `read RSI s`] @
          [`pc + 0xd54a`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`])
         n THENL [
@@ -20162,8 +20162,8 @@ let P384_JSCALARMUL_ALT_SAFE = time prove
           baseth))
     "H_JMIXADD_SAFE" THEN
   ASSUME_CALLEE_SAFETY_TAILED_TAC
-     (X86_SIMD_SHARPEN_RULE BIGNUM_INV_P384_NOIBT_SUBROUTINE_SAFE
-       (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p384_tmc BIGNUM_INV_P384_SAFE
+     (X86_SIMD_SHARPEN_RULE BIGNUM_INV_P384_ALT_NOIBT_SUBROUTINE_SAFE
+       (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p384_alt_tmc BIGNUM_INV_P384_ALT_SAFE
           `[RBX; RBP; R12; R13; R14; R15]` 384 THEN
         DISCHARGE_SAFETY_PROPERTY_TAC))
     "H_INV_SAFE" THEN

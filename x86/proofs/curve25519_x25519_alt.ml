@@ -8,7 +8,7 @@
 (* ========================================================================= *)
 
 needs "x86/proofs/base.ml";;
-needs "x86/proofs/bignum_inv_p25519.ml";;
+needs "x86/proofs/bignum_inv_p25519_alt.ml";;
 needs "common/ecencoding.ml";;
 
 needs "EC/x25519.ml";;
@@ -7779,9 +7779,9 @@ let LOCAL_MODINV_TAC =
     `BUTLAST curve25519_x25519_alt_tmc`,
     CURVE25519_X25519_ALT_EXEC,
     0x3f47,
-    (GEN_REWRITE_CONV RAND_CONV [bignum_inv_p25519_tmc] THENC TRIM_LIST_CONV)
-    `TRIM_LIST (17,18) bignum_inv_p25519_tmc`,
-    CORE_INV_P25519_CORRECT)
+    (GEN_REWRITE_CONV RAND_CONV [bignum_inv_p25519_alt_tmc] THENC TRIM_LIST_CONV)
+    `TRIM_LIST (17,18) bignum_inv_p25519_alt_tmc`,
+    CORE_INV_P25519_ALT_CORRECT)
    [`read RDI s`; `read RSI s`;
     `read (memory :> bytes(read RSI s,8 * 4)) s`;
     `pc + 0x3f47`; `stackpointer:int64`];;
@@ -8709,8 +8709,8 @@ let LOCAL_MODINV_SAFETY_TAC (assump_name:string) (n:int) =
         `BUTLAST curve25519_x25519_alt_tmc`,
         CURVE25519_X25519_ALT_EXEC,
         0x3f47,
-        (GEN_REWRITE_CONV RAND_CONV [bignum_inv_p25519_tmc] THENC TRIM_LIST_CONV)
-        `TRIM_LIST (17,18) bignum_inv_p25519_tmc`,
+        (GEN_REWRITE_CONV RAND_CONV [bignum_inv_p25519_alt_tmc] THENC TRIM_LIST_CONV)
+        `TRIM_LIST (17,18) bignum_inv_p25519_alt_tmc`,
         safety_th)
         [`e:(uarch_event)list`; `read RDI s`; `read RSI s`;
         `pc + 0x3f47`; `stackpointer:int64`] n
@@ -8764,7 +8764,7 @@ let CURVE25519_X25519_ALT_SAFE = time prove
   ASSERT_CONCL_TAC full_spec THEN
   (* Prepare the safety theorem of subroutine to be used! This is necessary to
      keep introduction of metavariable in the right order. *)
-  ASSUME_CALLEE_SAFETY_TAILED_TAC CORE_INV_P25519_SAFE
+  ASSUME_CALLEE_SAFETY_TAILED_TAC CORE_INV_P25519_ALT_SAFE
       "H_INV_SAFE" THEN
   CONCRETIZE_F_EVENTS_TAC
     `\(scalar:int64) (point:int64) (res:int64) (pc:num) (stackpointer:int64).

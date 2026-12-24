@@ -19,6 +19,9 @@
         S2N_BN_SYM_VISIBILITY_DIRECTIVE(bignum_inv_p521)
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_inv_p521)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_inv_p521)
+        S2N_BN_SYM_VISIBILITY_DIRECTIVE(bignum_inv_p521_alt)
+        S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_inv_p521_alt)
+        S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_inv_p521_alt)
 
         .text
         .balign 4
@@ -697,6 +700,7 @@
         movk    nn, n3, lsl #48
 
 S2N_BN_SYMBOL(bignum_inv_p521):
+S2N_BN_SYMBOL(bignum_inv_p521_alt):
         CFI_START
 
 // Save registers and make room for temporaries
@@ -1695,6 +1699,7 @@ Lbignum_inv_p521_midloop:
         CFI_RET
 
 S2N_BN_SIZE_DIRECTIVE(bignum_inv_p521)
+S2N_BN_SIZE_DIRECTIVE(bignum_inv_p521_alt)
 
 #if defined(__linux__) && defined(__ELF__)
 .section .note.GNU-stack, "", %progbits

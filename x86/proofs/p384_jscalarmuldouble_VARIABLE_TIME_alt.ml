@@ -21,7 +21,7 @@ prioritize_int();;
 prioritize_real();;
 prioritize_num();;
 
-needs "x86/proofs/bignum_inv_p384.ml";;
+needs "x86/proofs/bignum_inv_p384_alt.ml";;
 needs "x86/proofs/bignum_mul_p384_alt.ml";;
 needs "x86/proofs/bignum_sqr_p384_alt.ml";;
 needs "x86/proofs/consttime.ml";;
@@ -6564,8 +6564,8 @@ let DMUL_LOCAL_RECODE_CORRECT = prove
 (* ------------------------------------------------------------------------- *)
 
 let DMUL_INV_SHARP =
-  X86_SIMD_SHARPEN_RULE BIGNUM_INV_P384_NOIBT_SUBROUTINE_CORRECT
-   (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p384_tmc BIGNUM_INV_P384_CORRECT
+  X86_SIMD_SHARPEN_RULE BIGNUM_INV_P384_ALT_NOIBT_SUBROUTINE_CORRECT
+   (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p384_alt_tmc BIGNUM_INV_P384_ALT_CORRECT
      `[RBX; RBP; R12; R13; R14; R15]` 384);;
 
 (* ------------------------------------------------------------------------- *)
@@ -6631,7 +6631,7 @@ let LOCAL_JMIXADD_STRONG_TAC =
 let LOCAL_INV_TAC =
   X86_SUBROUTINE_SIM_TAC
    (dm_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_ALT_EXEC,
-    0x28f0,bignum_inv_p384_tmc,DMUL_INV_SHARP)
+    0x28f0,bignum_inv_p384_alt_tmc,DMUL_INV_SHARP)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 6)) s`;
    `pc + 0x28f0`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
@@ -7657,8 +7657,8 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_ALT_WINDOWS_SUBROUTINE_CORRECT =
 (* ------------------------------------------------------------------------- *)
 
 let DMUL_INV_MS = DMUL_MEMSAFE_OF_SAFE
-  (X86_SIMD_SHARPEN_RULE BIGNUM_INV_P384_NOIBT_SUBROUTINE_SAFE
-    (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p384_tmc BIGNUM_INV_P384_SAFE
+  (X86_SIMD_SHARPEN_RULE BIGNUM_INV_P384_ALT_NOIBT_SUBROUTINE_SAFE
+    (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p384_alt_tmc BIGNUM_INV_P384_ALT_SAFE
        `[RBX; RBP; R12; R13; R14; R15]` 384 THEN
      DISCHARGE_SAFETY_PROPERTY_TAC));;
 
@@ -7813,7 +7813,7 @@ let LOCAL_JMIXADD_MS_TAC =
 let LOCAL_INV_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
    (dm_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_ALT_EXEC,
-    0x28f0,bignum_inv_p384_tmc,DMUL_INV_MS)
+    0x28f0,bignum_inv_p384_alt_tmc,DMUL_INV_MS)
   [`read events s`; `read RDI s`; `read RSI s`;
    `pc + 0x28f0`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 

@@ -1373,7 +1373,39 @@ let subroutine_signatures = [
    ])
 );
 
+("bignum_inv_p25519_alt",
+  ([(*args*)
+     ("z", "uint64_t[static 4]", (*is const?*)"false");
+     ("x", "uint64_t[static 4]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("bignum_inv_p256",
+  ([(*args*)
+     ("z", "uint64_t[static 4]", (*is const?*)"false");
+     ("x", "uint64_t[static 4]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("bignum_inv_p256_alt",
   ([(*args*)
      ("z", "uint64_t[static 4]", (*is const?*)"false");
      ("x", "uint64_t[static 4]", (*is const?*)"true");
@@ -1405,6 +1437,22 @@ let subroutine_signatures = [
    ])
 );
 
+("bignum_inv_p384_alt",
+  ([(*args*)
+     ("z", "uint64_t[static 6]", (*is const?*)"false");
+     ("x", "uint64_t[static 6]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "6"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "6"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("bignum_inv_p521",
   ([(*args*)
      ("z", "uint64_t[static 9]", (*is const?*)"false");
@@ -1421,7 +1469,39 @@ let subroutine_signatures = [
    ])
 );
 
+("bignum_inv_p521_alt",
+  ([(*args*)
+     ("z", "uint64_t[static 9]", (*is const?*)"false");
+     ("x", "uint64_t[static 9]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "9"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "9"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("bignum_inv_sm2",
+  ([(*args*)
+     ("z", "uint64_t[static 4]", (*is const?*)"false");
+     ("x", "uint64_t[static 4]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("bignum_inv_sm2_alt",
   ([(*args*)
      ("z", "uint64_t[static 4]", (*is const?*)"false");
      ("x", "uint64_t[static 4]", (*is const?*)"true");
@@ -2347,6 +2427,22 @@ let subroutine_signatures = [
    ])
 );
 
+("bignum_montinv_p256_alt",
+  ([(*args*)
+     ("z", "uint64_t[static 4]", (*is const?*)"false");
+     ("x", "uint64_t[static 4]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("bignum_montinv_p384",
   ([(*args*)
      ("z", "uint64_t[static 6]", (*is const?*)"false");
@@ -2363,7 +2459,39 @@ let subroutine_signatures = [
    ])
 );
 
+("bignum_montinv_p384_alt",
+  ([(*args*)
+     ("z", "uint64_t[static 6]", (*is const?*)"false");
+     ("x", "uint64_t[static 6]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "6"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "6"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
 ("bignum_montinv_sm2",
+  ([(*args*)
+     ("z", "uint64_t[static 4]", (*is const?*)"false");
+     ("x", "uint64_t[static 4]", (*is const?*)"true");
+   ],
+   "void",
+   [(* input buffers *)
+    ("x", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* output buffers *)
+    ("z", "4"(* num elems *), 8(* elem bytesize *));
+   ],
+   [(* temporary buffers *)
+   ])
+);
+
+("bignum_montinv_sm2_alt",
   ([(*args*)
      ("z", "uint64_t[static 4]", (*is const?*)"false");
      ("x", "uint64_t[static 4]", (*is const?*)"true");

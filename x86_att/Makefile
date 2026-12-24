@@ -10,6 +10,7 @@ OBJ = curve25519/bignum_add_p25519.o \
       curve25519/bignum_cmul_p25519_alt.o \
       curve25519/bignum_double_p25519.o \
       curve25519/bignum_inv_p25519.o \
+      curve25519/bignum_inv_p25519_alt.o \
       curve25519/bignum_invsqrt_p25519.o \
       curve25519/bignum_invsqrt_p25519_alt.o \
       curve25519/bignum_madd_n25519.o \
@@ -181,6 +182,7 @@ OBJ = curve25519/bignum_add_p25519.o \
       p256/bignum_double_p256.o \
       p256/bignum_half_p256.o \
       p256/bignum_inv_p256.o \
+      p256/bignum_inv_p256_alt.o \
       p256/bignum_littleendian_4.o \
       p256/bignum_mod_n256.o \
       p256/bignum_mod_n256_alt.o \
@@ -189,6 +191,7 @@ OBJ = curve25519/bignum_add_p25519.o \
       p256/bignum_mod_p256_alt.o \
       p256/bignum_mod_p256_4.o \
       p256/bignum_montinv_p256.o \
+      p256/bignum_montinv_p256_alt.o \
       p256/bignum_montmul_p256.o \
       p256/bignum_montmul_p256_alt.o \
       p256/bignum_montsqr_p256.o \
@@ -225,6 +228,7 @@ OBJ = curve25519/bignum_add_p25519.o \
       p384/bignum_double_p384.o \
       p384/bignum_half_p384.o \
       p384/bignum_inv_p384.o \
+      p384/bignum_inv_p384_alt.o \
       p384/bignum_littleendian_6.o \
       p384/bignum_mod_n384_alt.o \
       p384/bignum_mod_n384.o \
@@ -233,6 +237,7 @@ OBJ = curve25519/bignum_add_p25519.o \
       p384/bignum_mod_p384_alt.o \
       p384/bignum_mod_p384_6.o \
       p384/bignum_montinv_p384.o \
+      p384/bignum_montinv_p384_alt.o \
       p384/bignum_montmul_p384.o \
       p384/bignum_montmul_p384_alt.o \
       p384/bignum_montsqr_p384.o \
@@ -283,6 +288,7 @@ OBJ = curve25519/bignum_add_p25519.o \
       p521/bignum_fromlebytes_p521.o \
       p521/bignum_half_p521.o \
       p521/bignum_inv_p521.o \
+      p521/bignum_inv_p521_alt.o \
       p521/bignum_mod_n521_9.o \
       p521/bignum_mod_n521_9_alt.o \
       p521/bignum_mod_p521_9.o \
@@ -352,12 +358,14 @@ OBJ = curve25519/bignum_add_p25519.o \
       sm2/bignum_double_sm2.o \
       sm2/bignum_half_sm2.o \
       sm2/bignum_inv_sm2.o \
+      sm2/bignum_inv_sm2_alt.o \
       sm2/bignum_mod_nsm2.o \
       sm2/bignum_mod_nsm2_alt.o \
       sm2/bignum_mod_nsm2_4.o \
       sm2/bignum_mod_sm2.o \
       sm2/bignum_mod_sm2_4.o \
       sm2/bignum_montinv_sm2.o \
+      sm2/bignum_montinv_sm2_alt.o \
       sm2/bignum_montmul_sm2.o \
       sm2/bignum_montmul_sm2_alt.o \
       sm2/bignum_montsqr_sm2.o \

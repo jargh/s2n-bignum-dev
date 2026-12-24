@@ -17,7 +17,7 @@ prioritize_real();;
 prioritize_num();;
 
 needs "x86/proofs/bignum_demont_p256_alt.ml";;
-needs "x86/proofs/bignum_inv_p256.ml";;
+needs "x86/proofs/bignum_inv_p256_alt.ml";;
 needs "x86/proofs/bignum_montmul_p256_alt.ml";;
 needs "x86/proofs/bignum_montsqr_p256_alt.ml";;
 needs "x86/proofs/bignum_tomont_p256_alt.ml";;
@@ -10284,13 +10284,13 @@ let LOCAL_DEMONT_TAC =
    `pc + 0xb96`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 let LOCAL_INV_TAC =
-  let baseth = X86_SIMD_SHARPEN_RULE BIGNUM_INV_P256_NOIBT_SUBROUTINE_CORRECT
-  (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p256_tmc
-     BIGNUM_INV_P256_CORRECT
+  let baseth = X86_SIMD_SHARPEN_RULE BIGNUM_INV_P256_ALT_NOIBT_SUBROUTINE_CORRECT
+  (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p256_alt_tmc
+     BIGNUM_INV_P256_ALT_CORRECT
       `[RBX; RBP; R12; R13; R14; R15]` 288) in
   X86_SUBROUTINE_SIM_TAC
    (p256_scalarmul_alt_tmc,P256_SCALARMUL_ALT_EXEC,
-    0xc55,bignum_inv_p256_tmc,baseth)
+    0xc55,bignum_inv_p256_alt_tmc,baseth)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 4)) s`;
    `pc + 0xc55`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
