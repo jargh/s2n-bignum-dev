@@ -13,6 +13,9 @@
 // If the input is divisible (i.e. is 0 or p_384), then there can be no
 // modular inverse and z = 0 is returned.
 //
+// This version uses the BMI2 instruction BZHI. The function
+// bignum_inv_p384_alt does the same without BMI2 or ADX.
+//
 // Standard x86-64 ABI: RDI = z, RSI = x
 // Microsoft x64 ABI:   RCX = z, RDX = x
 // ----------------------------------------------------------------------------
@@ -134,913 +137,960 @@
         sbb     r14, rax;                                           \
         mov     [P+5*N], r14
 
-// Very similar to a subroutine call to the s2n-bignum word_divstep59.
-// But different in register usage and returning the final matrix as
+// The divstep59(din,fin,gin) macro has the same code as the s2n-bignum
+// word_divstep59, but reads d, f and g from the memory operands din, fin
+// and gin, accumulates the matrix at [rsp+MAT], and returns the new d in
+// rsi and the final matrix as
 //
 // [ r8   r10]
 // [ r12  r14]
 //
-// and also returning the matrix still negated (which doesn't matter)
+// but negated (which doesn't matter): the matrix of the first batch is
+// negated before it is stored. All other registers and the 32 bytes at
+// [rsp+MAT] are used as scratch.
+//
+// Assuming d and f are odd and |d| < 2^62, the 59 divsteps are done in
+// batches of 17, 17, 17 and 8, each on the low bits of the current f and g
+// packed into single registers with the update matrix of the batch so far.
+// With n the number of divsteps in the batch and the field positions
+// (a,b) = (36,55) for the 17-step batches, (a,b) = (18,28) for the last
+// one, the packed values after i divsteps of a batch are
+//
+//   fuv = 2^6 * (f_i + 2^(a-i) * m00 + 2^(b-i) * m01)
+//   grs = 2^7 * (g_i + 2^(a-i) * m10 + 2^(b-i) * m11) + e
+//
+// where f_0 and g_0 are the low n bits of f and g at the start of the batch,
+// [m00 m01; m10 m11] * [f_0; g_0] = 2^i * [f_i; g_i], and e is 0 or 1. And
+// throughout, the register for d holds c = (d - 1) / 2 instead, so d = 2c + 1.
+//
+// The low 8 bits of grs are thus 128 * (g_i mod 2) + e, and BZHI with grs
+// as the index gives t = fuv if g_i is odd, and t = 0 if g_i is even, since
+// fuv is a multiple of 2^6. With z = 0 if c >= 0 and z = -1 if c < 0, the
+// swap condition (c >= 0 and g_i odd) is then just z < t (unsigned), and
+//
+//   fuv' = if swap then grs >> 1 else fuv
+//   grs' = (grs >> 1) - (t XOR z)
+//   c'   = if swap then -c else c + 1
+//
+// in all cases, the new e being 1 just when c < 0. Each divstep is
+//
+//   mov z, c; sar z, 63; mov h, grs; lea n, [c+1]; bzhi t, fuv, grs;
+//   neg c; sar h, 1; cmp z, t; cmovc n, c; cmovc fuv, h; xor t, z; sub h, t
+//
+// with fuv in r8, t in rcx and z in rdx, grs and h alternating between r9
+// and r10 and c and n between rsi and r11; f and g are kept in r12 and r13.
 
 #define divstep59(din,fin,gin)                                          \
         mov     rsi, din;                                               \
-        mov     rdx, fin;                                               \
-        mov     rcx, gin;                                               \
-        mov     rbx, rdx;                                               \
-        and     rbx, 0xfffff;                                           \
-        movabs  rax, 0xfffffe0000000000;                                \
-        or      rbx, rax;                                               \
-        and     rcx, 0xfffff;                                           \
-        movabs  rax, 0xc000000000000000;                                \
-        or      rcx, rax;                                               \
-        mov     rax, 0xfffffffffffffffe;                                \
-        xor     ebp, ebp;                                               \
-        mov     edx, 0x2;                                               \
-        mov     rdi, rbx;                                               \
-        mov     r8, rax;                                                \
-        test    rsi, rsi;                                               \
-        cmovs   r8, rbp;                                                \
-        test    rcx, 0x1;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        sar     rcx, 1;                                                 \
-        mov     eax, 0x100000;                                          \
-        lea     rdx, [rbx+rax];                                         \
-        lea     rdi, [rcx+rax];                                         \
-        shl     rdx, 0x16;                                              \
-        shl     rdi, 0x16;                                              \
-        sar     rdx, 0x2b;                                              \
-        sar     rdi, 0x2b;                                              \
-        movabs  rax, 0x20000100000;                                     \
-        lea     rbx, [rbx+rax];                                         \
-        lea     rcx, [rcx+rax];                                         \
-        sar     rbx, 0x2a;                                              \
-        sar     rcx, 0x2a;                                              \
-        mov     [rsp+MAT], rdx;                                         \
-        mov     [rsp+MAT+0x8], rbx;                                     \
-        mov     [rsp+MAT+0x10], rdi;                                    \
-        mov     [rsp+MAT+0x18], rcx;                                    \
         mov     r12, fin;                                               \
-        imul    rdi, r12;                                               \
-        imul    r12, rdx;                                               \
         mov     r13, gin;                                               \
-        imul    rbx, r13;                                               \
-        imul    r13, rcx;                                               \
-        add     r12, rbx;                                               \
-        add     r13, rdi;                                               \
-        sar     r12, 0x14;                                              \
-        sar     r13, 0x14;                                              \
-        mov     rbx, r12;                                               \
-        and     rbx, 0xfffff;                                           \
-        movabs  rax, 0xfffffe0000000000;                                \
-        or      rbx, rax;                                               \
-        mov     rcx, r13;                                               \
-        and     rcx, 0xfffff;                                           \
-        movabs  rax, 0xc000000000000000;                                \
-        or      rcx, rax;                                               \
-        mov     rax, 0xfffffffffffffffe;                                \
-        mov     edx, 0x2;                                               \
-        mov     rdi, rbx;                                               \
-        mov     r8, rax;                                                \
-        test    rsi, rsi;                                               \
-        cmovs   r8, rbp;                                                \
-        test    rcx, 0x1;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        sar     rcx, 1;                                                 \
-        mov     eax, 0x100000;                                          \
-        lea     r8, [rbx+rax];                                          \
-        lea     r10, [rcx+rax];                                         \
-        shl     r8, 0x16;                                               \
-        shl     r10, 0x16;                                              \
-        sar     r8, 0x2b;                                               \
-        sar     r10, 0x2b;                                              \
-        movabs  rax, 0x20000100000;                                     \
-        lea     r15, [rbx+rax];                                         \
-        lea     r11, [rcx+rax];                                         \
-        sar     r15, 0x2a;                                              \
-        sar     r11, 0x2a;                                              \
-        mov     rbx, r13;                                               \
+        sar     rsi, 1;                                                 \
+        mov     r8, r12;                                                \
+        and     r8, 0x1ffff;                                            \
+        shl     r8, 6;                                                  \
+        movabs  rax, 0x40000000000;                                     \
+        add     r8, rax;                                                \
+        mov     r9, r13;                                                \
+        and     r9, 0x1ffff;                                            \
+        shl     r9, 7;                                                  \
+        movabs  rax, 0x4000000000000000;                                \
+        add     r9, rax;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        movabs  rbx, 0x80000000000;                                     \
+        add     rbx, r8;                                                \
+        sar     rbx, 44;                                                \
+        movabs  r9, 0x100000000000;                                     \
+        add     r9, r10;                                                \
+        sar     r9, 45;                                                 \
+        mov     eax, 0x1000000;                                         \
+        add     rax, r8;                                                \
+        shl     rax, 20;                                                \
+        sar     rax, 45;                                                \
+        mov     ebp, 0x2000000;                                         \
+        add     rbp, r10;                                               \
+        shl     rbp, 19;                                                \
+        sar     rbp, 45;                                                \
         mov     rcx, r12;                                               \
-        imul    r12, r8;                                                \
-        imul    rbx, r15;                                               \
-        add     r12, rbx;                                               \
-        imul    r13, r11;                                               \
-        imul    rcx, r10;                                               \
-        add     r13, rcx;                                               \
-        sar     r12, 0x14;                                              \
-        sar     r13, 0x14;                                              \
-        mov     rbx, r12;                                               \
-        and     rbx, 0xfffff;                                           \
-        movabs  rax, 0xfffffe0000000000;                                \
-        or      rbx, rax;                                               \
-        mov     rcx, r13;                                               \
-        and     rcx, 0xfffff;                                           \
-        movabs  rax, 0xc000000000000000;                                \
-        or      rcx, rax;                                               \
-        mov     rax, [rsp+MAT];                                         \
-        imul    rax, r8;                                                \
-        mov     rdx, [rsp+MAT+0x10];                                    \
-        imul    rdx, r15;                                               \
-        imul    r8, [rsp+MAT+0x8];                                      \
-        imul    r15, [rsp+MAT+0x18];                                    \
-        add     r15, r8;                                                \
-        lea     r9, [rax+rdx];                                          \
-        mov     rax, [rsp+MAT];                                         \
-        imul    rax, r10;                                               \
-        mov     rdx, [rsp+MAT+0x10];                                    \
-        imul    rdx, r11;                                               \
-        imul    r10, [rsp+MAT+0x8];                                     \
-        imul    r11, [rsp+MAT+0x18];                                    \
-        add     r11, r10;                                               \
-        lea     r13, [rax+rdx];                                         \
-        mov     rax, 0xfffffffffffffffe;                                \
-        mov     edx, 0x2;                                               \
-        mov     rdi, rbx;                                               \
-        mov     r8, rax;                                                \
-        test    rsi, rsi;                                               \
-        cmovs   r8, rbp;                                                \
-        test    rcx, 0x1;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        cmovs   r8, rbp;                                                \
-        mov     rdi, rbx;                                               \
-        test    rcx, rdx;                                               \
-        cmove   r8, rbp;                                                \
-        cmove   rdi, rbp;                                               \
-        sar     rcx, 1;                                                 \
-        xor     rdi, r8;                                                \
-        xor     rsi, r8;                                                \
-        bt      r8, 0x3f;                                               \
-        cmovb   rbx, rcx;                                               \
-        mov     r8, rax;                                                \
-        sub     rsi, rax;                                               \
-        lea     rcx, [rcx+rdi];                                         \
-        sar     rcx, 1;                                                 \
-        mov     eax, 0x100000;                                          \
-        lea     r8, [rbx+rax];                                          \
-        lea     r12, [rcx+rax];                                         \
-        shl     r8, 0x15;                                               \
-        shl     r12, 0x15;                                              \
-        sar     r8, 0x2b;                                               \
-        sar     r12, 0x2b;                                              \
-        movabs  rax, 0x20000100000;                                     \
-        lea     r10, [rbx+rax];                                         \
-        lea     r14, [rcx+rax];                                         \
-        sar     r10, 0x2b;                                              \
-        sar     r14, 0x2b;                                              \
-        mov     rax, r9;                                                \
-        imul    rax, r8;                                                \
+        imul    rcx, rax;                                               \
         mov     rdx, r13;                                               \
+        imul    rdx, rbx;                                               \
+        add     rcx, rdx;                                               \
+        imul    r12, rbp;                                               \
+        imul    r13, r9;                                                \
+        add     r13, r12;                                               \
+        sar     r13, 17;                                                \
+        mov     r12, rcx;                                               \
+        sar     r12, 17;                                                \
+        neg     rax;                                                    \
+        neg     rbx;                                                    \
+        neg     rbp;                                                    \
+        neg     r9;                                                     \
+        mov     QWORD PTR [rsp+MAT], rax;                               \
+        mov     QWORD PTR [rsp+MAT+8], rbx;                             \
+        mov     QWORD PTR [rsp+MAT+16], rbp;                            \
+        mov     QWORD PTR [rsp+MAT+24], r9;                             \
+        mov     r8, r12;                                                \
+        and     r8, 0x1ffff;                                            \
+        shl     r8, 6;                                                  \
+        movabs  rax, 0x40000000000;                                     \
+        add     r8, rax;                                                \
+        mov     r10, r13;                                               \
+        and     r10, 0x1ffff;                                           \
+        shl     r10, 7;                                                 \
+        movabs  rax, 0x4000000000000000;                                \
+        add     r10, rax;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        movabs  rbx, 0x80000000000;                                     \
+        add     rbx, r8;                                                \
+        sar     rbx, 44;                                                \
+        movabs  r10, 0x100000000000;                                    \
+        add     r10, r9;                                                \
+        sar     r10, 45;                                                \
+        mov     eax, 0x1000000;                                         \
+        add     rax, r8;                                                \
+        shl     rax, 20;                                                \
+        sar     rax, 45;                                                \
+        mov     ebp, 0x2000000;                                         \
+        add     rbp, r9;                                                \
+        shl     rbp, 19;                                                \
+        sar     rbp, 45;                                                \
+        mov     rcx, r12;                                               \
+        imul    rcx, rax;                                               \
+        mov     rdx, r13;                                               \
+        imul    rdx, rbx;                                               \
+        add     rcx, rdx;                                               \
+        imul    r12, rbp;                                               \
+        imul    r13, r10;                                               \
+        add     r13, r12;                                               \
+        sar     r13, 17;                                                \
+        mov     r12, rcx;                                               \
+        sar     r12, 17;                                                \
+        mov     rcx, QWORD PTR [rsp+MAT];                               \
+        imul    rcx, rax;                                               \
+        mov     rdx, QWORD PTR [rsp+MAT+16];                            \
+        imul    rdx, rbx;                                               \
+        add     rcx, rdx;                                               \
+        imul    rax, QWORD PTR [rsp+MAT+8];                             \
+        imul    rbx, QWORD PTR [rsp+MAT+24];                            \
+        add     rax, rbx;                                               \
+        mov     rbx, QWORD PTR [rsp+MAT];                               \
+        imul    rbx, rbp;                                               \
+        mov     rdx, QWORD PTR [rsp+MAT+16];                            \
         imul    rdx, r10;                                               \
-        imul    r8, r15;                                                \
-        imul    r10, r11;                                               \
-        add     r10, r8;                                                \
-        lea     r8, [rax+rdx];                                          \
-        mov     rax, r9;                                                \
-        imul    rax, r12;                                               \
+        add     rbx, rdx;                                               \
+        imul    rbp, QWORD PTR [rsp+MAT+8];                             \
+        imul    r10, QWORD PTR [rsp+MAT+24];                            \
+        add     rbp, r10;                                               \
+        mov     QWORD PTR [rsp+MAT], rcx;                               \
+        mov     QWORD PTR [rsp+MAT+8], rax;                             \
+        mov     QWORD PTR [rsp+MAT+16], rbx;                            \
+        mov     QWORD PTR [rsp+MAT+24], rbp;                            \
+        mov     r8, r12;                                                \
+        and     r8, 0x1ffff;                                            \
+        shl     r8, 6;                                                  \
+        movabs  rax, 0x40000000000;                                     \
+        add     r8, rax;                                                \
+        mov     r9, r13;                                                \
+        and     r9, 0x1ffff;                                            \
+        shl     r9, 7;                                                  \
+        movabs  rax, 0x4000000000000000;                                \
+        add     r9, rax;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        movabs  rbx, 0x80000000000;                                     \
+        add     rbx, r8;                                                \
+        sar     rbx, 44;                                                \
+        movabs  r9, 0x100000000000;                                     \
+        add     r9, r10;                                                \
+        sar     r9, 45;                                                 \
+        mov     eax, 0x1000000;                                         \
+        add     rax, r8;                                                \
+        shl     rax, 20;                                                \
+        sar     rax, 45;                                                \
+        mov     ebp, 0x2000000;                                         \
+        add     rbp, r10;                                               \
+        shl     rbp, 19;                                                \
+        sar     rbp, 45;                                                \
+        mov     rcx, r12;                                               \
+        imul    rcx, rax;                                               \
         mov     rdx, r13;                                               \
-        imul    rdx, r14;                                               \
-        imul    r12, r15;                                               \
-        imul    r14, r11;                                               \
-        add     r14, r12;                                               \
-        lea     r12, [rax+rdx]
+        imul    rdx, rbx;                                               \
+        add     rcx, rdx;                                               \
+        imul    r12, rbp;                                               \
+        imul    r13, r9;                                                \
+        add     r13, r12;                                               \
+        sar     r13, 17;                                                \
+        mov     r12, rcx;                                               \
+        sar     r12, 17;                                                \
+        mov     rcx, QWORD PTR [rsp+MAT];                               \
+        imul    rcx, rax;                                               \
+        mov     rdx, QWORD PTR [rsp+MAT+16];                            \
+        imul    rdx, rbx;                                               \
+        add     rcx, rdx;                                               \
+        imul    rax, QWORD PTR [rsp+MAT+8];                             \
+        imul    rbx, QWORD PTR [rsp+MAT+24];                            \
+        add     rax, rbx;                                               \
+        mov     rbx, QWORD PTR [rsp+MAT];                               \
+        imul    rbx, rbp;                                               \
+        mov     rdx, QWORD PTR [rsp+MAT+16];                            \
+        imul    rdx, r9;                                                \
+        add     rbx, rdx;                                               \
+        imul    rbp, QWORD PTR [rsp+MAT+8];                             \
+        imul    r9, QWORD PTR [rsp+MAT+24];                             \
+        add     rbp, r9;                                                \
+        mov     QWORD PTR [rsp+MAT], rcx;                               \
+        mov     QWORD PTR [rsp+MAT+8], rax;                             \
+        mov     QWORD PTR [rsp+MAT+16], rbx;                            \
+        mov     QWORD PTR [rsp+MAT+24], rbp;                            \
+        mov     r8, r12;                                                \
+        and     r8, 0xff;                                               \
+        shl     r8, 6;                                                  \
+        mov     eax, 0x1000000;                                         \
+        add     r8, rax;                                                \
+        mov     r10, r13;                                               \
+        and     r10, 0xff;                                              \
+        shl     r10, 7;                                                 \
+        movabs  rax, 0x800000000;                                       \
+        add     r10, rax;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     rdx, r11;                                               \
+        sar     rdx, 63;                                                \
+        mov     r9, r10;                                                \
+        lea     rsi, [r11+1];                                           \
+        bzhi    rcx, r8, r10;                                           \
+        neg     r11;                                                    \
+        sar     r9, 1;                                                  \
+        cmp     rdx, rcx;                                               \
+        cmovc   rsi, r11;                                               \
+        cmovc   r8, r9;                                                 \
+        xor     rcx, rdx;                                               \
+        sub     r9, rcx;                                                \
+        mov     rdx, rsi;                                               \
+        sar     rdx, 63;                                                \
+        mov     r10, r9;                                                \
+        lea     r11, [rsi+1];                                           \
+        bzhi    rcx, r8, r9;                                            \
+        neg     rsi;                                                    \
+        sar     r10, 1;                                                 \
+        cmp     rdx, rcx;                                               \
+        cmovc   r11, rsi;                                               \
+        cmovc   r8, r10;                                                \
+        xor     rcx, rdx;                                               \
+        sub     r10, rcx;                                               \
+        mov     ebx, 0x2000000;                                         \
+        add     rbx, r8;                                                \
+        sar     rbx, 26;                                                \
+        mov     r9d, 0x4000000;                                         \
+        add     r9, r10;                                                \
+        sar     r9, 27;                                                 \
+        mov     eax, 0x8000;                                            \
+        add     rax, r8;                                                \
+        shl     rax, 38;                                                \
+        sar     rax, 54;                                                \
+        mov     ebp, 0x10000;                                           \
+        add     rbp, r10;                                               \
+        shl     rbp, 37;                                                \
+        sar     rbp, 54;                                                \
+        mov     rcx, QWORD PTR [rsp+MAT];                               \
+        imul    rcx, rax;                                               \
+        mov     rdx, QWORD PTR [rsp+MAT+16];                            \
+        imul    rdx, rbx;                                               \
+        add     rcx, rdx;                                               \
+        imul    rax, QWORD PTR [rsp+MAT+8];                             \
+        imul    rbx, QWORD PTR [rsp+MAT+24];                            \
+        add     rax, rbx;                                               \
+        mov     rbx, QWORD PTR [rsp+MAT];                               \
+        imul    rbx, rbp;                                               \
+        mov     rdx, QWORD PTR [rsp+MAT+16];                            \
+        imul    rdx, r9;                                                \
+        add     rbx, rdx;                                               \
+        imul    rbp, QWORD PTR [rsp+MAT+8];                             \
+        imul    r9, QWORD PTR [rsp+MAT+24];                             \
+        add     rbp, r9;                                                \
+        lea     rsi, [r11+r11+1];                                       \
+        mov     r8, rcx;                                                \
+        mov     r10, rax;                                               \
+        mov     r12, rbx;                                               \
+        mov     r14, rbp
 
 S2N_BN_SYMBOL(bignum_inv_p384):
         CFI_START

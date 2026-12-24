@@ -19,6 +19,9 @@
 // is divisible (i.e. is 0 or p_384), then there can be no solution to
 // the congruence x * z == 2^768 (mod p_384), and z = 0 is returned.
 //
+// This version uses the BMI2 instruction BZHI. The function
+// bignum_montinv_p384_alt does the same without BMI2 or ADX.
+//
 // Standard x86-64 ABI: RDI = z, RSI = x
 // Microsoft x64 ABI:   RCX = z, RDX = x
 // ----------------------------------------------------------------------------
@@ -140,913 +143,960 @@
         sbbq    %rax, %r14 ;                                           \
         movq    %r14, 5*N+P
 
-// Very similar to a subroutine call to the s2n-bignum word_divstep59.
-// But different in register usage and returning the final matrix as
+// The divstep59(din,fin,gin) macro has the same code as the s2n-bignum
+// word_divstep59, but reads d, f and g from the memory operands din, fin
+// and gin, accumulates the matrix at [%rsp+MAT], and returns the new d in
+// %rsi and the final matrix as
 //
 // [ %r8   %r10]
 // [ %r12  %r14]
 //
-// and also returning the matrix still negated (which doesn't matter)
+// but negated (which doesn't matter): the matrix of the first batch is
+// negated before it is stored. All other registers and the 32 bytes at
+// [%rsp+MAT] are used as scratch.
+//
+// Assuming d and f are odd and |d| < 2^62, the 59 divsteps are done in
+// batches of 17, 17, 17 and 8, each on the low bits of the current f and g
+// packed into single registers with the update matrix of the batch so far.
+// With n the number of divsteps in the batch and the field positions
+// (a,b) = (36,55) for the 17-step batches, (a,b) = (18,28) for the last
+// one, the packed values after i divsteps of a batch are
+//
+//   fuv = 2^6 * (f_i + 2^(a-i) * m00 + 2^(b-i) * m01)
+//   grs = 2^7 * (g_i + 2^(a-i) * m10 + 2^(b-i) * m11) + e
+//
+// where f_0 and g_0 are the low n bits of f and g at the start of the batch,
+// [m00 m01; m10 m11] * [f_0; g_0] = 2^i * [f_i; g_i], and e is 0 or 1. And
+// throughout, the register for d holds c = (d - 1) / 2 instead, so d = 2c + 1.
+//
+// The low 8 bits of grs are thus 128 * (g_i mod 2) + e, and BZHI with grs
+// as the index gives t = fuv if g_i is odd, and t = 0 if g_i is even, since
+// fuv is a multiple of 2^6. With z = 0 if c >= 0 and z = -1 if c < 0, the
+// swap condition (c >= 0 and g_i odd) is then just z < t (unsigned), and
+//
+//   fuv' = if swap then grs >> 1 else fuv
+//   grs' = (grs >> 1) - (t XOR z)
+//   c'   = if swap then -c else c + 1
+//
+// in all cases, the new e being 1 just when c < 0. Each divstep is
+//
+//   mov z, c; sar z, 63; mov h, grs; lea n, [c+1]; bzhi t, fuv, grs;
+//   neg c; sar h, 1; cmp z, t; cmovc n, c; cmovc fuv, h; xor t, z; sub h, t
+//
+// with fuv in %r8, t in %rcx and z in %rdx, grs and h alternating between %r9
+// and %r10 and c and n between %rsi and %r11; f and g are kept in %r12 and %r13.
 
 #define divstep59(din,fin,gin)                                          \
         movq    din, %rsi ;                                               \
-        movq    fin, %rdx ;                                               \
-        movq    gin, %rcx ;                                               \
-        movq    %rdx, %rbx ;                                               \
-        andq    $0xfffff, %rbx ;                                           \
-        movabsq $0xfffffe0000000000, %rax ;                                \
-        orq     %rax, %rbx ;                                               \
-        andq    $0xfffff, %rcx ;                                           \
-        movabsq $0xc000000000000000, %rax ;                                \
-        orq     %rax, %rcx ;                                               \
-        movq    $0xfffffffffffffffe, %rax ;                                \
-        xorl    %ebp, %ebp ;                                               \
-        movl    $0x2, %edx ;                                               \
-        movq    %rbx, %rdi ;                                               \
-        movq    %rax, %r8 ;                                                \
-        testq   %rsi, %rsi ;                                               \
-        cmovs   %rbp, %r8 ;                                                \
-        testq   $0x1, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        sarq    $1, %rcx ;                                                 \
-        movl    $0x100000, %eax ;                                          \
-        leaq    (%rbx,%rax), %rdx ;                                         \
-        leaq    (%rcx,%rax), %rdi ;                                         \
-        shlq    $0x16, %rdx ;                                              \
-        shlq    $0x16, %rdi ;                                              \
-        sarq    $0x2b, %rdx ;                                              \
-        sarq    $0x2b, %rdi ;                                              \
-        movabsq $0x20000100000, %rax ;                                     \
-        leaq    (%rbx,%rax), %rbx ;                                         \
-        leaq    (%rcx,%rax), %rcx ;                                         \
-        sarq    $0x2a, %rbx ;                                              \
-        sarq    $0x2a, %rcx ;                                              \
-        movq    %rdx, MAT(%rsp) ;                                         \
-        movq    %rbx, MAT+0x8(%rsp) ;                                     \
-        movq    %rdi, MAT+0x10(%rsp) ;                                    \
-        movq    %rcx, MAT+0x18(%rsp) ;                                    \
         movq    fin, %r12 ;                                               \
-        imulq   %r12, %rdi ;                                               \
-        imulq   %rdx, %r12 ;                                               \
         movq    gin, %r13 ;                                               \
-        imulq   %r13, %rbx ;                                               \
-        imulq   %rcx, %r13 ;                                               \
-        addq    %rbx, %r12 ;                                               \
-        addq    %rdi, %r13 ;                                               \
-        sarq    $0x14, %r12 ;                                              \
-        sarq    $0x14, %r13 ;                                              \
-        movq    %r12, %rbx ;                                               \
-        andq    $0xfffff, %rbx ;                                           \
-        movabsq $0xfffffe0000000000, %rax ;                                \
-        orq     %rax, %rbx ;                                               \
-        movq    %r13, %rcx ;                                               \
-        andq    $0xfffff, %rcx ;                                           \
-        movabsq $0xc000000000000000, %rax ;                                \
-        orq     %rax, %rcx ;                                               \
-        movq    $0xfffffffffffffffe, %rax ;                                \
-        movl    $0x2, %edx ;                                               \
-        movq    %rbx, %rdi ;                                               \
-        movq    %rax, %r8 ;                                                \
-        testq   %rsi, %rsi ;                                               \
-        cmovs   %rbp, %r8 ;                                                \
-        testq   $0x1, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        sarq    $1, %rcx ;                                                 \
-        movl    $0x100000, %eax ;                                          \
-        leaq    (%rbx,%rax), %r8 ;                                          \
-        leaq    (%rcx,%rax), %r10 ;                                         \
-        shlq    $0x16, %r8 ;                                               \
-        shlq    $0x16, %r10 ;                                              \
-        sarq    $0x2b, %r8 ;                                               \
-        sarq    $0x2b, %r10 ;                                              \
-        movabsq $0x20000100000, %rax ;                                     \
-        leaq    (%rbx,%rax), %r15 ;                                         \
-        leaq    (%rcx,%rax), %r11 ;                                         \
-        sarq    $0x2a, %r15 ;                                              \
-        sarq    $0x2a, %r11 ;                                              \
-        movq    %r13, %rbx ;                                               \
+        sarq    $1, %rsi ;                                                 \
+        movq    %r12, %r8 ;                                                \
+        andq    $0x1ffff, %r8 ;                                            \
+        shlq    $6, %r8 ;                                                  \
+        movabsq $0x40000000000, %rax ;                                     \
+        addq    %rax, %r8 ;                                                \
+        movq    %r13, %r9 ;                                                \
+        andq    $0x1ffff, %r9 ;                                            \
+        shlq    $7, %r9 ;                                                  \
+        movabsq $0x4000000000000000, %rax ;                                \
+        addq    %rax, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movabsq $0x80000000000, %rbx ;                                     \
+        addq    %r8, %rbx ;                                                \
+        sarq    $44, %rbx ;                                                \
+        movabsq $0x100000000000, %r9 ;                                     \
+        addq    %r10, %r9 ;                                                \
+        sarq    $45, %r9 ;                                                 \
+        movl    $0x1000000, %eax ;                                         \
+        addq    %r8, %rax ;                                                \
+        shlq    $20, %rax ;                                                \
+        sarq    $45, %rax ;                                                \
+        movl    $0x2000000, %ebp ;                                         \
+        addq    %r10, %rbp ;                                               \
+        shlq    $19, %rbp ;                                                \
+        sarq    $45, %rbp ;                                                \
         movq    %r12, %rcx ;                                               \
-        imulq   %r8, %r12 ;                                                \
-        imulq   %r15, %rbx ;                                               \
-        addq    %rbx, %r12 ;                                               \
-        imulq   %r11, %r13 ;                                               \
-        imulq   %r10, %rcx ;                                               \
-        addq    %rcx, %r13 ;                                               \
-        sarq    $0x14, %r12 ;                                              \
-        sarq    $0x14, %r13 ;                                              \
-        movq    %r12, %rbx ;                                               \
-        andq    $0xfffff, %rbx ;                                           \
-        movabsq $0xfffffe0000000000, %rax ;                                \
-        orq     %rax, %rbx ;                                               \
-        movq    %r13, %rcx ;                                               \
-        andq    $0xfffff, %rcx ;                                           \
-        movabsq $0xc000000000000000, %rax ;                                \
-        orq     %rax, %rcx ;                                               \
-        movq    MAT(%rsp), %rax ;                                         \
-        imulq   %r8, %rax ;                                                \
-        movq    MAT+0x10(%rsp), %rdx ;                                    \
-        imulq   %r15, %rdx ;                                               \
-        imulq   MAT+0x8(%rsp), %r8 ;                                      \
-        imulq   MAT+0x18(%rsp), %r15 ;                                    \
-        addq    %r8, %r15 ;                                                \
-        leaq    (%rax,%rdx), %r9 ;                                          \
-        movq    MAT(%rsp), %rax ;                                         \
-        imulq   %r10, %rax ;                                               \
-        movq    MAT+0x10(%rsp), %rdx ;                                    \
-        imulq   %r11, %rdx ;                                               \
-        imulq   MAT+0x8(%rsp), %r10 ;                                     \
-        imulq   MAT+0x18(%rsp), %r11 ;                                    \
-        addq    %r10, %r11 ;                                               \
-        leaq    (%rax,%rdx), %r13 ;                                         \
-        movq    $0xfffffffffffffffe, %rax ;                                \
-        movl    $0x2, %edx ;                                               \
-        movq    %rbx, %rdi ;                                               \
-        movq    %rax, %r8 ;                                                \
-        testq   %rsi, %rsi ;                                               \
-        cmovs   %rbp, %r8 ;                                                \
-        testq   $0x1, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        cmovs   %rbp, %r8 ;                                                \
-        movq    %rbx, %rdi ;                                               \
-        testq   %rdx, %rcx ;                                               \
-        cmoveq  %rbp, %r8 ;                                                \
-        cmoveq  %rbp, %rdi ;                                               \
-        sarq    $1, %rcx ;                                                 \
-        xorq    %r8, %rdi ;                                                \
-        xorq    %r8, %rsi ;                                                \
-        btq     $0x3f, %r8 ;                                               \
-        cmovbq  %rcx, %rbx ;                                               \
-        movq    %rax, %r8 ;                                                \
-        subq    %rax, %rsi ;                                               \
-        leaq    (%rcx,%rdi), %rcx ;                                         \
-        sarq    $1, %rcx ;                                                 \
-        movl    $0x100000, %eax ;                                          \
-        leaq    (%rbx,%rax), %r8 ;                                          \
-        leaq    (%rcx,%rax), %r12 ;                                         \
-        shlq    $0x15, %r8 ;                                               \
-        shlq    $0x15, %r12 ;                                              \
-        sarq    $0x2b, %r8 ;                                               \
-        sarq    $0x2b, %r12 ;                                              \
-        movabsq $0x20000100000, %rax ;                                     \
-        leaq    (%rbx,%rax), %r10 ;                                         \
-        leaq    (%rcx,%rax), %r14 ;                                         \
-        sarq    $0x2b, %r10 ;                                              \
-        sarq    $0x2b, %r14 ;                                              \
-        movq    %r9, %rax ;                                                \
-        imulq   %r8, %rax ;                                                \
+        imulq   %rax, %rcx ;                                               \
         movq    %r13, %rdx ;                                               \
+        imulq   %rbx, %rdx ;                                               \
+        addq    %rdx, %rcx ;                                               \
+        imulq   %rbp, %r12 ;                                               \
+        imulq   %r9, %r13 ;                                                \
+        addq    %r12, %r13 ;                                               \
+        sarq    $17, %r13 ;                                                \
+        movq    %rcx, %r12 ;                                               \
+        sarq    $17, %r12 ;                                                \
+        negq    %rax;                                                    \
+        negq    %rbx;                                                    \
+        negq    %rbp;                                                    \
+        negq    %r9;                                                     \
+        movq    %rax,  MAT(%rsp) ;                               \
+        movq    %rbx,  MAT+8(%rsp) ;                             \
+        movq    %rbp,  MAT+16(%rsp) ;                            \
+        movq    %r9,  MAT+24(%rsp) ;                             \
+        movq    %r12, %r8 ;                                                \
+        andq    $0x1ffff, %r8 ;                                            \
+        shlq    $6, %r8 ;                                                  \
+        movabsq $0x40000000000, %rax ;                                     \
+        addq    %rax, %r8 ;                                                \
+        movq    %r13, %r10 ;                                               \
+        andq    $0x1ffff, %r10 ;                                           \
+        shlq    $7, %r10 ;                                                 \
+        movabsq $0x4000000000000000, %rax ;                                \
+        addq    %rax, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movabsq $0x80000000000, %rbx ;                                     \
+        addq    %r8, %rbx ;                                                \
+        sarq    $44, %rbx ;                                                \
+        movabsq $0x100000000000, %r10 ;                                    \
+        addq    %r9, %r10 ;                                                \
+        sarq    $45, %r10 ;                                                \
+        movl    $0x1000000, %eax ;                                         \
+        addq    %r8, %rax ;                                                \
+        shlq    $20, %rax ;                                                \
+        sarq    $45, %rax ;                                                \
+        movl    $0x2000000, %ebp ;                                         \
+        addq    %r9, %rbp ;                                                \
+        shlq    $19, %rbp ;                                                \
+        sarq    $45, %rbp ;                                                \
+        movq    %r12, %rcx ;                                               \
+        imulq   %rax, %rcx ;                                               \
+        movq    %r13, %rdx ;                                               \
+        imulq   %rbx, %rdx ;                                               \
+        addq    %rdx, %rcx ;                                               \
+        imulq   %rbp, %r12 ;                                               \
+        imulq   %r10, %r13 ;                                               \
+        addq    %r12, %r13 ;                                               \
+        sarq    $17, %r13 ;                                                \
+        movq    %rcx, %r12 ;                                               \
+        sarq    $17, %r12 ;                                                \
+        movq     MAT(%rsp), %rcx ;                               \
+        imulq   %rax, %rcx ;                                               \
+        movq     MAT+16(%rsp), %rdx ;                            \
+        imulq   %rbx, %rdx ;                                               \
+        addq    %rdx, %rcx ;                                               \
+        imulq    MAT+8(%rsp), %rax ;                             \
+        imulq    MAT+24(%rsp), %rbx ;                            \
+        addq    %rbx, %rax ;                                               \
+        movq     MAT(%rsp), %rbx ;                               \
+        imulq   %rbp, %rbx ;                                               \
+        movq     MAT+16(%rsp), %rdx ;                            \
         imulq   %r10, %rdx ;                                               \
-        imulq   %r15, %r8 ;                                                \
-        imulq   %r11, %r10 ;                                               \
-        addq    %r8, %r10 ;                                                \
-        leaq    (%rax,%rdx), %r8 ;                                          \
-        movq    %r9, %rax ;                                                \
-        imulq   %r12, %rax ;                                               \
+        addq    %rdx, %rbx ;                                               \
+        imulq    MAT+8(%rsp), %rbp ;                             \
+        imulq    MAT+24(%rsp), %r10 ;                            \
+        addq    %r10, %rbp ;                                               \
+        movq    %rcx,  MAT(%rsp) ;                               \
+        movq    %rax,  MAT+8(%rsp) ;                             \
+        movq    %rbx,  MAT+16(%rsp) ;                            \
+        movq    %rbp,  MAT+24(%rsp) ;                            \
+        movq    %r12, %r8 ;                                                \
+        andq    $0x1ffff, %r8 ;                                            \
+        shlq    $6, %r8 ;                                                  \
+        movabsq $0x40000000000, %rax ;                                     \
+        addq    %rax, %r8 ;                                                \
+        movq    %r13, %r9 ;                                                \
+        andq    $0x1ffff, %r9 ;                                            \
+        shlq    $7, %r9 ;                                                  \
+        movabsq $0x4000000000000000, %rax ;                                \
+        addq    %rax, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movabsq $0x80000000000, %rbx ;                                     \
+        addq    %r8, %rbx ;                                                \
+        sarq    $44, %rbx ;                                                \
+        movabsq $0x100000000000, %r9 ;                                     \
+        addq    %r10, %r9 ;                                                \
+        sarq    $45, %r9 ;                                                 \
+        movl    $0x1000000, %eax ;                                         \
+        addq    %r8, %rax ;                                                \
+        shlq    $20, %rax ;                                                \
+        sarq    $45, %rax ;                                                \
+        movl    $0x2000000, %ebp ;                                         \
+        addq    %r10, %rbp ;                                               \
+        shlq    $19, %rbp ;                                                \
+        sarq    $45, %rbp ;                                                \
+        movq    %r12, %rcx ;                                               \
+        imulq   %rax, %rcx ;                                               \
         movq    %r13, %rdx ;                                               \
-        imulq   %r14, %rdx ;                                               \
-        imulq   %r15, %r12 ;                                               \
-        imulq   %r11, %r14 ;                                               \
-        addq    %r12, %r14 ;                                               \
-        leaq    (%rax,%rdx), %r12
+        imulq   %rbx, %rdx ;                                               \
+        addq    %rdx, %rcx ;                                               \
+        imulq   %rbp, %r12 ;                                               \
+        imulq   %r9, %r13 ;                                                \
+        addq    %r12, %r13 ;                                               \
+        sarq    $17, %r13 ;                                                \
+        movq    %rcx, %r12 ;                                               \
+        sarq    $17, %r12 ;                                                \
+        movq     MAT(%rsp), %rcx ;                               \
+        imulq   %rax, %rcx ;                                               \
+        movq     MAT+16(%rsp), %rdx ;                            \
+        imulq   %rbx, %rdx ;                                               \
+        addq    %rdx, %rcx ;                                               \
+        imulq    MAT+8(%rsp), %rax ;                             \
+        imulq    MAT+24(%rsp), %rbx ;                            \
+        addq    %rbx, %rax ;                                               \
+        movq     MAT(%rsp), %rbx ;                               \
+        imulq   %rbp, %rbx ;                                               \
+        movq     MAT+16(%rsp), %rdx ;                            \
+        imulq   %r9, %rdx ;                                                \
+        addq    %rdx, %rbx ;                                               \
+        imulq    MAT+8(%rsp), %rbp ;                             \
+        imulq    MAT+24(%rsp), %r9 ;                             \
+        addq    %r9, %rbp ;                                                \
+        movq    %rcx,  MAT(%rsp) ;                               \
+        movq    %rax,  MAT+8(%rsp) ;                             \
+        movq    %rbx,  MAT+16(%rsp) ;                            \
+        movq    %rbp,  MAT+24(%rsp) ;                            \
+        movq    %r12, %r8 ;                                                \
+        andq    $0xff, %r8 ;                                               \
+        shlq    $6, %r8 ;                                                  \
+        movl    $0x1000000, %eax ;                                         \
+        addq    %rax, %r8 ;                                                \
+        movq    %r13, %r10 ;                                               \
+        andq    $0xff, %r10 ;                                              \
+        shlq    $7, %r10 ;                                                 \
+        movabsq $0x800000000, %rax ;                                       \
+        addq    %rax, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movq    %r11, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r10, %r9 ;                                                \
+        leaq    1(%r11), %rsi ;                                           \
+        bzhi    %r10, %r8, %rcx ;                                           \
+        negq    %r11;                                                    \
+        sarq    $1, %r9 ;                                                  \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %r11, %rsi ;                                               \
+        cmovcq  %r9, %r8 ;                                                 \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r9 ;                                                \
+        movq    %rsi, %rdx ;                                               \
+        sarq    $63, %rdx ;                                                \
+        movq    %r9, %r10 ;                                                \
+        leaq    1(%rsi), %r11 ;                                           \
+        bzhi    %r9, %r8, %rcx ;                                            \
+        negq    %rsi;                                                    \
+        sarq    $1, %r10 ;                                                 \
+        cmpq    %rcx, %rdx ;                                               \
+        cmovcq  %rsi, %r11 ;                                               \
+        cmovcq  %r10, %r8 ;                                                \
+        xorq    %rdx, %rcx ;                                               \
+        subq    %rcx, %r10 ;                                               \
+        movl    $0x2000000, %ebx ;                                         \
+        addq    %r8, %rbx ;                                                \
+        sarq    $26, %rbx ;                                                \
+        movl    $0x4000000, %r9d ;                                         \
+        addq    %r10, %r9 ;                                                \
+        sarq    $27, %r9 ;                                                 \
+        movl    $0x8000, %eax ;                                            \
+        addq    %r8, %rax ;                                                \
+        shlq    $38, %rax ;                                                \
+        sarq    $54, %rax ;                                                \
+        movl    $0x10000, %ebp ;                                           \
+        addq    %r10, %rbp ;                                               \
+        shlq    $37, %rbp ;                                                \
+        sarq    $54, %rbp ;                                                \
+        movq     MAT(%rsp), %rcx ;                               \
+        imulq   %rax, %rcx ;                                               \
+        movq     MAT+16(%rsp), %rdx ;                            \
+        imulq   %rbx, %rdx ;                                               \
+        addq    %rdx, %rcx ;                                               \
+        imulq    MAT+8(%rsp), %rax ;                             \
+        imulq    MAT+24(%rsp), %rbx ;                            \
+        addq    %rbx, %rax ;                                               \
+        movq     MAT(%rsp), %rbx ;                               \
+        imulq   %rbp, %rbx ;                                               \
+        movq     MAT+16(%rsp), %rdx ;                            \
+        imulq   %r9, %rdx ;                                                \
+        addq    %rdx, %rbx ;                                               \
+        imulq    MAT+8(%rsp), %rbp ;                             \
+        imulq    MAT+24(%rsp), %r9 ;                             \
+        addq    %r9, %rbp ;                                                \
+        leaq    1(%r11,%r11,1), %rsi ;                                       \
+        movq    %rcx, %r8 ;                                                \
+        movq    %rax, %r10 ;                                               \
+        movq    %rbx, %r12 ;                                               \
+        movq    %rbp, %r14
 
 S2N_BN_SYMBOL(bignum_montinv_p384):
         CFI_START
