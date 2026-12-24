@@ -23,7 +23,7 @@ prioritize_num();;
 
 needs "x86/proofs/bignum_mul_p448_alt.ml";;
 needs "x86/proofs/bignum_sqr_p448_alt.ml";;
-needs "x86/proofs/bignum_inv_p448.ml";;
+needs "x86/proofs/bignum_inv_p448_alt.ml";;
 
 (**** print_literal_relocs_from_elf "x86/curve448/curve448_x448base_alt.o";;
  ****)
@@ -9756,10 +9756,10 @@ let curve448_x448base_alt_config =
             EDWARDS448_CB_SHARPEN
              (bignum_sqr_p448_alt_tmc,BIGNUM_SQR_P448_ALT_NOIBT_SUBROUTINE_CORRECT,
               BIGNUM_SQR_P448_ALT_CORRECT,`[RBX; RBP; R12; R13; R14; R15]`,216));
-   ed_inv = (0x5bdc,bignum_inv_p448_tmc,
+   ed_inv = (0x5bdc,bignum_inv_p448_alt_tmc,
             EDWARDS448_CB_SHARPEN
-             (bignum_inv_p448_tmc,BIGNUM_INV_P448_NOIBT_SUBROUTINE_CORRECT,
-              BIGNUM_INV_P448_CORRECT,`[RBX; RBP; R12; R13; R14; R15]`,384));
+             (bignum_inv_p448_alt_tmc,BIGNUM_INV_P448_ALT_NOIBT_SUBROUTINE_CORRECT,
+              BIGNUM_INV_P448_ALT_CORRECT,`[RBX; RBP; R12; R13; R14; R15]`,384));
    ed_bytes_loaded = CURVE448_X448BASE_ALT_BYTES_LOADED_DATA;
    ed_table = CURVE448_X448BASE_ALT_TABLE_LEMMA;
    ed_x448 = true;
@@ -10044,8 +10044,8 @@ let CURVE448_X448BASE_ALT_SQR_SAFE =
 
 let CURVE448_X448BASE_ALT_INV_SAFE =
   EDWARDS448_CB_LOCAL_SAFE
-   (bignum_inv_p448_tmc,BIGNUM_INV_P448_NOIBT_SUBROUTINE_SAFE,
-    BIGNUM_INV_P448_SAFE,`[RBX; RBP; R12; R13; R14; R15]`,384);;
+   (bignum_inv_p448_alt_tmc,BIGNUM_INV_P448_ALT_NOIBT_SUBROUTINE_SAFE,
+    BIGNUM_INV_P448_ALT_SAFE,`[RBX; RBP; R12; R13; R14; R15]`,384);;
 
 (* The local routines. *)
 

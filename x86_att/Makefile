@@ -57,6 +57,7 @@ OBJ = curve25519/bignum_add_p25519.o \
       curve448/bignum_double_p448.o \
       curve448/bignum_half_p448.o \
       curve448/bignum_inv_p448.o \
+      curve448/bignum_inv_p448_alt.o \
       curve448/bignum_madd_n448.o \
       curve448/bignum_madd_n448_alt.o \
       curve448/bignum_mod_n448.o \

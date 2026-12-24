@@ -8,7 +8,7 @@
 (* ========================================================================= *)
 
 needs "x86/proofs/base.ml";;
-needs "x86/proofs/bignum_inv_p448.ml";;
+needs "x86/proofs/bignum_inv_p448_alt.ml";;
 
 needs "EC/x448.ml";;
 
@@ -5297,9 +5297,9 @@ let LOCAL_MODINV_TAC =
   (curve448_x448_alt_tmc,
    CURVE448_X448_ALT_EXEC,
    0x19c6,
-   (GEN_REWRITE_CONV RAND_CONV [bignum_inv_p448_tmc] THENC TRIM_LIST_CONV)
-   `TRIM_LIST (17,18) bignum_inv_p448_tmc`,
-   CORE_INV_P448_CORRECT)
+   (GEN_REWRITE_CONV RAND_CONV [bignum_inv_p448_alt_tmc] THENC TRIM_LIST_CONV)
+   `TRIM_LIST (17,18) bignum_inv_p448_alt_tmc`,
+   CORE_INV_P448_ALT_CORRECT)
   [`read RDI s`; `read RSI s`;
    `read (memory :> bytes(read RSI s,8 * 7)) s`;
    `pc + 0x19c6`; `read RSP s`];;
@@ -6234,8 +6234,8 @@ let LOCAL_SQR_SAFETY_TAC = LOCAL_CALL_SAFETY_TAC (0,curve448_x448_alt_tmc)
 
 let LOCAL_MODINV_SAFETY_TAC = LOCAL_CALL_SAFETY_TAC
   (0x19c6,
-   (GEN_REWRITE_CONV RAND_CONV [bignum_inv_p448_tmc] THENC TRIM_LIST_CONV)
-   `TRIM_LIST (17,18) bignum_inv_p448_tmc`)
+   (GEN_REWRITE_CONV RAND_CONV [bignum_inv_p448_alt_tmc] THENC TRIM_LIST_CONV)
+   `TRIM_LIST (17,18) bignum_inv_p448_alt_tmc`)
   [`e:(uarch_event)list`; `read RDI s`; `read RSI s`;
    `pc + 0x19c6`; `read RSP s`];;
 
@@ -6278,7 +6278,7 @@ let CURVE448_X448_ALT_SAFE = time prove
   ASSERT_CONCL_TAC full_spec THEN
   ASSUME_CALLEE_SAFETY_TAILED_TAC LOCAL_MUL_P448_ALT_SAFE "H_MUL_SAFE" THEN
   ASSUME_CALLEE_SAFETY_TAILED_TAC LOCAL_SQR_P448_ALT_SAFE "H_SQR_SAFE" THEN
-  ASSUME_CALLEE_SAFETY_TAILED_TAC CORE_INV_P448_SAFE "H_INV_SAFE" THEN
+  ASSUME_CALLEE_SAFETY_TAILED_TAC CORE_INV_P448_ALT_SAFE "H_INV_SAFE" THEN
   CONCRETIZE_F_EVENTS_TAC
     `\(scalar:int64) (point:int64) (res:int64) (pc:num) (stackpointer:int64).
       APPEND

@@ -16,7 +16,7 @@ needs "x86/proofs/base.ml";;
 needs "x86/proofs/utils/edwards448_scalarmuldouble_common.ml";;
 needs "x86/proofs/bignum_mul_p448_alt.ml";;
 needs "x86/proofs/bignum_sqr_p448_alt.ml";;
-needs "x86/proofs/bignum_inv_p448.ml";;
+needs "x86/proofs/bignum_inv_p448_alt.ml";;
 
 (**** print_literal_relocs_from_elf
         "x86/curve448/edwards448_scalarmuldouble_VARIABLE_TIME_alt.o";;
@@ -4909,10 +4909,10 @@ let edwards448_scalarmuldouble_VARIABLE_TIME_alt_config =
               (bignum_mul_p448_alt_tmc,
                BIGNUM_MUL_P448_ALT_NOIBT_SUBROUTINE_CORRECT,
                BIGNUM_MUL_P448_ALT_CORRECT,`[RBX; RBP; R12; R13; R14; R15]`,112));
-   dm_inv = (0x572 + 0x1db2,bignum_inv_p448_tmc,
+   dm_inv = (0x572 + 0x1db2,bignum_inv_p448_alt_tmc,
              EDWARDS448_CB_SHARPEN
-              (bignum_inv_p448_tmc,BIGNUM_INV_P448_NOIBT_SUBROUTINE_CORRECT,
-               BIGNUM_INV_P448_CORRECT,`[RBX; RBP; R12; R13; R14; R15]`,384));
+              (bignum_inv_p448_alt_tmc,BIGNUM_INV_P448_ALT_NOIBT_SUBROUTINE_CORRECT,
+               BIGNUM_INV_P448_ALT_CORRECT,`[RBX; RBP; R12; R13; R14; R15]`,384));
    dm_fb = 512;
    dm_data = edwards448_scalarmuldouble_VARIABLE_TIME_alt_table_data;
    dm_bytes_loaded = EDWARDS448_SCALARMULDOUBLE_VARIABLE_TIME_ALT_BYTES_LOADED_DATA;
@@ -5270,8 +5270,8 @@ let EDWARDS448_DM_SQR_MS = EDWARDS448_DM_LOCAL_MS
    BIGNUM_SQR_P448_ALT_SAFE,216);;
 
 let EDWARDS448_DM_INV_MS = EDWARDS448_DM_LOCAL_MS
-  (bignum_inv_p448_tmc,BIGNUM_INV_P448_NOIBT_SUBROUTINE_SAFE,
-   BIGNUM_INV_P448_SAFE,384);;
+  (bignum_inv_p448_alt_tmc,BIGNUM_INV_P448_ALT_NOIBT_SUBROUTINE_SAFE,
+   BIGNUM_INV_P448_ALT_SAFE,384);;
 
 (* The local routines. *)
 
@@ -5321,7 +5321,7 @@ let edwards448_scalarmuldouble_VARIABLE_TIME_alt_ms_config =
    ms_selb = 0x113d,EDWARDS448_DM_LOCAL_SELB_MEMSAFE;
    ms_storent = 0x1373,EDWARDS448_DM_LOCAL_STORENT_MEMSAFE;
    ms_mul = 0x572 + 0x1465,bignum_mul_p448_alt_tmc,EDWARDS448_DM_MUL_MS;
-   ms_inv = 0x572 + 0x1db2,bignum_inv_p448_tmc,EDWARDS448_DM_INV_MS};;
+   ms_inv = 0x572 + 0x1db2,bignum_inv_p448_alt_tmc,EDWARDS448_DM_INV_MS};;
 
 let EDWARDS448_DM_PRECOMP_MEMSAFE = time prove
  (edwards448_dm_precomp_ms_goal

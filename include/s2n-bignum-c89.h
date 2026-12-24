@@ -474,6 +474,7 @@ extern void bignum_inv_p384(uint64_t z[6],const uint64_t x[6]);
 /* Modular inverse modulo p_448 = 2^448 - 2^224 - 1 */
 /* Input x[7]; output z[7] */
 extern void bignum_inv_p448(uint64_t z[7],const uint64_t x[7]);
+extern void bignum_inv_p448_alt(uint64_t z[7],const uint64_t x[7]);
 
 /* Modular inverse modulo p_521 = 2^521 - 1 */
 /* Input x[9]; output z[9] */

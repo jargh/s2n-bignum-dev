@@ -195,6 +195,7 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              curve448/bignum_double_p448.o \
              curve448/bignum_half_p448.o \
              curve448/bignum_inv_p448.o \
+             curve448/bignum_inv_p448_alt.o \
              curve448/bignum_madd_n448.o \
              curve448/bignum_madd_n448_alt.o \
              curve448/bignum_mod_n448.o \
@@ -605,7 +606,7 @@ curve25519/edwards25519_scalarmulbase_alt.native: curve25519/bignum_inv_p25519.n
 curve25519/edwards25519_scalarmuldouble.native: curve25519/bignum_inv_p25519.native
 curve25519/edwards25519_scalarmuldouble_alt.native: curve25519/bignum_inv_p25519.native
 curve448/curve448_x448.native: curve448/bignum_inv_p448.native
-curve448/curve448_x448_alt.native: curve448/bignum_inv_p448.native
+curve448/curve448_x448_alt.native: curve448/bignum_inv_p448_alt.native
 curve448/curve448_x448base.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
     curve448/bignum_mul_p448.native curve448/bignum_sqr_p448.native \
     curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
@@ -613,7 +614,7 @@ curve448/curve448_x448base.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
 curve448/curve448_x448base_alt.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
     curve448/bignum_mul_p448_alt.native curve448/bignum_sqr_p448_alt.native \
     curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
-    curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
+    curve448/bignum_optneg_p448.native curve448/bignum_inv_p448_alt.native
 curve448/edwards448_decode.native: curve448/bignum_mul_p448.native curve448/bignum_sqr_p448.native
 curve448/edwards448_decode_alt.native: curve448/bignum_mul_p448_alt.native curve448/bignum_sqr_p448_alt.native
 curve448/edwards448_scalarmulbase.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
@@ -623,7 +624,7 @@ curve448/edwards448_scalarmulbase.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS
 curve448/edwards448_scalarmulbase_alt.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
     curve448/bignum_mul_p448_alt.native curve448/bignum_sqr_p448_alt.native \
     curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
-    curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
+    curve448/bignum_optneg_p448.native curve448/bignum_inv_p448_alt.native
 curve448/edwards448_scalarmuldouble_VARIABLE_TIME.native: $(EDWARDS448_SCALARMULDOUBLE_PROOF_UTILS) \
     curve448/bignum_mul_p448.native curve448/bignum_sqr_p448.native \
     curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
@@ -631,7 +632,7 @@ curve448/edwards448_scalarmuldouble_VARIABLE_TIME.native: $(EDWARDS448_SCALARMUL
 curve448/edwards448_scalarmuldouble_VARIABLE_TIME_alt.native: $(EDWARDS448_SCALARMULDOUBLE_PROOF_UTILS) \
     curve448/bignum_mul_p448_alt.native curve448/bignum_sqr_p448_alt.native \
     curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
-    curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
+    curve448/bignum_optneg_p448.native curve448/bignum_inv_p448_alt.native
 generic/bignum_modexp.native: generic/bignum_amontifier.native generic/bignum_amontmul.native generic/bignum_demont.native generic/bignum_mux.native
 p256/p256_montjadd.native: p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native
 p256/p256_montjdouble.native: p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native p256/bignum_add_p256.native
