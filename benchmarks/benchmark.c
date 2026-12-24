@@ -1881,7 +1881,7 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_inv_p384_alt",call_bignum_inv_p384_alt);
   timingtest(bmi,"bignum_inv_p521",call_bignum_inv_p521);
   timingtest(all,"bignum_inv_p521_alt",call_bignum_inv_p521_alt);
-  timingtest(all,"bignum_inv_sm2",call_bignum_inv_sm2);
+  timingtest(bmi,"bignum_inv_sm2",call_bignum_inv_sm2);
   timingtest(all,"bignum_inv_sm2_alt",call_bignum_inv_sm2_alt);
   timingtest(bmi,"bignum_invsqrt_p25519",call_bignum_invsqrt_p25519);
   timingtest(all,"bignum_invsqrt_p25519_alt",call_bignum_invsqrt_p25519_alt);
@@ -1947,7 +1947,7 @@ int main(int argc, char *argv[])
   timingtest(all,"bignum_montinv_p256_alt",call_bignum_montinv_p256_alt);
   timingtest(bmi,"bignum_montinv_p384",call_bignum_montinv_p384);
   timingtest(all,"bignum_montinv_p384_alt",call_bignum_montinv_p384_alt);
-  timingtest(all,"bignum_montinv_sm2",call_bignum_montinv_sm2);
+  timingtest(bmi,"bignum_montinv_sm2",call_bignum_montinv_sm2);
   timingtest(all,"bignum_montinv_sm2_alt",call_bignum_montinv_sm2_alt);
   timingtest(all,"bignum_montmul (32x32 -> 32)" ,call_bignum_montmul__32);
   timingtest(bmi,"bignum_montmul_p256",call_bignum_montmul_p256);

@@ -20965,7 +20965,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_inv_p384_alt",test_bignum_inv_p384_alt);
   functionaltest(bmi,"bignum_inv_p521",test_bignum_inv_p521);
   functionaltest(all,"bignum_inv_p521_alt",test_bignum_inv_p521_alt);
-  functionaltest(all,"bignum_inv_sm2",test_bignum_inv_sm2);
+  functionaltest(bmi,"bignum_inv_sm2",test_bignum_inv_sm2);
   functionaltest(all,"bignum_inv_sm2_alt",test_bignum_inv_sm2_alt);
   functionaltest(bmi,"bignum_invsqrt_p25519",test_bignum_invsqrt_p25519);
   functionaltest(all,"bignum_invsqrt_p25519_alt",test_bignum_invsqrt_p25519_alt);
@@ -21022,7 +21022,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"bignum_montinv_p256_alt",test_bignum_montinv_p256_alt);
   functionaltest(bmi,"bignum_montinv_p384",test_bignum_montinv_p384);
   functionaltest(all,"bignum_montinv_p384_alt",test_bignum_montinv_p384_alt);
-  functionaltest(all,"bignum_montinv_sm2",test_bignum_montinv_sm2);
+  functionaltest(bmi,"bignum_montinv_sm2",test_bignum_montinv_sm2);
   functionaltest(all,"bignum_montinv_sm2_alt",test_bignum_montinv_sm2_alt);
   functionaltest(all,"bignum_montmul",test_bignum_montmul);
   functionaltest(bmi,"bignum_montmul_p256",test_bignum_montmul_p256);
