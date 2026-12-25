@@ -30,7 +30,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(mldsa_decompose_88)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(mldsa_decompose_88)
         .text
-        .balign 4
+        .balign 64
 
 .macro decompose_vector offset
         vmovdqa   \offset(%rsi), %ymm0

@@ -28,6 +28,7 @@
 
 
         .text
+        .balign 64
 
 #define K 16
 

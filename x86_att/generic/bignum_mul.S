@@ -22,7 +22,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_mul)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_mul)
         .text
-        .balign 32
+        .balign 64
 
 // These are actually right
 

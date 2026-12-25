@@ -20,6 +20,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_mul_p25519_alt)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_mul_p25519_alt)
         .text
+        .balign 64
 
 // These are actually right
 

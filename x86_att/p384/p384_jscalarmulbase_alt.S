@@ -64,7 +64,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(p384_jscalarmulbase_alt)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(p384_jscalarmulbase_alt)
         .text
-        .balign 32
+        .balign 64
 
 // Intermediate variables on the stack: the accumulator, the selected table
 // entry (the next point to add), the accumulator minus G, the scalar word w

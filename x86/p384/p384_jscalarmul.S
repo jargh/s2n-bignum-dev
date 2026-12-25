@@ -34,7 +34,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(p384_jscalarmul)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(p384_jscalarmul)
         .text
-        .balign 32
+        .balign 64
 
 // Size of individual field elements
 

@@ -18,6 +18,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(word_divstep59)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(word_divstep59)
         .text
+        .balign 64
 
 // This version uses the BMI2 instruction BZHI. The function
 // word_divstep59_alt does the same without BMI2 or ADX.

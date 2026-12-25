@@ -21,6 +21,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_mod_n521_9_alt)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_mod_n521_9_alt)
         .text
+        .balign 64
 
 #define z rdi
 #define x rsi

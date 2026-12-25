@@ -25,6 +25,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(mldsa_polyz_unpack_19_x86)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(mldsa_polyz_unpack_19_x86)
         .text
+        .balign 64
 
 // Unpack one AVX2 block of 8 coefficients.
 //   src = byte offset of the 20-byte packed input chunk in a (%rsi)

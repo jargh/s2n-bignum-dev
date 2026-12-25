@@ -18,6 +18,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(word_divstep59_alt)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(word_divstep59_alt)
         .text
+        .balign 64
 
 #define mat %rdi
 

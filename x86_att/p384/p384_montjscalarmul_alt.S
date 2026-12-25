@@ -35,7 +35,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(p384_montjscalarmul_alt)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(p384_montjscalarmul_alt)
         .text
-        .balign 32
+        .balign 64
 
 // Size of individual field elements
 

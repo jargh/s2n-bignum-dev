@@ -23,7 +23,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_cdiv)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_cdiv)
         .text
-        .balign 32
+        .balign 64
 
 #define k rdi
 #define z rsi

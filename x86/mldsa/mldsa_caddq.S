@@ -24,6 +24,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(mldsa_caddq)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(mldsa_caddq)
         .text
+        .balign 64
 
 .macro caddq_vector offset, reg
         vpcmpgtd \reg, ymm2, [rdi + \offset]

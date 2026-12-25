@@ -19,6 +19,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_sqr_p384_alt)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_sqr_p384_alt)
         .text
+        .balign 64
 
 S2N_BN_SYMBOL(bignum_sqr_p384_alt):
         CFI_START

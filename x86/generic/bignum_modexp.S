@@ -24,7 +24,7 @@
 
 
         .text
-        .balign 32
+        .balign 64
 
 // Local variables, all kept on the stack
 
