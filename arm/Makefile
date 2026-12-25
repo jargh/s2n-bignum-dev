@@ -525,11 +525,21 @@ proofs/subroutine_signatures.ml: ../include/s2n-bignum.h ; cd .. && python3 tool
 
 # Cases where a proof uses other proofs for lemmas and/or subroutines
 
-# The four P-384 signed-comb fixed-base proofs share the proofs in
-# arm/proofs/utils/p384_scalarmulbase_common.ml, which loads the comb
+# The P-384 signed-comb fixed-base proofs p384_jscalarmulbase,
+# p384_montjscalarmulbase and p384_montjscalarmulbase_alt share the proofs
+# in arm/proofs/utils/p384_scalarmulbase_common.ml, which loads the comb
 # mathematics in common/p384_signed_comb.ml.
 P384_SCALARMULBASE_PROOF_UTILS = proofs/utils/p384_scalarmulbase_common.ml \
                                  ../common/p384_signed_comb.ml
+
+# The four-table comb p384_jscalarmulbase_alt uses the files
+# arm/proofs/utils/p384_comb4_*.ml; its mathematics also loads
+# common/p384_signed_comb.ml.
+P384_COMB4_PROOF_UTILS = proofs/utils/p384_comb4_spec.ml \
+                         proofs/utils/p384_comb4_math.ml \
+                         proofs/utils/p384_comb4_tactics.ml \
+                         proofs/utils/p384_comb4_data.ml \
+                         ../common/p384_signed_comb.ml
 
 p256/bignum_montmul_p256.native: p256/unopt/bignum_montmul_p256_base.o
 p384/bignum_montmul_p384.native: p384/unopt/bignum_montmul_p384_base.o
@@ -577,8 +587,7 @@ p384/p384_jscalarmul_alt.native: \
     p384/bignum_inv_p384.native p384/bignum_mul_p384_alt.native
 p384/p384_jscalarmulbase.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
     p384/p384_jdouble.native
-p384/p384_jscalarmulbase_alt.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
-    p384/p384_jdouble_alt.native
+p384/p384_jscalarmulbase_alt.native: $(P384_COMB4_PROOF_UTILS)
 p384/p384_jscalarmuldouble_VARIABLE_TIME.native: \
     p384/p384_jadd.native p384/p384_jdouble.native p384/p384_jmixadd.native \
     p384/bignum_inv_p384.native p384/bignum_mul_p384.native
