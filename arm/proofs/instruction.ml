@@ -977,6 +977,27 @@ let arm_CLZ = define
  `arm_CLZ Rd Rn =
         \s. (Rd := (word(word_clz (read Rn s:N word)):N word)) s`;;
 
+let arm_CMEQ_VEC = define
+ `arm_CMEQ_VEC Rd Rn Rm esize datasize =
+    \s:armstate.
+        let n = read Rn s in
+        let m = read Rm s in
+        if datasize = 128 then
+          let d:(128)word =
+            if esize = 64 then simd2 (masking (=)) n m
+            else if esize = 32 then simd4 (masking (=)) n m
+            else if esize = 16 then simd8 (masking (=)) n m
+            else simd16 (masking (=)) n m in
+          (Rd := d) s
+        else
+          let n:(64)word = word_subword n (0,64) in
+          let m:(64)word = word_subword m (0,64) in
+          let d:(64)word =
+            if esize = 32 then simd2 (masking (=)) n m
+            else if esize = 16 then simd4 (masking (=)) n m
+            else simd8 (masking (=)) n m in
+          (Rd := word_zx d:(128)word) s`;;
+
 let arm_CMHI_VEC = define
  `arm_CMHI_VEC Rd Rn Rm esize datasize =
     \s:armstate.
@@ -1531,6 +1552,31 @@ let arm_SSHR_VEC = define
             if esize = 32 then usimd2 (\x. word_ishr x amt) n
             else if esize = 16 then usimd4 (\x. word_ishr x amt) n
             else usimd8 (\x. word_ishr x amt) n in
+          (Rd := word_zx d:(128)word) s`;;
+
+let arm_SSRA_VEC = define
+ `arm_SSRA_VEC Rd Rn shift esize datasize =
+    \s. let n:(128)word = read Rn s in
+        let n:(128)word =
+          if esize = 64 then usimd2 (\x. word_ishr x shift) n
+          else if esize = 32 then usimd4 (\x. word_ishr x shift) n
+          else if esize = 16 then usimd8 (\x. word_ishr x shift) n
+          else usimd16 (\x. word_ishr x shift) n in
+        let d:(128)word = read Rd s in
+        if datasize = 128 then
+          let d:(128)word =
+            if esize = 64 then simd2 word_add d n
+            else if esize = 32 then simd4 word_add d n
+            else if esize = 16 then simd8 word_add d n
+            else simd16 word_add d n in
+          (Rd := d) s
+        else // datasize = 64
+          let n:(64)word = word_subword n (0,64):(64)word in
+          let d:(64)word = word_subword d (0,64):(64)word in
+          let d:(64)word =
+            if esize = 32 then simd2 word_add d n
+            else if esize = 16 then simd4 word_add d n
+            else simd8 word_add d n in
           (Rd := word_zx d:(128)word) s`;;
 
 (* SLI (vector) *)
@@ -4094,6 +4140,7 @@ let EXPAND_SIMD_RULE =
 
 let arm_ADD_VEC_ALT =    EXPAND_SIMD_RULE arm_ADD_VEC;;
 let arm_ABS_VEC_ALT =    EXPAND_SIMD_RULE arm_ABS_VEC;;
+let arm_CMEQ_VEC_ALT =   EXPAND_SIMD_RULE arm_CMEQ_VEC;;
 let arm_CMGE_VEC_ALT =   EXPAND_SIMD_RULE arm_CMGE_VEC;;
 let arm_CMGT_VEC_ALT =   EXPAND_SIMD_RULE arm_CMGT_VEC;;
 let arm_CMHI_VEC_ALT =   EXPAND_SIMD_RULE arm_CMHI_VEC;;
@@ -4111,6 +4158,7 @@ let arm_REV64_VEC_ALT =  EXPAND_SIMD_RULE arm_REV64_VEC;;
 let arm_REV32_VEC_ALT =  EXPAND_SIMD_RULE arm_REV32_VEC;;
 let arm_SHL_VEC_ALT =    EXPAND_SIMD_RULE arm_SHL_VEC;;
 let arm_SSHR_VEC_ALT =   EXPAND_SIMD_RULE arm_SSHR_VEC;;
+let arm_SSRA_VEC_ALT =   EXPAND_SIMD_RULE arm_SSRA_VEC;;
 let arm_SHRN_ALT =       EXPAND_SIMD_RULE arm_SHRN;;
 let arm_SHRN2_ALT =      EXPAND_SIMD_RULE arm_SHRN2;;
 (* Unfold the per-lane helpers for symbolic execution and cosimulation. *)
@@ -4285,7 +4333,7 @@ let ARM_OPERATION_CLAUSES =
        arm_B; arm_BCAX; arm_BFM; arm_BIC; arm_BIC_VEC; arm_BICS; arm_BIF; arm_BIT;
        arm_BL; arm_BL_ABSOLUTE; arm_Bcond;
        arm_CBNZ_ALT; arm_CBZ_ALT; arm_CCMN; arm_CCMP; arm_CLZ;
-       arm_CMGE_VEC_ALT; arm_CMGT_VEC_ALT; arm_CMHI_VEC_ALT; arm_CMLE_VEC_ZERO_ALT; arm_CNT_ALT;
+       arm_CMEQ_VEC_ALT; arm_CMGE_VEC_ALT; arm_CMGT_VEC_ALT; arm_CMHI_VEC_ALT; arm_CMLE_VEC_ZERO_ALT; arm_CNT_ALT;
        arm_CSEL; arm_CSINC; arm_CSINV; arm_CSNEG;
        arm_DUP_ELEM_ALT; arm_DUP_ELEM_SCALAR; arm_DUP_GEN_ALT;
        arm_EON; arm_EOR; arm_EOR_VEC; arm_EOR3; arm_EXT; arm_EXTR;
@@ -4306,7 +4354,7 @@ let ARM_OPERATION_CLAUSES =
        arm_SADDW_ALT; arm_SADDW2_ALT;
        arm_SBC; arm_SBCS_ALT; arm_SBFM; arm_SHL_VEC_ALT; arm_SHRN_ALT; arm_SHRN2_ALT;
        arm_SRSHR_VEC_ALT;
-       arm_SSHR_VEC_ALT;
+       arm_SSHR_VEC_ALT; arm_SSRA_VEC_ALT;
        arm_SLI_VEC_ALT; arm_SRI_VEC_ALT;
        arm_SMAX_VEC_ALT;
        arm_SMLAL_VEC_ALT; arm_SMLAL2_VEC_ALT;

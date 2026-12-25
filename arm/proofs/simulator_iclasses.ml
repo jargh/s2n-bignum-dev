@@ -195,6 +195,9 @@ let iclasses =
   (*** CMGT, vector, register, signed ***)
   "0x001110xx1xxxxx001101xxxxxxxxxx";
 
+  (*** CMEQ, vector, register ***)
+  "0x101110xx1xxxxx100011xxxxxxxxxx";
+
   (*** CMHI, vector ***)
   "0x101110xx1xxxxx001101xxxxxxxxxx";
 
@@ -425,6 +428,9 @@ let iclasses =
   (*** SMLAL / SMLAL2 (by element) ***)
   "0x001111xxxxxxxx0010x0xxxxxxxxxx";
 
+  (*** SMULL / SMULL2 (by element) ***)
+  "0x001111xxxxxxxx1010x0xxxxxxxxxx";
+
   (*** UMULL / UMULL2 (by element) ***)
   "0x101111xxxxxxxx1010x0xxxxxxxxxx";
 
@@ -466,6 +472,15 @@ let iclasses =
   "0x001111001xxxxx000001xxxxxxxxxx";
   "0x0011110001xxxx000001xxxxxxxxxx";
   "0x00111100001xxx000001xxxxxxxxxx";
+
+  (*** SSRA (make sure immh is nonzero) ***)
+  "0100111101xxxxxx000101xxxxxxxxxx"; (* q=1 *)
+  "01001111001xxxxx000101xxxxxxxxxx"; (* q=1 *)
+  "010011110001xxxx000101xxxxxxxxxx"; (* q=1 *)
+  "0100111100001xxx000101xxxxxxxxxx"; (* q=1 *)
+  "00001111001xxxxx000101xxxxxxxxxx"; (* q=0 *)
+  "000011110001xxxx000101xxxxxxxxxx"; (* q=0 *)
+  "0000111100001xxx000101xxxxxxxxxx"; (* q=0 *)
 
   (*** SLI (vector) ***)
   "0x10111101xxxxxx010101xxxxxxxxxx"; (* immh!=0 *)

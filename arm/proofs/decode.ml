@@ -707,6 +707,13 @@ let decode = new_definition `!w:int32. decode w =
     let datasize = if q then 128 else 64 in
     SOME (arm_CMGT_VEC (QREG' Rd) (QREG' Rn) (QREG' Rm) esize datasize)
 
+  | [0:1; q; 0b101110:6; size:2; 1:1; Rm:5; 0b100011:6; Rn:5; Rd:5] ->
+    // CMEQ (vector, register)
+    if size = word 0b11 /\ ~q then NONE else
+    let esize = 8 * 2 EXP val size in
+    let datasize = if q then 128 else 64 in
+    SOME (arm_CMEQ_VEC (QREG' Rd) (QREG' Rn) (QREG' Rm) esize datasize)
+
   | [0:1; q; 0b101110:6; size:2; 1:1; Rm:5; 0b001101:6; Rn:5; Rd:5] ->
     // CMHI (vector, register, unsigned)
     if size = word 0b11 /\ ~q then NONE else
@@ -1217,6 +1224,18 @@ let decode = new_definition `!w:int32. decode w =
     else
       SOME (arm_SMLAL_VEC (QREG' Rd) (QREG' Rn) (QLANE Rm esize ix) esize)
 
+  | [0:1; q; 0b001111:6; sz:2; L:1; M:1; R:4; 0b1010:4; H:1; 0:1; Rn:5; Rd:5] ->
+    // SMULL / SMULL2 (by element): signed widening multiply-long.
+    if sz = word 0b00 \/ sz = word 0b11 then NONE else // "UNDEFINED"
+    let ix = if sz = word 0b01 then 4 * val H + 2 * val L + val M
+             else 2 * val H + val L in
+    let Rm = if sz = word 0b01 then word_zx R else word_join M R in
+    let esize = 8 * 2 EXP val sz in
+    if q then
+      SOME (arm_SMULL2_VEC (QREG' Rd) (QREG' Rn) (QLANE Rm esize ix) esize)
+    else
+      SOME (arm_SMULL_VEC (QREG' Rd) (QREG' Rn) (QLANE Rm esize ix) esize)
+
   | [0:1; q; 0b101111:6; sz:2; L:1; M:1; R:4; 0b1010:4; H:1; 0:1; Rn:5; Rd:5] ->
     // UMULL / UMULL2 (by element): unsigned widening multiply-long.
     if sz = word 0b00 \/ sz = word 0b11 then NONE else // "UNDEFINED"
@@ -1278,7 +1297,7 @@ let decode = new_definition `!w:int32. decode w =
       SOME (arm_SSHR_VEC (QREG' Rd) (QREG' Rn) amt esize datasize)
 
   | [0:1; q; 0b0011110:7; immh:4; immb:3; 0b000101:6; Rn:5; Rd:5] ->
-    // ORR immediate 32-bit (op=0, cmode=0001) when immh=0
+    // ORR immediate 32-bit (op=0, cmode=0001) when immh=0, else SSRA
     if immh = (word 0b0: (4)word) then
       let abc = immb in
       let defgh = Rn in
@@ -1288,7 +1307,13 @@ let decode = new_definition `!w:int32. decode w =
       let datasize = if q then 128 else 64 in
       let imm2 = if q then word_duplicate imm64 else word_zx imm64 in
       SOME (arm_ORR_VEC (QREG' Rd) (QREG' Rd) (rvalue imm2) datasize)
-    else NONE
+    else if bit 3 immh /\ ~q then NONE // "UNDEFINED"
+    else
+      // SSRA (vector): signed shift right and accumulate
+      let esize = 8 * 2 EXP (3 - word_clz immh) in
+      let datasize = if q then 128 else 64 in
+      let shift = (esize * 2) - val(word_join immh immb:(7)word) in
+      SOME (arm_SSRA_VEC (QREG' Rd) (QREG' Rn) shift esize datasize)
 
   | [0:1; q; 0:1; 0b011110:6; 0b0000:4; abc:3; 0b0100:4; 0b01:2; defgh:5; Rd:5] ->
     // MOVI (op=0, cmode=0100, 32-bit element with LSL #16)
