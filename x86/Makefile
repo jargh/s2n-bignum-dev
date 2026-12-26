@@ -546,6 +546,12 @@ proofs/subroutine_signatures.ml: ../include/s2n-bignum.h ; cd .. && python3 tool
 P384_SCALARMULBASE_PROOF_UTILS = proofs/utils/p384_scalarmulbase_common.ml \
                                  ../common/p384_signed_comb.ml
 
+# The four-table comb proof p384_jscalarmulbase uses the comb mathematics
+# in x86/proofs/utils/p384_comb4_common.ml (a copy of the machine-independent
+# parts of the ARM proof of p384_jscalarmulbase_alt).
+P384_COMB4_PROOF_UTILS = proofs/utils/p384_comb4_common.ml \
+                         ../common/p384_signed_comb.ml
+
 # The four P-384 double scalar multiplication proofs share the proofs in
 # x86/proofs/utils/p384_scalarmuldouble_common.ml and, with the ARM ones,
 # those in common/p384_scalarmuldouble.ml, which uses
@@ -589,7 +595,10 @@ p384/p384_jscalarmul_alt.native: \
     p384/p384_jadd_alt.native p384/p384_jdouble_alt.native p384/p384_jmixadd_alt.native \
     p384/bignum_inv_p384_alt.native p384/bignum_mul_p384_alt.native
 p384/p384_jscalarmulbase.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
-    p384/bignum_mul_p384.native p384/bignum_sqr_p384.native
+    $(P384_COMB4_PROOF_UTILS) \
+    p384/bignum_add_p384.native p384/bignum_half_p384.native \
+    p384/bignum_mul_p384.native p384/bignum_sqr_p384.native \
+    p384/bignum_sub_p384.native
 p384/p384_jscalarmulbase_alt.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
     p384/bignum_mul_p384_alt.native p384/bignum_sqr_p384_alt.native
 p384/p384_jscalarmuldouble_VARIABLE_TIME.native: \
