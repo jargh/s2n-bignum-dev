@@ -599,8 +599,8 @@ p384/p384_jscalarmuldouble_VARIABLE_TIME.native: \
     p384/p384_jadd.native p384/p384_jdouble.native p384/p384_jmixadd.native \
     p384/bignum_inv_p384.native p384/bignum_mul_p384.native
 p384/p384_jscalarmuldouble_VARIABLE_TIME_alt.native: \
-    p384/p384_jadd_alt.native p384/p384_jdouble_alt.native p384/p384_jmixadd_alt.native \
-    p384/bignum_inv_p384.native p384/bignum_mul_p384_alt.native
+    p384/p384_jscalarmul_alt.native p384/p384_jscalarmulbase_alt.native \
+    p384/p384_jadd_alt.native p384/bignum_mul_p384_alt.native
 p384/p384_montjadd.native: p384/unopt/p384_montjadd.o p384/bignum_montsqr_p384.native p384/bignum_montmul_p384.native p384/bignum_sub_p384.native
 p384/p384_montjadd_alt.native: p384/bignum_montsqr_p384_alt.native p384/bignum_montmul_p384_alt.native
 p384/p384_montjdouble.native: p384/unopt/p384_montjdouble.o p384/bignum_montsqr_p384.native p384/bignum_montmul_p384.native p384/bignum_sub_p384.native p384/bignum_add_p384.native
@@ -630,13 +630,12 @@ p521/p521_jscalarmul_alt.native: p521/bignum_mod_n521_9.native
 sm2/sm2_montjscalarmul.native: sm2/sm2_montjadd.native sm2/sm2_montjdouble.native
 sm2/sm2_montjscalarmul_alt.native: sm2/sm2_montjadd_alt.native sm2/sm2_montjdouble_alt.native
 
-# The P-384 double scalar multiplications share the proofs in
+# Three of the P-384 double scalar multiplications share the proofs in
 # arm/proofs/utils/p384_scalarmuldouble_common.ml and
 # common/p384_scalarmuldouble.ml, which loads common/p384_signed_comb.ml.
 P384_DMUL_UTILS = proofs/utils/p384_scalarmuldouble_common.ml \
                   ../common/p384_scalarmuldouble.ml ../common/p384_signed_comb.ml
 p384/p384_jscalarmuldouble_VARIABLE_TIME.native: $(P384_DMUL_UTILS)
-p384/p384_jscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
 p384/p384_montjscalarmuldouble_VARIABLE_TIME.native: $(P384_DMUL_UTILS)
 p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
 
