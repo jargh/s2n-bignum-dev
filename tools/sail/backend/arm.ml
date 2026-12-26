@@ -402,8 +402,10 @@ let vector_abs =
     (fun width element -> lane_arguments width element @ [unsigned "n"; boolean false])
 
 (* Signed greater-than/greater-or-equal and unsigned higher-than compare two
-   vectors; the row fixes equality and unsigned selectors. CMLE-zero uses
-   the separate unary body with CompareOp_LE, not a synthetic zero register. *)
+   vectors; the row fixes equality and unsigned selectors. CMEQ (register)
+   calls the bitwise body that it shares with CMTST, with and_test false
+   selecting lane equality. CMLE-zero uses the separate unary body with
+   CompareOp_LE, not a synthetic zero register. *)
 let vector_compare =
   vector_binary "vector-compare" ["CMGT_VEC"; "CMGE_VEC"; "CMHI_VEC"]
     "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_int_sisd"
@@ -411,6 +413,11 @@ let vector_compare =
       [boolean (operation = "CMGE_VEC"); unsigned "d"; number width;
        number (width / element); number element; unsigned "m"; unsigned "n";
        boolean (operation = "CMHI_VEC")]) @
+  vector_binary "vector-compare" ["CMEQ_VEC"]
+    "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd"
+    (fun _ width element ->
+      [boolean false; unsigned "d"; number width; number (width / element);
+       number element; unsigned "m"; unsigned "n"]) @
   vector_forms vector_geometries "vector-compare" "CMLE_VEC_ZERO" (gprs ["d"; "n"])
     "execute_aarch64_instrs_vector_arithmetic_unary_cmp_int_bulk_sisd"
     (fun width element ->
@@ -650,7 +657,8 @@ let vector_right_shift =
          plus (unsigned "amount") (number 1); boolean is_unsigned]
     ) vector_geometries
   ) ["USHR_VEC", false, false, true; "SSHR_VEC", false, false, false;
-     "SRSHR_VEC", false, true, false; "USRA_VEC", true, false, true]
+     "SRSHR_VEC", false, true, false; "USRA_VEC", true, false, true;
+     "SSRA_VEC", true, false, false]
 
 (* SLI uses shifts 0..element-1; SRI uses 1..element via the same +1 convention.
    Separate left/right upstream bodies supply insertion into the destination. *)
@@ -737,9 +745,9 @@ let vector_multiply =
   ) ["MUL_VEC", false, false; "MLA_VEC", true, false; "MLS_VEC", true, true]
 
 (* Signed/unsigned widening products take 64-bit source halves and produce
-   Q128. part selects lower/upper lanes; unsigned forms additionally have
-   indexed 16-/32-bit versions. Adjust only their export names to reflect
-   the 128-bit result: the constructed source call retains its 64-bit width. *)
+   Q128. part selects lower/upper lanes; every form also has indexed
+   16-/32-bit versions. Adjust only their export names to reflect the
+   128-bit result: the constructed source call retains its 64-bit width. *)
 let vector_multiply_long =
   List.concat_map (fun (operation, part, is_unsigned) ->
     List.map (fun element ->
@@ -748,16 +756,15 @@ let vector_multiply_long =
         [unsigned "d"; number 64; number (64 / element); number element;
          unsigned "m"; unsigned "n"; number part; boolean is_unsigned]
     ) [8; 16; 32] @
-    (if not is_unsigned then [] else
-      List.concat_map (fun element ->
-        List.map (fun high ->
-          let e = indexed_multiply "vector-multiply-long" operation 64 element
-            "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long"
-            [number part; boolean true] high in
-          {e with name = vector_name operation 128 element ^
-             if high then "_HI" else "_LO"}
-        ) [false; true]
-      ) [16; 32])
+    List.concat_map (fun element ->
+      List.map (fun high ->
+        let e = indexed_multiply "vector-multiply-long" operation 64 element
+          "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long"
+          [number part; boolean is_unsigned] high in
+        {e with name = vector_name operation 128 element ^
+           if high then "_HI" else "_LO"}
+      ) [false; true]
+    ) [16; 32]
   ) ["SMULL_VEC", 0, false; "SMULL2_VEC", 1, false;
      "UMULL_VEC", 0, true; "UMULL2_VEC", 1, true]
 
