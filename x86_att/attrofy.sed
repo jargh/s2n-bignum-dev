@@ -120,6 +120,10 @@ s/([[(,.;: ])([xyz]mm[0-9]*)/\1\%\2/g
 # This must run before the generic "BYTE PTR" strip below.
 s/^(([a-z_0-9]+\:)* +)movzx( +)BYTE PTR /\1movzbl\3/
 
+# A byte complement in memory, "not BYTE PTR mem" -> "notb mem", likewise
+# before the generic "BYTE PTR" strip (else it would become "notq").
+s/^(([a-z_0-9]+\:)* +)not( +)(BYTE PTR|byte ptr) /\1notb\3/
+
 s/YMMWORD PTR//g
 s/ymmword ptr//g
 s/XMMWORD PTR//g
