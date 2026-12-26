@@ -419,14 +419,14 @@ let p384_wrap_lemma = prove
   REWRITE_TAC[BITVAL_CLAUSES] THEN REAL_ARITH_TAC);;
 
 (* ------------------------------------------------------------------------- *)
-(* The proof of the reduction, shared (verbatim) by bignum_mul_p384,         *)
-(* bignum_sqr_p384, bignum_mul_p384_alt and bignum_sqr_p384_alt, whose       *)
-(* reduction code is identical. It starts in a state just after step n0,     *)
-(* where the goal's postcondition is about (l + 2^384 * h) MOD p_384 for the *)
-(* 12-word product with the lists of low words ls and high words hs, the     *)
-(* high words being in R8..R13 and the low words in the scratch area. The    *)
-(* script below is written for n0 = 126; the step-numbered variables and the *)
-(* product words are instantiated by P384_REDUCE_INST.                       *)
+(* The proof of the reduction, shared (verbatim) by bignum_mul_p384_alt and  *)
+(* bignum_sqr_p384_alt, whose reduction code is identical. It starts in a    *)
+(* state just after step n0, where the goal's postcondition is about         *)
+(* (l + 2^384 * h) MOD p_384 for the 12-word product with the lists of low   *)
+(* words ls and high words hs, the high words being in R8..R13 and the low   *)
+(* words in the scratch area. The script below is written for n0 = 126; the  *)
+(* step-numbered variables and the product words are instantiated by         *)
+(* P384_REDUCE_INST.                                                         *)
 (* ------------------------------------------------------------------------- *)
 
 let p384_stepname s =

@@ -1470,96 +1470,85 @@ Lp384_jscalarmul_p384_jadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp], r15
-        mov     [rsp+0x8], rax
-        mov     [rsp+0x10], rbx
-        mov     [rsp+0x18], rcx
-        mov     [rsp+0x20], rdx
-        mov     [rsp+0x28], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp], r11
+        mov     [rsp+0x8], r12
+        mov     [rsp+0x10], r13
+        mov     [rsp+0x18], rbx
+        mov     [rsp+0x20], rcx
+        mov     [rsp+0x28], rdx
         mov     rsi, [rsp+0x150]
         mov     rdx, [rsi+0x60]
         mulx    rbp, rbx, [rsi+0x68]
@@ -1655,96 +1644,85 @@ Lp384_jscalarmul_p384_jadd:
         mov     eax, 0x0
         adcx    r13, rax
         adox    r13, rax
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x30], r15
-        mov     [rsp+0x38], rax
-        mov     [rsp+0x40], rbx
-        mov     [rsp+0x48], rcx
-        mov     [rsp+0x50], rdx
-        mov     [rsp+0x58], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x30], r11
+        mov     [rsp+0x38], r12
+        mov     [rsp+0x40], r13
+        mov     [rsp+0x48], rbx
+        mov     [rsp+0x50], rcx
+        mov     [rsp+0x58], rdx
         mov     rsi, [rsp+0x150]
         mov     rcx, [rsp+0x158]
         mov     rdx, [rsi+0x30]
@@ -1872,96 +1850,85 @@ Lp384_jscalarmul_p384_jadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x60], r15
-        mov     [rsp+0x68], rax
-        mov     [rsp+0x70], rbx
-        mov     [rsp+0x78], rcx
-        mov     [rsp+0x80], rdx
-        mov     [rsp+0x88], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x60], r11
+        mov     [rsp+0x68], r12
+        mov     [rsp+0x70], r13
+        mov     [rsp+0x78], rbx
+        mov     [rsp+0x80], rcx
+        mov     [rsp+0x88], rdx
         mov     rsi, [rsp+0x158]
         mov     rdx, [rsi+0x60]
         mulx    rbp, rbx, [rsi+0x68]
@@ -2057,96 +2024,85 @@ Lp384_jscalarmul_p384_jadd:
         mov     eax, 0x0
         adcx    r13, rax
         adox    r13, rax
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x90], r15
-        mov     [rsp+0x98], rax
-        mov     [rsp+0xa0], rbx
-        mov     [rsp+0xa8], rcx
-        mov     [rsp+0xb0], rdx
-        mov     [rsp+0xb8], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x90], r11
+        mov     [rsp+0x98], r12
+        mov     [rsp+0xa0], r13
+        mov     [rsp+0xa8], rbx
+        mov     [rsp+0xb0], rcx
+        mov     [rsp+0xb8], rdx
         mov     rcx, [rsp+0x158]
         mov     rdx, [rcx]
         xor     ebp, ebp
@@ -2273,96 +2229,85 @@ Lp384_jscalarmul_p384_jadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0xc0], r15
-        mov     [rsp+0xc8], rax
-        mov     [rsp+0xd0], rbx
-        mov     [rsp+0xd8], rcx
-        mov     [rsp+0xe0], rdx
-        mov     [rsp+0xe8], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0xc0], r11
+        mov     [rsp+0xc8], r12
+        mov     [rsp+0xd0], r13
+        mov     [rsp+0xd8], rbx
+        mov     [rsp+0xe0], rcx
+        mov     [rsp+0xe8], rdx
         mov     rsi, [rsp+0x150]
         mov     rdx, [rsi]
         xor     ebp, ebp
@@ -2489,96 +2434,85 @@ Lp384_jscalarmul_p384_jadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0xf0], r15
-        mov     [rsp+0xf8], rax
-        mov     [rsp+0x100], rbx
-        mov     [rsp+0x108], rcx
-        mov     [rsp+0x110], rdx
-        mov     [rsp+0x118], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0xf0], r11
+        mov     [rsp+0xf8], r12
+        mov     [rsp+0x100], r13
+        mov     [rsp+0x108], rbx
+        mov     [rsp+0x110], rcx
+        mov     [rsp+0x118], rdx
         mov     rdx, [rsp+0x60]
         xor     ebp, ebp
         mulx    r9, r8, [rsp+0x90]
@@ -2704,96 +2638,85 @@ Lp384_jscalarmul_p384_jadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x60], r15
-        mov     [rsp+0x68], rax
-        mov     [rsp+0x70], rbx
-        mov     [rsp+0x78], rcx
-        mov     [rsp+0x80], rdx
-        mov     [rsp+0x88], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x60], r11
+        mov     [rsp+0x68], r12
+        mov     [rsp+0x70], r13
+        mov     [rsp+0x78], rbx
+        mov     [rsp+0x80], rcx
+        mov     [rsp+0x88], rdx
         mov     rax, [rsp+0xc0]
         sub     rax, [rsp+0xf0]
         mov     rdx, [rsp+0xc8]
@@ -2951,96 +2874,85 @@ Lp384_jscalarmul_p384_jadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp], r15
-        mov     [rsp+0x8], rax
-        mov     [rsp+0x10], rbx
-        mov     [rsp+0x18], rcx
-        mov     [rsp+0x20], rdx
-        mov     [rsp+0x28], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp], r11
+        mov     [rsp+0x8], r12
+        mov     [rsp+0x10], r13
+        mov     [rsp+0x18], rbx
+        mov     [rsp+0x20], rcx
+        mov     [rsp+0x28], rdx
         mov     rax, [rsp]
         sub     rax, [rsp+0x60]
         mov     rdx, [rsp+0x8]
@@ -3167,96 +3079,85 @@ Lp384_jscalarmul_p384_jadd:
         mov     eax, 0x0
         adcx    r13, rax
         adox    r13, rax
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x30], r15
-        mov     [rsp+0x38], rax
-        mov     [rsp+0x40], rbx
-        mov     [rsp+0x48], rcx
-        mov     [rsp+0x50], rdx
-        mov     [rsp+0x58], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x30], r11
+        mov     [rsp+0x38], r12
+        mov     [rsp+0x40], r13
+        mov     [rsp+0x48], rbx
+        mov     [rsp+0x50], rcx
+        mov     [rsp+0x58], rdx
         mov     rdx, [rsp]
         mulx    rbp, rbx, [rsp+0x8]
         mulx    r15, r14, [rsp+0x18]
@@ -3351,96 +3252,85 @@ Lp384_jscalarmul_p384_jadd:
         mov     eax, 0x0
         adcx    r13, rax
         adox    r13, rax
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x120], r15
-        mov     [rsp+0x128], rax
-        mov     [rsp+0x130], rbx
-        mov     [rsp+0x138], rcx
-        mov     [rsp+0x140], rdx
-        mov     [rsp+0x148], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x120], r11
+        mov     [rsp+0x128], r12
+        mov     [rsp+0x130], r13
+        mov     [rsp+0x138], rbx
+        mov     [rsp+0x140], rcx
+        mov     [rsp+0x148], rdx
         mov     rdx, [rsp+0xf0]
         xor     ebp, ebp
         mulx    r9, r8, [rsp+0x30]
@@ -3566,96 +3456,85 @@ Lp384_jscalarmul_p384_jadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0xf0], r15
-        mov     [rsp+0xf8], rax
-        mov     [rsp+0x100], rbx
-        mov     [rsp+0x108], rcx
-        mov     [rsp+0x110], rdx
-        mov     [rsp+0x118], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0xf0], r11
+        mov     [rsp+0xf8], r12
+        mov     [rsp+0x100], r13
+        mov     [rsp+0x108], rbx
+        mov     [rsp+0x110], rcx
+        mov     [rsp+0x118], rdx
         mov     rdx, [rsp+0xc0]
         xor     ebp, ebp
         mulx    r9, r8, [rsp+0x30]
@@ -3781,96 +3660,85 @@ Lp384_jscalarmul_p384_jadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x30], r15
-        mov     [rsp+0x38], rax
-        mov     [rsp+0x40], rbx
-        mov     [rsp+0x48], rcx
-        mov     [rsp+0x50], rdx
-        mov     [rsp+0x58], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x30], r11
+        mov     [rsp+0x38], r12
+        mov     [rsp+0x40], r13
+        mov     [rsp+0x48], rbx
+        mov     [rsp+0x50], rcx
+        mov     [rsp+0x58], rdx
         mov     rax, [rsp+0x120]
         sub     rax, [rsp+0xf0]
         mov     rdx, [rsp+0x128]
@@ -4093,96 +3961,85 @@ Lp384_jscalarmul_p384_jadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x90], r15
-        mov     [rsp+0x98], rax
-        mov     [rsp+0xa0], rbx
-        mov     [rsp+0xa8], rcx
-        mov     [rsp+0xb0], rdx
-        mov     [rsp+0xb8], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x90], r11
+        mov     [rsp+0x98], r12
+        mov     [rsp+0xa0], r13
+        mov     [rsp+0xa8], rbx
+        mov     [rsp+0xb0], rcx
+        mov     [rsp+0xb8], rdx
         mov     rax, [rsp+0xf0]
         sub     rax, [rsp+0x120]
         mov     rdx, [rsp+0xf8]
@@ -4340,96 +4197,85 @@ Lp384_jscalarmul_p384_jadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0xc0], r15
-        mov     [rsp+0xc8], rax
-        mov     [rsp+0xd0], rbx
-        mov     [rsp+0xd8], rcx
-        mov     [rsp+0xe0], rdx
-        mov     [rsp+0xe8], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0xc0], r11
+        mov     [rsp+0xc8], r12
+        mov     [rsp+0xd0], r13
+        mov     [rsp+0xd8], rbx
+        mov     [rsp+0xe0], rcx
+        mov     [rsp+0xe8], rdx
         mov     rdx, [rsp+0xf0]
         xor     ebp, ebp
         mulx    r9, r8, [rsp]
@@ -4555,96 +4401,85 @@ Lp384_jscalarmul_p384_jadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0xf0], r15
-        mov     [rsp+0xf8], rax
-        mov     [rsp+0x100], rbx
-        mov     [rsp+0x108], rcx
-        mov     [rsp+0x110], rdx
-        mov     [rsp+0x118], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0xf0], r11
+        mov     [rsp+0xf8], r12
+        mov     [rsp+0x100], r13
+        mov     [rsp+0x108], rbx
+        mov     [rsp+0x110], rcx
+        mov     [rsp+0x118], rdx
         mov     rcx, [rsp+0x158]
         mov     rdx, [rcx+0x60]
         xor     ebp, ebp
@@ -4771,96 +4606,85 @@ Lp384_jscalarmul_p384_jadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x178]
+        mov     rcx, [rsp+0x180]
+        mov     rdx, [rsp+0x188]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x160]
-        adc     rax, [rsp+0x168]
-        adc     rbx, [rsp+0x170]
-        adc     rcx, [rsp+0x178]
-        adc     rdx, [rsp+0x180]
-        adc     rbp, [rsp+0x188]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x90], r15
-        mov     [rsp+0x98], rax
-        mov     [rsp+0xa0], rbx
-        mov     [rsp+0xa8], rcx
-        mov     [rsp+0xb0], rdx
-        mov     [rsp+0xb8], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x160]
+        mov     r12, [rsp+0x168]
+        mov     r13, [rsp+0x170]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x90], r11
+        mov     [rsp+0x98], r12
+        mov     [rsp+0xa0], r13
+        mov     [rsp+0xa8], rbx
+        mov     [rsp+0xb0], rcx
+        mov     [rsp+0xb8], rdx
         mov     rax, [rsp+0xf0]
         sub     rax, [rsp+0xc0]
         mov     rdx, [rsp+0xf8]
@@ -5161,96 +4985,85 @@ Lp384_jscalarmul_p384_jdouble:
         mov     eax, 0x0
         adcx    r13, rax
         adox    r13, rax
-        mov     rax, r8
+        mov     rbx, [rsp+0x140]
+        mov     rcx, [rsp+0x148]
+        mov     rdx, [rsp+0x150]
+        xor     ebp, ebp
+        mov     edi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rdi, r13
-        shld    rdi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rdi
-        sbb     rdi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x128]
-        adc     rax, [rsp+0x130]
-        adc     rbx, [rsp+0x138]
-        adc     rcx, [rsp+0x140]
-        adc     rdx, [rsp+0x148]
-        adc     rbp, [rsp+0x150]
-        adc     rdi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rdi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rdi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rdi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rdi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rdi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rdi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x30], r15
-        mov     [rsp+0x38], rax
-        mov     [rsp+0x40], rbx
-        mov     [rsp+0x48], rcx
-        mov     [rsp+0x50], rdx
-        mov     [rsp+0x58], rbp
+        add     r12, r11
+        adc     r13, rdi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rdi, rbp
+        mov     r11, [rsp+0x128]
+        mov     r12, [rsp+0x130]
+        mov     r13, [rsp+0x138]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rdi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x30], r11
+        mov     [rsp+0x38], r12
+        mov     [rsp+0x40], r13
+        mov     [rsp+0x48], rbx
+        mov     [rsp+0x50], rcx
+        mov     [rsp+0x58], rdx
         mov     rax, [rsi]
         add     rax, [rsp+0x30]
         mov     rcx, [rsi+0x8]
@@ -5408,96 +5221,85 @@ Lp384_jscalarmul_p384_jdouble:
         mov     eax, 0x0
         adcx    r13, rax
         adox    r13, rax
-        mov     rax, r8
+        mov     rbx, [rsp+0x140]
+        mov     rcx, [rsp+0x148]
+        mov     rdx, [rsp+0x150]
+        xor     ebp, ebp
+        mov     edi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rdi, r13
-        shld    rdi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rdi
-        sbb     rdi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x128]
-        adc     rax, [rsp+0x130]
-        adc     rbx, [rsp+0x138]
-        adc     rcx, [rsp+0x140]
-        adc     rdx, [rsp+0x148]
-        adc     rbp, [rsp+0x150]
-        adc     rdi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rdi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rdi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rdi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rdi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rdi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rdi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0xc0], r15
-        mov     [rsp+0xc8], rax
-        mov     [rsp+0xd0], rbx
-        mov     [rsp+0xd8], rcx
-        mov     [rsp+0xe0], rdx
-        mov     [rsp+0xe8], rbp
+        add     r12, r11
+        adc     r13, rdi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rdi, rbp
+        mov     r11, [rsp+0x128]
+        mov     r12, [rsp+0x130]
+        mov     r13, [rsp+0x138]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rdi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0xc0], r11
+        mov     [rsp+0xc8], r12
+        mov     [rsp+0xd0], r13
+        mov     [rsp+0xd8], rbx
+        mov     [rsp+0xe0], rcx
+        mov     [rsp+0xe8], rdx
         mov     rdx, [rsp+0x90]
         xor     ebp, ebp
         mulx    r9, r8, [rsp+0x60]
@@ -5623,96 +5425,85 @@ Lp384_jscalarmul_p384_jdouble:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x140]
+        mov     rcx, [rsp+0x148]
+        mov     rdx, [rsp+0x150]
+        xor     ebp, ebp
+        mov     edi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rdi, r13
-        shld    rdi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rdi
-        sbb     rdi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x128]
-        adc     rax, [rsp+0x130]
-        adc     rbx, [rsp+0x138]
-        adc     rcx, [rsp+0x140]
-        adc     rdx, [rsp+0x148]
-        adc     rbp, [rsp+0x150]
-        adc     rdi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rdi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rdi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rdi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rdi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rdi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rdi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x60], r15
-        mov     [rsp+0x68], rax
-        mov     [rsp+0x70], rbx
-        mov     [rsp+0x78], rcx
-        mov     [rsp+0x80], rdx
-        mov     [rsp+0x88], rbp
+        add     r12, r11
+        adc     r13, rdi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rdi, rbp
+        mov     r11, [rsp+0x128]
+        mov     r12, [rsp+0x130]
+        mov     r13, [rsp+0x138]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rdi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x60], r11
+        mov     [rsp+0x68], r12
+        mov     [rsp+0x70], r13
+        mov     [rsp+0x78], rbx
+        mov     [rsp+0x80], rcx
+        mov     [rsp+0x88], rdx
         mov     rdx, [rsp+0xc0]
         xor     ebp, ebp
         mulx    r9, r8, [rsi]
@@ -5838,96 +5629,85 @@ Lp384_jscalarmul_p384_jdouble:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x140]
+        mov     rcx, [rsp+0x148]
+        mov     rdx, [rsp+0x150]
+        xor     ebp, ebp
+        mov     edi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rdi, r13
-        shld    rdi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rdi
-        sbb     rdi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x128]
-        adc     rax, [rsp+0x130]
-        adc     rbx, [rsp+0x138]
-        adc     rcx, [rsp+0x140]
-        adc     rdx, [rsp+0x148]
-        adc     rbp, [rsp+0x150]
-        adc     rdi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rdi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rdi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rdi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rdi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rdi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rdi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x90], r15
-        mov     [rsp+0x98], rax
-        mov     [rsp+0xa0], rbx
-        mov     [rsp+0xa8], rcx
-        mov     [rsp+0xb0], rdx
-        mov     [rsp+0xb8], rbp
+        add     r12, r11
+        adc     r13, rdi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rdi, rbp
+        mov     r11, [rsp+0x128]
+        mov     r12, [rsp+0x130]
+        mov     r13, [rsp+0x138]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rdi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x90], r11
+        mov     [rsp+0x98], r12
+        mov     [rsp+0xa0], r13
+        mov     [rsp+0xa8], rbx
+        mov     [rsp+0xb0], rcx
+        mov     [rsp+0xb8], rdx
         mov     rdx, [rsp+0x60]
         mulx    rbp, rbx, [rsp+0x68]
         mulx    r15, r14, [rsp+0x78]
@@ -6022,96 +5802,85 @@ Lp384_jscalarmul_p384_jdouble:
         mov     eax, 0x0
         adcx    r13, rax
         adox    r13, rax
-        mov     rax, r8
+        mov     rbx, [rsp+0x140]
+        mov     rcx, [rsp+0x148]
+        mov     rdx, [rsp+0x150]
+        xor     ebp, ebp
+        mov     edi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rdi, r13
-        shld    rdi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rdi
-        sbb     rdi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x128]
-        adc     rax, [rsp+0x130]
-        adc     rbx, [rsp+0x138]
-        adc     rcx, [rsp+0x140]
-        adc     rdx, [rsp+0x148]
-        adc     rbp, [rsp+0x150]
-        adc     rdi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rdi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rdi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rdi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rdi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rdi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rdi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0xf0], r15
-        mov     [rsp+0xf8], rax
-        mov     [rsp+0x100], rbx
-        mov     [rsp+0x108], rcx
-        mov     [rsp+0x110], rdx
-        mov     [rsp+0x118], rbp
+        add     r12, r11
+        adc     r13, rdi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rdi, rbp
+        mov     r11, [rsp+0x128]
+        mov     r12, [rsp+0x130]
+        mov     r13, [rsp+0x138]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rdi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0xf0], r11
+        mov     [rsp+0xf8], r12
+        mov     [rsp+0x100], r13
+        mov     [rsp+0x108], rbx
+        mov     [rsp+0x110], rcx
+        mov     [rsp+0x118], rdx
         mov     rdx, [rsp]
         mulx    rbp, rbx, [rsp+0x8]
         mulx    r15, r14, [rsp+0x18]
@@ -6206,96 +5975,85 @@ Lp384_jscalarmul_p384_jdouble:
         mov     eax, 0x0
         adcx    r13, rax
         adox    r13, rax
-        mov     rax, r8
+        mov     rbx, [rsp+0x140]
+        mov     rcx, [rsp+0x148]
+        mov     rdx, [rsp+0x150]
+        xor     ebp, ebp
+        mov     edi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rdi, r13
-        shld    rdi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rdi
-        sbb     rdi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x128]
-        adc     rax, [rsp+0x130]
-        adc     rbx, [rsp+0x138]
-        adc     rcx, [rsp+0x140]
-        adc     rdx, [rsp+0x148]
-        adc     rbp, [rsp+0x150]
-        adc     rdi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rdi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rdi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rdi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rdi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rdi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rdi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp], r15
-        mov     [rsp+0x8], rax
-        mov     [rsp+0x10], rbx
-        mov     [rsp+0x18], rcx
-        mov     [rsp+0x20], rdx
-        mov     [rsp+0x28], rbp
+        add     r12, r11
+        adc     r13, rdi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rdi, rbp
+        mov     r11, [rsp+0x128]
+        mov     r12, [rsp+0x130]
+        mov     r13, [rsp+0x138]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rdi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp], r11
+        mov     [rsp+0x8], r12
+        mov     [rsp+0x10], r13
+        mov     [rsp+0x18], rbx
+        mov     [rsp+0x20], rcx
+        mov     [rsp+0x28], rdx
         movabs  r8, 0xffffffff
         sub     r8, [rsp+0xf0]
         movabs  r9, 0xffffffff00000000
@@ -6503,96 +6261,85 @@ Lp384_jscalarmul_p384_jdouble:
         mov     eax, 0x0
         adcx    r13, rax
         adox    r13, rax
-        mov     rax, r8
+        mov     rbx, [rsp+0x140]
+        mov     rcx, [rsp+0x148]
+        mov     rdx, [rsp+0x150]
+        xor     ebp, ebp
+        mov     edi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rdi, r13
-        shld    rdi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rdi
-        sbb     rdi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x128]
-        adc     rax, [rsp+0x130]
-        adc     rbx, [rsp+0x138]
-        adc     rcx, [rsp+0x140]
-        adc     rdx, [rsp+0x148]
-        adc     rbp, [rsp+0x150]
-        adc     rdi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rdi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rdi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rdi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rdi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rdi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rdi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x30], r15
-        mov     [rsp+0x38], rax
-        mov     [rsp+0x40], rbx
-        mov     [rsp+0x48], rcx
-        mov     [rsp+0x50], rdx
-        mov     [rsp+0x58], rbp
+        add     r12, r11
+        adc     r13, rdi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rdi, rbp
+        mov     r11, [rsp+0x128]
+        mov     r12, [rsp+0x130]
+        mov     r13, [rsp+0x138]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rdi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x30], r11
+        mov     [rsp+0x38], r12
+        mov     [rsp+0x40], r13
+        mov     [rsp+0x48], rbx
+        mov     [rsp+0x50], rcx
+        mov     [rsp+0x58], rdx
         mov     rdx, [rsp+0x60]
         xor     ebp, ebp
         mulx    r9, r8, [rsp+0xf0]
@@ -6718,96 +6465,85 @@ Lp384_jscalarmul_p384_jdouble:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x140]
+        mov     rcx, [rsp+0x148]
+        mov     rdx, [rsp+0x150]
+        xor     ebp, ebp
+        mov     edi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rdi, r13
-        shld    rdi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rdi
-        sbb     rdi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x128]
-        adc     rax, [rsp+0x130]
-        adc     rbx, [rsp+0x138]
-        adc     rcx, [rsp+0x140]
-        adc     rdx, [rsp+0x148]
-        adc     rbp, [rsp+0x150]
-        adc     rdi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rdi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rdi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rdi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rdi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rdi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rdi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x60], r15
-        mov     [rsp+0x68], rax
-        mov     [rsp+0x70], rbx
-        mov     [rsp+0x78], rcx
-        mov     [rsp+0x80], rdx
-        mov     [rsp+0x88], rbp
+        add     r12, r11
+        adc     r13, rdi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rdi, rbp
+        mov     r11, [rsp+0x128]
+        mov     r12, [rsp+0x130]
+        mov     r13, [rsp+0x138]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rdi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x60], r11
+        mov     [rsp+0x68], r12
+        mov     [rsp+0x70], r13
+        mov     [rsp+0x78], rbx
+        mov     [rsp+0x80], rcx
+        mov     [rsp+0x88], rdx
         mov     rdi, [rsp+0x120]
         mov     rdx, [rsp+0xb8]
         mov     r13, rdx
@@ -7093,96 +6829,85 @@ Lp384_jscalarmul_p384_jmixadd:
         mov     eax, 0x0
         adcx    r13, rax
         adox    r13, rax
-        mov     rax, r8
+        mov     rbx, [rsp+0x148]
+        mov     rcx, [rsp+0x150]
+        mov     rdx, [rsp+0x158]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x130]
-        adc     rax, [rsp+0x138]
-        adc     rbx, [rsp+0x140]
-        adc     rcx, [rsp+0x148]
-        adc     rdx, [rsp+0x150]
-        adc     rbp, [rsp+0x158]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp], r15
-        mov     [rsp+0x8], rax
-        mov     [rsp+0x10], rbx
-        mov     [rsp+0x18], rcx
-        mov     [rsp+0x20], rdx
-        mov     [rsp+0x28], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x130]
+        mov     r12, [rsp+0x138]
+        mov     r13, [rsp+0x140]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp], r11
+        mov     [rsp+0x8], r12
+        mov     [rsp+0x10], r13
+        mov     [rsp+0x18], rbx
+        mov     [rsp+0x20], rcx
+        mov     [rsp+0x28], rdx
         mov     rsi, [rsp+0x120]
         mov     rcx, [rsp+0x128]
         mov     rdx, [rcx+0x30]
@@ -7310,96 +7035,85 @@ Lp384_jscalarmul_p384_jmixadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x148]
+        mov     rcx, [rsp+0x150]
+        mov     rdx, [rsp+0x158]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x130]
-        adc     rax, [rsp+0x138]
-        adc     rbx, [rsp+0x140]
-        adc     rcx, [rsp+0x148]
-        adc     rdx, [rsp+0x150]
-        adc     rbp, [rsp+0x158]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x30], r15
-        mov     [rsp+0x38], rax
-        mov     [rsp+0x40], rbx
-        mov     [rsp+0x48], rcx
-        mov     [rsp+0x50], rdx
-        mov     [rsp+0x58], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x130]
+        mov     r12, [rsp+0x138]
+        mov     r13, [rsp+0x140]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x30], r11
+        mov     [rsp+0x38], r12
+        mov     [rsp+0x40], r13
+        mov     [rsp+0x48], rbx
+        mov     [rsp+0x50], rcx
+        mov     [rsp+0x58], rdx
         mov     rcx, [rsp+0x128]
         mov     rdx, [rcx]
         xor     ebp, ebp
@@ -7526,96 +7240,85 @@ Lp384_jscalarmul_p384_jmixadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x148]
+        mov     rcx, [rsp+0x150]
+        mov     rdx, [rsp+0x158]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x130]
-        adc     rax, [rsp+0x138]
-        adc     rbx, [rsp+0x140]
-        adc     rcx, [rsp+0x148]
-        adc     rdx, [rsp+0x150]
-        adc     rbp, [rsp+0x158]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x60], r15
-        mov     [rsp+0x68], rax
-        mov     [rsp+0x70], rbx
-        mov     [rsp+0x78], rcx
-        mov     [rsp+0x80], rdx
-        mov     [rsp+0x88], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x130]
+        mov     r12, [rsp+0x138]
+        mov     r13, [rsp+0x140]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x60], r11
+        mov     [rsp+0x68], r12
+        mov     [rsp+0x70], r13
+        mov     [rsp+0x78], rbx
+        mov     [rsp+0x80], rcx
+        mov     [rsp+0x88], rdx
         mov     rsi, [rsp+0x120]
         mov     rax, [rsp+0x60]
         sub     rax, [rsi]
@@ -7774,96 +7477,85 @@ Lp384_jscalarmul_p384_jmixadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x148]
+        mov     rcx, [rsp+0x150]
+        mov     rdx, [rsp+0x158]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x130]
-        adc     rax, [rsp+0x138]
-        adc     rbx, [rsp+0x140]
-        adc     rcx, [rsp+0x148]
-        adc     rdx, [rsp+0x150]
-        adc     rbp, [rsp+0x158]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x30], r15
-        mov     [rsp+0x38], rax
-        mov     [rsp+0x40], rbx
-        mov     [rsp+0x48], rcx
-        mov     [rsp+0x50], rdx
-        mov     [rsp+0x58], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x130]
+        mov     r12, [rsp+0x138]
+        mov     r13, [rsp+0x140]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x30], r11
+        mov     [rsp+0x38], r12
+        mov     [rsp+0x40], r13
+        mov     [rsp+0x48], rbx
+        mov     [rsp+0x50], rcx
+        mov     [rsp+0x58], rdx
         mov     rsi, [rsp+0x120]
         mov     rax, [rsp+0x30]
         sub     rax, [rsi+0x30]
@@ -7991,96 +7683,85 @@ Lp384_jscalarmul_p384_jmixadd:
         mov     eax, 0x0
         adcx    r13, rax
         adox    r13, rax
-        mov     rax, r8
+        mov     rbx, [rsp+0x148]
+        mov     rcx, [rsp+0x150]
+        mov     rdx, [rsp+0x158]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x130]
-        adc     rax, [rsp+0x138]
-        adc     rbx, [rsp+0x140]
-        adc     rcx, [rsp+0x148]
-        adc     rdx, [rsp+0x150]
-        adc     rbp, [rsp+0x158]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp], r15
-        mov     [rsp+0x8], rax
-        mov     [rsp+0x10], rbx
-        mov     [rsp+0x18], rcx
-        mov     [rsp+0x20], rdx
-        mov     [rsp+0x28], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x130]
+        mov     r12, [rsp+0x138]
+        mov     r13, [rsp+0x140]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp], r11
+        mov     [rsp+0x8], r12
+        mov     [rsp+0x10], r13
+        mov     [rsp+0x18], rbx
+        mov     [rsp+0x20], rcx
+        mov     [rsp+0x28], rdx
         mov     rdx, [rsp+0x30]
         mulx    rbp, rbx, [rsp+0x38]
         mulx    r15, r14, [rsp+0x48]
@@ -8175,96 +7856,85 @@ Lp384_jscalarmul_p384_jmixadd:
         mov     eax, 0x0
         adcx    r13, rax
         adox    r13, rax
-        mov     rax, r8
+        mov     rbx, [rsp+0x148]
+        mov     rcx, [rsp+0x150]
+        mov     rdx, [rsp+0x158]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x130]
-        adc     rax, [rsp+0x138]
-        adc     rbx, [rsp+0x140]
-        adc     rcx, [rsp+0x148]
-        adc     rdx, [rsp+0x150]
-        adc     rbp, [rsp+0x158]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0xc0], r15
-        mov     [rsp+0xc8], rax
-        mov     [rsp+0xd0], rbx
-        mov     [rsp+0xd8], rcx
-        mov     [rsp+0xe0], rdx
-        mov     [rsp+0xe8], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x130]
+        mov     r12, [rsp+0x138]
+        mov     r13, [rsp+0x140]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0xc0], r11
+        mov     [rsp+0xc8], r12
+        mov     [rsp+0xd0], r13
+        mov     [rsp+0xd8], rbx
+        mov     [rsp+0xe0], rcx
+        mov     [rsp+0xe8], rdx
         mov     rsi, [rsp+0x120]
         mov     rdx, [rsi]
         xor     ebp, ebp
@@ -8391,96 +8061,85 @@ Lp384_jscalarmul_p384_jmixadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x148]
+        mov     rcx, [rsp+0x150]
+        mov     rdx, [rsp+0x158]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x130]
-        adc     rax, [rsp+0x138]
-        adc     rbx, [rsp+0x140]
-        adc     rcx, [rsp+0x148]
-        adc     rdx, [rsp+0x150]
-        adc     rbp, [rsp+0x158]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0xf0], r15
-        mov     [rsp+0xf8], rax
-        mov     [rsp+0x100], rbx
-        mov     [rsp+0x108], rcx
-        mov     [rsp+0x110], rdx
-        mov     [rsp+0x118], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x130]
+        mov     r12, [rsp+0x138]
+        mov     r13, [rsp+0x140]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0xf0], r11
+        mov     [rsp+0xf8], r12
+        mov     [rsp+0x100], r13
+        mov     [rsp+0x108], rbx
+        mov     [rsp+0x110], rcx
+        mov     [rsp+0x118], rdx
         mov     rdx, [rsp+0x60]
         xor     ebp, ebp
         mulx    r9, r8, [rsp]
@@ -8606,96 +8265,85 @@ Lp384_jscalarmul_p384_jmixadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x148]
+        mov     rcx, [rsp+0x150]
+        mov     rdx, [rsp+0x158]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x130]
-        adc     rax, [rsp+0x138]
-        adc     rbx, [rsp+0x140]
-        adc     rcx, [rsp+0x148]
-        adc     rdx, [rsp+0x150]
-        adc     rbp, [rsp+0x158]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp], r15
-        mov     [rsp+0x8], rax
-        mov     [rsp+0x10], rbx
-        mov     [rsp+0x18], rcx
-        mov     [rsp+0x20], rdx
-        mov     [rsp+0x28], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x130]
+        mov     r12, [rsp+0x138]
+        mov     r13, [rsp+0x140]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp], r11
+        mov     [rsp+0x8], r12
+        mov     [rsp+0x10], r13
+        mov     [rsp+0x18], rbx
+        mov     [rsp+0x20], rcx
+        mov     [rsp+0x28], rdx
         mov     rax, [rsp+0xc0]
         sub     rax, [rsp+0xf0]
         mov     rdx, [rsp+0xc8]
@@ -8918,96 +8566,85 @@ Lp384_jscalarmul_p384_jmixadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x148]
+        mov     rcx, [rsp+0x150]
+        mov     rdx, [rsp+0x158]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x130]
-        adc     rax, [rsp+0x138]
-        adc     rbx, [rsp+0x140]
-        adc     rcx, [rsp+0x148]
-        adc     rdx, [rsp+0x150]
-        adc     rbp, [rsp+0x158]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x90], r15
-        mov     [rsp+0x98], rax
-        mov     [rsp+0xa0], rbx
-        mov     [rsp+0xa8], rcx
-        mov     [rsp+0xb0], rdx
-        mov     [rsp+0xb8], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x130]
+        mov     r12, [rsp+0x138]
+        mov     r13, [rsp+0x140]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x90], r11
+        mov     [rsp+0x98], r12
+        mov     [rsp+0xa0], r13
+        mov     [rsp+0xa8], rbx
+        mov     [rsp+0xb0], rcx
+        mov     [rsp+0xb8], rdx
         mov     rax, [rsp+0xf0]
         sub     rax, [rsp+0xc0]
         mov     rdx, [rsp+0xf8]
@@ -9166,96 +8803,85 @@ Lp384_jscalarmul_p384_jmixadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x148]
+        mov     rcx, [rsp+0x150]
+        mov     rdx, [rsp+0x158]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x130]
-        adc     rax, [rsp+0x138]
-        adc     rbx, [rsp+0x140]
-        adc     rcx, [rsp+0x148]
-        adc     rdx, [rsp+0x150]
-        adc     rbp, [rsp+0x158]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0x60], r15
-        mov     [rsp+0x68], rax
-        mov     [rsp+0x70], rbx
-        mov     [rsp+0x78], rcx
-        mov     [rsp+0x80], rdx
-        mov     [rsp+0x88], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x130]
+        mov     r12, [rsp+0x138]
+        mov     r13, [rsp+0x140]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0x60], r11
+        mov     [rsp+0x68], r12
+        mov     [rsp+0x70], r13
+        mov     [rsp+0x78], rbx
+        mov     [rsp+0x80], rcx
+        mov     [rsp+0x88], rdx
         mov     rdx, [rsp+0xf0]
         xor     ebp, ebp
         mulx    r9, r8, [rsp+0x30]
@@ -9381,96 +9007,85 @@ Lp384_jscalarmul_p384_jmixadd:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x148]
+        mov     rcx, [rsp+0x150]
+        mov     rdx, [rsp+0x158]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp+0x130]
-        adc     rax, [rsp+0x138]
-        adc     rbx, [rsp+0x140]
-        adc     rcx, [rsp+0x148]
-        adc     rdx, [rsp+0x150]
-        adc     rbp, [rsp+0x158]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rsp+0xf0], r15
-        mov     [rsp+0xf8], rax
-        mov     [rsp+0x100], rbx
-        mov     [rsp+0x108], rcx
-        mov     [rsp+0x110], rdx
-        mov     [rsp+0x118], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp+0x130]
+        mov     r12, [rsp+0x138]
+        mov     r13, [rsp+0x140]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rsp+0xf0], r11
+        mov     [rsp+0xf8], r12
+        mov     [rsp+0x100], r13
+        mov     [rsp+0x108], rbx
+        mov     [rsp+0x110], rcx
+        mov     [rsp+0x118], rdx
         mov     rax, [rsp+0xf0]
         sub     rax, [rsp+0x60]
         mov     rdx, [rsp+0xf8]
@@ -11388,96 +11003,85 @@ Lp384_jscalarmul_bignum_mul_p384:
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rax, r8
+        mov     rbx, [rsp+0x18]
+        mov     rcx, [rsp+0x20]
+        mov     rdx, [rsp+0x28]
+        xor     ebp, ebp
+        mov     esi, 0x1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0x0
+        mov     rax, r11
+        shld    rbp, r13, 0x20
+        shld    r13, r12, 0x20
+        shld    r12, r11, 0x20
         shl     rax, 0x20
-        mov     rbx, r9
-        shld    rbx, r8, 0x20
-        mov     rcx, r10
-        shld    rcx, r9, 0x20
-        mov     rdx, r11
-        shld    rdx, r10, 0x20
-        mov     rbp, r12
-        shld    rbp, r11, 0x20
-        mov     rsi, r13
-        shld    rsi, r12, 0x20
-        mov     r14, r13
-        shr     r14, 0x20
-        xor     r15d, r15d
-        sub     r15, rax
-        sbb     rax, rbx
-        sbb     rbx, rcx
-        sbb     rcx, rdx
-        sbb     rdx, rbp
-        sbb     rbp, rsi
-        sbb     rsi, r14
-        sbb     r14, 0x0
-        add     r15, [rsp]
-        adc     rax, [rsp+0x8]
-        adc     rbx, [rsp+0x10]
-        adc     rcx, [rsp+0x18]
-        adc     rdx, [rsp+0x20]
-        adc     rbp, [rsp+0x28]
-        adc     rsi, 0x1
-        adc     r14, 0x0
-        add     r15, r8
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r12
-        adc     rbp, r13
-        adc     rsi, 0x0
-        adc     r14, 0x0
-        add     rbx, r8
-        adc     rcx, r9
-        adc     rdx, r10
-        adc     rbp, r11
-        adc     rsi, r12
-        adc     r14, r13
-        mov     r8d, 0x0
-        adc     r8, r8
-        mov     r9, rsi
-        shl     r9, 0x20
-        mov     r10, r14
-        shld    r10, rsi, 0x20
-        mov     r11, r8
-        shld    r11, r14, 0x20
-        xor     r12d, r12d
-        sub     r12, r9
-        sbb     r9, r10
-        sbb     r10, r11
-        sbb     r11, 0x0
-        add     r12, rsi
-        adc     r9, r14
-        adc     r10, r8
-        adc     r11, 0x0
-        add     r10, rsi
-        adc     r11, r14
-        adc     r8, 0x0
-        add     r15, r12
-        adc     rax, r9
-        adc     rbx, r10
-        adc     rcx, r11
-        adc     rdx, r8
-        adc     rbp, 0x0
-        mov     r13d, 0x0
-        adc     r13, 0xffffffffffffffff
-        movabs  r9, 0xffffffff00000001
-        and     r9, r13
-        mov     r10d, r13d
-        mov     r11, r13
-        neg     r11
-        sub     r15, r9
-        sbb     rax, r10
-        sbb     rbx, r11
-        sbb     rcx, 0x0
-        sbb     rdx, 0x0
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
         sbb     rbp, 0x0
-        mov     [rdi], r15
-        mov     [rdi+0x8], rax
-        mov     [rdi+0x10], rbx
-        mov     [rdi+0x18], rcx
-        mov     [rdi+0x20], rdx
-        mov     [rdi+0x28], rbp
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0x0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0x0
+        adc     rbp, 0x0
+        mov     rsi, rbp
+        mov     r11, [rsp]
+        mov     r12, [rsp+0x8]
+        mov     r13, [rsp+0x10]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0x0
+        mov     rax, r8
+        shld    rbp, r10, 0x20
+        shld    r10, r9, 0x20
+        shld    r9, r8, 0x20
+        shl     rax, 0x20
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0x0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0x0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, 0xffffffffffffffff
+        adc     rax, 0x0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rdi], r11
+        mov     [rdi+0x8], r12
+        mov     [rdi+0x10], r13
+        mov     [rdi+0x18], rbx
+        mov     [rdi+0x20], rcx
+        mov     [rdi+0x28], rdx
         CFI_INC_RSP(48)
         CFI_POP(r15)
         CFI_POP(r14)

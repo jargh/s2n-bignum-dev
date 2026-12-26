@@ -66,8 +66,7 @@ S2N_BN_SYMBOL(bignum_mul_p384_alt):
 // result is then r - 2^384 if r >= 2^384 and r - c otherwise, a
 // subtraction of c masked by bit 384 of r, with no comparison with p_384
 // needed. This works for any inputs < 2^384, whether or not they are
-// reduced mod p_384. The same
-// reduction code is used in bignum_mul_p384, bignum_sqr_p384,
+// reduced mod p_384. The same reduction code is used in
 // bignum_mul_p384_alt and bignum_sqr_p384_alt.
 
         movq    (%rsi), %rax
