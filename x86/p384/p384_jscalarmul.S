@@ -22,12 +22,62 @@
 // scalar was a multiple of n_384) then the output is guaranteed to
 // represent the point at infinity, i.e. to have its z coordinate zero.
 //
+// The method uses signed odd 6-bit windows and tangent coordinates:
+//
+//  - The scalar is reduced to k = n MOD n_384. K is the odd one of k and
+//    n_384 - k, except that K = n_384 + z when the other one is an even
+//    z < 256 (this avoids the one scalar for which the last addition
+//    would add two equal points). The result is negated at the end when
+//    [k]P = -[K]P. Then K = sum_i d_i * 64^i (i = 0..63) with odd digits
+//    d_i = 2 * h_i - 63 in [-63,63], h_i the 6-bit digits of
+//    u = (K - 1) / 2 + 2^383; the top digit d_63 is positive.
+//
+//  - The table holds the 32 points P, 3P, ..., 63P as (X,2Y) at one
+//    common scale F: X = x * F^2 and 2Y = 2 * y * F^3 for the affine
+//    (x,y) of the point, so they are affine points of a curve isomorphic
+//    to P-384. It is computed by doublings and additions over common
+//    denominators (217 multiplications and squarings), with F the product
+//    of the denominators and z, so no field inversion is needed.
+//
+//  - The accumulator is in tangent coordinates (X,N,Z,L,G): the Jacobian
+//    point (X/(F*Z)^2, N/(2*(F*Z)^3)), L = 3 * X^2 - 3 * (F*Z)^4 (the
+//    numerator of the tangent slope) and G = -N^2. A doubling costs
+//    4M + 4S (3M + 3S before an addition, whose L is not needed) and the
+//    mixed addition of a table point, which updates L by the tangent
+//    identity, 10M + 3S. Each doubling and each addition negates the
+//    point, which the signs of the table entries absorb: after window i
+//    the accumulator holds (-1)^(63-i) * sum_{j>=i} d_j * 64^(j-i) * P.
+//
+//  - Every field operation is a call of a local routine: byte-identical
+//    copies of bignum_mul_p384, bignum_sqr_p384, bignum_add_p384,
+//    bignum_sub_p384, bignum_neg_p384, bignum_half_p384,
+//    bignum_triple_p384 and bignum_optneg_p384, and fused routines that
+//    compute a*b + c*d, a*b + c^2, a^2 + 2*b*c, a^2 + 2*s and -a^2 with a
+//    single reduction (two 3-word folds), and a + b without the final
+//    reduction.
+//
+//  - The 64 table lookups are done in two batches of 32 (digits 32..63
+//    before the main loop, digits 0..31 after window 32): the table is
+//    stored as byte planes (byte b of the 32 entries in 32 consecutive
+//    bytes), so one AVX2 pass of shuffles (vpshufb) selects, for each of
+//    the 96 byte positions, the bytes of the 32 entries needed, and byte
+//    transpositions give the entries. All lookups read the whole table,
+//    and the code has no data-dependent branches or memory addresses.
+//
+// No addition is exceptional: before the last one the two multiples of P
+// added are an even multiple and an odd digit, too small to be congruent
+// mod n_384, and the last one adds equal points only for K = n_384 - 102,
+// which the choice of K excludes; it adds opposite points exactly when
+// K = n_384 (k = 0), giving z = 0 as it should.
+//
+// This version uses the BMI2 and ADX instruction set extensions (MULX,
+// ADCX and ADOX), like bignum_mul_p384, and AVX2 for the table lookups.
+//
 // Standard x86-64 ABI: RDI = res, RSI = scalar, RDX = point
 // Microsoft x64 ABI:   RCX = res, RDX = scalar, R8 = point
 // ----------------------------------------------------------------------------
 
 #include "_internal_s2n_bignum_x86.h"
-
 
         .intel_syntax noprefix
         S2N_BN_SYM_VISIBILITY_DIRECTIVE(p384_jscalarmul)
@@ -36,103 +86,69 @@
         .text
         .balign 64
 
-// Size of individual field elements
+// The stack frame of the main code: the result and point pointers, the
+// sign mask, u, the 64 digit bytes, the scale F, the accumulator state
+// (X, N, Z, L, G), the table (later the 32 entries looked up for a batch,
+// entry i at A + 96 * i, X then 2Y at + 48) and the table temporaries
+// (later the byte planes, plane b at B + 32 * b). The offsets are written
+// as numerals since the AWS-LC FIPS delocator rejects nested expressions.
+#define RES 0
+#define PTR 8
+#define NEGM 16
+#define U 24
+#define DIG 72
+#define FSCALE 136
+#define STATE 192
+#define TABA 448
+#define TABB 3520
 
-#define NUMSIZE 48
-#define JACSIZE (3*NUMSIZE)
-
-// Intermediate variables on the stack.
-// The table is 16 entries, each of size JACSIZE = 3 * NUMSIZE
-// Uppercase syntactic variants make x86_att version simpler to generate.
-
-#define SCALARB (0*NUMSIZE)
-#define scalarb rsp+(0*NUMSIZE)
-#define ACC (1*NUMSIZE)
-#define acc rsp+(1*NUMSIZE)
-#define TABENT (4*NUMSIZE)
-#define tabent rsp+(4*NUMSIZE)
-
-#define TAB (7*NUMSIZE)
-#define tab rsp+(7*NUMSIZE)
-
-// Temporaries for the conversion of the table to affine form: the prefix
-// products of the z coordinates, the running inverse and the inverse of
-// the current z coordinate together with its square and cube.
-
-#define PRODZ (55*NUMSIZE)
-#define INVP (70*NUMSIZE)
-#define INVZ (71*NUMSIZE)
-#define INVZ2 (72*NUMSIZE)
-#define INVZ3 (73*NUMSIZE)
-
-#define res [rsp+(74*NUMSIZE)]
-
-#define NSPACE 75*NUMSIZE
-
-// Avoid using .rep for the sake of the BoringSSL/AWS-LC delocator,
-// which doesn't accept repetitions, assembler macros etc.
-
-#define selectblock_xz(I)                         \
-        cmp     rdi, I;                           \
-        cmovz   rax, [rsp+TAB+JACSIZE*(I-1)];     \
-        cmovz   rbx, [rsp+TAB+JACSIZE*(I-1)+8];   \
-        cmovz   rcx, [rsp+TAB+JACSIZE*(I-1)+16];  \
-        cmovz   rdx, [rsp+TAB+JACSIZE*(I-1)+24];  \
-        cmovz   r8, [rsp+TAB+JACSIZE*(I-1)+32];   \
-        cmovz   r9, [rsp+TAB+JACSIZE*(I-1)+40];   \
-        cmovz   r10, [rsp+TAB+JACSIZE*(I-1)+96];  \
-        cmovz   r11, [rsp+TAB+JACSIZE*(I-1)+104]; \
-        cmovz   r12, [rsp+TAB+JACSIZE*(I-1)+112]; \
-        cmovz   r13, [rsp+TAB+JACSIZE*(I-1)+120]; \
-        cmovz   r14, [rsp+TAB+JACSIZE*(I-1)+128]; \
-        cmovz   r15, [rsp+TAB+JACSIZE*(I-1)+136]
-
-#define selectblock_y(I)                          \
-        cmp     rdi, I;                           \
-        cmovz   rax, [rsp+TAB+JACSIZE*(I-1)+48];  \
-        cmovz   rbx, [rsp+TAB+JACSIZE*(I-1)+56];  \
-        cmovz   rcx, [rsp+TAB+JACSIZE*(I-1)+64];  \
-        cmovz   rdx, [rsp+TAB+JACSIZE*(I-1)+72];  \
-        cmovz   r8, [rsp+TAB+JACSIZE*(I-1)+80];   \
-        cmovz   r9, [rsp+TAB+JACSIZE*(I-1)+88]
-
-// The same for the main loop's affine table entries (x and y only)
-
-#define selectblock_xy(I)                         \
-        cmp     rdi, I;                           \
-        cmovz   rax, [rsp+TAB+JACSIZE*(I-1)];     \
-        cmovz   rbx, [rsp+TAB+JACSIZE*(I-1)+8];   \
-        cmovz   rcx, [rsp+TAB+JACSIZE*(I-1)+16];  \
-        cmovz   rdx, [rsp+TAB+JACSIZE*(I-1)+24];  \
-        cmovz   r8, [rsp+TAB+JACSIZE*(I-1)+32];   \
-        cmovz   r9, [rsp+TAB+JACSIZE*(I-1)+40];   \
-        cmovz   r10, [rsp+TAB+JACSIZE*(I-1)+48];  \
-        cmovz   r11, [rsp+TAB+JACSIZE*(I-1)+56];  \
-        cmovz   r12, [rsp+TAB+JACSIZE*(I-1)+64];  \
-        cmovz   r13, [rsp+TAB+JACSIZE*(I-1)+72];  \
-        cmovz   r14, [rsp+TAB+JACSIZE*(I-1)+80];  \
-        cmovz   r15, [rsp+TAB+JACSIZE*(I-1)+88]
+#define NSPACE 6600
 
 S2N_BN_SYMBOL(p384_jscalarmul):
         CFI_START
         _CET_ENDBR
 
-// The Windows version literally calls the standard ABI version.
-// This simplifies the proofs since subroutine offsets are fixed.
+// The Windows version literally calls the standard ABI version, saving the
+// callee-saved registers xmm6-xmm15. This simplifies the proofs since
+// subroutine offsets are fixed.
 
 #if WINDOWS_ABI
         CFI_PUSH(rdi)
         CFI_PUSH(rsi)
+        CFI_DEC_RSP(168)
+        CFI_STACKSAVEU(xmm6,0)
+        CFI_STACKSAVEU(xmm7,16)
+        CFI_STACKSAVEU(xmm8,32)
+        CFI_STACKSAVEU(xmm9,48)
+        CFI_STACKSAVEU(xmm10,64)
+        CFI_STACKSAVEU(xmm11,80)
+        CFI_STACKSAVEU(xmm12,96)
+        CFI_STACKSAVEU(xmm13,112)
+        CFI_STACKSAVEU(xmm14,128)
+        CFI_STACKSAVEU(xmm15,144)
         mov     rdi, rcx
         mov     rsi, rdx
         mov     rdx, r8
         CFI_CALL(Lp384_jscalarmul_standard)
+        CFI_STACKLOADU(xmm6,0)
+        CFI_STACKLOADU(xmm7,16)
+        CFI_STACKLOADU(xmm8,32)
+        CFI_STACKLOADU(xmm9,48)
+        CFI_STACKLOADU(xmm10,64)
+        CFI_STACKLOADU(xmm11,80)
+        CFI_STACKLOADU(xmm12,96)
+        CFI_STACKLOADU(xmm13,112)
+        CFI_STACKLOADU(xmm14,128)
+        CFI_STACKLOADU(xmm15,144)
+        CFI_INC_RSP(168)
         CFI_POP(rsi)
         CFI_POP(rdi)
         CFI_RET
 
 S2N_BN_SIZE_DIRECTIVE(p384_jscalarmul)
+
 S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_standard)
+
 Lp384_jscalarmul_standard:
         CFI_START
 #endif
@@ -148,1169 +164,182 @@ Lp384_jscalarmul_standard:
 
         CFI_DEC_RSP(NSPACE)
 
-// Preserve the "res" input argument; others get processed early.
+// Preserve the res and point input arguments
 
-        mov     res, rdi
+        mov     [rsp+RES], rdi
+        mov     [rsp+PTR], rdx
 
-// Reduce the input scalar mod n_384, i.e. conditionally subtract n_384.
-// Store it to "scalarb".
+// Load the scalar and reduce it mod n_384 by one conditional subtraction
+// (any 384-bit number is below 2 * n_384): k = n - n_384 unless that
+// borrows
 
         mov     r8, [rsi]
-        mov     rax, 0xecec196accc52973
-        sub     r8, rax
         mov     r9, [rsi+8]
-        mov     rax, 0x581a0db248b0a77a
-        sbb     r9, rax
         mov     r10, [rsi+16]
-        mov     rax, 0xc7634d81f4372ddf
-        sbb     r10, rax
         mov     r11, [rsi+24]
-        mov     rax, 0xffffffffffffffff
-        sbb     r11, rax
         mov     r12, [rsi+32]
-        sbb     r12, rax
         mov     r13, [rsi+40]
-        sbb     r13, rax
-
-        cmovc   r8, [rsi]
-        cmovc   r9, [rsi+8]
-        cmovc   r10, [rsi+16]
-        cmovc   r11, [rsi+24]
-        cmovc   r12, [rsi+32]
-        cmovc   r13, [rsi+40]
-
-        mov     [rsp+SCALARB], r8
-        mov     [rsp+SCALARB+8], r9
-        mov     [rsp+SCALARB+16], r10
-        mov     [rsp+SCALARB+24], r11
-        mov     [rsp+SCALARB+32], r12
-        mov     [rsp+SCALARB+40], r13
-
-// Set the tab[0] table entry to the input point = 1 * P
-
-        mov     rax, [rdx]
-        mov     [rsp+TAB], rax
-        mov     rax, [rdx+8]
-        mov     [rsp+TAB+8], rax
-
-        mov     rax, [rdx+16]
-        mov     [rsp+TAB+16], rax
-        mov     rax, [rdx+24]
-        mov     [rsp+TAB+24], rax
-
-        mov     rax, [rdx+32]
-        mov     [rsp+TAB+32], rax
-        mov     rax, [rdx+40]
-        mov     [rsp+TAB+40], rax
-
-        mov     rax, [rdx+48]
-        mov     [rsp+TAB+48], rax
-        mov     rax, [rdx+56]
-        mov     [rsp+TAB+56], rax
-
-        mov     rax, [rdx+64]
-        mov     [rsp+TAB+64], rax
-        mov     rax, [rdx+72]
-        mov     [rsp+TAB+72], rax
-
-        mov     rax, [rdx+80]
-        mov     [rsp+TAB+80], rax
-        mov     rax, [rdx+88]
-        mov     [rsp+TAB+88], rax
-
-        mov     rax, [rdx+96]
-        mov     [rsp+TAB+96], rax
-        mov     rax, [rdx+104]
-        mov     [rsp+TAB+104], rax
-
-        mov     rax, [rdx+112]
-        mov     [rsp+TAB+112], rax
-        mov     rax, [rdx+120]
-        mov     [rsp+TAB+120], rax
-
-        mov     rax, [rdx+128]
-        mov     [rsp+TAB+128], rax
-        mov     rax, [rdx+136]
-        mov     [rsp+TAB+136], rax
-
-// Compute and record tab[1] = 2 * p, ..., tab[15] = 16 * P
-
-        lea     rdi, [rsp+TAB+JACSIZE*1]
-        lea     rsi, [rsp+TAB]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-        lea     rdi, [rsp+TAB+JACSIZE*2]
-        lea     rsi, [rsp+TAB+JACSIZE*1]
-        lea     rdx, [rsp+TAB]
-        CFI_CALL(Lp384_jscalarmul_p384_jadd)
-
-        lea     rdi, [rsp+TAB+JACSIZE*3]
-        lea     rsi, [rsp+TAB+JACSIZE*1]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-        lea     rdi, [rsp+TAB+JACSIZE*4]
-        lea     rsi, [rsp+TAB+JACSIZE*3]
-        lea     rdx, [rsp+TAB]
-        CFI_CALL(Lp384_jscalarmul_p384_jadd)
-
-        lea     rdi, [rsp+TAB+JACSIZE*5]
-        lea     rsi, [rsp+TAB+JACSIZE*2]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-        lea     rdi, [rsp+TAB+JACSIZE*6]
-        lea     rsi, [rsp+TAB+JACSIZE*5]
-        lea     rdx, [rsp+TAB]
-        CFI_CALL(Lp384_jscalarmul_p384_jadd)
-
-        lea     rdi, [rsp+TAB+JACSIZE*7]
-        lea     rsi, [rsp+TAB+JACSIZE*3]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-        lea     rdi, [rsp+TAB+JACSIZE*8]
-        lea     rsi, [rsp+TAB+JACSIZE*7]
-        lea     rdx, [rsp+TAB]
-        CFI_CALL(Lp384_jscalarmul_p384_jadd)
-
-        lea     rdi, [rsp+TAB+JACSIZE*9]
-        lea     rsi, [rsp+TAB+JACSIZE*4]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-        lea     rdi, [rsp+TAB+JACSIZE*10]
-        lea     rsi, [rsp+TAB+JACSIZE*9]
-        lea     rdx, [rsp+TAB]
-        CFI_CALL(Lp384_jscalarmul_p384_jadd)
-
-        lea     rdi, [rsp+TAB+JACSIZE*11]
-        lea     rsi, [rsp+TAB+JACSIZE*5]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-        lea     rdi, [rsp+TAB+JACSIZE*12]
-        lea     rsi, [rsp+TAB+JACSIZE*11]
-        lea     rdx, [rsp+TAB]
-        CFI_CALL(Lp384_jscalarmul_p384_jadd)
-
-        lea     rdi, [rsp+TAB+JACSIZE*13]
-        lea     rsi, [rsp+TAB+JACSIZE*6]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-        lea     rdi, [rsp+TAB+JACSIZE*14]
-        lea     rsi, [rsp+TAB+JACSIZE*13]
-        lea     rdx, [rsp+TAB]
-        CFI_CALL(Lp384_jscalarmul_p384_jadd)
-
-        lea     rdi, [rsp+TAB+JACSIZE*15]
-        lea     rsi, [rsp+TAB+JACSIZE*7]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-// Add the recoding constant sum_i(16 * 32^i) to the scalar to allow signed
-// digits. The digits of the constant, in lowest-to-highest order, are as
-// follows; they are generated dynamically to use fewer large constant loads.
-//
-// 0x0842108421084210
-// 0x1084210842108421
-// 0x2108421084210842
-// 0x4210842108421084
-// 0x8421084210842108
-// 0x0842108421084210
-
-        mov     rax, 0x1084210842108421
-        mov     rcx, rax
-        shr     rax, 1
-        mov     r8, [rsp+SCALARB]
-        add     r8, rax
-        mov     r9, [rsp+SCALARB+8]
-        adc     r9, rcx
-        lea     rcx, [rcx+rcx]
-        mov     r10, [rsp+SCALARB+16]
-        adc     r10, rcx
-        lea     rcx, [rcx+rcx]
-        mov     r11, [rsp+SCALARB+24]
-        adc     r11, rcx
-        lea     rcx, [rcx+rcx]
-        mov     r12, [rsp+SCALARB+32]
-        adc     r12, rcx
-        mov     r13, [rsp+SCALARB+40]
-        adc     r13, rax
-        sbb     rdi, rdi
-        neg     rdi
-
-// Record the top bitfield in rdi then shift the whole scalar left 4 bits
-// to align the top of the next bitfield with the MSB (bits 379..383).
-
-        shld    rdi, r13, 4
-        shld    r13, r12, 4
-        shld    r12, r11, 4
-        shld    r11, r10, 4
-        shld    r10, r9, 4
-        shld    r9, r8, 4
-        shl     r8, 4
-
-        mov     [rsp+SCALARB], r8
-        mov     [rsp+SCALARB+8], r9
-        mov     [rsp+SCALARB+16], r10
-        mov     [rsp+SCALARB+24], r11
-        mov     [rsp+SCALARB+32], r12
-        mov     [rsp+SCALARB+40], r13
-
-// Initialize the accumulator to the corresponding entry using constant-time
-// lookup in the table. This top digit, uniquely, is not recoded so there is
-// no sign adjustment to make. On the x86 integer side we don't have enough
-// registers to hold all the fields; this could be better done with SIMD
-// registers anyway. So we do x and z coordinates in one sweep, y in another.
-// This is done from the Jacobian table, before its conversion below.
-
-        xor     eax, eax
-        xor     ebx, ebx
-        xor     ecx, ecx
-        xor     edx, edx
-        xor     r8d, r8d
-        xor     r9d, r9d
-        xor     r10d, r10d
-        xor     r11d, r11d
-        xor     r12d, r12d
-        xor     r13d, r13d
-        xor     r14d, r14d
-        xor     r15d, r15d
-
-        selectblock_xz(1)
-        selectblock_xz(2)
-        selectblock_xz(3)
-        selectblock_xz(4)
-        selectblock_xz(5)
-        selectblock_xz(6)
-        selectblock_xz(7)
-        selectblock_xz(8)
-        selectblock_xz(9)
-        selectblock_xz(10)
-        selectblock_xz(11)
-        selectblock_xz(12)
-        selectblock_xz(13)
-        selectblock_xz(14)
-        selectblock_xz(15)
-        selectblock_xz(16)
-
-        mov      [rsp+ACC], rax
-        mov      [rsp+ACC+8], rbx
-        mov      [rsp+ACC+16], rcx
-        mov      [rsp+ACC+24], rdx
-        mov      [rsp+ACC+32], r8
-        mov      [rsp+ACC+40], r9
-        mov      [rsp+ACC+96], r10
-        mov      [rsp+ACC+104], r11
-        mov      [rsp+ACC+112], r12
-        mov      [rsp+ACC+120], r13
-        mov      [rsp+ACC+128], r14
-        mov      [rsp+ACC+136], r15
-
-        xor     eax, eax
-        xor     ebx, ebx
-        xor     ecx, ecx
-        xor     edx, edx
-        xor     r8d, r8d
-        xor     r9d, r9d
-
-        selectblock_y(1)
-        selectblock_y(2)
-        selectblock_y(3)
-        selectblock_y(4)
-        selectblock_y(5)
-        selectblock_y(6)
-        selectblock_y(7)
-        selectblock_y(8)
-        selectblock_y(9)
-        selectblock_y(10)
-        selectblock_y(11)
-        selectblock_y(12)
-        selectblock_y(13)
-        selectblock_y(14)
-        selectblock_y(15)
-        selectblock_y(16)
-
-        mov      [rsp+ACC+48], rax
-        mov      [rsp+ACC+56], rbx
-        mov      [rsp+ACC+64], rcx
-        mov      [rsp+ACC+72], rdx
-        mov      [rsp+ACC+80], r8
-        mov      [rsp+ACC+88], r9
-
-// Convert the table entries to affine form with a single modular inversion
-// (Montgomery's simultaneous inversion trick). If P is not the point at
-// infinity it has prime order n_384, so all the table entries are finite and
-// all their z coordinates are nonzero. If P is the point at infinity the
-// affine table is garbage, but that case is detected and fixed at the end.
-//
-// First compute the prefix products z_0 * ... * z_k for k = 1, ..., 15
-// (multiplications modulo p_384 throughout).
-
-        lea     rdi, [rsp+PRODZ]
-        lea     rsi, [rsp+TAB+2*NUMSIZE]
-        lea     rdx, [rsp+TAB+JACSIZE*1+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*1]
-        lea     rsi, [rsp+PRODZ]
-        lea     rdx, [rsp+TAB+JACSIZE*2+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*2]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*1]
-        lea     rdx, [rsp+TAB+JACSIZE*3+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*3]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*2]
-        lea     rdx, [rsp+TAB+JACSIZE*4+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*4]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*3]
-        lea     rdx, [rsp+TAB+JACSIZE*5+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*5]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*4]
-        lea     rdx, [rsp+TAB+JACSIZE*6+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*6]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*5]
-        lea     rdx, [rsp+TAB+JACSIZE*7+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*7]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*6]
-        lea     rdx, [rsp+TAB+JACSIZE*8+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*8]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*7]
-        lea     rdx, [rsp+TAB+JACSIZE*9+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*9]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*8]
-        lea     rdx, [rsp+TAB+JACSIZE*10+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*10]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*9]
-        lea     rdx, [rsp+TAB+JACSIZE*11+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*11]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*10]
-        lea     rdx, [rsp+TAB+JACSIZE*12+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*12]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*11]
-        lea     rdx, [rsp+TAB+JACSIZE*13+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*13]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*12]
-        lea     rdx, [rsp+TAB+JACSIZE*14+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+PRODZ+NUMSIZE*14]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*13]
-        lea     rdx, [rsp+TAB+JACSIZE*15+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Invert the full product
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+PRODZ+NUMSIZE*14]
-        CFI_CALL(Lp384_jscalarmul_bignum_inv_p384)
-
-// Now for k = 15, ..., 1 get the inverse of z_k as invp * (z_0 * ... * z_{k-1})
-// and update invp := invp * z_k, the inverse of z_0 * ... * z_{k-1}. Use the
-// inverse of z_k to convert tab[k] in place, x := x / z_k^2, y := y / z_k^3.
-// Finally convert tab[0] the same way using invp = 1 / z_0.
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*13]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*15+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[15]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*15]
-        lea     rsi, [rsp+TAB+JACSIZE*15]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*15+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*15+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*12]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*14+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[14]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*14]
-        lea     rsi, [rsp+TAB+JACSIZE*14]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*14+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*14+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*11]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*13+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[13]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*13]
-        lea     rsi, [rsp+TAB+JACSIZE*13]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*13+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*13+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*10]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*12+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[12]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*12]
-        lea     rsi, [rsp+TAB+JACSIZE*12]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*12+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*12+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*9]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*11+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[11]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*11]
-        lea     rsi, [rsp+TAB+JACSIZE*11]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*11+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*11+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*8]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*10+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[10]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*10]
-        lea     rsi, [rsp+TAB+JACSIZE*10]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*10+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*10+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*7]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*9+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[9]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*9]
-        lea     rsi, [rsp+TAB+JACSIZE*9]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*9+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*9+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*6]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*8+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[8]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*8]
-        lea     rsi, [rsp+TAB+JACSIZE*8]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*8+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*8+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*5]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*7+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[7]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*7]
-        lea     rsi, [rsp+TAB+JACSIZE*7]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*7+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*7+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*4]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*6+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[6]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*6]
-        lea     rsi, [rsp+TAB+JACSIZE*6]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*6+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*6+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*5+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[5]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*5]
-        lea     rsi, [rsp+TAB+JACSIZE*5]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*5+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*5+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*4+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[4]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*4]
-        lea     rsi, [rsp+TAB+JACSIZE*4]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*4+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*4+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ+NUMSIZE*1]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*3+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[3]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*3]
-        lea     rsi, [rsp+TAB+JACSIZE*3]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*3+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*3+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+PRODZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*2+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[2]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*2]
-        lea     rsi, [rsp+TAB+JACSIZE*2]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*2+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*2+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVP]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+TAB+JACSIZE*1+2*NUMSIZE]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[1]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVZ]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVZ]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*1]
-        lea     rsi, [rsp+TAB+JACSIZE*1]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+JACSIZE*1+NUMSIZE]
-        lea     rsi, [rsp+TAB+JACSIZE*1+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Convert tab[0]
-
-        lea     rdi, [rsp+INVZ2]
-        lea     rsi, [rsp+INVP]
-        lea     rdx, [rsp+INVP]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+INVZ3]
-        lea     rsi, [rsp+INVZ2]
-        lea     rdx, [rsp+INVP]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB]
-        lea     rsi, [rsp+TAB]
-        lea     rdx, [rsp+INVZ2]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-        lea     rdi, [rsp+TAB+NUMSIZE]
-        lea     rsi, [rsp+TAB+NUMSIZE]
-        lea     rdx, [rsp+INVZ3]
-        CFI_CALL(Lp384_jscalarmul_bignum_mul_p384)
-
-// Main loop over size-5 bitfields: double 5 times then add signed digit
-// At each stage we shift the scalar left by 5 bits so we can simply pick
-// the top 5 bits as the bitfield, saving some fiddle over indexing.
-
-        mov     ebp, 380
-
-Lp384_jscalarmul_mainloop:
-        sub     rbp, 5
-
-        lea     rsi, [rsp+ACC]
-        lea     rdi, [rsp+ACC]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-        lea     rsi, [rsp+ACC]
-        lea     rdi, [rsp+ACC]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-        lea     rsi, [rsp+ACC]
-        lea     rdi, [rsp+ACC]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-        lea     rsi, [rsp+ACC]
-        lea     rdi, [rsp+ACC]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-        lea     rsi, [rsp+ACC]
-        lea     rdi, [rsp+ACC]
-        CFI_CALL(Lp384_jscalarmul_p384_jdouble)
-
-// Choose the bitfield and adjust it to sign and magnitude
-
-        mov     r8, [rsp+SCALARB]
-        mov     r9, [rsp+SCALARB+8]
-        mov     r10, [rsp+SCALARB+16]
-        mov     r11, [rsp+SCALARB+24]
-        mov     r12, [rsp+SCALARB+32]
-        mov     r13, [rsp+SCALARB+40]
-
-        mov     rdi, r13
-        shr     rdi, 59
-        shld    r13, r12, 5
-        shld    r12, r11, 5
-        shld    r11, r10, 5
-        shld    r10, r9, 5
-        shld    r9, r8, 5
-        shl     r8, 5
-
-        mov     [rsp+SCALARB], r8
-        mov     [rsp+SCALARB+8], r9
-        mov     [rsp+SCALARB+16], r10
-        mov     [rsp+SCALARB+24], r11
-        mov     [rsp+SCALARB+32], r12
-        mov     [rsp+SCALARB+40], r13
-
-        sub     rdi, 16
-        sbb     rsi, rsi        // rsi = sign of digit (-1 = negative)
-        xor     rdi, rsi
-        sub     rdi, rsi        // rdi = absolute value of digit
-
-// Conditionally select the affine table entry tab[i-1] = i * P in constant
-// time; for a zero digit this gives x = y = 0 (not a point on the curve).
-
-        xor     eax, eax
-        xor     ebx, ebx
-        xor     ecx, ecx
-        xor     edx, edx
-        xor     r8d, r8d
-        xor     r9d, r9d
-        xor     r10d, r10d
-        xor     r11d, r11d
-        xor     r12d, r12d
-        xor     r13d, r13d
-        xor     r14d, r14d
-        xor     r15d, r15d
-
-        selectblock_xy(1)
-        selectblock_xy(2)
-        selectblock_xy(3)
-        selectblock_xy(4)
-        selectblock_xy(5)
-        selectblock_xy(6)
-        selectblock_xy(7)
-        selectblock_xy(8)
-        selectblock_xy(9)
-        selectblock_xy(10)
-        selectblock_xy(11)
-        selectblock_xy(12)
-        selectblock_xy(13)
-        selectblock_xy(14)
-        selectblock_xy(15)
-        selectblock_xy(16)
-
-// Store it to "tabent" with the y coordinate optionally negated.
-// This is done carefully to give coordinates < p_384 even in
-// the degenerate case y = 0 (when the digit is zero).
-// The digits of the prime p_384 are generated dynamically from
-// the zeroth via not/lea to reduce the number of constant loads.
-
-        mov      [rsp+TABENT], rax
-        mov      [rsp+TABENT+8], rbx
-        mov      [rsp+TABENT+16], rcx
-        mov      [rsp+TABENT+24], rdx
-        mov      [rsp+TABENT+32], r8
-        mov      [rsp+TABENT+40], r9
-
-        mov     rax, r10
-        or      rax, r11
-        mov     rbx, r12
-        or      rbx, r13
-        mov     rcx, r14
-        or      rcx, r15
-        or      rax, rbx
-        or      rax, rcx
-        cmovz   rsi, rax
-
-        mov     eax, 0xffffffff
-        mov     rbx, rax
-        not     rbx
-        lea     rdx, [rax+rbx]
-        sub     rax, r10
-        lea     rcx, [rdx-1]
-        sbb     rbx, r11
-        mov     r8, rdx
-        sbb     rcx, r12
-        sbb     rdx, r13
-        mov     r9, r8
-        sbb     r8, r14
-        sbb     r9, r15
-
-        test    rsi, rsi
-        cmovnz  r10, rax
-        cmovnz  r11, rbx
-        cmovnz  r12, rcx
-        cmovnz  r13, rdx
-        cmovnz  r14, r8
-        cmovnz  r15, r9
-
-        mov      [rsp+TABENT+48], r10
-        mov      [rsp+TABENT+56], r11
-        mov      [rsp+TABENT+64], r12
-        mov      [rsp+TABENT+72], r13
-        mov      [rsp+TABENT+80], r14
-        mov      [rsp+TABENT+88], r15
-
-// Add the entry to the accumulator with a mixed addition, putting the
-// result in "tabent", then take that as the new accumulator unless the
-// digit was zero, in which case the accumulator is left unchanged. The
-// digit is kept in rbx, which the mixed addition preserves.
-
-        mov     rbx, rdi
-        lea     rdx, [rsp+TABENT]
-        lea     rsi, [rsp+ACC]
-        lea     rdi, [rsp+TABENT]
-        CFI_CALL(Lp384_jscalarmul_p384_jmixadd)
-
-        test    rbx, rbx
-        mov     rax, [rsp+ACC]
-        cmovnz  rax, [rsp+TABENT]
-        mov     [rsp+ACC], rax
-        mov     rax, [rsp+ACC+8]
-        cmovnz  rax, [rsp+TABENT+8]
-        mov     [rsp+ACC+8], rax
-        mov     rax, [rsp+ACC+16]
-        cmovnz  rax, [rsp+TABENT+16]
-        mov     [rsp+ACC+16], rax
-        mov     rax, [rsp+ACC+24]
-        cmovnz  rax, [rsp+TABENT+24]
-        mov     [rsp+ACC+24], rax
-        mov     rax, [rsp+ACC+32]
-        cmovnz  rax, [rsp+TABENT+32]
-        mov     [rsp+ACC+32], rax
-        mov     rax, [rsp+ACC+40]
-        cmovnz  rax, [rsp+TABENT+40]
-        mov     [rsp+ACC+40], rax
-        mov     rax, [rsp+ACC+48]
-        cmovnz  rax, [rsp+TABENT+48]
-        mov     [rsp+ACC+48], rax
-        mov     rax, [rsp+ACC+56]
-        cmovnz  rax, [rsp+TABENT+56]
-        mov     [rsp+ACC+56], rax
-        mov     rax, [rsp+ACC+64]
-        cmovnz  rax, [rsp+TABENT+64]
-        mov     [rsp+ACC+64], rax
-        mov     rax, [rsp+ACC+72]
-        cmovnz  rax, [rsp+TABENT+72]
-        mov     [rsp+ACC+72], rax
-        mov     rax, [rsp+ACC+80]
-        cmovnz  rax, [rsp+TABENT+80]
-        mov     [rsp+ACC+80], rax
-        mov     rax, [rsp+ACC+88]
-        cmovnz  rax, [rsp+TABENT+88]
-        mov     [rsp+ACC+88], rax
-        mov     rax, [rsp+ACC+96]
-        cmovnz  rax, [rsp+TABENT+96]
-        mov     [rsp+ACC+96], rax
-        mov     rax, [rsp+ACC+104]
-        cmovnz  rax, [rsp+TABENT+104]
-        mov     [rsp+ACC+104], rax
-        mov     rax, [rsp+ACC+112]
-        cmovnz  rax, [rsp+TABENT+112]
-        mov     [rsp+ACC+112], rax
-        mov     rax, [rsp+ACC+120]
-        cmovnz  rax, [rsp+TABENT+120]
-        mov     [rsp+ACC+120], rax
-        mov     rax, [rsp+ACC+128]
-        cmovnz  rax, [rsp+TABENT+128]
-        mov     [rsp+ACC+128], rax
-        mov     rax, [rsp+ACC+136]
-        cmovnz  rax, [rsp+TABENT+136]
-        mov     [rsp+ACC+136], rax
-
-        test    rbp, rbp
-        jne     Lp384_jscalarmul_mainloop
-
-// That's the end of the main loop, and we just need to copy the result
-// in "acc" to the output. However, if the input point was the point at
-// infinity (z = 0, still intact in tab[0]) the affine table was garbage,
-// so in that case return the point at infinity, all coordinates zero.
-
-        mov     rax, [rsp+TAB+96]
-        or      rax, [rsp+TAB+104]
-        or      rax, [rsp+TAB+112]
-        or      rax, [rsp+TAB+120]
-        or      rax, [rsp+TAB+128]
-        or      rax, [rsp+TAB+136]
-
-        mov     rdi, res
-        mov     rcx, [rsp+ACC]
-        cmovz   rcx, rax
-        mov     [rdi], rcx
-        mov     rcx, [rsp+ACC+8]
-        cmovz   rcx, rax
-        mov     [rdi+8], rcx
-        mov     rcx, [rsp+ACC+16]
-        cmovz   rcx, rax
-        mov     [rdi+16], rcx
-        mov     rcx, [rsp+ACC+24]
-        cmovz   rcx, rax
-        mov     [rdi+24], rcx
-        mov     rcx, [rsp+ACC+32]
-        cmovz   rcx, rax
-        mov     [rdi+32], rcx
-        mov     rcx, [rsp+ACC+40]
-        cmovz   rcx, rax
-        mov     [rdi+40], rcx
-        mov     rcx, [rsp+ACC+48]
-        cmovz   rcx, rax
-        mov     [rdi+48], rcx
-        mov     rcx, [rsp+ACC+56]
-        cmovz   rcx, rax
-        mov     [rdi+56], rcx
-        mov     rcx, [rsp+ACC+64]
-        cmovz   rcx, rax
-        mov     [rdi+64], rcx
-        mov     rcx, [rsp+ACC+72]
-        cmovz   rcx, rax
-        mov     [rdi+72], rcx
-        mov     rcx, [rsp+ACC+80]
-        cmovz   rcx, rax
-        mov     [rdi+80], rcx
-        mov     rcx, [rsp+ACC+88]
-        cmovz   rcx, rax
-        mov     [rdi+88], rcx
-        mov     rcx, [rsp+ACC+96]
-        cmovz   rcx, rax
-        mov     [rdi+96], rcx
-        mov     rcx, [rsp+ACC+104]
-        cmovz   rcx, rax
-        mov     [rdi+104], rcx
-        mov     rcx, [rsp+ACC+112]
-        cmovz   rcx, rax
-        mov     [rdi+112], rcx
-        mov     rcx, [rsp+ACC+120]
-        cmovz   rcx, rax
-        mov     [rdi+120], rcx
-        mov     rcx, [rsp+ACC+128]
-        cmovz   rcx, rax
-        mov     [rdi+128], rcx
-        mov     rcx, [rsp+ACC+136]
-        cmovz   rcx, rax
-        mov     [rdi+136], rcx
+        mov     rbx, r8
+        mov     rcx, r9
+        mov     rdx, r10
+        mov     rbp, r11
+        mov     rdi, r12
+        mov     rax, r13
+        mov     r14, 0xecec196accc52973
+        sub     rbx, r14
+        mov     r14, 0x581a0db248b0a77a
+        sbb     rcx, r14
+        mov     r14, 0xc7634d81f4372ddf
+        sbb     rdx, r14
+        sbb     rbp, -1
+        sbb     rdi, -1
+        sbb     rax, -1
+        cmovnc  r8, rbx
+        cmovnc  r9, rcx
+        cmovnc  r10, rdx
+        cmovnc  r11, rbp
+        cmovnc  r12, rdi
+        cmovnc  r13, rax
+
+// The other candidate n_384 - k; if k is even, swap: then K = k or
+// n_384 - k is odd, the other one is even, and NEGM = -1 iff k was even
+
+        mov     rbx, 0xecec196accc52973
+        mov     rcx, 0x581a0db248b0a77a
+        mov     rdx, 0xc7634d81f4372ddf
+        mov     rbp, -1
+        mov     rdi, -1
+        mov     rax, -1
+        sub     rbx, r8
+        sbb     rcx, r9
+        sbb     rdx, r10
+        sbb     rbp, r11
+        sbb     rdi, r12
+        sbb     rax, r13
+        mov     r14d, r8d
+        and     r14d, 1
+        sub     r14, 1
+        mov     [rsp+NEGM], r14
+        mov     r15, r8
+        cmovc   r8, rbx
+        cmovc   rbx, r15
+        mov     r15, r9
+        cmovc   r9, rcx
+        cmovc   rcx, r15
+        mov     r15, r10
+        cmovc   r10, rdx
+        cmovc   rdx, r15
+        mov     r15, r11
+        cmovc   r11, rbp
+        cmovc   rbp, r15
+        mov     r15, r12
+        cmovc   r12, rdi
+        cmovc   rdi, r15
+        mov     r15, r13
+        cmovc   r13, rax
+        cmovc   rax, r15
+
+// If the other one is below 256, K = n_384 + other instead (K is then
+// above n_384 and [K]P = -[k]P or [k]P as before, so NEGM is flipped)
+
+        mov     r14, rbx
+        shr     r14, 8
+        or      r14, rcx
+        or      r14, rdx
+        or      r14, rbp
+        or      r14, rdi
+        or      r14, rax
+        mov     r15, 0xecec196accc52973
+        add     r15, rbx
+        cmp     r14, 1
+        cmovc   r8, r15
+        mov     r15, 0x581a0db248b0a77a
+        cmovc   r9, r15
+        mov     r15, 0xc7634d81f4372ddf
+        cmovc   r10, r15
+        mov     r15, -1
+        cmovc   r11, r15
+        mov     r15, -1
+        cmovc   r12, r15
+        mov     r15, -1
+        cmovc   r13, r15
+        sbb     r15, r15
+        xor     [rsp+NEGM], r15
+
+// u = K DIV 2 + 2^383 (K is odd)
+
+        shrd    r8, r9, 1
+        shrd    r9, r10, 1
+        shrd    r10, r11, 1
+        shrd    r11, r12, 1
+        shrd    r12, r13, 1
+        shr     r13, 1
+        bts     r13, 63
+        mov     [rsp+24], r8
+        mov     [rsp+32], r9
+        mov     [rsp+40], r10
+        mov     [rsp+48], r11
+        mov     [rsp+56], r12
+        mov     [rsp+64], r13
+
+// The 64 digit bytes
+
+        lea     rdi, [rsp+DIG]
+        lea     rsi, [rsp+U]
+        CFI_CALL(Lp384_jscalarmul_digits)
+
+// The table, at the scale F, from the input point
+
+        lea     rdi, [rsp+TABA]
+        mov     rsi, [rsp+PTR]
+        lea     rdx, [rsp+TABB]
+        lea     rcx, [rsp+FSCALE]
+        CFI_CALL(Lp384_jscalarmul_table)
+
+// The byte planes of the table, then the lookups of digits 32..63
+
+        lea     rdi, [rsp+TABB]
+        lea     rsi, [rsp+TABA]
+        CFI_CALL(Lp384_jscalarmul_planes)
+        lea     rdi, [rsp+TABA]
+        lea     rsi, [rsp+TABB]
+        lea     rdx, [rsp+104]
+        CFI_CALL(Lp384_jscalarmul_select)
+
+// The start: the entry of digit 63 (positive) with Z = 1
+
+        lea     rdi, [rsp+STATE]
+        lea     rsi, [rsp+3424]
+        lea     rdx, [rsp+FSCALE]
+        CFI_CALL(Lp384_jscalarmul_start)
+
+// Windows 62..32
+
+        lea     rdi, [rsp+STATE]
+        lea     rsi, [rsp+TABA]
+        lea     rdx, [rsp+104]
+        mov     ecx, 31
+        CFI_CALL(Lp384_jscalarmul_windows)
+
+// The lookups of digits 0..31, then windows 31..0
+
+        lea     rdi, [rsp+TABA]
+        lea     rsi, [rsp+TABB]
+        lea     rdx, [rsp+DIG]
+        CFI_CALL(Lp384_jscalarmul_select)
+        lea     rdi, [rsp+STATE]
+        lea     rsi, [rsp+TABA]
+        lea     rdx, [rsp+DIG]
+        mov     ecx, 32
+        CFI_CALL(Lp384_jscalarmul_windows)
+
+// The end: the output (X, Y, Z * F) with Y = N / 2, negated unless NEGM
+
+        mov     rdi, [rsp+RES]
+        lea     rsi, [rsp+STATE]
+        lea     rdx, [rsp+FSCALE]
+        mov     rcx, [rsp+NEGM]
+        CFI_CALL(Lp384_jscalarmul_end)
 
 // Restore stack and registers and return
 
@@ -1329,9533 +358,1205 @@ S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_standard)
 S2N_BN_SIZE_DIRECTIVE(p384_jscalarmul)
 #endif
 
-// Local copies of subroutines, complete clones at the moment
+// ****************************************************************************
+// Local routine: the 64 digit bytes. Arguments: rdi = output (64 bytes),
+// rsi = u (6 words). Byte i, for h = (u >> 6 i) AND 63, is the table index
+// (h AND 31) XOR (h < 32 ? 31 : 0) plus 128 if h < 32 (digit 2 h - 63 < 0).
+// The loop keeps u >> 6 i in r8, r9, r10, r11, rbx, rbp.
+// ****************************************************************************
 
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_p384_jadd)
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_digits)
 
-Lp384_jscalarmul_p384_jadd:
+Lp384_jscalarmul_digits:
         CFI_START
         CFI_PUSH(rbx)
         CFI_PUSH(rbp)
-        CFI_PUSH(r12)
-        CFI_PUSH(r13)
-        CFI_PUSH(r14)
-        CFI_PUSH(r15)
-        CFI_DEC_RSP(400)
-        mov     [rsp+0x150], rsi
-        mov     [rsp+0x158], rdx
-        mov     rcx, [rsp+0x158]
-        mov     rdx, [rcx+0x30]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsi+0x60]
-        mov     [rsp+0x160], r8
-        mulx    r10, rbx, [rsi+0x68]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsi+0x70]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsi+0x78]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsi+0x80]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsi+0x88]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rcx+0x38]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi+0x60]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x168], r9
-        mulx    rbx, rax, [rsi+0x68]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsi+0x70]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsi+0x78]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsi+0x80]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsi+0x88]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rcx+0x40]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi+0x60]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x170], r10
-        mulx    rbx, rax, [rsi+0x68]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsi+0x70]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsi+0x78]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsi+0x80]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsi+0x88]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rcx+0x48]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi+0x60]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x178], r11
-        mulx    rbx, rax, [rsi+0x68]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsi+0x70]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsi+0x78]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsi+0x80]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsi+0x88]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rcx+0x50]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi+0x60]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x180], r12
-        mulx    rbx, rax, [rsi+0x68]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsi+0x70]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsi+0x78]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsi+0x80]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsi+0x88]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rcx+0x58]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi+0x60]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x188], r13
-        mulx    rbx, rax, [rsi+0x68]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsi+0x70]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsi+0x78]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsi+0x80]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsi+0x88]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp], r11
-        mov     [rsp+0x8], r12
-        mov     [rsp+0x10], r13
-        mov     [rsp+0x18], rbx
-        mov     [rsp+0x20], rcx
-        mov     [rsp+0x28], rdx
-        mov     rsi, [rsp+0x150]
-        mov     rdx, [rsi+0x60]
-        mulx    rbp, rbx, [rsi+0x68]
-        mulx    r15, r14, [rsi+0x78]
-        mulx    r8, r13, [rsi+0x88]
-        mov     rdx, [rsi+0x78]
-        mulx    r10, r9, [rsi+0x80]
-        xor     r12d, r12d
-        mov     rdx, [rsi+0x70]
-        mulx    rcx, rax, [rsi+0x60]
-        adcx    rbp, rax
-        adox    r14, rcx
-        mulx    rcx, rax, [rsi+0x68]
-        adcx    r14, rax
-        adox    r15, rcx
-        mov     rdx, [rsi+0x68]
-        mulx    rcx, rax, [rsi+0x78]
-        adcx    r15, rax
-        adox    r13, rcx
-        mulx    rcx, rax, [rsi+0x80]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsi+0x88]
-        adcx    r8, rax
-        adox    r9, rcx
-        adcx    r9, r12
-        adox    r10, r12
-        adcx    r10, r12
-        xor     r12d, r12d
-        mov     rdx, [rsi+0x80]
-        mulx    rcx, rax, [rsi+0x60]
-        adcx    r15, rax
-        adox    r13, rcx
-        mov     rdx, [rsi+0x70]
-        mulx    rcx, rax, [rsi+0x78]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsi+0x80]
-        adcx    r8, rax
-        adox    r9, rcx
-        mulx    rcx, rax, [rsi+0x88]
-        adcx    r9, rax
-        adox    r10, rcx
-        mov     rdx, [rsi+0x78]
-        mulx    r11, rax, [rsi+0x88]
-        adcx    r10, rax
-        adox    r11, r12
-        mov     rdx, [rsi+0x80]
-        mulx    r12, rax, [rsi+0x88]
-        adcx    r11, rax
-        mov     eax, 0x0
-        adox    r12, rax
-        adcx    r12, rax
-        xor     eax, eax
-        mov     rdx, [rsi+0x60]
-        mulx    rdx, rax, rdx
-        mov     [rsp+0x160], rax
-        adcx    rbx, rbx
-        adox    rbx, rdx
-        mov     rdx, [rsi+0x68]
-        mov     [rsp+0x168], rbx
-        mulx    rdx, rax, rdx
-        adcx    rbp, rbp
-        adox    rbp, rax
-        adcx    r14, r14
-        adox    r14, rdx
-        mov     rdx, [rsi+0x70]
-        mov     [rsp+0x170], rbp
-        mulx    rdx, rax, rdx
-        adcx    r15, r15
-        adox    r15, rax
-        adcx    r13, r13
-        adox    r13, rdx
-        mov     rdx, [rsi+0x78]
-        mov     [rsp+0x178], r14
-        mulx    rdx, rax, rdx
-        adcx    r8, r8
-        adox    r8, rax
-        adcx    r9, r9
-        adox    r9, rdx
-        mov     rdx, [rsi+0x80]
-        mov     [rsp+0x180], r15
-        mulx    rdx, rax, rdx
-        adcx    r10, r10
-        adox    r10, rax
-        adcx    r11, r11
-        adox    r11, rdx
-        mov     rdx, [rsi+0x88]
-        mov     [rsp+0x188], r13
-        mulx    r13, rax, rdx
-        adcx    r12, r12
-        adox    r12, rax
-        mov     eax, 0x0
-        adcx    r13, rax
-        adox    r13, rax
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x30], r11
-        mov     [rsp+0x38], r12
-        mov     [rsp+0x40], r13
-        mov     [rsp+0x48], rbx
-        mov     [rsp+0x50], rcx
-        mov     [rsp+0x58], rdx
-        mov     rsi, [rsp+0x150]
-        mov     rcx, [rsp+0x158]
-        mov     rdx, [rsi+0x30]
-        xor     ebp, ebp
-        mulx    r9, r8, [rcx+0x60]
-        mov     [rsp+0x160], r8
-        mulx    r10, rbx, [rcx+0x68]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rcx+0x70]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rcx+0x78]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rcx+0x80]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rcx+0x88]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsi+0x38]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rcx+0x60]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x168], r9
-        mulx    rbx, rax, [rcx+0x68]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rcx+0x70]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rcx+0x78]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rcx+0x80]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rcx+0x88]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsi+0x40]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rcx+0x60]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x170], r10
-        mulx    rbx, rax, [rcx+0x68]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rcx+0x70]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rcx+0x78]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rcx+0x80]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rcx+0x88]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsi+0x48]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rcx+0x60]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x178], r11
-        mulx    rbx, rax, [rcx+0x68]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rcx+0x70]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rcx+0x78]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rcx+0x80]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rcx+0x88]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsi+0x50]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rcx+0x60]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x180], r12
-        mulx    rbx, rax, [rcx+0x68]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rcx+0x70]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rcx+0x78]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rcx+0x80]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rcx+0x88]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsi+0x58]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rcx+0x60]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x188], r13
-        mulx    rbx, rax, [rcx+0x68]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rcx+0x70]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rcx+0x78]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rcx+0x80]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rcx+0x88]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x60], r11
-        mov     [rsp+0x68], r12
-        mov     [rsp+0x70], r13
-        mov     [rsp+0x78], rbx
-        mov     [rsp+0x80], rcx
-        mov     [rsp+0x88], rdx
-        mov     rsi, [rsp+0x158]
-        mov     rdx, [rsi+0x60]
-        mulx    rbp, rbx, [rsi+0x68]
-        mulx    r15, r14, [rsi+0x78]
-        mulx    r8, r13, [rsi+0x88]
-        mov     rdx, [rsi+0x78]
-        mulx    r10, r9, [rsi+0x80]
-        xor     r12d, r12d
-        mov     rdx, [rsi+0x70]
-        mulx    rcx, rax, [rsi+0x60]
-        adcx    rbp, rax
-        adox    r14, rcx
-        mulx    rcx, rax, [rsi+0x68]
-        adcx    r14, rax
-        adox    r15, rcx
-        mov     rdx, [rsi+0x68]
-        mulx    rcx, rax, [rsi+0x78]
-        adcx    r15, rax
-        adox    r13, rcx
-        mulx    rcx, rax, [rsi+0x80]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsi+0x88]
-        adcx    r8, rax
-        adox    r9, rcx
-        adcx    r9, r12
-        adox    r10, r12
-        adcx    r10, r12
-        xor     r12d, r12d
-        mov     rdx, [rsi+0x80]
-        mulx    rcx, rax, [rsi+0x60]
-        adcx    r15, rax
-        adox    r13, rcx
-        mov     rdx, [rsi+0x70]
-        mulx    rcx, rax, [rsi+0x78]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsi+0x80]
-        adcx    r8, rax
-        adox    r9, rcx
-        mulx    rcx, rax, [rsi+0x88]
-        adcx    r9, rax
-        adox    r10, rcx
-        mov     rdx, [rsi+0x78]
-        mulx    r11, rax, [rsi+0x88]
-        adcx    r10, rax
-        adox    r11, r12
-        mov     rdx, [rsi+0x80]
-        mulx    r12, rax, [rsi+0x88]
-        adcx    r11, rax
-        mov     eax, 0x0
-        adox    r12, rax
-        adcx    r12, rax
-        xor     eax, eax
-        mov     rdx, [rsi+0x60]
-        mulx    rdx, rax, rdx
-        mov     [rsp+0x160], rax
-        adcx    rbx, rbx
-        adox    rbx, rdx
-        mov     rdx, [rsi+0x68]
-        mov     [rsp+0x168], rbx
-        mulx    rdx, rax, rdx
-        adcx    rbp, rbp
-        adox    rbp, rax
-        adcx    r14, r14
-        adox    r14, rdx
-        mov     rdx, [rsi+0x70]
-        mov     [rsp+0x170], rbp
-        mulx    rdx, rax, rdx
-        adcx    r15, r15
-        adox    r15, rax
-        adcx    r13, r13
-        adox    r13, rdx
-        mov     rdx, [rsi+0x78]
-        mov     [rsp+0x178], r14
-        mulx    rdx, rax, rdx
-        adcx    r8, r8
-        adox    r8, rax
-        adcx    r9, r9
-        adox    r9, rdx
-        mov     rdx, [rsi+0x80]
-        mov     [rsp+0x180], r15
-        mulx    rdx, rax, rdx
-        adcx    r10, r10
-        adox    r10, rax
-        adcx    r11, r11
-        adox    r11, rdx
-        mov     rdx, [rsi+0x88]
-        mov     [rsp+0x188], r13
-        mulx    r13, rax, rdx
-        adcx    r12, r12
-        adox    r12, rax
-        mov     eax, 0x0
-        adcx    r13, rax
-        adox    r13, rax
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x90], r11
-        mov     [rsp+0x98], r12
-        mov     [rsp+0xa0], r13
-        mov     [rsp+0xa8], rbx
-        mov     [rsp+0xb0], rcx
-        mov     [rsp+0xb8], rdx
-        mov     rcx, [rsp+0x158]
-        mov     rdx, [rcx]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0x30]
-        mov     [rsp+0x160], r8
-        mulx    r10, rbx, [rsp+0x38]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x40]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x48]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x50]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x58]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rcx+0x8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x168], r9
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x58]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rcx+0x10]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x170], r10
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x58]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rcx+0x18]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x178], r11
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x58]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rcx+0x20]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x180], r12
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x58]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rcx+0x28]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x188], r13
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x58]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0xc0], r11
-        mov     [rsp+0xc8], r12
-        mov     [rsp+0xd0], r13
-        mov     [rsp+0xd8], rbx
-        mov     [rsp+0xe0], rcx
-        mov     [rsp+0xe8], rdx
-        mov     rsi, [rsp+0x150]
-        mov     rdx, [rsi]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0x90]
-        mov     [rsp+0x160], r8
-        mulx    r10, rbx, [rsp+0x98]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0xa0]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0xa8]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0xb0]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0xb8]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsi+0x8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x168], r9
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0xb8]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsi+0x10]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x170], r10
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0xb8]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsi+0x18]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x178], r11
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0xb8]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsi+0x20]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x180], r12
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0xb8]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsi+0x28]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x188], r13
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0xb8]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0xf0], r11
-        mov     [rsp+0xf8], r12
-        mov     [rsp+0x100], r13
-        mov     [rsp+0x108], rbx
-        mov     [rsp+0x110], rcx
-        mov     [rsp+0x118], rdx
-        mov     rdx, [rsp+0x60]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0x90]
-        mov     [rsp+0x160], r8
-        mulx    r10, rbx, [rsp+0x98]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0xa0]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0xa8]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0xb0]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0xb8]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsp+0x68]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x168], r9
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0xb8]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsp+0x70]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x170], r10
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0xb8]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsp+0x78]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x178], r11
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0xb8]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsp+0x80]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x180], r12
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0xb8]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsp+0x88]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x188], r13
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0xb8]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x60], r11
-        mov     [rsp+0x68], r12
-        mov     [rsp+0x70], r13
-        mov     [rsp+0x78], rbx
-        mov     [rsp+0x80], rcx
-        mov     [rsp+0x88], rdx
-        mov     rax, [rsp+0xc0]
-        sub     rax, [rsp+0xf0]
-        mov     rdx, [rsp+0xc8]
-        sbb     rdx, [rsp+0xf8]
-        mov     r8, [rsp+0xd0]
-        sbb     r8, [rsp+0x100]
-        mov     r9, [rsp+0xd8]
-        sbb     r9, [rsp+0x108]
-        mov     r10, [rsp+0xe0]
-        sbb     r10, [rsp+0x110]
-        mov     r11, [rsp+0xe8]
-        sbb     r11, [rsp+0x118]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0x90], rax
-        sbb     rdx, rcx
-        mov     [rsp+0x98], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0xa0], r8
-        sbb     r9, 0x0
-        mov     [rsp+0xa8], r9
-        sbb     r10, 0x0
-        mov     [rsp+0xb0], r10
-        sbb     r11, 0x0
-        mov     [rsp+0xb8], r11
-        mov     rdx, [rsp]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0x30]
-        mov     [rsp+0x160], r8
-        mulx    r10, rbx, [rsp+0x38]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x40]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x48]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x50]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x58]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsp+0x8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x168], r9
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x58]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsp+0x10]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x170], r10
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x58]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsp+0x18]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x178], r11
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x58]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsp+0x20]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x180], r12
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x58]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsp+0x28]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x188], r13
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x58]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp], r11
-        mov     [rsp+0x8], r12
-        mov     [rsp+0x10], r13
-        mov     [rsp+0x18], rbx
-        mov     [rsp+0x20], rcx
-        mov     [rsp+0x28], rdx
-        mov     rax, [rsp]
-        sub     rax, [rsp+0x60]
-        mov     rdx, [rsp+0x8]
-        sbb     rdx, [rsp+0x68]
-        mov     r8, [rsp+0x10]
-        sbb     r8, [rsp+0x70]
-        mov     r9, [rsp+0x18]
-        sbb     r9, [rsp+0x78]
-        mov     r10, [rsp+0x20]
-        sbb     r10, [rsp+0x80]
-        mov     r11, [rsp+0x28]
-        sbb     r11, [rsp+0x88]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp], rax
-        sbb     rdx, rcx
-        mov     [rsp+0x8], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0x10], r8
-        sbb     r9, 0x0
-        mov     [rsp+0x18], r9
-        sbb     r10, 0x0
-        mov     [rsp+0x20], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x28], r11
-        mov     rdx, [rsp+0x90]
-        mulx    rbp, rbx, [rsp+0x98]
-        mulx    r15, r14, [rsp+0xa8]
-        mulx    r8, r13, [rsp+0xb8]
-        mov     rdx, [rsp+0xa8]
-        mulx    r10, r9, [rsp+0xb0]
-        xor     r12d, r12d
-        mov     rdx, [rsp+0xa0]
-        mulx    rcx, rax, [rsp+0x90]
-        adcx    rbp, rax
-        adox    r14, rcx
-        mulx    rcx, rax, [rsp+0x98]
-        adcx    r14, rax
-        adox    r15, rcx
-        mov     rdx, [rsp+0x98]
-        mulx    rcx, rax, [rsp+0xa8]
-        adcx    r15, rax
-        adox    r13, rcx
-        mulx    rcx, rax, [rsp+0xb0]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0xb8]
-        adcx    r8, rax
-        adox    r9, rcx
-        adcx    r9, r12
-        adox    r10, r12
-        adcx    r10, r12
-        xor     r12d, r12d
-        mov     rdx, [rsp+0xb0]
-        mulx    rcx, rax, [rsp+0x90]
-        adcx    r15, rax
-        adox    r13, rcx
-        mov     rdx, [rsp+0xa0]
-        mulx    rcx, rax, [rsp+0xa8]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0xb0]
-        adcx    r8, rax
-        adox    r9, rcx
-        mulx    rcx, rax, [rsp+0xb8]
-        adcx    r9, rax
-        adox    r10, rcx
-        mov     rdx, [rsp+0xa8]
-        mulx    r11, rax, [rsp+0xb8]
-        adcx    r10, rax
-        adox    r11, r12
-        mov     rdx, [rsp+0xb0]
-        mulx    r12, rax, [rsp+0xb8]
-        adcx    r11, rax
-        mov     eax, 0x0
-        adox    r12, rax
-        adcx    r12, rax
-        xor     eax, eax
-        mov     rdx, [rsp+0x90]
-        mulx    rdx, rax, rdx
-        mov     [rsp+0x160], rax
-        adcx    rbx, rbx
-        adox    rbx, rdx
-        mov     rdx, [rsp+0x98]
-        mov     [rsp+0x168], rbx
-        mulx    rdx, rax, rdx
-        adcx    rbp, rbp
-        adox    rbp, rax
-        adcx    r14, r14
-        adox    r14, rdx
-        mov     rdx, [rsp+0xa0]
-        mov     [rsp+0x170], rbp
-        mulx    rdx, rax, rdx
-        adcx    r15, r15
-        adox    r15, rax
-        adcx    r13, r13
-        adox    r13, rdx
-        mov     rdx, [rsp+0xa8]
-        mov     [rsp+0x178], r14
-        mulx    rdx, rax, rdx
-        adcx    r8, r8
-        adox    r8, rax
-        adcx    r9, r9
-        adox    r9, rdx
-        mov     rdx, [rsp+0xb0]
-        mov     [rsp+0x180], r15
-        mulx    rdx, rax, rdx
-        adcx    r10, r10
-        adox    r10, rax
-        adcx    r11, r11
-        adox    r11, rdx
-        mov     rdx, [rsp+0xb8]
-        mov     [rsp+0x188], r13
-        mulx    r13, rax, rdx
-        adcx    r12, r12
-        adox    r12, rax
-        mov     eax, 0x0
-        adcx    r13, rax
-        adox    r13, rax
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x30], r11
-        mov     [rsp+0x38], r12
-        mov     [rsp+0x40], r13
-        mov     [rsp+0x48], rbx
-        mov     [rsp+0x50], rcx
-        mov     [rsp+0x58], rdx
-        mov     rdx, [rsp]
-        mulx    rbp, rbx, [rsp+0x8]
-        mulx    r15, r14, [rsp+0x18]
-        mulx    r8, r13, [rsp+0x28]
-        mov     rdx, [rsp+0x18]
-        mulx    r10, r9, [rsp+0x20]
-        xor     r12d, r12d
-        mov     rdx, [rsp+0x10]
-        mulx    rcx, rax, [rsp]
-        adcx    rbp, rax
-        adox    r14, rcx
-        mulx    rcx, rax, [rsp+0x8]
-        adcx    r14, rax
-        adox    r15, rcx
-        mov     rdx, [rsp+0x8]
-        mulx    rcx, rax, [rsp+0x18]
-        adcx    r15, rax
-        adox    r13, rcx
-        mulx    rcx, rax, [rsp+0x20]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0x28]
-        adcx    r8, rax
-        adox    r9, rcx
-        adcx    r9, r12
-        adox    r10, r12
-        adcx    r10, r12
-        xor     r12d, r12d
-        mov     rdx, [rsp+0x20]
-        mulx    rcx, rax, [rsp]
-        adcx    r15, rax
-        adox    r13, rcx
-        mov     rdx, [rsp+0x10]
-        mulx    rcx, rax, [rsp+0x18]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0x20]
-        adcx    r8, rax
-        adox    r9, rcx
-        mulx    rcx, rax, [rsp+0x28]
-        adcx    r9, rax
-        adox    r10, rcx
-        mov     rdx, [rsp+0x18]
-        mulx    r11, rax, [rsp+0x28]
-        adcx    r10, rax
-        adox    r11, r12
-        mov     rdx, [rsp+0x20]
-        mulx    r12, rax, [rsp+0x28]
-        adcx    r11, rax
-        mov     eax, 0x0
-        adox    r12, rax
-        adcx    r12, rax
-        xor     eax, eax
-        mov     rdx, [rsp]
-        mulx    rdx, rax, rdx
-        mov     [rsp+0x160], rax
-        adcx    rbx, rbx
-        adox    rbx, rdx
-        mov     rdx, [rsp+0x8]
-        mov     [rsp+0x168], rbx
-        mulx    rdx, rax, rdx
-        adcx    rbp, rbp
-        adox    rbp, rax
-        adcx    r14, r14
-        adox    r14, rdx
-        mov     rdx, [rsp+0x10]
-        mov     [rsp+0x170], rbp
-        mulx    rdx, rax, rdx
-        adcx    r15, r15
-        adox    r15, rax
-        adcx    r13, r13
-        adox    r13, rdx
-        mov     rdx, [rsp+0x18]
-        mov     [rsp+0x178], r14
-        mulx    rdx, rax, rdx
-        adcx    r8, r8
-        adox    r8, rax
-        adcx    r9, r9
-        adox    r9, rdx
-        mov     rdx, [rsp+0x20]
-        mov     [rsp+0x180], r15
-        mulx    rdx, rax, rdx
-        adcx    r10, r10
-        adox    r10, rax
-        adcx    r11, r11
-        adox    r11, rdx
-        mov     rdx, [rsp+0x28]
-        mov     [rsp+0x188], r13
-        mulx    r13, rax, rdx
-        adcx    r12, r12
-        adox    r12, rax
-        mov     eax, 0x0
-        adcx    r13, rax
-        adox    r13, rax
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x120], r11
-        mov     [rsp+0x128], r12
-        mov     [rsp+0x130], r13
-        mov     [rsp+0x138], rbx
-        mov     [rsp+0x140], rcx
-        mov     [rsp+0x148], rdx
-        mov     rdx, [rsp+0xf0]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0x30]
-        mov     [rsp+0x160], r8
-        mulx    r10, rbx, [rsp+0x38]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x40]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x48]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x50]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x58]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsp+0xf8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x168], r9
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x58]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsp+0x100]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x170], r10
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x58]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsp+0x108]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x178], r11
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x58]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsp+0x110]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x180], r12
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x58]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsp+0x118]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x188], r13
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x58]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0xf0], r11
-        mov     [rsp+0xf8], r12
-        mov     [rsp+0x100], r13
-        mov     [rsp+0x108], rbx
-        mov     [rsp+0x110], rcx
-        mov     [rsp+0x118], rdx
-        mov     rdx, [rsp+0xc0]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0x30]
-        mov     [rsp+0x160], r8
-        mulx    r10, rbx, [rsp+0x38]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x40]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x48]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x50]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x58]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsp+0xc8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x168], r9
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x58]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsp+0xd0]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x170], r10
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x58]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsp+0xd8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x178], r11
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x58]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsp+0xe0]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x180], r12
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x58]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsp+0xe8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x188], r13
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x58]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x30], r11
-        mov     [rsp+0x38], r12
-        mov     [rsp+0x40], r13
-        mov     [rsp+0x48], rbx
-        mov     [rsp+0x50], rcx
-        mov     [rsp+0x58], rdx
-        mov     rax, [rsp+0x120]
-        sub     rax, [rsp+0xf0]
-        mov     rdx, [rsp+0x128]
-        sbb     rdx, [rsp+0xf8]
-        mov     r8, [rsp+0x130]
-        sbb     r8, [rsp+0x100]
-        mov     r9, [rsp+0x138]
-        sbb     r9, [rsp+0x108]
-        mov     r10, [rsp+0x140]
-        sbb     r10, [rsp+0x110]
-        mov     r11, [rsp+0x148]
-        sbb     r11, [rsp+0x118]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0x120], rax
-        sbb     rdx, rcx
-        mov     [rsp+0x128], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0x130], r8
-        sbb     r9, 0x0
-        mov     [rsp+0x138], r9
-        sbb     r10, 0x0
-        mov     [rsp+0x140], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x148], r11
-        mov     rax, [rsp+0x30]
-        sub     rax, [rsp+0xf0]
-        mov     rdx, [rsp+0x38]
-        sbb     rdx, [rsp+0xf8]
-        mov     r8, [rsp+0x40]
-        sbb     r8, [rsp+0x100]
-        mov     r9, [rsp+0x48]
-        sbb     r9, [rsp+0x108]
-        mov     r10, [rsp+0x50]
-        sbb     r10, [rsp+0x110]
-        mov     r11, [rsp+0x58]
-        sbb     r11, [rsp+0x118]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0xc0], rax
-        sbb     rdx, rcx
-        mov     [rsp+0xc8], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0xd0], r8
-        sbb     r9, 0x0
-        mov     [rsp+0xd8], r9
-        sbb     r10, 0x0
-        mov     [rsp+0xe0], r10
-        sbb     r11, 0x0
-        mov     [rsp+0xe8], r11
-        mov     rax, [rsp+0x120]
-        sub     rax, [rsp+0x30]
-        mov     rdx, [rsp+0x128]
-        sbb     rdx, [rsp+0x38]
-        mov     r8, [rsp+0x130]
-        sbb     r8, [rsp+0x40]
-        mov     r9, [rsp+0x138]
-        sbb     r9, [rsp+0x48]
-        mov     r10, [rsp+0x140]
-        sbb     r10, [rsp+0x50]
-        mov     r11, [rsp+0x148]
-        sbb     r11, [rsp+0x58]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0x120], rax
-        sbb     rdx, rcx
-        mov     [rsp+0x128], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0x130], r8
-        sbb     r9, 0x0
-        mov     [rsp+0x138], r9
-        sbb     r10, 0x0
-        mov     [rsp+0x140], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x148], r11
-        mov     rsi, [rsp+0x150]
-        mov     rdx, [rsi+0x60]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0x90]
-        mov     [rsp+0x160], r8
-        mulx    r10, rbx, [rsp+0x98]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0xa0]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0xa8]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0xb0]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0xb8]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsi+0x68]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x168], r9
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0xb8]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsi+0x70]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x170], r10
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0xb8]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsi+0x78]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x178], r11
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0xb8]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsi+0x80]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x180], r12
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0xb8]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsi+0x88]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x188], r13
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0xb8]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x90], r11
-        mov     [rsp+0x98], r12
-        mov     [rsp+0xa0], r13
-        mov     [rsp+0xa8], rbx
-        mov     [rsp+0xb0], rcx
-        mov     [rsp+0xb8], rdx
-        mov     rax, [rsp+0xf0]
-        sub     rax, [rsp+0x120]
-        mov     rdx, [rsp+0xf8]
-        sbb     rdx, [rsp+0x128]
-        mov     r8, [rsp+0x100]
-        sbb     r8, [rsp+0x130]
-        mov     r9, [rsp+0x108]
-        sbb     r9, [rsp+0x138]
-        mov     r10, [rsp+0x110]
-        sbb     r10, [rsp+0x140]
-        mov     r11, [rsp+0x118]
-        sbb     r11, [rsp+0x148]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0xf0], rax
-        sbb     rdx, rcx
-        mov     [rsp+0xf8], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0x100], r8
-        sbb     r9, 0x0
-        mov     [rsp+0x108], r9
-        sbb     r10, 0x0
-        mov     [rsp+0x110], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x118], r11
-        mov     rdx, [rsp+0x60]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0xc0]
-        mov     [rsp+0x160], r8
-        mulx    r10, rbx, [rsp+0xc8]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0xd0]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0xd8]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0xe0]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0xe8]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsp+0x68]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0xc0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x168], r9
-        mulx    rbx, rax, [rsp+0xc8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xd0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xd8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xe0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0xe8]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsp+0x70]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0xc0]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x170], r10
-        mulx    rbx, rax, [rsp+0xc8]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xd0]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xd8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xe0]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0xe8]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsp+0x78]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0xc0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x178], r11
-        mulx    rbx, rax, [rsp+0xc8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xd0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xd8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xe0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0xe8]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsp+0x80]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0xc0]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x180], r12
-        mulx    rbx, rax, [rsp+0xc8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xd0]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xd8]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xe0]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0xe8]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsp+0x88]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0xc0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x188], r13
-        mulx    rbx, rax, [rsp+0xc8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xd0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xd8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xe0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0xe8]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0xc0], r11
-        mov     [rsp+0xc8], r12
-        mov     [rsp+0xd0], r13
-        mov     [rsp+0xd8], rbx
-        mov     [rsp+0xe0], rcx
-        mov     [rsp+0xe8], rdx
-        mov     rdx, [rsp+0xf0]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp]
-        mov     [rsp+0x160], r8
-        mulx    r10, rbx, [rsp+0x8]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x10]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x18]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x20]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x28]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsp+0xf8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x168], r9
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x28]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsp+0x100]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x170], r10
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x28]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsp+0x108]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x178], r11
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x28]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsp+0x110]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x180], r12
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x28]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsp+0x118]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x188], r13
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x28]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0xf0], r11
-        mov     [rsp+0xf8], r12
-        mov     [rsp+0x100], r13
-        mov     [rsp+0x108], rbx
-        mov     [rsp+0x110], rcx
-        mov     [rsp+0x118], rdx
-        mov     rcx, [rsp+0x158]
-        mov     rdx, [rcx+0x60]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0x90]
-        mov     [rsp+0x160], r8
-        mulx    r10, rbx, [rsp+0x98]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0xa0]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0xa8]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0xb0]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0xb8]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rcx+0x68]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x168], r9
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0xb8]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rcx+0x70]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x170], r10
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0xb8]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rcx+0x78]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x178], r11
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0xb8]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rcx+0x80]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x180], r12
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0xb8]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rcx+0x88]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x188], r13
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0xb8]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x178]
-        mov     rcx, [rsp+0x180]
-        mov     rdx, [rsp+0x188]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x160]
-        mov     r12, [rsp+0x168]
-        mov     r13, [rsp+0x170]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x90], r11
-        mov     [rsp+0x98], r12
-        mov     [rsp+0xa0], r13
-        mov     [rsp+0xa8], rbx
-        mov     [rsp+0xb0], rcx
-        mov     [rsp+0xb8], rdx
-        mov     rax, [rsp+0xf0]
-        sub     rax, [rsp+0xc0]
-        mov     rdx, [rsp+0xf8]
-        sbb     rdx, [rsp+0xc8]
-        mov     r8, [rsp+0x100]
-        sbb     r8, [rsp+0xd0]
-        mov     r9, [rsp+0x108]
-        sbb     r9, [rsp+0xd8]
-        mov     r10, [rsp+0x110]
-        sbb     r10, [rsp+0xe0]
-        mov     r11, [rsp+0x118]
-        sbb     r11, [rsp+0xe8]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0xf0], rax
-        sbb     rdx, rcx
-        mov     [rsp+0xf8], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0x100], r8
-        sbb     r9, 0x0
-        mov     [rsp+0x108], r9
-        sbb     r10, 0x0
-        mov     [rsp+0x110], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x118], r11
-        mov     rcx, [rsp+0x158]
-        mov     r8, [rcx+0x60]
-        mov     r9, [rcx+0x68]
-        mov     r10, [rcx+0x70]
-        mov     r11, [rcx+0x78]
-        mov     rbx, [rcx+0x80]
-        mov     rbp, [rcx+0x88]
-        mov     rax, r8
-        mov     rdx, r9
-        or      rax, r10
-        or      rdx, r11
-        or      rax, rbx
-        or      rdx, rbp
-        or      rax, rdx
-        neg     rax
-        sbb     rax, rax
-        mov     rsi, [rsp+0x150]
-        mov     r12, [rsi+0x60]
-        mov     r13, [rsi+0x68]
-        mov     r14, [rsi+0x70]
-        mov     r15, [rsi+0x78]
-        mov     rdx, [rsi+0x80]
-        mov     rcx, [rsi+0x88]
-        cmove   r8, r12
-        cmove   r9, r13
-        cmove   r10, r14
-        cmove   r11, r15
-        cmove   rbx, rdx
-        cmove   rbp, rcx
-        or      r12, r13
-        or      r14, r15
-        or      rdx, rcx
-        or      r12, r14
-        or      rdx, r12
-        neg     rdx
-        sbb     rdx, rdx
-        cmp     rax, rdx
-        cmove   r8, [rsp+0x90]
-        cmove   r9, [rsp+0x98]
-        cmove   r10, [rsp+0xa0]
-        cmove   r11, [rsp+0xa8]
-        cmove   rbx, [rsp+0xb0]
-        cmove   rbp, [rsp+0xb8]
-        mov     [rsp+0x90], r8
-        mov     [rsp+0x98], r9
-        mov     [rsp+0xa0], r10
-        mov     [rsp+0xa8], r11
-        mov     [rsp+0xb0], rbx
-        mov     [rsp+0xb8], rbp
-        mov     rcx, [rsp+0x158]
-        mov     rsi, [rsp+0x150]
-        mov     r8, [rsp+0x120]
-        cmovb   r8, [rsi]
-        cmova   r8, [rcx]
-        mov     r9, [rsp+0x128]
-        cmovb   r9, [rsi+0x8]
-        cmova   r9, [rcx+0x8]
-        mov     r10, [rsp+0x130]
-        cmovb   r10, [rsi+0x10]
-        cmova   r10, [rcx+0x10]
-        mov     r11, [rsp+0x138]
-        cmovb   r11, [rsi+0x18]
-        cmova   r11, [rcx+0x18]
-        mov     rbx, [rsp+0x140]
-        cmovb   rbx, [rsi+0x20]
-        cmova   rbx, [rcx+0x20]
-        mov     rbp, [rsp+0x148]
-        cmovb   rbp, [rsi+0x28]
-        cmova   rbp, [rcx+0x28]
-        mov     r12, [rsp+0xf0]
-        cmovb   r12, [rsi+0x30]
-        cmova   r12, [rcx+0x30]
-        mov     r13, [rsp+0xf8]
-        cmovb   r13, [rsi+0x38]
-        cmova   r13, [rcx+0x38]
-        mov     r14, [rsp+0x100]
-        cmovb   r14, [rsi+0x40]
-        cmova   r14, [rcx+0x40]
-        mov     r15, [rsp+0x108]
-        cmovb   r15, [rsi+0x48]
-        cmova   r15, [rcx+0x48]
-        mov     rdx, [rsp+0x110]
-        cmovb   rdx, [rsi+0x50]
-        cmova   rdx, [rcx+0x50]
-        mov     rax, [rsp+0x118]
-        cmovb   rax, [rsi+0x58]
-        cmova   rax, [rcx+0x58]
-        mov     [rdi], r8
-        mov     [rdi+0x8], r9
-        mov     [rdi+0x10], r10
-        mov     [rdi+0x18], r11
-        mov     [rdi+0x20], rbx
-        mov     [rdi+0x28], rbp
-        mov     r8, [rsp+0x90]
-        mov     r9, [rsp+0x98]
-        mov     r10, [rsp+0xa0]
-        mov     r11, [rsp+0xa8]
-        mov     rbx, [rsp+0xb0]
-        mov     rbp, [rsp+0xb8]
-        mov     [rdi+0x30], r12
-        mov     [rdi+0x38], r13
-        mov     [rdi+0x40], r14
-        mov     [rdi+0x48], r15
-        mov     [rdi+0x50], rdx
-        mov     [rdi+0x58], rax
-        mov     [rdi+0x60], r8
-        mov     [rdi+0x68], r9
-        mov     [rdi+0x70], r10
-        mov     [rdi+0x78], r11
-        mov     [rdi+0x80], rbx
-        mov     [rdi+0x88], rbp
-        CFI_INC_RSP(400)
-        CFI_POP(r15)
-        CFI_POP(r14)
-        CFI_POP(r13)
-        CFI_POP(r12)
-        CFI_POP(rbp)
-        CFI_POP(rbx)
-        CFI_RET
-
-S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_p384_jadd)
-
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_p384_jdouble)
-
-Lp384_jscalarmul_p384_jdouble:
-        CFI_START
-        CFI_PUSH(rbx)
-        CFI_PUSH(rbp)
-        CFI_PUSH(r12)
-        CFI_PUSH(r13)
-        CFI_PUSH(r14)
-        CFI_PUSH(r15)
-        CFI_DEC_RSP(344)
-        mov     [rsp+0x120], rdi
-        mov     rax, [rsi+0x30]
-        add     rax, [rsi+0x60]
-        mov     rcx, [rsi+0x38]
-        adc     rcx, [rsi+0x68]
-        mov     r8, [rsi+0x40]
-        adc     r8, [rsi+0x70]
-        mov     r9, [rsi+0x48]
-        adc     r9, [rsi+0x78]
-        mov     r10, [rsi+0x50]
-        adc     r10, [rsi+0x80]
-        mov     r11, [rsi+0x58]
-        adc     r11, [rsi+0x88]
-        mov     edx, 0x0
-        adc     rdx, rdx
-        movabs  rbp, 0xffffffff00000001
-        add     rax, rbp
-        mov     ebp, 0xffffffff
-        adc     rcx, rbp
-        adc     r8, 0x1
-        adc     r9, 0x0
-        adc     r10, 0x0
-        adc     r11, 0x0
-        adc     rdx, 0xffffffffffffffff
-        mov     ebx, 0x1
-        and     rbx, rdx
-        and     rdx, rbp
-        xor     rbp, rbp
-        sub     rbp, rdx
-        sub     rax, rbp
-        mov     [rsp], rax
-        sbb     rcx, rdx
-        mov     [rsp+0x8], rcx
-        sbb     r8, rbx
-        mov     [rsp+0x10], r8
-        sbb     r9, 0x0
-        mov     [rsp+0x18], r9
-        sbb     r10, 0x0
-        mov     [rsp+0x20], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x28], r11
-        mov     rdx, [rsi+0x60]
-        mulx    rbp, rbx, [rsi+0x68]
-        mulx    r15, r14, [rsi+0x78]
-        mulx    r8, r13, [rsi+0x88]
-        mov     rdx, [rsi+0x78]
-        mulx    r10, r9, [rsi+0x80]
-        xor     r12d, r12d
-        mov     rdx, [rsi+0x70]
-        mulx    rcx, rax, [rsi+0x60]
-        adcx    rbp, rax
-        adox    r14, rcx
-        mulx    rcx, rax, [rsi+0x68]
-        adcx    r14, rax
-        adox    r15, rcx
-        mov     rdx, [rsi+0x68]
-        mulx    rcx, rax, [rsi+0x78]
-        adcx    r15, rax
-        adox    r13, rcx
-        mulx    rcx, rax, [rsi+0x80]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsi+0x88]
-        adcx    r8, rax
-        adox    r9, rcx
-        adcx    r9, r12
-        adox    r10, r12
-        adcx    r10, r12
-        xor     r12d, r12d
-        mov     rdx, [rsi+0x80]
-        mulx    rcx, rax, [rsi+0x60]
-        adcx    r15, rax
-        adox    r13, rcx
-        mov     rdx, [rsi+0x70]
-        mulx    rcx, rax, [rsi+0x78]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsi+0x80]
-        adcx    r8, rax
-        adox    r9, rcx
-        mulx    rcx, rax, [rsi+0x88]
-        adcx    r9, rax
-        adox    r10, rcx
-        mov     rdx, [rsi+0x78]
-        mulx    r11, rax, [rsi+0x88]
-        adcx    r10, rax
-        adox    r11, r12
-        mov     rdx, [rsi+0x80]
-        mulx    r12, rax, [rsi+0x88]
-        adcx    r11, rax
-        mov     eax, 0x0
-        adox    r12, rax
-        adcx    r12, rax
-        xor     eax, eax
-        mov     rdx, [rsi+0x60]
-        mulx    rdx, rax, rdx
-        mov     [rsp+0x128], rax
-        adcx    rbx, rbx
-        adox    rbx, rdx
-        mov     rdx, [rsi+0x68]
-        mov     [rsp+0x130], rbx
-        mulx    rdx, rax, rdx
-        adcx    rbp, rbp
-        adox    rbp, rax
-        adcx    r14, r14
-        adox    r14, rdx
-        mov     rdx, [rsi+0x70]
-        mov     [rsp+0x138], rbp
-        mulx    rdx, rax, rdx
-        adcx    r15, r15
-        adox    r15, rax
-        adcx    r13, r13
-        adox    r13, rdx
-        mov     rdx, [rsi+0x78]
-        mov     [rsp+0x140], r14
-        mulx    rdx, rax, rdx
-        adcx    r8, r8
-        adox    r8, rax
-        adcx    r9, r9
-        adox    r9, rdx
-        mov     rdx, [rsi+0x80]
-        mov     [rsp+0x148], r15
-        mulx    rdx, rax, rdx
-        adcx    r10, r10
-        adox    r10, rax
-        adcx    r11, r11
-        adox    r11, rdx
-        mov     rdx, [rsi+0x88]
-        mov     [rsp+0x150], r13
-        mulx    r13, rax, rdx
-        adcx    r12, r12
-        adox    r12, rax
-        mov     eax, 0x0
-        adcx    r13, rax
-        adox    r13, rax
-        mov     rbx, [rsp+0x140]
-        mov     rcx, [rsp+0x148]
-        mov     rdx, [rsp+0x150]
-        xor     ebp, ebp
-        mov     edi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rdi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rdi, rbp
-        mov     r11, [rsp+0x128]
-        mov     r12, [rsp+0x130]
-        mov     r13, [rsp+0x138]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rdi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x30], r11
-        mov     [rsp+0x38], r12
-        mov     [rsp+0x40], r13
-        mov     [rsp+0x48], rbx
-        mov     [rsp+0x50], rcx
-        mov     [rsp+0x58], rdx
-        mov     rax, [rsi]
-        add     rax, [rsp+0x30]
-        mov     rcx, [rsi+0x8]
-        adc     rcx, [rsp+0x38]
-        mov     r8, [rsi+0x10]
-        adc     r8, [rsp+0x40]
-        mov     r9, [rsi+0x18]
-        adc     r9, [rsp+0x48]
-        mov     r10, [rsi+0x20]
-        adc     r10, [rsp+0x50]
-        mov     r11, [rsi+0x28]
-        adc     r11, [rsp+0x58]
-        sbb     rdx, rdx
-        mov     ebx, 0x1
-        and     rbx, rdx
-        mov     ebp, 0xffffffff
-        and     rdx, rbp
-        xor     rbp, rbp
-        sub     rbp, rdx
-        add     rax, rbp
-        mov     [rsp+0x60], rax
-        adc     rcx, rdx
-        mov     [rsp+0x68], rcx
-        adc     r8, rbx
-        mov     [rsp+0x70], r8
-        adc     r9, 0x0
-        mov     [rsp+0x78], r9
-        adc     r10, 0x0
-        mov     [rsp+0x80], r10
-        adc     r11, 0x0
-        mov     [rsp+0x88], r11
-        mov     rax, [rsi]
-        sub     rax, [rsp+0x30]
-        mov     rdx, [rsi+0x8]
-        sbb     rdx, [rsp+0x38]
-        mov     r8, [rsi+0x10]
-        sbb     r8, [rsp+0x40]
-        mov     r9, [rsi+0x18]
-        sbb     r9, [rsp+0x48]
-        mov     r10, [rsi+0x20]
-        sbb     r10, [rsp+0x50]
-        mov     r11, [rsi+0x28]
-        sbb     r11, [rsp+0x58]
-        sbb     rcx, rcx
-        mov     ebx, 0xffffffff
-        and     rcx, rbx
-        xor     rbx, rbx
-        sub     rbx, rcx
-        sub     rax, rbx
-        mov     [rsp+0x90], rax
-        sbb     rdx, rcx
-        mov     [rsp+0x98], rdx
-        sbb     rax, rax
-        and     rcx, rbx
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0xa0], r8
-        sbb     r9, 0x0
-        mov     [rsp+0xa8], r9
-        sbb     r10, 0x0
-        mov     [rsp+0xb0], r10
-        sbb     r11, 0x0
-        mov     [rsp+0xb8], r11
-        mov     rdx, [rsi+0x30]
-        mulx    rbp, rbx, [rsi+0x38]
-        mulx    r15, r14, [rsi+0x48]
-        mulx    r8, r13, [rsi+0x58]
-        mov     rdx, [rsi+0x48]
-        mulx    r10, r9, [rsi+0x50]
-        xor     r12d, r12d
-        mov     rdx, [rsi+0x40]
-        mulx    rcx, rax, [rsi+0x30]
-        adcx    rbp, rax
-        adox    r14, rcx
-        mulx    rcx, rax, [rsi+0x38]
-        adcx    r14, rax
-        adox    r15, rcx
-        mov     rdx, [rsi+0x38]
-        mulx    rcx, rax, [rsi+0x48]
-        adcx    r15, rax
-        adox    r13, rcx
-        mulx    rcx, rax, [rsi+0x50]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsi+0x58]
-        adcx    r8, rax
-        adox    r9, rcx
-        adcx    r9, r12
-        adox    r10, r12
-        adcx    r10, r12
-        xor     r12d, r12d
-        mov     rdx, [rsi+0x50]
-        mulx    rcx, rax, [rsi+0x30]
-        adcx    r15, rax
-        adox    r13, rcx
-        mov     rdx, [rsi+0x40]
-        mulx    rcx, rax, [rsi+0x48]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsi+0x50]
-        adcx    r8, rax
-        adox    r9, rcx
-        mulx    rcx, rax, [rsi+0x58]
-        adcx    r9, rax
-        adox    r10, rcx
-        mov     rdx, [rsi+0x48]
-        mulx    r11, rax, [rsi+0x58]
-        adcx    r10, rax
-        adox    r11, r12
-        mov     rdx, [rsi+0x50]
-        mulx    r12, rax, [rsi+0x58]
-        adcx    r11, rax
-        mov     eax, 0x0
-        adox    r12, rax
-        adcx    r12, rax
-        xor     eax, eax
-        mov     rdx, [rsi+0x30]
-        mulx    rdx, rax, rdx
-        mov     [rsp+0x128], rax
-        adcx    rbx, rbx
-        adox    rbx, rdx
-        mov     rdx, [rsi+0x38]
-        mov     [rsp+0x130], rbx
-        mulx    rdx, rax, rdx
-        adcx    rbp, rbp
-        adox    rbp, rax
-        adcx    r14, r14
-        adox    r14, rdx
-        mov     rdx, [rsi+0x40]
-        mov     [rsp+0x138], rbp
-        mulx    rdx, rax, rdx
-        adcx    r15, r15
-        adox    r15, rax
-        adcx    r13, r13
-        adox    r13, rdx
-        mov     rdx, [rsi+0x48]
-        mov     [rsp+0x140], r14
-        mulx    rdx, rax, rdx
-        adcx    r8, r8
-        adox    r8, rax
-        adcx    r9, r9
-        adox    r9, rdx
-        mov     rdx, [rsi+0x50]
-        mov     [rsp+0x148], r15
-        mulx    rdx, rax, rdx
-        adcx    r10, r10
-        adox    r10, rax
-        adcx    r11, r11
-        adox    r11, rdx
-        mov     rdx, [rsi+0x58]
-        mov     [rsp+0x150], r13
-        mulx    r13, rax, rdx
-        adcx    r12, r12
-        adox    r12, rax
-        mov     eax, 0x0
-        adcx    r13, rax
-        adox    r13, rax
-        mov     rbx, [rsp+0x140]
-        mov     rcx, [rsp+0x148]
-        mov     rdx, [rsp+0x150]
-        xor     ebp, ebp
-        mov     edi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rdi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rdi, rbp
-        mov     r11, [rsp+0x128]
-        mov     r12, [rsp+0x130]
-        mov     r13, [rsp+0x138]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rdi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0xc0], r11
-        mov     [rsp+0xc8], r12
-        mov     [rsp+0xd0], r13
-        mov     [rsp+0xd8], rbx
-        mov     [rsp+0xe0], rcx
-        mov     [rsp+0xe8], rdx
-        mov     rdx, [rsp+0x90]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0x60]
-        mov     [rsp+0x128], r8
-        mulx    r10, rbx, [rsp+0x68]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x70]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x78]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x80]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x88]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsp+0x98]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x60]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x130], r9
-        mulx    rbx, rax, [rsp+0x68]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x70]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x78]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x80]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x88]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsp+0xa0]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x60]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x138], r10
-        mulx    rbx, rax, [rsp+0x68]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x70]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x78]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x80]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x88]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsp+0xa8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x60]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x140], r11
-        mulx    rbx, rax, [rsp+0x68]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x70]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x78]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x80]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x88]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsp+0xb0]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x60]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x148], r12
-        mulx    rbx, rax, [rsp+0x68]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x70]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x78]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x80]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x88]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsp+0xb8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x60]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x150], r13
-        mulx    rbx, rax, [rsp+0x68]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x70]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x78]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x80]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x88]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x140]
-        mov     rcx, [rsp+0x148]
-        mov     rdx, [rsp+0x150]
-        xor     ebp, ebp
-        mov     edi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rdi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rdi, rbp
-        mov     r11, [rsp+0x128]
-        mov     r12, [rsp+0x130]
-        mov     r13, [rsp+0x138]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rdi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x60], r11
-        mov     [rsp+0x68], r12
-        mov     [rsp+0x70], r13
-        mov     [rsp+0x78], rbx
-        mov     [rsp+0x80], rcx
-        mov     [rsp+0x88], rdx
-        mov     rdx, [rsp+0xc0]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsi]
-        mov     [rsp+0x128], r8
-        mulx    r10, rbx, [rsi+0x8]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsi+0x10]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsi+0x18]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsi+0x20]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsi+0x28]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsp+0xc8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x130], r9
-        mulx    rbx, rax, [rsi+0x8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsi+0x10]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsi+0x18]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsi+0x20]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsi+0x28]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsp+0xd0]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x138], r10
-        mulx    rbx, rax, [rsi+0x8]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsi+0x10]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsi+0x18]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsi+0x20]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsi+0x28]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsp+0xd8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x140], r11
-        mulx    rbx, rax, [rsi+0x8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsi+0x10]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsi+0x18]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsi+0x20]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsi+0x28]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsp+0xe0]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x148], r12
-        mulx    rbx, rax, [rsi+0x8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsi+0x10]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsi+0x18]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsi+0x20]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsi+0x28]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsp+0xe8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x150], r13
-        mulx    rbx, rax, [rsi+0x8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsi+0x10]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsi+0x18]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsi+0x20]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsi+0x28]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x140]
-        mov     rcx, [rsp+0x148]
-        mov     rdx, [rsp+0x150]
-        xor     ebp, ebp
-        mov     edi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rdi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rdi, rbp
-        mov     r11, [rsp+0x128]
-        mov     r12, [rsp+0x130]
-        mov     r13, [rsp+0x138]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rdi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x90], r11
-        mov     [rsp+0x98], r12
-        mov     [rsp+0xa0], r13
-        mov     [rsp+0xa8], rbx
-        mov     [rsp+0xb0], rcx
-        mov     [rsp+0xb8], rdx
-        mov     rdx, [rsp+0x60]
-        mulx    rbp, rbx, [rsp+0x68]
-        mulx    r15, r14, [rsp+0x78]
-        mulx    r8, r13, [rsp+0x88]
-        mov     rdx, [rsp+0x78]
-        mulx    r10, r9, [rsp+0x80]
-        xor     r12d, r12d
-        mov     rdx, [rsp+0x70]
-        mulx    rcx, rax, [rsp+0x60]
-        adcx    rbp, rax
-        adox    r14, rcx
-        mulx    rcx, rax, [rsp+0x68]
-        adcx    r14, rax
-        adox    r15, rcx
-        mov     rdx, [rsp+0x68]
-        mulx    rcx, rax, [rsp+0x78]
-        adcx    r15, rax
-        adox    r13, rcx
-        mulx    rcx, rax, [rsp+0x80]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0x88]
-        adcx    r8, rax
-        adox    r9, rcx
-        adcx    r9, r12
-        adox    r10, r12
-        adcx    r10, r12
-        xor     r12d, r12d
-        mov     rdx, [rsp+0x80]
-        mulx    rcx, rax, [rsp+0x60]
-        adcx    r15, rax
-        adox    r13, rcx
-        mov     rdx, [rsp+0x70]
-        mulx    rcx, rax, [rsp+0x78]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0x80]
-        adcx    r8, rax
-        adox    r9, rcx
-        mulx    rcx, rax, [rsp+0x88]
-        adcx    r9, rax
-        adox    r10, rcx
-        mov     rdx, [rsp+0x78]
-        mulx    r11, rax, [rsp+0x88]
-        adcx    r10, rax
-        adox    r11, r12
-        mov     rdx, [rsp+0x80]
-        mulx    r12, rax, [rsp+0x88]
-        adcx    r11, rax
-        mov     eax, 0x0
-        adox    r12, rax
-        adcx    r12, rax
-        xor     eax, eax
-        mov     rdx, [rsp+0x60]
-        mulx    rdx, rax, rdx
-        mov     [rsp+0x128], rax
-        adcx    rbx, rbx
-        adox    rbx, rdx
-        mov     rdx, [rsp+0x68]
-        mov     [rsp+0x130], rbx
-        mulx    rdx, rax, rdx
-        adcx    rbp, rbp
-        adox    rbp, rax
-        adcx    r14, r14
-        adox    r14, rdx
-        mov     rdx, [rsp+0x70]
-        mov     [rsp+0x138], rbp
-        mulx    rdx, rax, rdx
-        adcx    r15, r15
-        adox    r15, rax
-        adcx    r13, r13
-        adox    r13, rdx
-        mov     rdx, [rsp+0x78]
-        mov     [rsp+0x140], r14
-        mulx    rdx, rax, rdx
-        adcx    r8, r8
-        adox    r8, rax
-        adcx    r9, r9
-        adox    r9, rdx
-        mov     rdx, [rsp+0x80]
-        mov     [rsp+0x148], r15
-        mulx    rdx, rax, rdx
-        adcx    r10, r10
-        adox    r10, rax
-        adcx    r11, r11
-        adox    r11, rdx
-        mov     rdx, [rsp+0x88]
-        mov     [rsp+0x150], r13
-        mulx    r13, rax, rdx
-        adcx    r12, r12
-        adox    r12, rax
-        mov     eax, 0x0
-        adcx    r13, rax
-        adox    r13, rax
-        mov     rbx, [rsp+0x140]
-        mov     rcx, [rsp+0x148]
-        mov     rdx, [rsp+0x150]
-        xor     ebp, ebp
-        mov     edi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rdi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rdi, rbp
-        mov     r11, [rsp+0x128]
-        mov     r12, [rsp+0x130]
-        mov     r13, [rsp+0x138]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rdi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0xf0], r11
-        mov     [rsp+0xf8], r12
-        mov     [rsp+0x100], r13
-        mov     [rsp+0x108], rbx
-        mov     [rsp+0x110], rcx
-        mov     [rsp+0x118], rdx
-        mov     rdx, [rsp]
-        mulx    rbp, rbx, [rsp+0x8]
-        mulx    r15, r14, [rsp+0x18]
-        mulx    r8, r13, [rsp+0x28]
-        mov     rdx, [rsp+0x18]
-        mulx    r10, r9, [rsp+0x20]
-        xor     r12d, r12d
-        mov     rdx, [rsp+0x10]
-        mulx    rcx, rax, [rsp]
-        adcx    rbp, rax
-        adox    r14, rcx
-        mulx    rcx, rax, [rsp+0x8]
-        adcx    r14, rax
-        adox    r15, rcx
-        mov     rdx, [rsp+0x8]
-        mulx    rcx, rax, [rsp+0x18]
-        adcx    r15, rax
-        adox    r13, rcx
-        mulx    rcx, rax, [rsp+0x20]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0x28]
-        adcx    r8, rax
-        adox    r9, rcx
-        adcx    r9, r12
-        adox    r10, r12
-        adcx    r10, r12
-        xor     r12d, r12d
-        mov     rdx, [rsp+0x20]
-        mulx    rcx, rax, [rsp]
-        adcx    r15, rax
-        adox    r13, rcx
-        mov     rdx, [rsp+0x10]
-        mulx    rcx, rax, [rsp+0x18]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0x20]
-        adcx    r8, rax
-        adox    r9, rcx
-        mulx    rcx, rax, [rsp+0x28]
-        adcx    r9, rax
-        adox    r10, rcx
-        mov     rdx, [rsp+0x18]
-        mulx    r11, rax, [rsp+0x28]
-        adcx    r10, rax
-        adox    r11, r12
-        mov     rdx, [rsp+0x20]
-        mulx    r12, rax, [rsp+0x28]
-        adcx    r11, rax
-        mov     eax, 0x0
-        adox    r12, rax
-        adcx    r12, rax
-        xor     eax, eax
-        mov     rdx, [rsp]
-        mulx    rdx, rax, rdx
-        mov     [rsp+0x128], rax
-        adcx    rbx, rbx
-        adox    rbx, rdx
-        mov     rdx, [rsp+0x8]
-        mov     [rsp+0x130], rbx
-        mulx    rdx, rax, rdx
-        adcx    rbp, rbp
-        adox    rbp, rax
-        adcx    r14, r14
-        adox    r14, rdx
-        mov     rdx, [rsp+0x10]
-        mov     [rsp+0x138], rbp
-        mulx    rdx, rax, rdx
-        adcx    r15, r15
-        adox    r15, rax
-        adcx    r13, r13
-        adox    r13, rdx
-        mov     rdx, [rsp+0x18]
-        mov     [rsp+0x140], r14
-        mulx    rdx, rax, rdx
-        adcx    r8, r8
-        adox    r8, rax
-        adcx    r9, r9
-        adox    r9, rdx
-        mov     rdx, [rsp+0x20]
-        mov     [rsp+0x148], r15
-        mulx    rdx, rax, rdx
-        adcx    r10, r10
-        adox    r10, rax
-        adcx    r11, r11
-        adox    r11, rdx
-        mov     rdx, [rsp+0x28]
-        mov     [rsp+0x150], r13
-        mulx    r13, rax, rdx
-        adcx    r12, r12
-        adox    r12, rax
-        mov     eax, 0x0
-        adcx    r13, rax
-        adox    r13, rax
-        mov     rbx, [rsp+0x140]
-        mov     rcx, [rsp+0x148]
-        mov     rdx, [rsp+0x150]
-        xor     ebp, ebp
-        mov     edi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rdi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rdi, rbp
-        mov     r11, [rsp+0x128]
-        mov     r12, [rsp+0x130]
-        mov     r13, [rsp+0x138]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rdi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp], r11
-        mov     [rsp+0x8], r12
-        mov     [rsp+0x10], r13
-        mov     [rsp+0x18], rbx
-        mov     [rsp+0x20], rcx
-        mov     [rsp+0x28], rdx
-        movabs  r8, 0xffffffff
-        sub     r8, [rsp+0xf0]
-        movabs  r9, 0xffffffff00000000
-        sbb     r9, [rsp+0xf8]
-        mov     r10, 0xfffffffffffffffe
-        sbb     r10, [rsp+0x100]
-        mov     r11, 0xffffffffffffffff
-        sbb     r11, [rsp+0x108]
-        mov     r12, 0xffffffffffffffff
-        sbb     r12, [rsp+0x110]
-        mov     r13, 0xffffffffffffffff
-        sbb     r13, [rsp+0x118]
-        mov     rdx, 0x9
-        mulx    rax, r8, r8
-        mulx    rcx, r9, r9
-        add     r9, rax
-        mulx    rax, r10, r10
-        adc     r10, rcx
-        mulx    rcx, r11, r11
-        adc     r11, rax
-        mulx    rax, r12, r12
-        adc     r12, rcx
-        mulx    r14, r13, r13
-        adc     r13, rax
-        adc     r14, 0x1
-        xor     ecx, ecx
-        mov     rdx, 0xc
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rdx, rax, [rsp+0xb8]
-        adcx    r13, rax
-        adox    rdx, r14
-        adcx    rdx, rcx
-        xor     rcx, rcx
-        movabs  rax, 0xffffffff00000001
-        mulx    rcx, rax, rax
-        adcx    r8, rax
-        adox    r9, rcx
-        mov     eax, 0xffffffff
-        mulx    rcx, rax, rax
-        adcx    r9, rax
-        adox    r10, rcx
-        adcx    r10, rdx
-        mov     eax, 0x0
-        mov     ecx, 0x0
-        adox    rax, rax
-        adc     r11, rax
-        adc     r12, rcx
-        adc     r13, rcx
-        adc     rcx, rcx
-        sub     rcx, 0x1
-        mov     edx, 0xffffffff
-        xor     rax, rax
-        and     rdx, rcx
-        sub     rax, rdx
-        and     rcx, 0x1
-        sub     r8, rax
-        mov     [rsp+0xf0], r8
-        sbb     r9, rdx
-        mov     [rsp+0xf8], r9
-        sbb     r10, rcx
-        mov     [rsp+0x100], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x108], r11
-        sbb     r12, 0x0
-        mov     [rsp+0x110], r12
-        sbb     r13, 0x0
-        mov     [rsp+0x118], r13
-        mov     rax, [rsp]
-        sub     rax, [rsp+0x30]
-        mov     rdx, [rsp+0x8]
-        sbb     rdx, [rsp+0x38]
-        mov     r8, [rsp+0x10]
-        sbb     r8, [rsp+0x40]
-        mov     r9, [rsp+0x18]
-        sbb     r9, [rsp+0x48]
-        mov     r10, [rsp+0x20]
-        sbb     r10, [rsp+0x50]
-        mov     r11, [rsp+0x28]
-        sbb     r11, [rsp+0x58]
-        sbb     rcx, rcx
-        mov     ebx, 0xffffffff
-        and     rcx, rbx
-        xor     rbx, rbx
-        sub     rbx, rcx
-        sub     rax, rbx
-        mov     [rsp], rax
-        sbb     rdx, rcx
-        mov     [rsp+0x8], rdx
-        sbb     rax, rax
-        and     rcx, rbx
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0x10], r8
-        sbb     r9, 0x0
-        mov     [rsp+0x18], r9
-        sbb     r10, 0x0
-        mov     [rsp+0x20], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x28], r11
-        mov     rdx, [rsp+0xc0]
-        mulx    rbp, rbx, [rsp+0xc8]
-        mulx    r15, r14, [rsp+0xd8]
-        mulx    r8, r13, [rsp+0xe8]
-        mov     rdx, [rsp+0xd8]
-        mulx    r10, r9, [rsp+0xe0]
-        xor     r12d, r12d
-        mov     rdx, [rsp+0xd0]
-        mulx    rcx, rax, [rsp+0xc0]
-        adcx    rbp, rax
-        adox    r14, rcx
-        mulx    rcx, rax, [rsp+0xc8]
-        adcx    r14, rax
-        adox    r15, rcx
-        mov     rdx, [rsp+0xc8]
-        mulx    rcx, rax, [rsp+0xd8]
-        adcx    r15, rax
-        adox    r13, rcx
-        mulx    rcx, rax, [rsp+0xe0]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0xe8]
-        adcx    r8, rax
-        adox    r9, rcx
-        adcx    r9, r12
-        adox    r10, r12
-        adcx    r10, r12
-        xor     r12d, r12d
-        mov     rdx, [rsp+0xe0]
-        mulx    rcx, rax, [rsp+0xc0]
-        adcx    r15, rax
-        adox    r13, rcx
-        mov     rdx, [rsp+0xd0]
-        mulx    rcx, rax, [rsp+0xd8]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0xe0]
-        adcx    r8, rax
-        adox    r9, rcx
-        mulx    rcx, rax, [rsp+0xe8]
-        adcx    r9, rax
-        adox    r10, rcx
-        mov     rdx, [rsp+0xd8]
-        mulx    r11, rax, [rsp+0xe8]
-        adcx    r10, rax
-        adox    r11, r12
-        mov     rdx, [rsp+0xe0]
-        mulx    r12, rax, [rsp+0xe8]
-        adcx    r11, rax
-        mov     eax, 0x0
-        adox    r12, rax
-        adcx    r12, rax
-        xor     eax, eax
-        mov     rdx, [rsp+0xc0]
-        mulx    rdx, rax, rdx
-        mov     [rsp+0x128], rax
-        adcx    rbx, rbx
-        adox    rbx, rdx
-        mov     rdx, [rsp+0xc8]
-        mov     [rsp+0x130], rbx
-        mulx    rdx, rax, rdx
-        adcx    rbp, rbp
-        adox    rbp, rax
-        adcx    r14, r14
-        adox    r14, rdx
-        mov     rdx, [rsp+0xd0]
-        mov     [rsp+0x138], rbp
-        mulx    rdx, rax, rdx
-        adcx    r15, r15
-        adox    r15, rax
-        adcx    r13, r13
-        adox    r13, rdx
-        mov     rdx, [rsp+0xd8]
-        mov     [rsp+0x140], r14
-        mulx    rdx, rax, rdx
-        adcx    r8, r8
-        adox    r8, rax
-        adcx    r9, r9
-        adox    r9, rdx
-        mov     rdx, [rsp+0xe0]
-        mov     [rsp+0x148], r15
-        mulx    rdx, rax, rdx
-        adcx    r10, r10
-        adox    r10, rax
-        adcx    r11, r11
-        adox    r11, rdx
-        mov     rdx, [rsp+0xe8]
-        mov     [rsp+0x150], r13
-        mulx    r13, rax, rdx
-        adcx    r12, r12
-        adox    r12, rax
-        mov     eax, 0x0
-        adcx    r13, rax
-        adox    r13, rax
-        mov     rbx, [rsp+0x140]
-        mov     rcx, [rsp+0x148]
-        mov     rdx, [rsp+0x150]
-        xor     ebp, ebp
-        mov     edi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rdi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rdi, rbp
-        mov     r11, [rsp+0x128]
-        mov     r12, [rsp+0x130]
-        mov     r13, [rsp+0x138]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rdi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x30], r11
-        mov     [rsp+0x38], r12
-        mov     [rsp+0x40], r13
-        mov     [rsp+0x48], rbx
-        mov     [rsp+0x50], rcx
-        mov     [rsp+0x58], rdx
-        mov     rdx, [rsp+0x60]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0xf0]
-        mov     [rsp+0x128], r8
-        mulx    r10, rbx, [rsp+0xf8]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x100]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x108]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x110]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x118]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsp+0x68]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0xf0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x130], r9
-        mulx    rbx, rax, [rsp+0xf8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x100]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x108]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x110]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x118]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsp+0x70]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0xf0]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x138], r10
-        mulx    rbx, rax, [rsp+0xf8]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x100]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x108]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x110]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x118]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsp+0x78]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0xf0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x140], r11
-        mulx    rbx, rax, [rsp+0xf8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x100]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x108]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x110]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x118]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsp+0x80]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0xf0]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x148], r12
-        mulx    rbx, rax, [rsp+0xf8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x100]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x108]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x110]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x118]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsp+0x88]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0xf0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x150], r13
-        mulx    rbx, rax, [rsp+0xf8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x100]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x108]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x110]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x118]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x140]
-        mov     rcx, [rsp+0x148]
-        mov     rdx, [rsp+0x150]
-        xor     ebp, ebp
-        mov     edi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rdi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rdi, rbp
-        mov     r11, [rsp+0x128]
-        mov     r12, [rsp+0x130]
-        mov     r13, [rsp+0x138]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rdi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x60], r11
-        mov     [rsp+0x68], r12
-        mov     [rsp+0x70], r13
-        mov     [rsp+0x78], rbx
-        mov     [rsp+0x80], rcx
-        mov     [rsp+0x88], rdx
-        mov     rdi, [rsp+0x120]
-        mov     rdx, [rsp+0xb8]
-        mov     r13, rdx
-        shr     rdx, 0x3e
-        mov     r12, [rsp+0xb0]
-        shld    r13, r12, 0x2
-        mov     r11, [rsp+0xa8]
-        shld    r12, r11, 0x2
-        mov     r10, [rsp+0xa0]
-        shld    r11, r10, 0x2
-        mov     r9, [rsp+0x98]
-        shld    r10, r9, 0x2
-        mov     r8, [rsp+0x90]
-        shld    r9, r8, 0x2
-        shl     r8, 0x2
-        add     rdx, 0x1
-        sub     r8, [rsp+0xf0]
-        sbb     r9, [rsp+0xf8]
-        sbb     r10, [rsp+0x100]
-        sbb     r11, [rsp+0x108]
-        sbb     r12, [rsp+0x110]
-        sbb     r13, [rsp+0x118]
-        sbb     rdx, 0x0
-        xor     rcx, rcx
-        movabs  rax, 0xffffffff00000001
-        mulx    rcx, rax, rax
-        adcx    r8, rax
-        adox    r9, rcx
-        mov     eax, 0xffffffff
-        mulx    rcx, rax, rax
-        adcx    r9, rax
-        adox    r10, rcx
-        adcx    r10, rdx
-        mov     eax, 0x0
-        mov     ecx, 0x0
-        adox    rax, rax
-        adc     r11, rax
-        adc     r12, rcx
-        adc     r13, rcx
-        adc     rcx, rcx
-        sub     rcx, 0x1
-        mov     edx, 0xffffffff
-        xor     rax, rax
-        and     rdx, rcx
-        sub     rax, rdx
-        and     rcx, 0x1
-        sub     r8, rax
-        mov     [rdi], r8
-        sbb     r9, rdx
-        mov     [rdi+0x8], r9
-        sbb     r10, rcx
-        mov     [rdi+0x10], r10
-        sbb     r11, 0x0
-        mov     [rdi+0x18], r11
-        sbb     r12, 0x0
-        mov     [rdi+0x20], r12
-        sbb     r13, 0x0
-        mov     [rdi+0x28], r13
-        mov     rax, [rsp]
-        sub     rax, [rsp+0xc0]
-        mov     rdx, [rsp+0x8]
-        sbb     rdx, [rsp+0xc8]
-        mov     r8, [rsp+0x10]
-        sbb     r8, [rsp+0xd0]
-        mov     r9, [rsp+0x18]
-        sbb     r9, [rsp+0xd8]
-        mov     r10, [rsp+0x20]
-        sbb     r10, [rsp+0xe0]
-        mov     r11, [rsp+0x28]
-        sbb     r11, [rsp+0xe8]
-        sbb     rcx, rcx
-        mov     ebx, 0xffffffff
-        and     rcx, rbx
-        xor     rbx, rbx
-        sub     rbx, rcx
-        sub     rax, rbx
-        mov     [rdi+0x60], rax
-        sbb     rdx, rcx
-        mov     [rdi+0x68], rdx
-        sbb     rax, rax
-        and     rcx, rbx
-        neg     rax
-        sbb     r8, rcx
-        mov     [rdi+0x70], r8
-        sbb     r9, 0x0
-        mov     [rdi+0x78], r9
-        sbb     r10, 0x0
-        mov     [rdi+0x80], r10
-        sbb     r11, 0x0
-        mov     [rdi+0x88], r11
-        movabs  r8, 0xffffffff
-        sub     r8, [rsp+0x30]
-        movabs  r9, 0xffffffff00000000
-        sbb     r9, [rsp+0x38]
-        mov     r10, 0xfffffffffffffffe
-        sbb     r10, [rsp+0x40]
-        mov     r11, 0xffffffffffffffff
-        sbb     r11, [rsp+0x48]
-        mov     r12, 0xffffffffffffffff
-        sbb     r12, [rsp+0x50]
-        mov     r13, 0xffffffffffffffff
-        sbb     r13, [rsp+0x58]
-        mov     r14, r13
-        shr     r14, 0x3d
-        shld    r13, r12, 0x3
-        shld    r12, r11, 0x3
-        shld    r11, r10, 0x3
-        shld    r10, r9, 0x3
-        shld    r9, r8, 0x3
-        shl     r8, 0x3
-        add     r14, 0x1
-        xor     ecx, ecx
-        mov     rdx, 0x3
-        mulx    rbx, rax, [rsp+0x60]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x68]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x70]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x78]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x80]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rdx, rax, [rsp+0x88]
-        adcx    r13, rax
-        adox    rdx, r14
-        adcx    rdx, rcx
-        xor     rcx, rcx
-        movabs  rax, 0xffffffff00000001
-        mulx    rcx, rax, rax
-        adcx    r8, rax
-        adox    r9, rcx
-        mov     eax, 0xffffffff
-        mulx    rcx, rax, rax
-        adcx    r9, rax
-        adox    r10, rcx
-        adcx    r10, rdx
-        mov     eax, 0x0
-        mov     ecx, 0x0
-        adox    rax, rax
-        adc     r11, rax
-        adc     r12, rcx
-        adc     r13, rcx
-        adc     rcx, rcx
-        sub     rcx, 0x1
-        mov     edx, 0xffffffff
-        xor     rax, rax
-        and     rdx, rcx
-        sub     rax, rdx
-        and     rcx, 0x1
-        sub     r8, rax
-        mov     [rdi+0x30], r8
-        sbb     r9, rdx
-        mov     [rdi+0x38], r9
-        sbb     r10, rcx
-        mov     [rdi+0x40], r10
-        sbb     r11, 0x0
-        mov     [rdi+0x48], r11
-        sbb     r12, 0x0
-        mov     [rdi+0x50], r12
-        sbb     r13, 0x0
-        mov     [rdi+0x58], r13
-        CFI_INC_RSP(344)
-        CFI_POP(r15)
-        CFI_POP(r14)
-        CFI_POP(r13)
-        CFI_POP(r12)
-        CFI_POP(rbp)
-        CFI_POP(rbx)
-        CFI_RET
-
-S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_p384_jdouble)
-
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_p384_jmixadd)
-
-Lp384_jscalarmul_p384_jmixadd:
-        CFI_START
-        CFI_PUSH(rbx)
-        CFI_PUSH(rbp)
-        CFI_PUSH(r12)
-        CFI_PUSH(r13)
-        CFI_PUSH(r14)
-        CFI_PUSH(r15)
-        CFI_DEC_RSP(352)
-        mov     [rsp+0x120], rsi
-        mov     [rsp+0x128], rdx
-        mov     rdx, [rsi+0x60]
-        mulx    rbp, rbx, [rsi+0x68]
-        mulx    r15, r14, [rsi+0x78]
-        mulx    r8, r13, [rsi+0x88]
-        mov     rdx, [rsi+0x78]
-        mulx    r10, r9, [rsi+0x80]
-        xor     r12d, r12d
-        mov     rdx, [rsi+0x70]
-        mulx    rcx, rax, [rsi+0x60]
-        adcx    rbp, rax
-        adox    r14, rcx
-        mulx    rcx, rax, [rsi+0x68]
-        adcx    r14, rax
-        adox    r15, rcx
-        mov     rdx, [rsi+0x68]
-        mulx    rcx, rax, [rsi+0x78]
-        adcx    r15, rax
-        adox    r13, rcx
-        mulx    rcx, rax, [rsi+0x80]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsi+0x88]
-        adcx    r8, rax
-        adox    r9, rcx
-        adcx    r9, r12
-        adox    r10, r12
-        adcx    r10, r12
-        xor     r12d, r12d
-        mov     rdx, [rsi+0x80]
-        mulx    rcx, rax, [rsi+0x60]
-        adcx    r15, rax
-        adox    r13, rcx
-        mov     rdx, [rsi+0x70]
-        mulx    rcx, rax, [rsi+0x78]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsi+0x80]
-        adcx    r8, rax
-        adox    r9, rcx
-        mulx    rcx, rax, [rsi+0x88]
-        adcx    r9, rax
-        adox    r10, rcx
-        mov     rdx, [rsi+0x78]
-        mulx    r11, rax, [rsi+0x88]
-        adcx    r10, rax
-        adox    r11, r12
-        mov     rdx, [rsi+0x80]
-        mulx    r12, rax, [rsi+0x88]
-        adcx    r11, rax
-        mov     eax, 0x0
-        adox    r12, rax
-        adcx    r12, rax
-        xor     eax, eax
-        mov     rdx, [rsi+0x60]
-        mulx    rdx, rax, rdx
-        mov     [rsp+0x130], rax
-        adcx    rbx, rbx
-        adox    rbx, rdx
-        mov     rdx, [rsi+0x68]
-        mov     [rsp+0x138], rbx
-        mulx    rdx, rax, rdx
-        adcx    rbp, rbp
-        adox    rbp, rax
-        adcx    r14, r14
-        adox    r14, rdx
-        mov     rdx, [rsi+0x70]
-        mov     [rsp+0x140], rbp
-        mulx    rdx, rax, rdx
-        adcx    r15, r15
-        adox    r15, rax
-        adcx    r13, r13
-        adox    r13, rdx
-        mov     rdx, [rsi+0x78]
-        mov     [rsp+0x148], r14
-        mulx    rdx, rax, rdx
-        adcx    r8, r8
-        adox    r8, rax
-        adcx    r9, r9
-        adox    r9, rdx
-        mov     rdx, [rsi+0x80]
-        mov     [rsp+0x150], r15
-        mulx    rdx, rax, rdx
-        adcx    r10, r10
-        adox    r10, rax
-        adcx    r11, r11
-        adox    r11, rdx
-        mov     rdx, [rsi+0x88]
-        mov     [rsp+0x158], r13
-        mulx    r13, rax, rdx
-        adcx    r12, r12
-        adox    r12, rax
-        mov     eax, 0x0
-        adcx    r13, rax
-        adox    r13, rax
-        mov     rbx, [rsp+0x148]
-        mov     rcx, [rsp+0x150]
-        mov     rdx, [rsp+0x158]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x130]
-        mov     r12, [rsp+0x138]
-        mov     r13, [rsp+0x140]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp], r11
-        mov     [rsp+0x8], r12
-        mov     [rsp+0x10], r13
-        mov     [rsp+0x18], rbx
-        mov     [rsp+0x20], rcx
-        mov     [rsp+0x28], rdx
-        mov     rsi, [rsp+0x120]
-        mov     rcx, [rsp+0x128]
-        mov     rdx, [rcx+0x30]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsi+0x60]
-        mov     [rsp+0x130], r8
-        mulx    r10, rbx, [rsi+0x68]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsi+0x70]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsi+0x78]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsi+0x80]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsi+0x88]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rcx+0x38]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi+0x60]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x138], r9
-        mulx    rbx, rax, [rsi+0x68]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsi+0x70]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsi+0x78]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsi+0x80]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsi+0x88]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rcx+0x40]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi+0x60]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x140], r10
-        mulx    rbx, rax, [rsi+0x68]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsi+0x70]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsi+0x78]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsi+0x80]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsi+0x88]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rcx+0x48]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi+0x60]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x148], r11
-        mulx    rbx, rax, [rsi+0x68]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsi+0x70]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsi+0x78]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsi+0x80]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsi+0x88]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rcx+0x50]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi+0x60]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x150], r12
-        mulx    rbx, rax, [rsi+0x68]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsi+0x70]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsi+0x78]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsi+0x80]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsi+0x88]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rcx+0x58]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsi+0x60]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x158], r13
-        mulx    rbx, rax, [rsi+0x68]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsi+0x70]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsi+0x78]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsi+0x80]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsi+0x88]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x148]
-        mov     rcx, [rsp+0x150]
-        mov     rdx, [rsp+0x158]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x130]
-        mov     r12, [rsp+0x138]
-        mov     r13, [rsp+0x140]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x30], r11
-        mov     [rsp+0x38], r12
-        mov     [rsp+0x40], r13
-        mov     [rsp+0x48], rbx
-        mov     [rsp+0x50], rcx
-        mov     [rsp+0x58], rdx
-        mov     rcx, [rsp+0x128]
-        mov     rdx, [rcx]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp]
-        mov     [rsp+0x130], r8
-        mulx    r10, rbx, [rsp+0x8]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x10]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x18]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x20]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x28]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rcx+0x8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x138], r9
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x28]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rcx+0x10]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x140], r10
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x28]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rcx+0x18]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x148], r11
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x28]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rcx+0x20]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x150], r12
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x28]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rcx+0x28]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x158], r13
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x28]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x148]
-        mov     rcx, [rsp+0x150]
-        mov     rdx, [rsp+0x158]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x130]
-        mov     r12, [rsp+0x138]
-        mov     r13, [rsp+0x140]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x60], r11
-        mov     [rsp+0x68], r12
-        mov     [rsp+0x70], r13
-        mov     [rsp+0x78], rbx
-        mov     [rsp+0x80], rcx
-        mov     [rsp+0x88], rdx
-        mov     rsi, [rsp+0x120]
-        mov     rax, [rsp+0x60]
-        sub     rax, [rsi]
-        mov     rdx, [rsp+0x68]
-        sbb     rdx, [rsi+0x8]
-        mov     r8, [rsp+0x70]
-        sbb     r8, [rsi+0x10]
-        mov     r9, [rsp+0x78]
-        sbb     r9, [rsi+0x18]
-        mov     r10, [rsp+0x80]
-        sbb     r10, [rsi+0x20]
-        mov     r11, [rsp+0x88]
-        sbb     r11, [rsi+0x28]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0x90], rax
-        sbb     rdx, rcx
-        mov     [rsp+0x98], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0xa0], r8
-        sbb     r9, 0x0
-        mov     [rsp+0xa8], r9
-        sbb     r10, 0x0
-        mov     [rsp+0xb0], r10
-        sbb     r11, 0x0
-        mov     [rsp+0xb8], r11
-        mov     rdx, [rsp+0x30]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp]
-        mov     [rsp+0x130], r8
-        mulx    r10, rbx, [rsp+0x8]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x10]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x18]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x20]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x28]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsp+0x38]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x138], r9
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x28]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsp+0x40]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x140], r10
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x28]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsp+0x48]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x148], r11
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x28]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsp+0x50]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x150], r12
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x28]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsp+0x58]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x158], r13
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x28]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x148]
-        mov     rcx, [rsp+0x150]
-        mov     rdx, [rsp+0x158]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x130]
-        mov     r12, [rsp+0x138]
-        mov     r13, [rsp+0x140]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x30], r11
-        mov     [rsp+0x38], r12
-        mov     [rsp+0x40], r13
-        mov     [rsp+0x48], rbx
-        mov     [rsp+0x50], rcx
-        mov     [rsp+0x58], rdx
-        mov     rsi, [rsp+0x120]
-        mov     rax, [rsp+0x30]
-        sub     rax, [rsi+0x30]
-        mov     rdx, [rsp+0x38]
-        sbb     rdx, [rsi+0x38]
-        mov     r8, [rsp+0x40]
-        sbb     r8, [rsi+0x40]
-        mov     r9, [rsp+0x48]
-        sbb     r9, [rsi+0x48]
-        mov     r10, [rsp+0x50]
-        sbb     r10, [rsi+0x50]
-        mov     r11, [rsp+0x58]
-        sbb     r11, [rsi+0x58]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0x30], rax
-        sbb     rdx, rcx
-        mov     [rsp+0x38], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0x40], r8
-        sbb     r9, 0x0
-        mov     [rsp+0x48], r9
-        sbb     r10, 0x0
-        mov     [rsp+0x50], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x58], r11
-        mov     rdx, [rsp+0x90]
-        mulx    rbp, rbx, [rsp+0x98]
-        mulx    r15, r14, [rsp+0xa8]
-        mulx    r8, r13, [rsp+0xb8]
-        mov     rdx, [rsp+0xa8]
-        mulx    r10, r9, [rsp+0xb0]
-        xor     r12d, r12d
-        mov     rdx, [rsp+0xa0]
-        mulx    rcx, rax, [rsp+0x90]
-        adcx    rbp, rax
-        adox    r14, rcx
-        mulx    rcx, rax, [rsp+0x98]
-        adcx    r14, rax
-        adox    r15, rcx
-        mov     rdx, [rsp+0x98]
-        mulx    rcx, rax, [rsp+0xa8]
-        adcx    r15, rax
-        adox    r13, rcx
-        mulx    rcx, rax, [rsp+0xb0]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0xb8]
-        adcx    r8, rax
-        adox    r9, rcx
-        adcx    r9, r12
-        adox    r10, r12
-        adcx    r10, r12
-        xor     r12d, r12d
-        mov     rdx, [rsp+0xb0]
-        mulx    rcx, rax, [rsp+0x90]
-        adcx    r15, rax
-        adox    r13, rcx
-        mov     rdx, [rsp+0xa0]
-        mulx    rcx, rax, [rsp+0xa8]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0xb0]
-        adcx    r8, rax
-        adox    r9, rcx
-        mulx    rcx, rax, [rsp+0xb8]
-        adcx    r9, rax
-        adox    r10, rcx
-        mov     rdx, [rsp+0xa8]
-        mulx    r11, rax, [rsp+0xb8]
-        adcx    r10, rax
-        adox    r11, r12
-        mov     rdx, [rsp+0xb0]
-        mulx    r12, rax, [rsp+0xb8]
-        adcx    r11, rax
-        mov     eax, 0x0
-        adox    r12, rax
-        adcx    r12, rax
-        xor     eax, eax
-        mov     rdx, [rsp+0x90]
-        mulx    rdx, rax, rdx
-        mov     [rsp+0x130], rax
-        adcx    rbx, rbx
-        adox    rbx, rdx
-        mov     rdx, [rsp+0x98]
-        mov     [rsp+0x138], rbx
-        mulx    rdx, rax, rdx
-        adcx    rbp, rbp
-        adox    rbp, rax
-        adcx    r14, r14
-        adox    r14, rdx
-        mov     rdx, [rsp+0xa0]
-        mov     [rsp+0x140], rbp
-        mulx    rdx, rax, rdx
-        adcx    r15, r15
-        adox    r15, rax
-        adcx    r13, r13
-        adox    r13, rdx
-        mov     rdx, [rsp+0xa8]
-        mov     [rsp+0x148], r14
-        mulx    rdx, rax, rdx
-        adcx    r8, r8
-        adox    r8, rax
-        adcx    r9, r9
-        adox    r9, rdx
-        mov     rdx, [rsp+0xb0]
-        mov     [rsp+0x150], r15
-        mulx    rdx, rax, rdx
-        adcx    r10, r10
-        adox    r10, rax
-        adcx    r11, r11
-        adox    r11, rdx
-        mov     rdx, [rsp+0xb8]
-        mov     [rsp+0x158], r13
-        mulx    r13, rax, rdx
-        adcx    r12, r12
-        adox    r12, rax
-        mov     eax, 0x0
-        adcx    r13, rax
-        adox    r13, rax
-        mov     rbx, [rsp+0x148]
-        mov     rcx, [rsp+0x150]
-        mov     rdx, [rsp+0x158]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x130]
-        mov     r12, [rsp+0x138]
-        mov     r13, [rsp+0x140]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp], r11
-        mov     [rsp+0x8], r12
-        mov     [rsp+0x10], r13
-        mov     [rsp+0x18], rbx
-        mov     [rsp+0x20], rcx
-        mov     [rsp+0x28], rdx
-        mov     rdx, [rsp+0x30]
-        mulx    rbp, rbx, [rsp+0x38]
-        mulx    r15, r14, [rsp+0x48]
-        mulx    r8, r13, [rsp+0x58]
-        mov     rdx, [rsp+0x48]
-        mulx    r10, r9, [rsp+0x50]
-        xor     r12d, r12d
-        mov     rdx, [rsp+0x40]
-        mulx    rcx, rax, [rsp+0x30]
-        adcx    rbp, rax
-        adox    r14, rcx
-        mulx    rcx, rax, [rsp+0x38]
-        adcx    r14, rax
-        adox    r15, rcx
-        mov     rdx, [rsp+0x38]
-        mulx    rcx, rax, [rsp+0x48]
-        adcx    r15, rax
-        adox    r13, rcx
-        mulx    rcx, rax, [rsp+0x50]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0x58]
-        adcx    r8, rax
-        adox    r9, rcx
-        adcx    r9, r12
-        adox    r10, r12
-        adcx    r10, r12
-        xor     r12d, r12d
-        mov     rdx, [rsp+0x50]
-        mulx    rcx, rax, [rsp+0x30]
-        adcx    r15, rax
-        adox    r13, rcx
-        mov     rdx, [rsp+0x40]
-        mulx    rcx, rax, [rsp+0x48]
-        adcx    r13, rax
-        adox    r8, rcx
-        mulx    rcx, rax, [rsp+0x50]
-        adcx    r8, rax
-        adox    r9, rcx
-        mulx    rcx, rax, [rsp+0x58]
-        adcx    r9, rax
-        adox    r10, rcx
-        mov     rdx, [rsp+0x48]
-        mulx    r11, rax, [rsp+0x58]
-        adcx    r10, rax
-        adox    r11, r12
-        mov     rdx, [rsp+0x50]
-        mulx    r12, rax, [rsp+0x58]
-        adcx    r11, rax
-        mov     eax, 0x0
-        adox    r12, rax
-        adcx    r12, rax
-        xor     eax, eax
-        mov     rdx, [rsp+0x30]
-        mulx    rdx, rax, rdx
-        mov     [rsp+0x130], rax
-        adcx    rbx, rbx
-        adox    rbx, rdx
-        mov     rdx, [rsp+0x38]
-        mov     [rsp+0x138], rbx
-        mulx    rdx, rax, rdx
-        adcx    rbp, rbp
-        adox    rbp, rax
-        adcx    r14, r14
-        adox    r14, rdx
-        mov     rdx, [rsp+0x40]
-        mov     [rsp+0x140], rbp
-        mulx    rdx, rax, rdx
-        adcx    r15, r15
-        adox    r15, rax
-        adcx    r13, r13
-        adox    r13, rdx
-        mov     rdx, [rsp+0x48]
-        mov     [rsp+0x148], r14
-        mulx    rdx, rax, rdx
-        adcx    r8, r8
-        adox    r8, rax
-        adcx    r9, r9
-        adox    r9, rdx
-        mov     rdx, [rsp+0x50]
-        mov     [rsp+0x150], r15
-        mulx    rdx, rax, rdx
-        adcx    r10, r10
-        adox    r10, rax
-        adcx    r11, r11
-        adox    r11, rdx
-        mov     rdx, [rsp+0x58]
-        mov     [rsp+0x158], r13
-        mulx    r13, rax, rdx
-        adcx    r12, r12
-        adox    r12, rax
-        mov     eax, 0x0
-        adcx    r13, rax
-        adox    r13, rax
-        mov     rbx, [rsp+0x148]
-        mov     rcx, [rsp+0x150]
-        mov     rdx, [rsp+0x158]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x130]
-        mov     r12, [rsp+0x138]
-        mov     r13, [rsp+0x140]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0xc0], r11
-        mov     [rsp+0xc8], r12
-        mov     [rsp+0xd0], r13
-        mov     [rsp+0xd8], rbx
-        mov     [rsp+0xe0], rcx
-        mov     [rsp+0xe8], rdx
-        mov     rsi, [rsp+0x120]
-        mov     rdx, [rsi]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp]
-        mov     [rsp+0x130], r8
-        mulx    r10, rbx, [rsp+0x8]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x10]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x18]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x20]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x28]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsi+0x8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x138], r9
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x28]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsi+0x10]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x140], r10
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x28]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsi+0x18]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x148], r11
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x28]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsi+0x20]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x150], r12
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x28]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsi+0x28]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x158], r13
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x28]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x148]
-        mov     rcx, [rsp+0x150]
-        mov     rdx, [rsp+0x158]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x130]
-        mov     r12, [rsp+0x138]
-        mov     r13, [rsp+0x140]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0xf0], r11
-        mov     [rsp+0xf8], r12
-        mov     [rsp+0x100], r13
-        mov     [rsp+0x108], rbx
-        mov     [rsp+0x110], rcx
-        mov     [rsp+0x118], rdx
-        mov     rdx, [rsp+0x60]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp]
-        mov     [rsp+0x130], r8
-        mulx    r10, rbx, [rsp+0x8]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x10]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x18]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x20]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x28]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsp+0x68]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x138], r9
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x28]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsp+0x70]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x140], r10
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x28]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsp+0x78]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x148], r11
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x28]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsp+0x80]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x150], r12
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x28]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsp+0x88]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x158], r13
-        mulx    rbx, rax, [rsp+0x8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x10]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x18]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x20]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x28]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x148]
-        mov     rcx, [rsp+0x150]
-        mov     rdx, [rsp+0x158]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x130]
-        mov     r12, [rsp+0x138]
-        mov     r13, [rsp+0x140]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp], r11
-        mov     [rsp+0x8], r12
-        mov     [rsp+0x10], r13
-        mov     [rsp+0x18], rbx
-        mov     [rsp+0x20], rcx
-        mov     [rsp+0x28], rdx
-        mov     rax, [rsp+0xc0]
-        sub     rax, [rsp+0xf0]
-        mov     rdx, [rsp+0xc8]
-        sbb     rdx, [rsp+0xf8]
-        mov     r8, [rsp+0xd0]
-        sbb     r8, [rsp+0x100]
-        mov     r9, [rsp+0xd8]
-        sbb     r9, [rsp+0x108]
-        mov     r10, [rsp+0xe0]
-        sbb     r10, [rsp+0x110]
-        mov     r11, [rsp+0xe8]
-        sbb     r11, [rsp+0x118]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0xc0], rax
-        sbb     rdx, rcx
-        mov     [rsp+0xc8], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0xd0], r8
-        sbb     r9, 0x0
-        mov     [rsp+0xd8], r9
-        sbb     r10, 0x0
-        mov     [rsp+0xe0], r10
-        sbb     r11, 0x0
-        mov     [rsp+0xe8], r11
-        mov     rax, [rsp]
-        sub     rax, [rsp+0xf0]
-        mov     rdx, [rsp+0x8]
-        sbb     rdx, [rsp+0xf8]
-        mov     r8, [rsp+0x10]
-        sbb     r8, [rsp+0x100]
-        mov     r9, [rsp+0x18]
-        sbb     r9, [rsp+0x108]
-        mov     r10, [rsp+0x20]
-        sbb     r10, [rsp+0x110]
-        mov     r11, [rsp+0x28]
-        sbb     r11, [rsp+0x118]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0x60], rax
-        sbb     rdx, rcx
-        mov     [rsp+0x68], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0x70], r8
-        sbb     r9, 0x0
-        mov     [rsp+0x78], r9
-        sbb     r10, 0x0
-        mov     [rsp+0x80], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x88], r11
-        mov     rax, [rsp+0xc0]
-        sub     rax, [rsp]
-        mov     rdx, [rsp+0xc8]
-        sbb     rdx, [rsp+0x8]
-        mov     r8, [rsp+0xd0]
-        sbb     r8, [rsp+0x10]
-        mov     r9, [rsp+0xd8]
-        sbb     r9, [rsp+0x18]
-        mov     r10, [rsp+0xe0]
-        sbb     r10, [rsp+0x20]
-        mov     r11, [rsp+0xe8]
-        sbb     r11, [rsp+0x28]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0xc0], rax
-        sbb     rdx, rcx
-        mov     [rsp+0xc8], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0xd0], r8
-        sbb     r9, 0x0
-        mov     [rsp+0xd8], r9
-        sbb     r10, 0x0
-        mov     [rsp+0xe0], r10
-        sbb     r11, 0x0
-        mov     [rsp+0xe8], r11
-        mov     rsi, [rsp+0x120]
-        mov     rdx, [rsi+0x60]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0x90]
-        mov     [rsp+0x130], r8
-        mulx    r10, rbx, [rsp+0x98]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0xa0]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0xa8]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0xb0]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0xb8]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsi+0x68]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x138], r9
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0xb8]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsi+0x70]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x140], r10
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0xb8]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsi+0x78]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x148], r11
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0xb8]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsi+0x80]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x150], r12
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0xb8]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsi+0x88]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x90]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x158], r13
-        mulx    rbx, rax, [rsp+0x98]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0xa0]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0xa8]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0xb0]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0xb8]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x148]
-        mov     rcx, [rsp+0x150]
-        mov     rdx, [rsp+0x158]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x130]
-        mov     r12, [rsp+0x138]
-        mov     r13, [rsp+0x140]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x90], r11
-        mov     [rsp+0x98], r12
-        mov     [rsp+0xa0], r13
-        mov     [rsp+0xa8], rbx
-        mov     [rsp+0xb0], rcx
-        mov     [rsp+0xb8], rdx
-        mov     rax, [rsp+0xf0]
-        sub     rax, [rsp+0xc0]
-        mov     rdx, [rsp+0xf8]
-        sbb     rdx, [rsp+0xc8]
-        mov     r8, [rsp+0x100]
-        sbb     r8, [rsp+0xd0]
-        mov     r9, [rsp+0x108]
-        sbb     r9, [rsp+0xd8]
-        mov     r10, [rsp+0x110]
-        sbb     r10, [rsp+0xe0]
-        mov     r11, [rsp+0x118]
-        sbb     r11, [rsp+0xe8]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0xf0], rax
-        sbb     rdx, rcx
-        mov     [rsp+0xf8], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0x100], r8
-        sbb     r9, 0x0
-        mov     [rsp+0x108], r9
-        sbb     r10, 0x0
-        mov     [rsp+0x110], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x118], r11
-        mov     rsi, [rsp+0x120]
-        mov     rdx, [rsi+0x30]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0x60]
-        mov     [rsp+0x130], r8
-        mulx    r10, rbx, [rsp+0x68]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x70]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x78]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x80]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x88]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsi+0x38]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x60]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x138], r9
-        mulx    rbx, rax, [rsp+0x68]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x70]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x78]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x80]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x88]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsi+0x40]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x60]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x140], r10
-        mulx    rbx, rax, [rsp+0x68]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x70]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x78]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x80]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x88]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsi+0x48]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x60]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x148], r11
-        mulx    rbx, rax, [rsp+0x68]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x70]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x78]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x80]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x88]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsi+0x50]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x60]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x150], r12
-        mulx    rbx, rax, [rsp+0x68]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x70]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x78]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x80]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x88]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsi+0x58]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x60]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x158], r13
-        mulx    rbx, rax, [rsp+0x68]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x70]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x78]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x80]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x88]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x148]
-        mov     rcx, [rsp+0x150]
-        mov     rdx, [rsp+0x158]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x130]
-        mov     r12, [rsp+0x138]
-        mov     r13, [rsp+0x140]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0x60], r11
-        mov     [rsp+0x68], r12
-        mov     [rsp+0x70], r13
-        mov     [rsp+0x78], rbx
-        mov     [rsp+0x80], rcx
-        mov     [rsp+0x88], rdx
-        mov     rdx, [rsp+0xf0]
-        xor     ebp, ebp
-        mulx    r9, r8, [rsp+0x30]
-        mov     [rsp+0x130], r8
-        mulx    r10, rbx, [rsp+0x38]
-        adcx    r9, rbx
-        mulx    r11, rbx, [rsp+0x40]
-        adcx    r10, rbx
-        mulx    r12, rbx, [rsp+0x48]
-        adcx    r11, rbx
-        mulx    r13, rbx, [rsp+0x50]
-        adcx    r12, rbx
-        mulx    r8, rbx, [rsp+0x58]
-        adcx    r13, rbx
-        adcx    r8, rbp
-        mov     rdx, [rsp+0xf8]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r9, rax
-        adox    r10, rbx
-        mov     [rsp+0x138], r9
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    r9, rax, [rsp+0x58]
-        adcx    r8, rax
-        adox    r9, rbp
-        adcx    r9, rbp
-        mov     rdx, [rsp+0x100]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r10, rax
-        adox    r11, rbx
-        mov     [rsp+0x140], r10
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    r10, rax, [rsp+0x58]
-        adcx    r9, rax
-        adox    r10, rbp
-        adcx    r10, rbp
-        mov     rdx, [rsp+0x108]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r11, rax
-        adox    r12, rbx
-        mov     [rsp+0x148], r11
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r12, rax
-        adox    r13, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    r11, rax, [rsp+0x58]
-        adcx    r10, rax
-        adox    r11, rbp
-        adcx    r11, rbp
-        mov     rdx, [rsp+0x110]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r12, rax
-        adox    r13, rbx
-        mov     [rsp+0x150], r12
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r13, rax
-        adox    r8, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    r12, rax, [rsp+0x58]
-        adcx    r11, rax
-        adox    r12, rbp
-        adcx    r12, rbp
-        mov     rdx, [rsp+0x118]
-        xor     ebp, ebp
-        mulx    rbx, rax, [rsp+0x30]
-        adcx    r13, rax
-        adox    r8, rbx
-        mov     [rsp+0x158], r13
-        mulx    rbx, rax, [rsp+0x38]
-        adcx    r8, rax
-        adox    r9, rbx
-        mulx    rbx, rax, [rsp+0x40]
-        adcx    r9, rax
-        adox    r10, rbx
-        mulx    rbx, rax, [rsp+0x48]
-        adcx    r10, rax
-        adox    r11, rbx
-        mulx    rbx, rax, [rsp+0x50]
-        adcx    r11, rax
-        adox    r12, rbx
-        mulx    r13, rax, [rsp+0x58]
-        adcx    r12, rax
-        adox    r13, rbp
-        adcx    r13, rbp
-        mov     rbx, [rsp+0x148]
-        mov     rcx, [rsp+0x150]
-        mov     rdx, [rsp+0x158]
-        xor     ebp, ebp
-        mov     esi, 0x1
-        mov     r14, rbp
-        add     rbx, r11
-        adc     rcx, r12
-        adc     rdx, r13
-        adc     r8, r12
-        adc     r9, r13
-        adc     r14, 0x0
-        mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
-        sub     rbx, rax
-        sbb     rax, r12
-        sbb     r12, r13
-        sbb     r13, rbp
-        sbb     rbp, 0x0
-        add     r12, r11
-        adc     r13, rsi
-        adc     rbp, 0x0
-        add     rcx, rax
-        adc     rdx, r12
-        adc     r8, r13
-        adc     r9, rbp
-        adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
-        mov     rsi, rbp
-        mov     r11, [rsp+0x130]
-        mov     r12, [rsp+0x138]
-        mov     r13, [rsp+0x140]
-        mov     r14, rbp
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, r9
-        adc     rcx, r10
-        adc     r14, 0x0
-        mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
-        sub     r11, rax
-        sbb     rax, r9
-        sbb     r9, r10
-        sbb     r10, rbp
-        sbb     rbp, 0x0
-        add     r9, r8
-        adc     r10, rsi
-        adc     rbp, 0x0
-        add     r12, rax
-        adc     r13, r9
-        adc     rbx, r10
-        adc     rcx, rbp
-        adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
-        mov     r8d, eax
-        mov     r9, rax
-        xor     r9, r8
-        lea     r10, [rax+rax]
-        add     r11, r8
-        adc     r12, r9
-        adc     r13, r10
-        adc     rbx, rax
-        adc     rcx, rax
-        adc     rdx, rax
-        mov     [rsp+0xf0], r11
-        mov     [rsp+0xf8], r12
-        mov     [rsp+0x100], r13
-        mov     [rsp+0x108], rbx
-        mov     [rsp+0x110], rcx
-        mov     [rsp+0x118], rdx
-        mov     rax, [rsp+0xf0]
-        sub     rax, [rsp+0x60]
-        mov     rdx, [rsp+0xf8]
-        sbb     rdx, [rsp+0x68]
-        mov     r8, [rsp+0x100]
-        sbb     r8, [rsp+0x70]
-        mov     r9, [rsp+0x108]
-        sbb     r9, [rsp+0x78]
-        mov     r10, [rsp+0x110]
-        sbb     r10, [rsp+0x80]
-        mov     r11, [rsp+0x118]
-        sbb     r11, [rsp+0x88]
-        sbb     rcx, rcx
-        mov     esi, 0xffffffff
-        and     rcx, rsi
-        xor     rsi, rsi
-        sub     rsi, rcx
-        sub     rax, rsi
-        mov     [rsp+0xf0], rax
-        sbb     rdx, rcx
-        mov     [rsp+0xf8], rdx
-        sbb     rax, rax
-        and     rcx, rsi
-        neg     rax
-        sbb     r8, rcx
-        mov     [rsp+0x100], r8
-        sbb     r9, 0x0
-        mov     [rsp+0x108], r9
-        sbb     r10, 0x0
-        mov     [rsp+0x110], r10
-        sbb     r11, 0x0
-        mov     [rsp+0x118], r11
-        mov     rsi, [rsp+0x120]
-        mov     rax, [rsi+0x60]
-        mov     rdx, [rsi+0x68]
-        or      rax, [rsi+0x70]
-        or      rdx, [rsi+0x78]
-        or      rax, [rsi+0x80]
-        or      rdx, [rsi+0x88]
-        or      rax, rdx
-        mov     rcx, [rsp+0x128]
-        mov     rax, [rcx]
-        mov     r8, [rsp+0xc0]
-        cmove   r8, rax
-        mov     rax, [rcx+0x8]
-        mov     r9, [rsp+0xc8]
-        cmove   r9, rax
-        mov     rax, [rcx+0x10]
-        mov     r10, [rsp+0xd0]
-        cmove   r10, rax
-        mov     rax, [rcx+0x18]
-        mov     r11, [rsp+0xd8]
-        cmove   r11, rax
-        mov     rax, [rcx+0x20]
-        mov     rbx, [rsp+0xe0]
-        cmove   rbx, rax
-        mov     rax, [rcx+0x28]
-        mov     rbp, [rsp+0xe8]
-        cmove   rbp, rax
-        mov     rax, [rcx+0x30]
-        mov     r12, [rsp+0xf0]
-        cmove   r12, rax
-        mov     rax, [rcx+0x38]
-        mov     r13, [rsp+0xf8]
-        cmove   r13, rax
-        mov     rax, [rcx+0x40]
-        mov     r14, [rsp+0x100]
-        cmove   r14, rax
-        mov     rax, [rcx+0x48]
-        mov     r15, [rsp+0x108]
-        cmove   r15, rax
-        mov     rax, [rcx+0x50]
-        mov     rdx, [rsp+0x110]
-        cmove   rdx, rax
-        mov     rax, [rcx+0x58]
-        mov     rcx, [rsp+0x118]
-        cmove   rcx, rax
-        mov     [rdi], r8
-        mov     [rdi+0x8], r9
-        mov     [rdi+0x10], r10
-        mov     [rdi+0x18], r11
-        mov     [rdi+0x20], rbx
-        mov     [rdi+0x28], rbp
-        mov     [rdi+0x30], r12
-        mov     [rdi+0x38], r13
-        mov     [rdi+0x40], r14
-        mov     [rdi+0x48], r15
-        mov     [rdi+0x50], rdx
-        mov     [rdi+0x58], rcx
-        mov     r8, [rsp+0x90]
-        mov     r9, [rsp+0x98]
-        mov     r10, [rsp+0xa0]
-        mov     r11, [rsp+0xa8]
-        mov     rbx, [rsp+0xb0]
-        mov     rbp, [rsp+0xb8]
-        mov     eax, 0x1
-        cmove   r8, rax
-        mov     eax, 0x0
-        cmove   r9, rax
-        cmove   r10, rax
-        cmove   r11, rax
-        cmove   rbx, rax
-        cmove   rbp, rax
-        mov     [rdi+0x60], r8
-        mov     [rdi+0x68], r9
-        mov     [rdi+0x70], r10
-        mov     [rdi+0x78], r11
-        mov     [rdi+0x80], rbx
-        mov     [rdi+0x88], rbp
-        CFI_INC_RSP(352)
-        CFI_POP(r15)
-        CFI_POP(r14)
-        CFI_POP(r13)
-        CFI_POP(r12)
-        CFI_POP(rbp)
-        CFI_POP(rbx)
-        CFI_RET
-
-S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_p384_jmixadd)
-
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_bignum_inv_p384)
-
-Lp384_jscalarmul_bignum_inv_p384:
-        CFI_START
-        CFI_PUSH(rbx)
-        CFI_PUSH(rbp)
-        CFI_PUSH(r12)
-        CFI_PUSH(r13)
-        CFI_PUSH(r14)
-        CFI_PUSH(r15)
-        CFI_DEC_RSP(336)
-        mov     [rsp+0x140], rdi
-        mov     eax, 0xffffffff
-        mov     [rsp], rax
-        mov     rbx, rax
-        not     rbx
-        mov     [rsp+0x8], rbx
-        xor     ebp, ebp
-        lea     rcx, [rbp-0x2]
-        mov     [rsp+0x10], rcx
-        lea     rdx, [rbp-0x1]
-        mov     [rsp+0x18], rdx
-        mov     [rsp+0x20], rdx
-        mov     [rsp+0x28], rdx
-        mov     [rsp+0x30], rbp
         mov     r8, [rsi]
-        sub     r8, rax
-        mov     r9, [rsi+0x8]
-        sbb     r9, rbx
-        mov     r10, [rsi+0x10]
-        sbb     r10, rcx
-        mov     r11, [rsi+0x18]
-        sbb     r11, rdx
-        mov     r12, [rsi+0x20]
-        sbb     r12, rdx
-        mov     r13, [rsi+0x28]
-        sbb     r13, rdx
-        cmovb   r8, [rsi]
-        cmovb   r9, [rsi+0x8]
-        cmovb   r10, [rsi+0x10]
-        cmovb   r11, [rsi+0x18]
-        cmovb   r12, [rsi+0x20]
-        cmovb   r13, [rsi+0x28]
-        mov     [rsp+0x40], r8
-        mov     [rsp+0x48], r9
-        mov     [rsp+0x50], r10
-        mov     [rsp+0x58], r11
-        mov     [rsp+0x60], r12
-        mov     [rsp+0x68], r13
-        mov     [rsp+0x70], rbp
-        xor     eax, eax
-        mov     [rsp+0x80], rax
-        mov     [rsp+0x88], rax
-        mov     [rsp+0x90], rax
-        mov     [rsp+0x98], rax
-        mov     [rsp+0xa0], rax
-        mov     [rsp+0xa8], rax
-        mov     ecx, 0x800
-        mov     [rsp+0xc0], rax
-        mov     [rsp+0xc8], rcx
-        mov     [rsp+0xd0], rax
-        mov     [rsp+0xd8], rax
-        mov     [rsp+0xe0], rax
-        mov     [rsp+0xe8], rax
-        mov     QWORD PTR [rsp+0x110], 0xf
-        mov     QWORD PTR [rsp+0x118], 0x1
-        jmp     Lp384_jscalarmul_inv_midloop
-Lp384_jscalarmul_inv_loop:
-        mov     r9, r8
-        sar     r9, 0x3f
-        xor     r8, r9
-        sub     r8, r9
-        mov     r11, r10
-        sar     r11, 0x3f
-        xor     r10, r11
-        sub     r10, r11
-        mov     r13, r12
-        sar     r13, 0x3f
-        xor     r12, r13
-        sub     r12, r13
-        mov     r15, r14
-        sar     r15, 0x3f
-        xor     r14, r15
-        sub     r14, r15
-        mov     rax, r8
-        and     rax, r9
-        mov     rdi, r10
-        and     rdi, r11
-        add     rdi, rax
-        mov     [rsp+0x100], rdi
-        mov     rax, r12
-        and     rax, r13
-        mov     rsi, r14
-        and     rsi, r15
-        add     rsi, rax
-        mov     [rsp+0x108], rsi
-        xor     ebx, ebx
-        mov     rax, [rsp]
-        xor     rax, r9
-        mul     r8
-        add     rdi, rax
-        adc     rbx, rdx
-        mov     rax, [rsp+0x40]
-        xor     rax, r11
-        mul     r10
-        add     rdi, rax
-        adc     rbx, rdx
-        xor     ebp, ebp
-        mov     rax, [rsp]
-        xor     rax, r13
-        mul     r12
-        add     rsi, rax
-        adc     rbp, rdx
-        mov     rax, [rsp+0x40]
-        xor     rax, r15
-        mul     r14
-        add     rsi, rax
-        adc     rbp, rdx
-        xor     ecx, ecx
-        mov     rax, [rsp+0x8]
-        xor     rax, r9
-        mul     r8
-        add     rbx, rax
-        adc     rcx, rdx
-        mov     rax, [rsp+0x48]
-        xor     rax, r11
-        mul     r10
-        add     rbx, rax
-        adc     rcx, rdx
-        shrd    rdi, rbx, 0x3b
-        mov     [rsp], rdi
-        xor     edi, edi
-        mov     rax, [rsp+0x8]
-        xor     rax, r13
-        mul     r12
-        add     rbp, rax
-        adc     rdi, rdx
-        mov     rax, [rsp+0x48]
-        xor     rax, r15
-        mul     r14
-        add     rbp, rax
-        adc     rdi, rdx
-        shrd    rsi, rbp, 0x3b
-        mov     [rsp+0x40], rsi
+        mov     r9, [rsi+8]
+        mov     r10, [rsi+16]
+        mov     r11, [rsi+24]
+        mov     rbx, [rsi+32]
+        mov     rbp, [rsi+40]
         xor     esi, esi
-        mov     rax, [rsp+0x10]
-        xor     rax, r9
-        mul     r8
-        add     rcx, rax
-        adc     rsi, rdx
-        mov     rax, [rsp+0x50]
-        xor     rax, r11
-        mul     r10
-        add     rcx, rax
-        adc     rsi, rdx
-        shrd    rbx, rcx, 0x3b
-        mov     [rsp+0x8], rbx
-        xor     ebx, ebx
-        mov     rax, [rsp+0x10]
-        xor     rax, r13
-        mul     r12
-        add     rdi, rax
-        adc     rbx, rdx
-        mov     rax, [rsp+0x50]
-        xor     rax, r15
-        mul     r14
-        add     rdi, rax
-        adc     rbx, rdx
-        shrd    rbp, rdi, 0x3b
-        mov     [rsp+0x48], rbp
-        xor     ebp, ebp
-        mov     rax, [rsp+0x18]
-        xor     rax, r9
-        mul     r8
-        add     rsi, rax
-        adc     rbp, rdx
-        mov     rax, [rsp+0x58]
-        xor     rax, r11
-        mul     r10
-        add     rsi, rax
-        adc     rbp, rdx
-        shrd    rcx, rsi, 0x3b
-        mov     [rsp+0x10], rcx
-        xor     ecx, ecx
-        mov     rax, [rsp+0x18]
-        xor     rax, r13
-        mul     r12
-        add     rbx, rax
-        adc     rcx, rdx
-        mov     rax, [rsp+0x58]
-        xor     rax, r15
-        mul     r14
-        add     rbx, rax
-        adc     rcx, rdx
-        shrd    rdi, rbx, 0x3b
-        mov     [rsp+0x50], rdi
-        xor     edi, edi
-        mov     rax, [rsp+0x20]
-        xor     rax, r9
-        mul     r8
-        add     rbp, rax
-        adc     rdi, rdx
-        mov     rax, [rsp+0x60]
-        xor     rax, r11
-        mul     r10
-        add     rbp, rax
-        adc     rdi, rdx
-        shrd    rsi, rbp, 0x3b
-        mov     [rsp+0x18], rsi
-        xor     esi, esi
-        mov     rax, [rsp+0x20]
-        xor     rax, r13
-        mul     r12
-        add     rcx, rax
-        adc     rsi, rdx
-        mov     rax, [rsp+0x60]
-        xor     rax, r15
-        mul     r14
-        add     rcx, rax
-        adc     rsi, rdx
-        shrd    rbx, rcx, 0x3b
-        mov     [rsp+0x58], rbx
-        mov     rax, [rsp+0x28]
-        xor     rax, r9
-        mov     rbx, [rsp+0x30]
-        xor     rbx, r9
-        and     rbx, r8
-        neg     rbx
-        mul     r8
-        add     rdi, rax
-        adc     rbx, rdx
-        mov     rax, [rsp+0x68]
-        xor     rax, r11
-        mov     rdx, [rsp+0x70]
-        xor     rdx, r11
-        and     rdx, r10
-        sub     rbx, rdx
-        mul     r10
-        add     rdi, rax
-        adc     rbx, rdx
-        shrd    rbp, rdi, 0x3b
-        mov     [rsp+0x20], rbp
-        shrd    rdi, rbx, 0x3b
-        sar     rbx, 0x3b
-        mov     rax, [rsp+0x28]
-        mov     [rsp+0x28], rdi
-        mov     rdi, [rsp+0x30]
-        mov     [rsp+0x30], rbx
-        xor     rax, r13
-        xor     rdi, r13
-        and     rdi, r12
-        neg     rdi
-        mul     r12
-        add     rsi, rax
-        adc     rdi, rdx
-        mov     rax, [rsp+0x68]
-        xor     rax, r15
-        mov     rdx, [rsp+0x70]
-        xor     rdx, r15
-        and     rdx, r14
-        sub     rdi, rdx
-        mul     r14
-        add     rsi, rax
-        adc     rdi, rdx
-        shrd    rcx, rsi, 0x3b
-        mov     [rsp+0x60], rcx
-        shrd    rsi, rdi, 0x3b
-        mov     [rsp+0x68], rsi
-        sar     rdi, 0x3b
-        mov     [rsp+0x70], rdi
-        mov     rbx, [rsp+0x100]
-        mov     rbp, [rsp+0x108]
-        xor     ecx, ecx
-        mov     rax, [rsp+0x80]
-        xor     rax, r9
-        mul     r8
-        add     rbx, rax
-        adc     rcx, rdx
-        mov     rax, [rsp+0xc0]
-        xor     rax, r11
-        mul     r10
-        add     rbx, rax
-        adc     rcx, rdx
-        xor     esi, esi
-        mov     rax, [rsp+0x80]
-        xor     rax, r13
-        mul     r12
-        mov     [rsp+0x80], rbx
-        add     rbp, rax
-        adc     rsi, rdx
-        mov     rax, [rsp+0xc0]
-        xor     rax, r15
-        mul     r14
-        add     rbp, rax
-        adc     rsi, rdx
-        mov     [rsp+0xc0], rbp
-        xor     ebx, ebx
-        mov     rax, [rsp+0x88]
-        xor     rax, r9
-        mul     r8
-        add     rcx, rax
-        adc     rbx, rdx
-        mov     rax, [rsp+0xc8]
-        xor     rax, r11
-        mul     r10
-        add     rcx, rax
-        adc     rbx, rdx
-        xor     ebp, ebp
-        mov     rax, [rsp+0x88]
-        xor     rax, r13
-        mul     r12
-        mov     [rsp+0x88], rcx
-        add     rsi, rax
-        adc     rbp, rdx
-        mov     rax, [rsp+0xc8]
-        xor     rax, r15
-        mul     r14
-        add     rsi, rax
-        adc     rbp, rdx
-        mov     [rsp+0xc8], rsi
-        xor     ecx, ecx
-        mov     rax, [rsp+0x90]
-        xor     rax, r9
-        mul     r8
-        add     rbx, rax
-        adc     rcx, rdx
-        mov     rax, [rsp+0xd0]
-        xor     rax, r11
-        mul     r10
-        add     rbx, rax
-        adc     rcx, rdx
-        xor     esi, esi
-        mov     rax, [rsp+0x90]
-        xor     rax, r13
-        mul     r12
-        mov     [rsp+0x90], rbx
-        add     rbp, rax
-        adc     rsi, rdx
-        mov     rax, [rsp+0xd0]
-        xor     rax, r15
-        mul     r14
-        add     rbp, rax
-        adc     rsi, rdx
-        mov     [rsp+0xd0], rbp
-        xor     ebx, ebx
-        mov     rax, [rsp+0x98]
-        xor     rax, r9
-        mul     r8
-        add     rcx, rax
-        adc     rbx, rdx
-        mov     rax, [rsp+0xd8]
-        xor     rax, r11
-        mul     r10
-        add     rcx, rax
-        adc     rbx, rdx
-        xor     ebp, ebp
-        mov     rax, [rsp+0x98]
-        xor     rax, r13
-        mul     r12
-        mov     [rsp+0x98], rcx
-        add     rsi, rax
-        adc     rbp, rdx
-        mov     rax, [rsp+0xd8]
-        xor     rax, r15
-        mul     r14
-        add     rsi, rax
-        adc     rbp, rdx
-        mov     [rsp+0xd8], rsi
-        xor     ecx, ecx
-        mov     rax, [rsp+0xa0]
-        xor     rax, r9
-        mul     r8
-        add     rbx, rax
-        adc     rcx, rdx
-        mov     rax, [rsp+0xe0]
-        xor     rax, r11
-        mul     r10
-        add     rbx, rax
-        adc     rcx, rdx
-        xor     esi, esi
-        mov     rax, [rsp+0xa0]
-        xor     rax, r13
-        mul     r12
-        mov     [rsp+0xa0], rbx
-        add     rbp, rax
-        adc     rsi, rdx
-        mov     rax, [rsp+0xe0]
-        xor     rax, r15
-        mul     r14
-        add     rbp, rax
-        adc     rsi, rdx
-        mov     [rsp+0xe0], rbp
-        mov     rax, [rsp+0xa8]
-        xor     rax, r9
-        mov     rbx, r9
-        and     rbx, r8
-        neg     rbx
-        mul     r8
-        add     rcx, rax
-        adc     rbx, rdx
-        mov     rax, [rsp+0xe8]
-        xor     rax, r11
-        mov     rdx, r11
-        and     rdx, r10
-        sub     rbx, rdx
-        mul     r10
-        add     rcx, rax
-        adc     rdx, rbx
-        mov     rax, [rsp+0xa8]
-        mov     [rsp+0xa8], rcx
-        mov     [rsp+0xb0], rdx
-        xor     rax, r13
-        mov     rcx, r13
-        and     rcx, r12
-        neg     rcx
-        mul     r12
-        add     rsi, rax
-        adc     rcx, rdx
-        mov     rax, [rsp+0xe8]
-        xor     rax, r15
-        mov     rdx, r15
-        and     rdx, r14
-        sub     rcx, rdx
-        mul     r14
-        add     rsi, rax
-        adc     rdx, rcx
-        mov     [rsp+0xe8], rsi
-        mov     [rsp+0xf0], rdx
-        movabs  r8, 0xe000000000000000
-        xor     eax, eax
-        add     r8, [rsp+0x80]
-        mov     r9, 0x1fffffff
-        lea     rax, [rax-0x1]
-        adc     r9, [rsp+0x88]
-        movabs  r10, 0xdfffffffe0000000
-        adc     r10, [rsp+0x90]
-        mov     r11, [rsp+0x98]
-        adc     r11, rax
-        mov     r12, [rsp+0xa0]
-        adc     r12, rax
-        mov     r13, [rsp+0xa8]
-        adc     r13, rax
-        movabs  r14, 0x1fffffffffffffff
-        adc     r14, [rsp+0xb0]
-        mov     rbx, r8
-        shl     rbx, 0x20
-        add     rbx, r8
-        xor     ebp, ebp
-        movabs  rax, 0xffffffff00000001
-        mul     rbx
-        mov     r8, rdx
-        movabs  rax, 0xffffffff
-        mul     rbx
-        add     rax, r8
-        adc     rdx, rbx
-        adc     ebp, ebp
-        sub     r9, rax
-        sbb     r10, rdx
-        sbb     r11, rbp
-        sbb     r12, 0x0
-        sbb     r13, 0x0
-        sbb     r14, 0x0
-        sbb     rax, rax
-        add     r14, rbx
-        adc     rax, 0x0
-        neg     rax
-        movabs  rbx, 0xffffffff
-        and     rbx, rax
-        movabs  rcx, 0xffffffff00000000
-        and     rcx, rax
-        mov     rdx, 0xfffffffffffffffe
-        and     rdx, rax
-        sub     r9, rbx
-        mov     [rsp+0x80], r9
-        sbb     r10, rcx
-        mov     [rsp+0x88], r10
-        sbb     r11, rdx
-        mov     [rsp+0x90], r11
-        sbb     r12, rax
-        mov     [rsp+0x98], r12
-        sbb     r13, rax
-        mov     [rsp+0xa0], r13
-        sbb     r14, rax
-        mov     [rsp+0xa8], r14
-        movabs  r8, 0xe000000000000000
-        xor     eax, eax
-        add     r8, [rsp+0xc0]
-        mov     r9, 0x1fffffff
-        lea     rax, [rax-0x1]
-        adc     r9, [rsp+0xc8]
-        movabs  r10, 0xdfffffffe0000000
-        adc     r10, [rsp+0xd0]
-        mov     r11, [rsp+0xd8]
-        adc     r11, rax
-        mov     r12, [rsp+0xe0]
-        adc     r12, rax
-        mov     r13, [rsp+0xe8]
-        adc     r13, rax
-        movabs  r14, 0x1fffffffffffffff
-        adc     r14, [rsp+0xf0]
-        mov     rbx, r8
-        shl     rbx, 0x20
-        add     rbx, r8
-        xor     ebp, ebp
-        movabs  rax, 0xffffffff00000001
-        mul     rbx
-        mov     r8, rdx
-        movabs  rax, 0xffffffff
-        mul     rbx
-        add     rax, r8
-        adc     rdx, rbx
-        adc     ebp, ebp
-        sub     r9, rax
-        sbb     r10, rdx
-        sbb     r11, rbp
-        sbb     r12, 0x0
-        sbb     r13, 0x0
-        sbb     r14, 0x0
-        sbb     rax, rax
-        add     r14, rbx
-        adc     rax, 0x0
-        neg     rax
-        movabs  rbx, 0xffffffff
-        and     rbx, rax
-        movabs  rcx, 0xffffffff00000000
-        and     rcx, rax
-        mov     rdx, 0xfffffffffffffffe
-        and     rdx, rax
-        sub     r9, rbx
-        mov     [rsp+0xc0], r9
-        sbb     r10, rcx
-        mov     [rsp+0xc8], r10
-        sbb     r11, rdx
-        mov     [rsp+0xd0], r11
-        sbb     r12, rax
-        mov     [rsp+0xd8], r12
-        sbb     r13, rax
-        mov     [rsp+0xe0], r13
-        sbb     r14, rax
-        mov     [rsp+0xe8], r14
-Lp384_jscalarmul_inv_midloop:
-        mov     rsi, [rsp+0x118]
-        mov     r12, [rsp]
-        mov     r13, [rsp+0x40]
-        sar     rsi, 1
-        mov     r8, r12
-        and     r8, 0x1ffff
-        shl     r8, 6
-        movabs  rax, 0x40000000000
-        add     r8, rax
-        mov     r9, r13
-        and     r9, 0x1ffff
-        shl     r9, 7
-        movabs  rax, 0x4000000000000000
-        add     r9, rax
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        movabs  rbx, 0x80000000000
-        add     rbx, r8
-        sar     rbx, 44
-        movabs  r9, 0x100000000000
-        add     r9, r10
-        sar     r9, 45
-        mov     eax, 0x1000000
-        add     rax, r8
-        shl     rax, 20
-        sar     rax, 45
-        mov     ebp, 0x2000000
-        add     rbp, r10
-        shl     rbp, 19
-        sar     rbp, 45
-        mov     rcx, r12
-        imul    rcx, rax
-        mov     rdx, r13
-        imul    rdx, rbx
-        add     rcx, rdx
-        imul    r12, rbp
-        imul    r13, r9
-        add     r13, r12
-        sar     r13, 17
-        mov     r12, rcx
-        sar     r12, 17
-        neg     rax
-        neg     rbx
-        neg     rbp
-        neg     r9
-        mov     [rsp+0x120], rax
-        mov     [rsp+0x128], rbx
-        mov     [rsp+0x130], rbp
-        mov     [rsp+0x138], r9
-        mov     r8, r12
-        and     r8, 0x1ffff
-        shl     r8, 6
-        movabs  rax, 0x40000000000
-        add     r8, rax
-        mov     r10, r13
-        and     r10, 0x1ffff
-        shl     r10, 7
-        movabs  rax, 0x4000000000000000
-        add     r10, rax
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        movabs  rbx, 0x80000000000
-        add     rbx, r8
-        sar     rbx, 44
-        movabs  r10, 0x100000000000
-        add     r10, r9
-        sar     r10, 45
-        mov     eax, 0x1000000
-        add     rax, r8
-        shl     rax, 20
-        sar     rax, 45
-        mov     ebp, 0x2000000
-        add     rbp, r9
-        shl     rbp, 19
-        sar     rbp, 45
-        mov     rcx, r12
-        imul    rcx, rax
-        mov     rdx, r13
-        imul    rdx, rbx
-        add     rcx, rdx
-        imul    r12, rbp
-        imul    r13, r10
-        add     r13, r12
-        sar     r13, 17
-        mov     r12, rcx
-        sar     r12, 17
-        mov     rcx, [rsp+0x120]
-        imul    rcx, rax
-        mov     rdx, [rsp+0x130]
-        imul    rdx, rbx
-        add     rcx, rdx
-        imul    rax, [rsp+0x128]
-        imul    rbx, [rsp+0x138]
-        add     rax, rbx
-        mov     rbx, [rsp+0x120]
-        imul    rbx, rbp
-        mov     rdx, [rsp+0x130]
-        imul    rdx, r10
-        add     rbx, rdx
-        imul    rbp, [rsp+0x128]
-        imul    r10, [rsp+0x138]
-        add     rbp, r10
-        mov     [rsp+0x120], rcx
-        mov     [rsp+0x128], rax
-        mov     [rsp+0x130], rbx
-        mov     [rsp+0x138], rbp
-        mov     r8, r12
-        and     r8, 0x1ffff
-        shl     r8, 6
-        movabs  rax, 0x40000000000
-        add     r8, rax
-        mov     r9, r13
-        and     r9, 0x1ffff
-        shl     r9, 7
-        movabs  rax, 0x4000000000000000
-        add     r9, rax
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        movabs  rbx, 0x80000000000
-        add     rbx, r8
-        sar     rbx, 44
-        movabs  r9, 0x100000000000
-        add     r9, r10
-        sar     r9, 45
-        mov     eax, 0x1000000
-        add     rax, r8
-        shl     rax, 20
-        sar     rax, 45
-        mov     ebp, 0x2000000
-        add     rbp, r10
-        shl     rbp, 19
-        sar     rbp, 45
-        mov     rcx, r12
-        imul    rcx, rax
-        mov     rdx, r13
-        imul    rdx, rbx
-        add     rcx, rdx
-        imul    r12, rbp
-        imul    r13, r9
-        add     r13, r12
-        sar     r13, 17
-        mov     r12, rcx
-        sar     r12, 17
-        mov     rcx, [rsp+0x120]
-        imul    rcx, rax
-        mov     rdx, [rsp+0x130]
-        imul    rdx, rbx
-        add     rcx, rdx
-        imul    rax, [rsp+0x128]
-        imul    rbx, [rsp+0x138]
-        add     rax, rbx
-        mov     rbx, [rsp+0x120]
-        imul    rbx, rbp
-        mov     rdx, [rsp+0x130]
-        imul    rdx, r9
-        add     rbx, rdx
-        imul    rbp, [rsp+0x128]
-        imul    r9, [rsp+0x138]
-        add     rbp, r9
-        mov     [rsp+0x120], rcx
-        mov     [rsp+0x128], rax
-        mov     [rsp+0x130], rbx
-        mov     [rsp+0x138], rbp
-        mov     r8, r12
-        and     r8, 0xff
-        shl     r8, 6
-        mov     eax, 0x1000000
-        add     r8, rax
-        mov     r10, r13
-        and     r10, 0xff
-        shl     r10, 7
-        movabs  rax, 0x800000000
-        add     r10, rax
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     rdx, r11
-        sar     rdx, 63
-        mov     r9, r10
-        lea     rsi, [r11+1]
-        bzhi    rcx, r8, r10
-        neg     r11
-        sar     r9, 1
-        cmp     rdx, rcx
-        cmovc   rsi, r11
-        cmovc   r8, r9
-        xor     rcx, rdx
-        sub     r9, rcx
-        mov     rdx, rsi
-        sar     rdx, 63
-        mov     r10, r9
-        lea     r11, [rsi+1]
-        bzhi    rcx, r8, r9
-        neg     rsi
-        sar     r10, 1
-        cmp     rdx, rcx
-        cmovc   r11, rsi
-        cmovc   r8, r10
-        xor     rcx, rdx
-        sub     r10, rcx
-        mov     ebx, 0x2000000
-        add     rbx, r8
-        sar     rbx, 26
-        mov     r9d, 0x4000000
-        add     r9, r10
-        sar     r9, 27
-        mov     eax, 0x8000
-        add     rax, r8
-        shl     rax, 38
-        sar     rax, 54
-        mov     ebp, 0x10000
-        add     rbp, r10
-        shl     rbp, 37
-        sar     rbp, 54
-        mov     rcx, [rsp+0x120]
-        imul    rcx, rax
-        mov     rdx, [rsp+0x130]
-        imul    rdx, rbx
-        add     rcx, rdx
-        imul    rax, [rsp+0x128]
-        imul    rbx, [rsp+0x138]
-        add     rax, rbx
-        mov     rbx, [rsp+0x120]
-        imul    rbx, rbp
-        mov     rdx, [rsp+0x130]
-        imul    rdx, r9
-        add     rbx, rdx
-        imul    rbp, [rsp+0x128]
-        imul    r9, [rsp+0x138]
-        add     rbp, r9
-        lea     rsi, [r11+r11+1]
-        mov     r8, rcx
-        mov     r10, rax
-        mov     r12, rbx
-        mov     r14, rbp
-        mov     [rsp+0x118], rsi
-        dec     QWORD PTR [rsp+0x110]
-        jne     Lp384_jscalarmul_inv_loop
-        mov     rax, [rsp]
-        mov     rcx, [rsp+0x40]
-        imul    rax, r8
-        imul    rcx, r10
-        add     rax, rcx
-        sar     rax, 0x3f
-        mov     r9, r8
-        sar     r9, 0x3f
-        xor     r8, r9
-        sub     r8, r9
-        xor     r9, rax
-        mov     r11, r10
-        sar     r11, 0x3f
-        xor     r10, r11
-        sub     r10, r11
-        xor     r11, rax
-        mov     r13, r12
-        sar     r13, 0x3f
-        xor     r12, r13
-        sub     r12, r13
-        xor     r13, rax
-        mov     r15, r14
-        sar     r15, 0x3f
-        xor     r14, r15
-        sub     r14, r15
-        xor     r15, rax
-        mov     rax, r8
-        and     rax, r9
-        mov     r12, r10
-        and     r12, r11
-        add     r12, rax
-        xor     r13d, r13d
-        mov     rax, [rsp+0x80]
-        xor     rax, r9
-        mul     r8
-        add     r12, rax
-        adc     r13, rdx
-        mov     rax, [rsp+0xc0]
-        xor     rax, r11
-        mul     r10
-        add     r12, rax
-        mov     [rsp+0x80], r12
-        adc     r13, rdx
-        xor     r14d, r14d
-        mov     rax, [rsp+0x88]
-        xor     rax, r9
-        mul     r8
-        add     r13, rax
-        adc     r14, rdx
-        mov     rax, [rsp+0xc8]
-        xor     rax, r11
-        mul     r10
-        add     r13, rax
-        mov     [rsp+0x88], r13
-        adc     r14, rdx
-        xor     r15d, r15d
-        mov     rax, [rsp+0x90]
-        xor     rax, r9
-        mul     r8
-        add     r14, rax
-        adc     r15, rdx
-        mov     rax, [rsp+0xd0]
-        xor     rax, r11
-        mul     r10
-        add     r14, rax
-        mov     [rsp+0x90], r14
-        adc     r15, rdx
-        xor     r14d, r14d
-        mov     rax, [rsp+0x98]
-        xor     rax, r9
-        mul     r8
-        add     r15, rax
-        adc     r14, rdx
-        mov     rax, [rsp+0xd8]
-        xor     rax, r11
-        mul     r10
-        add     r15, rax
-        mov     [rsp+0x98], r15
-        adc     r14, rdx
-        xor     r15d, r15d
-        mov     rax, [rsp+0xa0]
-        xor     rax, r9
-        mul     r8
-        add     r14, rax
-        adc     r15, rdx
-        mov     rax, [rsp+0xe0]
-        xor     rax, r11
-        mul     r10
-        add     r14, rax
-        mov     [rsp+0xa0], r14
-        adc     r15, rdx
-        mov     rax, [rsp+0xa8]
-        xor     rax, r9
-        and     r9, r8
-        neg     r9
-        mul     r8
-        add     r15, rax
-        adc     r9, rdx
-        mov     rax, [rsp+0xe8]
-        xor     rax, r11
-        mov     rdx, r11
-        and     rdx, r10
-        sub     r9, rdx
-        mul     r10
-        add     r15, rax
-        mov     [rsp+0xa8], r15
-        adc     r9, rdx
-        mov     [rsp+0xb0], r9
-        movabs  r8, 0xe000000000000000
-        xor     eax, eax
-        add     r8, [rsp+0x80]
-        mov     r9, 0x1fffffff
-        lea     rax, [rax-0x1]
-        adc     r9, [rsp+0x88]
-        movabs  r10, 0xdfffffffe0000000
-        adc     r10, [rsp+0x90]
-        mov     r11, [rsp+0x98]
-        adc     r11, rax
-        mov     r12, [rsp+0xa0]
-        adc     r12, rax
-        mov     r13, [rsp+0xa8]
-        adc     r13, rax
-        movabs  r14, 0x1fffffffffffffff
-        adc     r14, [rsp+0xb0]
-        mov     rbx, r8
-        shl     rbx, 0x20
-        add     rbx, r8
-        xor     ebp, ebp
-        movabs  rax, 0xffffffff00000001
-        mul     rbx
-        mov     r8, rdx
-        movabs  rax, 0xffffffff
-        mul     rbx
-        add     rax, r8
-        adc     rdx, rbx
-        adc     ebp, ebp
-        sub     r9, rax
-        sbb     r10, rdx
-        sbb     r11, rbp
-        sbb     r12, 0x0
-        sbb     r13, 0x0
-        sbb     r14, 0x0
-        sbb     rax, rax
-        add     r14, rbx
-        adc     rax, 0x0
-        neg     rax
-        movabs  rbx, 0xffffffff
-        and     rbx, rax
-        movabs  rcx, 0xffffffff00000000
-        and     rcx, rax
-        mov     rdx, 0xfffffffffffffffe
-        and     rdx, rax
-        sub     r9, rbx
-        mov     [rsp+0x80], r9
-        sbb     r10, rcx
-        mov     [rsp+0x88], r10
-        sbb     r11, rdx
-        mov     [rsp+0x90], r11
-        sbb     r12, rax
-        mov     [rsp+0x98], r12
-        sbb     r13, rax
-        mov     [rsp+0xa0], r13
-        sbb     r14, rax
-        mov     [rsp+0xa8], r14
-        mov     eax, 0xffffffff
-        mov     rbx, rax
-        not     rbx
-        xor     ebp, ebp
-        lea     rcx, [rbp-0x2]
-        lea     rdx, [rbp-0x1]
-        mov     r8, [rsp+0x80]
-        sub     r8, rax
-        mov     r9, [rsp+0x88]
-        sbb     r9, rbx
-        mov     r10, [rsp+0x90]
-        sbb     r10, rcx
-        mov     r11, [rsp+0x98]
-        sbb     r11, rdx
-        mov     r12, [rsp+0xa0]
-        sbb     r12, rdx
-        mov     r13, [rsp+0xa8]
-        sbb     r13, rdx
-        cmovb   r8, [rsp+0x80]
-        cmovb   r9, [rsp+0x88]
-        cmovb   r10, [rsp+0x90]
-        cmovb   r11, [rsp+0x98]
-        cmovb   r12, [rsp+0xa0]
-        cmovb   r13, [rsp+0xa8]
-        mov     rdi, [rsp+0x140]
-        mov     [rdi], r8
-        mov     [rdi+0x8], r9
-        mov     [rdi+0x10], r10
-        mov     [rdi+0x18], r11
-        mov     [rdi+0x20], r12
-        mov     [rdi+0x28], r13
-        CFI_INC_RSP(336)
+Lp384_jscalarmul_digits_loop:
+        mov     eax, r8d
+        and     eax, 63
+        mov     ecx, eax
+        shr     ecx, 5
+        sub     ecx, 1
+        mov     edx, ecx
+        and     edx, 31
+        xor     eax, edx
+        and     eax, 31
+        and     ecx, 128
+        or      eax, ecx
+        mov     [rdi+rsi], al
+        shrd    r8, r9, 6
+        shrd    r9, r10, 6
+        shrd    r10, r11, 6
+        shrd    r11, rbx, 6
+        shrd    rbx, rbp, 6
+        shr     rbp, 6
+        add     rsi, 1
+        cmp     rsi, 64
+        jne     Lp384_jscalarmul_digits_loop
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_digits)
+
+// ****************************************************************************
+// Local routine: the table. Arguments: rdi = the table (entry i = (2i+1)P
+// at rdi + 96 * i: X at + 0, 2Y at + 48), rsi = the input point (x, y, z),
+// rdx = 3072 bytes of temporaries, rcx = the scale F (6 words). With the
+// input read as the affine point (x, y) of the curve with a = -3 z^4, the
+// entries are the odd multiples of P at one common scale F: the doubling
+// chain P, 2P, 3P (co-Z), 6P, 12P, 24P, 48P, then 5P..15P from 6P, 12P +- P,
+// 3P, and 17P..63P from 24P, 48P +- 1P..15P, each level over the common
+// denominator of its additions (a product of the differences of x
+// coordinates, by prefix and suffix products), F the product of all the
+// denominators and z.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_table)
+
+Lp384_jscalarmul_table:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_PUSH(r13)
+        CFI_DEC_RSP(8)
+        mov     rbx, rsi
+        mov     rbp, rdi
+        mov     r12, rdx
+        mov     r13, rcx
+// The constant 2 (for u = 2 * y as a multiplication, whatever y is)
+        mov     qword ptr [r12+3024], 2
+        mov     qword ptr [r12+3032], 0
+        mov     qword ptr [r12+3040], 0
+        mov     qword ptr [r12+3048], 0
+        mov     qword ptr [r12+3056], 0
+        mov     qword ptr [r12+3064], 0
+// tz2 = sqr(z)
+        lea     rdi, [r12]
+        lea     rsi, [rbx+96]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tu = mul(y, two)
+        lea     rdi, [r12+48]
+        lea     rsi, [rbx+48]
+        lea     rdx, [r12+3024]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tz4 = sqr(tz2)
+        lea     rdi, [r12+96]
+        lea     rsi, [r12]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// txx = sqr(x)
+        lea     rdi, [r12]
+        lea     rsi, [rbx]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tg = sqr(tu)
+        lea     rdi, [r12+144]
+        lea     rsi, [r12+48]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tl0 = sub(txx, tz4)
+        lea     rdi, [r12+192]
+        lea     rsi, [r12]
+        lea     rdx, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tl = triple(tl0)
+        lea     rdi, [r12]
+        lea     rsi, [r12+192]
+        CFI_CALL(Lp384_jscalarmul_triple)
+// tb = mul(tg, x)
+        lea     rdi, [r12+96]
+        lea     rsi, [r12+144]
+        lea     rdx, [rbx]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tll = sqr(tl)
+        lea     rdi, [r12+192]
+        lea     rsi, [r12]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tX0 = sub(tll, tb)
+        lea     rdi, [r12+240]
+        lea     rsi, [r12+192]
+        lea     rdx, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tX = sub(tX0, tb)
+        lea     rdi, [r12+192]
+        lea     rsi, [r12+240]
+        lea     rdx, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tm = sub(tb, tX)
+        lea     rdi, [r12+240]
+        lea     rsi, [r12+96]
+        lea     rdx, [r12+192]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// th = sub(tX, tb)
+        lea     rdi, [r12+288]
+        lea     rsi, [r12+192]
+        lea     rdx, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tlm = mul(tl, tm)
+        lea     rdi, [r12+192]
+        lea     rsi, [r12]
+        lea     rdx, [r12+240]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// th2 = sqr(th)
+        lea     rdi, [r12]
+        lea     rsi, [r12+288]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tgg = sqr(tg)
+        lea     rdi, [r12+240]
+        lea     rsi, [r12+144]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tx1a = mul(tb, th2)
+        lea     rdi, [r12+144]
+        lea     rsi, [r12+96]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// ts = sub(tlm, tgg)
+        lea     rdi, [r12+96]
+        lea     rsi, [r12+192]
+        lea     rdx, [r12+240]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tss = sqr(ts)
+        lea     rdi, [r12+192]
+        lea     rsi, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// th3 = mul(th, th2)
+        lea     rdi, [r12+336]
+        lea     rsi, [r12+288]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tA0 = sub(tss, tx1a)
+        lea     rdi, [r12]
+        lea     rsi, [r12+192]
+        lea     rdx, [r12+144]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tA1 = sub(tA0, tx1a)
+        lea     rdi, [r12+192]
+        lea     rsi, [r12]
+        lea     rdx, [r12+144]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tXa = sub(tA1, th3)
+        lea     rdi, [r12]
+        lea     rsi, [r12+192]
+        lea     rdx, [r12+336]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// ts2 = add(ts, ts)
+        lea     rdi, [r12+192]
+        lea     rsi, [r12+96]
+        lea     rdx, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_add)
+// tda = sub(tXa, tx1a)
+        lea     rdi, [r12+384]
+        lea     rsi, [r12]
+        lea     rdx, [r12+144]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tn1a = mul(tgg, th3)
+        lea     rdi, [r12+432]
+        lea     rsi, [r12+240]
+        lea     rdx, [r12+336]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tsd = mul(ts2, tda)
+        lea     rdi, [r12+240]
+        lea     rsi, [r12+192]
+        lea     rdx, [r12+384]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tNa = add(tsd, tn1a)
+        lea     rdi, [r12+192]
+        lea     rsi, [r12+240]
+        lea     rdx, [r12+432]
+        CFI_CALL(Lp384_jscalarmul_add)
+// tea = sub(tda, th3)
+        lea     rdi, [r12+240]
+        lea     rsi, [r12+384]
+        lea     rdx, [r12+336]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tLa = dot(tda, tea, ts, tNa)
+        lea     rdi, [r12+336]
+        lea     rsi, [r12+384]
+        lea     rdx, [r12+240]
+        lea     rcx, [r12+96]
+        lea     r8, [r12+192]
+        CFI_CALL(Lp384_jscalarmul_dot)
+// tg0 = sqr(tNa)
+        lea     rdi, [r12+96]
+        lea     rsi, [r12+192]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tb0 = mul(tXa, tg0)
+        lea     rdi, [r12+240]
+        lea     rsi, [r12]
+        lea     rdx, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tq0 = sqr(tLa)
+        lea     rdi, [r12+384]
+        lea     rsi, [r12+336]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tXb0 = sub(tq0, tb0)
+        lea     rdi, [r12+480]
+        lea     rsi, [r12+384]
+        lea     rdx, [r12+240]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tX1 = sub(tXb0, tb0)
+        lea     rdi, [r12+384]
+        lea     rsi, [r12+480]
+        lea     rdx, [r12+240]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tD0 = sub(tX1, tb0)
+        lea     rdi, [r12+480]
+        lea     rsi, [r12+384]
+        lea     rdx, [r12+240]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tN1 = sqr2dot(tg0, tLa, tD0)
+        lea     rdi, [r12+240]
+        lea     rsi, [r12+96]
+        lea     rdx, [r12+336]
+        lea     rcx, [r12+480]
+        CFI_CALL(Lp384_jscalarmul_sqr2dot)
+// tL1 = dotsq(tLa, tN1, tD0)
+        lea     rdi, [r12+96]
+        lea     rsi, [r12+336]
+        lea     rdx, [r12+240]
+        lea     rcx, [r12+480]
+        CFI_CALL(Lp384_jscalarmul_dotsq)
+// tg1 = sqr(tN1)
+        lea     rdi, [r12+336]
+        lea     rsi, [r12+240]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tb1 = mul(tX1, tg1)
+        lea     rdi, [r12+480]
+        lea     rsi, [r12+384]
+        lea     rdx, [r12+336]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tq1 = sqr(tL1)
+        lea     rdi, [r12+384]
+        lea     rsi, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tXb1 = sub(tq1, tb1)
+        lea     rdi, [r12+528]
+        lea     rsi, [r12+384]
+        lea     rdx, [r12+480]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tX2 = sub(tXb1, tb1)
+        lea     rdi, [r12+384]
+        lea     rsi, [r12+528]
+        lea     rdx, [r12+480]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tLL1 = add(tL1, tL1)
+        lea     rdi, [r12+528]
+        lea     rsi, [r12+96]
+        lea     rdx, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_add)
+// tD1 = sub(tX2, tb1)
+        lea     rdi, [r12+576]
+        lea     rsi, [r12+384]
+        lea     rdx, [r12+480]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tLD1 = mul(tLL1, tD1)
+        lea     rdi, [r12+624]
+        lea     rsi, [r12+528]
+        lea     rdx, [r12+576]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tgg1 = sqr(tg1)
+        lea     rdi, [r12+528]
+        lea     rsi, [r12+336]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tN2 = add(tLD1, tgg1)
+        lea     rdi, [r12+336]
+        lea     rsi, [r12+624]
+        lea     rdx, [r12+528]
+        CFI_CALL(Lp384_jscalarmul_add)
+// tL2 = dotsq(tL1, tN2, tD1)
+        lea     rdi, [r12+624]
+        lea     rsi, [r12+96]
+        lea     rdx, [r12+336]
+        lea     rcx, [r12+576]
+        CFI_CALL(Lp384_jscalarmul_dotsq)
+// tg2 = sqr(tN2)
+        lea     rdi, [r12+96]
+        lea     rsi, [r12+336]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tb2 = mul(tX2, tg2)
+        lea     rdi, [r12+576]
+        lea     rsi, [r12+384]
+        lea     rdx, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tq2 = sqr(tL2)
+        lea     rdi, [r12+672]
+        lea     rsi, [r12+624]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tq = mul(tNa, tN1)
+        lea     rdi, [r12+720]
+        lea     rsi, [r12+192]
+        lea     rdx, [r12+240]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tXb2 = sub(tq2, tb2)
+        lea     rdi, [r12+240]
+        lea     rsi, [r12+672]
+        lea     rdx, [r12+576]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tX3 = sub(tXb2, tb2)
+        lea     rdi, [r12+672]
+        lea     rsi, [r12+240]
+        lea     rdx, [r12+576]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tD2 = sub(tX3, tb2)
+        lea     rdi, [r12+240]
+        lea     rsi, [r12+672]
+        lea     rdx, [r12+576]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tN3 = sqr2dot(tg2, tL2, tD2)
+        lea     rdi, [r12+576]
+        lea     rsi, [r12+96]
+        lea     rdx, [r12+624]
+        lea     rcx, [r12+240]
+        CFI_CALL(Lp384_jscalarmul_sqr2dot)
+// tqq = sqr(tq)
+        lea     rdi, [r12+96]
+        lea     rsi, [r12+720]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// te1 = mul(tx1a, tqq)
+        lea     rdi, [r12+768]
+        lea     rsi, [r12+144]
+        lea     rdx, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// te3 = mul(tXa, tqq)
+        lea     rdi, [r12+144]
+        lea     rsi, [r12]
+        lea     rdx, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tmm = mul(tN2, tN3)
+        lea     rdi, [r12]
+        lea     rsi, [r12+336]
+        lea     rdx, [r12+576]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tH1 = sub(tb1, te1)
+        lea     rdi, [r12+816]
+        lea     rsi, [r12+480]
+        lea     rdx, [r12+768]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tH2 = sub(tX2, te1)
+        lea     rdi, [r12+864]
+        lea     rsi, [r12+384]
+        lea     rdx, [r12+768]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tH3 = sub(tX2, te3)
+        lea     rdi, [r12+912]
+        lea     rsi, [r12+384]
+        lea     rdx, [r12+144]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// taa = mul(tH1, tH3)
+        lea     rdi, [r12+960]
+        lea     rsi, [r12+816]
+        lea     rdx, [r12+912]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tvv = mul(tH2, tmm)
+        lea     rdi, [r12+1008]
+        lea     rsi, [r12+864]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tf0 = mul(taa, tvv)
+        lea     rdi, [r12+1056]
+        lea     rsi, [r12+960]
+        lea     rdx, [r12+1008]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tqqq = mul(tq, tqq)
+        lea     rdi, [r12+1104]
+        lea     rsi, [r12+720]
+        lea     rdx, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tf = add(tf0, tf0)
+        lea     rdi, [r12+96]
+        lea     rsi, [r12+1056]
+        lea     rdx, [r12+1056]
+        CFI_CALL(Lp384_jscalarmul_add)
+// tff = sqr(tf)
+        lea     rdi, [r12+1056]
+        lea     rsi, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tu1 = mul(tn1a, tqqq)
+        lea     rdi, [r12+1152]
+        lea     rsi, [r12+432]
+        lea     rdx, [r12+1104]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tfff = mul(tf, tff)
+        lea     rdi, [r12+432]
+        lea     rsi, [r12+96]
+        lea     rdx, [r12+1056]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tx1b = mul(te1, tff)
+        lea     rdi, [r12+1200]
+        lea     rsi, [r12+768]
+        lea     rdx, [r12+1056]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tn1b = mul(tu1, tfff)
+        lea     rdi, [r12+768]
+        lea     rsi, [r12+1152]
+        lea     rdx, [r12+432]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tc6 = mul(tb1, tff)
+        lea     rdi, [r12+1248]
+        lea     rsi, [r12+480]
+        lea     rdx, [r12+1056]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tl1 = mul(tH3, tvv)
+        lea     rdi, [r12+480]
+        lea     rsi, [r12+912]
+        lea     rdx, [r12+1008]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// (tx7b, tn7b, tx5b, tn5b) = conj(tgg1, tu1, tl1, tc6, tx1b, tn1b)
+        lea     rdi, [r12+1296]
+        lea     rsi, [r12+1392]
+        lea     rdx, [r12+528]
+        lea     rcx, [r12+1152]
+        lea     r8, [r12+480]
+        lea     r9, [r12+1248]
+        lea     r10, [r12+1200]
+        lea     r11, [r12+768]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// tu3a = mul(tNa, tqqq)
+        lea     rdi, [r12+480]
+        lea     rsi, [r12+192]
+        lea     rdx, [r12+1104]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tu3 = neg(tu3a)
+        lea     rdi, [r12+192]
+        lea     rsi, [r12+480]
+        CFI_CALL(Lp384_jscalarmul_neg)
+// tx3b = mul(te3, tff)
+        lea     rdi, [r12+480]
+        lea     rsi, [r12+144]
+        lea     rdx, [r12+1056]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tn3b = mul(tu3, tfff)
+        lea     rdi, [r12+144]
+        lea     rsi, [r12+192]
+        lea     rdx, [r12+432]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tc12 = mul(tX2, tff)
+        lea     rdi, [r12+432]
+        lea     rsi, [r12+384]
+        lea     rdx, [r12+1056]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tl2 = mul(tmm, taa)
+        lea     rdi, [r12+384]
+        lea     rsi, [r12]
+        lea     rdx, [r12+960]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tl3 = mul(tH1, tvv)
+        lea     rdi, [r12]
+        lea     rsi, [r12+816]
+        lea     rdx, [r12+1008]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tu12 = neg(tN2)
+        lea     rdi, [r12+528]
+        lea     rsi, [r12+336]
+        CFI_CALL(Lp384_jscalarmul_neg)
+// (tx13b, tn13b, tx11b, tn11b) = conj(tu12, tu1, tl2, tc12, tx1b, tn1b)
+        lea     rdi, [r12+1008]
+        lea     rsi, [r12+1488]
+        lea     rdx, [r12+528]
+        lea     rcx, [r12+1152]
+        lea     r8, [r12+384]
+        lea     r9, [r12+432]
+        lea     r10, [r12+1200]
+        lea     r11, [r12+768]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// (tx15b, tn15b, tx9b, tn9b) = conj(tu12, tu3, tl3, tc12, tx3b, tn3b)
+        lea     rdi, [r12+336]
+        lea     rsi, [r12+1104]
+        lea     rdx, [r12+528]
+        lea     rcx, [r12+192]
+        lea     r8, [r12]
+        lea     r9, [r12+432]
+        lea     r10, [r12+480]
+        lea     r11, [r12+144]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// tr0 = mul(tH2, taa)
+        lea     rdi, [r12]
+        lea     rsi, [r12+864]
+        lea     rdx, [r12+960]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tg3 = sqr(tN3)
+        lea     rdi, [r12+192]
+        lea     rsi, [r12+576]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tb3 = mul(tX3, tg3)
+        lea     rdi, [r12+432]
+        lea     rsi, [r12+672]
+        lea     rdx, [r12+192]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tr = add(tr0, tr0)
+        lea     rdi, [r12+528]
+        lea     rsi, [r12]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_add)
+// trr = sqr(tr)
+        lea     rdi, [r12]
+        lea     rsi, [r12+528]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// te24 = mul(tb3, trr)
+        lea     rdi, [r12+672]
+        lea     rsi, [r12+432]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tL3 = dotsq(tL2, tN3, tD2)
+        lea     rdi, [r12+816]
+        lea     rsi, [r12+624]
+        lea     rdx, [r12+576]
+        lea     rcx, [r12+240]
+        CFI_CALL(Lp384_jscalarmul_dotsq)
+// td0 = sub(te24, tx1b)
+        lea     rdi, [r12+240]
+        lea     rsi, [r12+672]
+        lea     rdx, [r12+1200]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// td1 = sub(te24, tx3b)
+        lea     rdi, [r12+576]
+        lea     rsi, [r12+672]
+        lea     rdx, [r12+480]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// ta1 = mul(td0, td1)
+        lea     rdi, [r12+624]
+        lea     rsi, [r12+240]
+        lea     rdx, [r12+576]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tq3 = sqr(tL3)
+        lea     rdi, [r12+864]
+        lea     rsi, [r12+816]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// td2 = sub(te24, tx5b)
+        lea     rdi, [r12+912]
+        lea     rsi, [r12+672]
+        lea     rdx, [r12+1392]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// ta2 = mul(ta1, td2)
+        lea     rdi, [r12+960]
+        lea     rsi, [r12+624]
+        lea     rdx, [r12+912]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tXb3 = sub(tq3, tb3)
+        lea     rdi, [r12+1248]
+        lea     rsi, [r12+864]
+        lea     rdx, [r12+432]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tX4 = sub(tXb3, tb3)
+        lea     rdi, [r12+864]
+        lea     rsi, [r12+1248]
+        lea     rdx, [r12+432]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// te48 = mul(tX4, trr)
+        lea     rdi, [r12+1248]
+        lea     rsi, [r12+864]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// td3 = sub(te24, tx7b)
+        lea     rdi, [r12+1584]
+        lea     rsi, [r12+672]
+        lea     rdx, [r12+1296]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// ta3 = mul(ta2, td3)
+        lea     rdi, [r12+1632]
+        lea     rsi, [r12+960]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// td4 = sub(te48, tx1b)
+        lea     rdi, [r12+1680]
+        lea     rsi, [r12+1248]
+        lea     rdx, [r12+1200]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// ta4 = mul(ta3, td4)
+        lea     rdi, [r12+1728]
+        lea     rsi, [r12+1632]
+        lea     rdx, [r12+1680]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// td5 = sub(te48, tx3b)
+        lea     rdi, [r12+1776]
+        lea     rsi, [r12+1248]
+        lea     rdx, [r12+480]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// td10 = sub(te48, tx13b)
+        lea     rdi, [r12+1824]
+        lea     rsi, [r12+1248]
+        lea     rdx, [r12+1008]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// td11 = sub(te48, tx15b)
+        lea     rdi, [r12+1872]
+        lea     rsi, [r12+1248]
+        lea     rdx, [r12+336]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// ta5 = mul(ta4, td5)
+        lea     rdi, [r12+1920]
+        lea     rsi, [r12+1728]
+        lea     rdx, [r12+1776]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tbs10 = mul(td11, td10)
+        lea     rdi, [r12+1968]
+        lea     rsi, [r12+1872]
+        lea     rdx, [r12+1824]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// td6 = sub(te48, tx5b)
+        lea     rdi, [r12+2016]
+        lea     rsi, [r12+1248]
+        lea     rdx, [r12+1392]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// td9 = sub(te48, tx11b)
+        lea     rdi, [r12+2064]
+        lea     rsi, [r12+1248]
+        lea     rdx, [r12+1488]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// ta6 = mul(ta5, td6)
+        lea     rdi, [r12+2112]
+        lea     rsi, [r12+1920]
+        lea     rdx, [r12+2016]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tbs9 = mul(tbs10, td9)
+        lea     rdi, [r12+2160]
+        lea     rsi, [r12+1968]
+        lea     rdx, [r12+2064]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// td7 = sub(te48, tx7b)
+        lea     rdi, [r12+2208]
+        lea     rsi, [r12+1248]
+        lea     rdx, [r12+1296]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// td8 = sub(te48, tx9b)
+        lea     rdi, [r12+2256]
+        lea     rsi, [r12+1248]
+        lea     rdx, [r12+1104]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// ta7 = mul(ta6, td7)
+        lea     rdi, [r12+2304]
+        lea     rsi, [r12+2112]
+        lea     rdx, [r12+2208]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tbs8 = mul(tbs9, td8)
+        lea     rdi, [r12+2352]
+        lea     rsi, [r12+2160]
+        lea     rdx, [r12+2256]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// ta8 = mul(ta7, td8)
+        lea     rdi, [r12+2400]
+        lea     rsi, [r12+2304]
+        lea     rdx, [r12+2256]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tbs7 = mul(tbs8, td7)
+        lea     rdi, [r12+2256]
+        lea     rsi, [r12+2352]
+        lea     rdx, [r12+2208]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// ta9 = mul(ta8, td9)
+        lea     rdi, [r12+2208]
+        lea     rsi, [r12+2400]
+        lea     rdx, [r12+2064]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tbs6 = mul(tbs7, td6)
+        lea     rdi, [r12+2064]
+        lea     rsi, [r12+2256]
+        lea     rdx, [r12+2016]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// ta10 = mul(ta9, td10)
+        lea     rdi, [r12+2016]
+        lea     rsi, [r12+2208]
+        lea     rdx, [r12+1824]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tbs5 = mul(tbs6, td5)
+        lea     rdi, [r12+1824]
+        lea     rsi, [r12+2064]
+        lea     rdx, [r12+1776]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// ta11 = mul(ta10, td11)
+        lea     rdi, [r12+1776]
+        lea     rsi, [r12+2016]
+        lea     rdx, [r12+1872]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tbs4 = mul(tbs5, td4)
+        lea     rdi, [r12+2448]
+        lea     rsi, [r12+1824]
+        lea     rdx, [r12+1680]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tg3f = add(ta11, ta11)
+        lea     rdi, [r12+1680]
+        lea     rsi, [r12+1776]
+        lea     rdx, [r12+1776]
+        CFI_CALL(Lp384_jscalarmul_add)
+// tbs3 = mul(tbs4, td3)
+        lea     rdi, [r12+1776]
+        lea     rsi, [r12+2448]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tg3ff = sqr(tg3f)
+        lea     rdi, [r12+1584]
+        lea     rsi, [r12+1680]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// tLL3 = add(tL3, tL3)
+        lea     rdi, [r12+2496]
+        lea     rsi, [r12+816]
+        lea     rdx, [r12+816]
+        CFI_CALL(Lp384_jscalarmul_add)
+// tD3 = sub(tX4, tb3)
+        lea     rdi, [r12+816]
+        lea     rsi, [r12+864]
+        lea     rdx, [r12+432]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// tLD3 = mul(tLL3, tD3)
+        lea     rdi, [r12+432]
+        lea     rsi, [r12+2496]
+        lea     rdx, [r12+816]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tgg3 = sqr(tg3)
+        lea     rdi, [r12+816]
+        lea     rsi, [r12+192]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// trrr = mul(tr, trr)
+        lea     rdi, [r12+192]
+        lea     rsi, [r12+528]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tg3fff = mul(tg3f, tg3ff)
+        lea     rdi, [r12]
+        lea     rsi, [r12+1680]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tbs2 = mul(tbs3, td2)
+        lea     rdi, [r12+528]
+        lea     rsi, [r12+1776]
+        lea     rdx, [r12+912]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tN4 = add(tLD3, tgg3)
+        lea     rdi, [r12+864]
+        lea     rsi, [r12+432]
+        lea     rdx, [r12+816]
+        CFI_CALL(Lp384_jscalarmul_add)
+// tu48a = mul(tN4, trrr)
+        lea     rdi, [r12+432]
+        lea     rsi, [r12+864]
+        lea     rdx, [r12+192]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tu24 = mul(tgg3, trrr)
+        lea     rdi, [r12+864]
+        lea     rsi, [r12+816]
+        lea     rdx, [r12+192]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tc24 = mul(te24, tg3ff)
+        lea     rdi, [r12+192]
+        lea     rsi, [r12+672]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tc48 = mul(te48, tg3ff)
+        lea     rdi, [r12+672]
+        lea     rsi, [r12+1248]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tx1 = mul(tx1b, tg3ff)
+        lea     rdi, [rbp]
+        lea     rsi, [r12+1200]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tn1 = mul(tn1b, tg3fff)
+        lea     rdi, [rbp+48]
+        lea     rsi, [r12+768]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tx3 = mul(tx3b, tg3ff)
+        lea     rdi, [rbp+96]
+        lea     rsi, [r12+480]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tn3 = mul(tn3b, tg3fff)
+        lea     rdi, [rbp+144]
+        lea     rsi, [r12+144]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tx5 = mul(tx5b, tg3ff)
+        lea     rdi, [rbp+192]
+        lea     rsi, [r12+1392]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tn5 = mul(tn5b, tg3fff)
+        lea     rdi, [rbp+240]
+        lea     rsi, [r12+1440]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tx7 = mul(tx7b, tg3ff)
+        lea     rdi, [rbp+288]
+        lea     rsi, [r12+1296]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tn7 = mul(tn7b, tg3fff)
+        lea     rdi, [rbp+336]
+        lea     rsi, [r12+1344]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tx9 = mul(tx9b, tg3ff)
+        lea     rdi, [rbp+384]
+        lea     rsi, [r12+1104]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tn9 = mul(tn9b, tg3fff)
+        lea     rdi, [rbp+432]
+        lea     rsi, [r12+1152]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tx11 = mul(tx11b, tg3ff)
+        lea     rdi, [rbp+480]
+        lea     rsi, [r12+1488]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tn11 = mul(tn11b, tg3fff)
+        lea     rdi, [rbp+528]
+        lea     rsi, [r12+1536]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tx13 = mul(tx13b, tg3ff)
+        lea     rdi, [rbp+576]
+        lea     rsi, [r12+1008]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tn13 = mul(tn13b, tg3fff)
+        lea     rdi, [rbp+624]
+        lea     rsi, [r12+1056]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tx15 = mul(tx15b, tg3ff)
+        lea     rdi, [rbp+672]
+        lea     rsi, [r12+336]
+        lea     rdx, [r12+1584]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tn15 = mul(tn15b, tg3fff)
+        lea     rdi, [rbp+720]
+        lea     rsi, [r12+384]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tk10 = mul(ta9, td11)
+        lea     rdi, [r12]
+        lea     rsi, [r12+2208]
+        lea     rdx, [r12+1872]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tk9 = mul(ta8, tbs10)
+        lea     rdi, [r12+336]
+        lea     rsi, [r12+2400]
+        lea     rdx, [r12+1968]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tk8 = mul(ta7, tbs9)
+        lea     rdi, [r12+480]
+        lea     rsi, [r12+2304]
+        lea     rdx, [r12+2160]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tk7 = mul(ta6, tbs8)
+        lea     rdi, [r12+816]
+        lea     rsi, [r12+2112]
+        lea     rdx, [r12+2352]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tk6 = mul(ta5, tbs7)
+        lea     rdi, [r12+912]
+        lea     rsi, [r12+1920]
+        lea     rdx, [r12+2256]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tk5 = mul(ta4, tbs6)
+        lea     rdi, [r12+1008]
+        lea     rsi, [r12+1728]
+        lea     rdx, [r12+2064]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tk4 = mul(ta3, tbs5)
+        lea     rdi, [r12+1104]
+        lea     rsi, [r12+1632]
+        lea     rdx, [r12+1824]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tk3 = mul(ta2, tbs4)
+        lea     rdi, [r12+1200]
+        lea     rsi, [r12+960]
+        lea     rdx, [r12+2448]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tk2 = mul(ta1, tbs3)
+        lea     rdi, [r12+960]
+        lea     rsi, [r12+624]
+        lea     rdx, [r12+1776]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tk1 = mul(td0, tbs2)
+        lea     rdi, [r12+624]
+        lea     rsi, [r12+240]
+        lea     rdx, [r12+528]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tbs1 = mul(tbs2, td1)
+        lea     rdi, [r12+240]
+        lea     rsi, [r12+528]
+        lea     rdx, [r12+576]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tu48 = neg(tu48a)
+        lea     rdi, [r12+528]
+        lea     rsi, [r12+432]
+        CFI_CALL(Lp384_jscalarmul_neg)
+// (tx63, tn63, tx33, tn33) = conj(tu48, tn15b, ta10, tc48, tx15, tn15)
+        lea     rdi, [rbp+2976]
+        lea     rsi, [rbp+1536]
+        lea     rdx, [r12+528]
+        lea     rcx, [r12+384]
+        lea     r8, [r12+2016]
+        lea     r9, [r12+672]
+        lea     r10, [rbp+672]
+        lea     r11, [rbp+720]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// (tx61, tn61, tx35, tn35) = conj(tu48, tn13b, tk10, tc48, tx13, tn13)
+        lea     rdi, [rbp+2880]
+        lea     rsi, [rbp+1632]
+        lea     rdx, [r12+528]
+        lea     rcx, [r12+1056]
+        lea     r8, [r12]
+        lea     r9, [r12+672]
+        lea     r10, [rbp+576]
+        lea     r11, [rbp+624]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// (tx59, tn59, tx37, tn37) = conj(tu48, tn11b, tk9, tc48, tx11, tn11)
+        lea     rdi, [rbp+2784]
+        lea     rsi, [rbp+1728]
+        lea     rdx, [r12+528]
+        lea     rcx, [r12+1536]
+        lea     r8, [r12+336]
+        lea     r9, [r12+672]
+        lea     r10, [rbp+480]
+        lea     r11, [rbp+528]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// (tx57, tn57, tx39, tn39) = conj(tu48, tn9b, tk8, tc48, tx9, tn9)
+        lea     rdi, [rbp+2688]
+        lea     rsi, [rbp+1824]
+        lea     rdx, [r12+528]
+        lea     rcx, [r12+1152]
+        lea     r8, [r12+480]
+        lea     r9, [r12+672]
+        lea     r10, [rbp+384]
+        lea     r11, [rbp+432]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// (tx55, tn55, tx41, tn41) = conj(tu48, tn7b, tk7, tc48, tx7, tn7)
+        lea     rdi, [rbp+2592]
+        lea     rsi, [rbp+1920]
+        lea     rdx, [r12+528]
+        lea     rcx, [r12+1344]
+        lea     r8, [r12+816]
+        lea     r9, [r12+672]
+        lea     r10, [rbp+288]
+        lea     r11, [rbp+336]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// (tx53, tn53, tx43, tn43) = conj(tu48, tn5b, tk6, tc48, tx5, tn5)
+        lea     rdi, [rbp+2496]
+        lea     rsi, [rbp+2016]
+        lea     rdx, [r12+528]
+        lea     rcx, [r12+1440]
+        lea     r8, [r12+912]
+        lea     r9, [r12+672]
+        lea     r10, [rbp+192]
+        lea     r11, [rbp+240]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// (tx51, tn51, tx45, tn45) = conj(tu48, tn3b, tk5, tc48, tx3, tn3)
+        lea     rdi, [rbp+2400]
+        lea     rsi, [rbp+2112]
+        lea     rdx, [r12+528]
+        lea     rcx, [r12+144]
+        lea     r8, [r12+1008]
+        lea     r9, [r12+672]
+        lea     r10, [rbp+96]
+        lea     r11, [rbp+144]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// (tx49, tn49, tx47, tn47) = conj(tu48, tn1b, tk4, tc48, tx1, tn1)
+        lea     rdi, [rbp+2304]
+        lea     rsi, [rbp+2208]
+        lea     rdx, [r12+528]
+        lea     rcx, [r12+768]
+        lea     r8, [r12+1104]
+        lea     r9, [r12+672]
+        lea     r10, [rbp]
+        lea     r11, [rbp+48]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// (tx31, tn31, tx17, tn17) = conj(tu24, tn7b, tk3, tc24, tx7, tn7)
+        lea     rdi, [rbp+1440]
+        lea     rsi, [rbp+768]
+        lea     rdx, [r12+864]
+        lea     rcx, [r12+1344]
+        lea     r8, [r12+1200]
+        lea     r9, [r12+192]
+        lea     r10, [rbp+288]
+        lea     r11, [rbp+336]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// (tx29, tn29, tx19, tn19) = conj(tu24, tn5b, tk2, tc24, tx5, tn5)
+        lea     rdi, [rbp+1344]
+        lea     rsi, [rbp+864]
+        lea     rdx, [r12+864]
+        lea     rcx, [r12+1440]
+        lea     r8, [r12+960]
+        lea     r9, [r12+192]
+        lea     r10, [rbp+192]
+        lea     r11, [rbp+240]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// (tx27, tn27, tx21, tn21) = conj(tu24, tn3b, tk1, tc24, tx3, tn3)
+        lea     rdi, [rbp+1248]
+        lea     rsi, [rbp+960]
+        lea     rdx, [r12+864]
+        lea     rcx, [r12+144]
+        lea     r8, [r12+624]
+        lea     r9, [r12+192]
+        lea     r10, [rbp+96]
+        lea     r11, [rbp+144]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// (tx25, tn25, tx23, tn23) = conj(tu24, tn1b, tbs1, tc24, tx1, tn1)
+        lea     rdi, [rbp+1152]
+        lea     rsi, [rbp+1056]
+        lea     rdx, [r12+864]
+        lea     rcx, [r12+768]
+        lea     r8, [r12+240]
+        lea     r9, [r12+192]
+        lea     r10, [rbp]
+        lea     r11, [rbp+48]
+        CFI_CALL(Lp384_jscalarmul_conj)
+// tF1 = mul(tu, th)
+        lea     rdi, [r12]
+        lea     rsi, [r12+48]
+        lea     rdx, [r12+288]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tF2 = mul(tF1, tq)
+        lea     rdi, [r12+48]
+        lea     rsi, [r12]
+        lea     rdx, [r12+720]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tF3 = mul(tF2, tf)
+        lea     rdi, [r12]
+        lea     rsi, [r12+48]
+        lea     rdx, [r12+96]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tF4 = mul(tF3, tg3f)
+        lea     rdi, [r12+48]
+        lea     rsi, [r12]
+        lea     rdx, [r12+1680]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// tF = mul(tF4, z)
+        lea     rdi, [r13]
+        lea     rsi, [r12+48]
+        lea     rdx, [rbx+96]
+        CFI_CALL(Lp384_jscalarmul_mul)
+        CFI_INC_RSP(8)
+        CFI_POP(r13)
+        CFI_POP(r12)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_table)
+
+// ****************************************************************************
+// Local routine: a conjugate pair C + Q, C - Q over one denominator.
+// Arguments: rdi = output C + Q (x, then 2y at + 48), rsi = output C - Q,
+// rdx = u, rcx = v (2y of C and of Q at the old scale), r8 = l (the factor
+// of the new scale over the old one divided by twice the difference of the
+// x coordinates at the old scale), r9 = xc, r10 = xq (x of C and of Q at
+// the new scale), r11 = nq (2y of Q at the new scale). With t = xc + xq:
+// s = (u -+ v) l, X = s^2 - t, N = 2 s (xq - X) -+ nq.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_conj)
+
+Lp384_jscalarmul_conj:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_PUSH(r13)
+        CFI_PUSH(r14)
+        CFI_PUSH(r15)
+        CFI_DEC_RSP(216)
+        mov     rbx, rdi
+        mov     rbp, rsi
+        mov     r12, rdx
+        mov     r13, rcx
+        mov     r14, r8
+        mov     r15, r9
+        mov     [rsp], r10
+        mov     [rsp+8], r11
+// ct = add(cxc, cxq)
+        lea     rdi, [rsp+16]
+        lea     rsi, [r15]
+        mov     rdx, [rsp]
+        CFI_CALL(Lp384_jscalarmul_add)
+// cs0 = sub(cu, cv)
+        lea     rdi, [rsp+64]
+        lea     rsi, [r12]
+        lea     rdx, [r13]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// cs1 = mul(cs0, ck)
+        lea     rdi, [rsp+112]
+        lea     rsi, [rsp+64]
+        lea     rdx, [r14]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// cq1 = sqr(cs1)
+        lea     rdi, [rsp+64]
+        lea     rsi, [rsp+112]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// cx1 = sub(cq1, ct)
+        lea     rdi, [rbx]
+        lea     rsi, [rsp+64]
+        lea     rdx, [rsp+16]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// cd1 = sub(cxq, cx1)
+        lea     rdi, [rsp+64]
+        mov     rsi, [rsp]
+        lea     rdx, [rbx]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// ce1 = add(cs1, cs1)
+        lea     rdi, [rsp+160]
+        lea     rsi, [rsp+112]
+        lea     rdx, [rsp+112]
+        CFI_CALL(Lp384_jscalarmul_add)
+// cm1 = mul(ce1, cd1)
+        lea     rdi, [rsp+112]
+        lea     rsi, [rsp+160]
+        lea     rdx, [rsp+64]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// cn1 = sub(cm1, cnq)
+        lea     rdi, [rbx+48]
+        lea     rsi, [rsp+112]
+        mov     rdx, [rsp+8]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// cw0 = add(cu, cv)
+        lea     rdi, [rsp+64]
+        lea     rsi, [r12]
+        lea     rdx, [r13]
+        CFI_CALL(Lp384_jscalarmul_add)
+// cs2 = mul(cw0, ck)
+        lea     rdi, [rsp+112]
+        lea     rsi, [rsp+64]
+        lea     rdx, [r14]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// cq2 = sqr(cs2)
+        lea     rdi, [rsp+64]
+        lea     rsi, [rsp+112]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// cx2 = sub(cq2, ct)
+        lea     rdi, [rbp]
+        lea     rsi, [rsp+64]
+        lea     rdx, [rsp+16]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// cd2 = sub(cxq, cx2)
+        lea     rdi, [rsp+16]
+        mov     rsi, [rsp]
+        lea     rdx, [rbp]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// ce2 = add(cs2, cs2)
+        lea     rdi, [rsp+64]
+        lea     rsi, [rsp+112]
+        lea     rdx, [rsp+112]
+        CFI_CALL(Lp384_jscalarmul_add)
+// cm2 = mul(ce2, cd2)
+        lea     rdi, [rsp+112]
+        lea     rsi, [rsp+64]
+        lea     rdx, [rsp+16]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// cn2 = add(cm2, cnq)
+        lea     rdi, [rbp+48]
+        lea     rsi, [rsp+112]
+        mov     rdx, [rsp+8]
+        CFI_CALL(Lp384_jscalarmul_add)
+        CFI_INC_RSP(216)
         CFI_POP(r15)
         CFI_POP(r14)
         CFI_POP(r13)
@@ -10864,11 +1565,1191 @@ Lp384_jscalarmul_inv_midloop:
         CFI_POP(rbx)
         CFI_RET
 
-S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_bignum_inv_p384)
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_conj)
 
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_bignum_mul_p384)
+// ****************************************************************************
+// Local routine: the byte planes of the table. Arguments: rdi = output
+// (plane b, byte b of the 32 entries, at rdi + 32 * b, b = 0..95), rsi =
+// the table (32 entries of 96 bytes). Six transpositions of blocks of 16
+// bytes of the 32 entries (entries 0..15 in the low halves, 16..31 in the
+// high halves).
+// ****************************************************************************
 
-Lp384_jscalarmul_bignum_mul_p384:
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_planes)
+
+Lp384_jscalarmul_planes:
+        CFI_START
+        CFI_DEC_RSP(8)
+        CFI_CALL(Lp384_jscalarmul_transposeP)
+        add     rsi, 16
+        add     rdi, 512
+        CFI_CALL(Lp384_jscalarmul_transposeP)
+        add     rsi, 16
+        add     rdi, 512
+        CFI_CALL(Lp384_jscalarmul_transposeP)
+        add     rsi, 16
+        add     rdi, 512
+        CFI_CALL(Lp384_jscalarmul_transposeP)
+        add     rsi, 16
+        add     rdi, 512
+        CFI_CALL(Lp384_jscalarmul_transposeP)
+        add     rsi, 16
+        add     rdi, 512
+        CFI_CALL(Lp384_jscalarmul_transposeP)
+        vzeroupper
+        CFI_INC_RSP(8)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_planes)
+
+// ****************************************************************************
+// Local routine: byte transposition for the planes. Arguments: rsi = 16
+// rows of two 16-byte halves (row r at rsi + 96 * r and rsi + 96 * r +
+// 1536), rdi = output (column w, 32 bytes, at rdi + 32 * w). In each
+// half: 4 x 4 dword transposes of each group of four rows, a fixed byte
+// shuffle within each dword quadruple, and 4 x 4 dword transposes again
+// (C4A's transposition). Modifies rax, ymm0-ymm5, ymm15 and its frame.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_transposeP)
+
+Lp384_jscalarmul_transposeP:
+        CFI_START
+        CFI_DEC_RSP(520)
+        mov     rax, 0x0d0905010c080400
+        vmovq   xmm15, rax
+        mov     rax, 0x0f0b07030e0a0602
+        vpinsrq xmm15, xmm15, rax, 1
+        vinserti128 ymm15, ymm15, xmm15, 1
+        vmovdqu xmm0, [rsi]
+        vinserti128 ymm0, ymm0, [rsi+1536], 1
+        vmovdqu xmm1, [rsi+96]
+        vinserti128 ymm1, ymm1, [rsi+1632], 1
+        vmovdqu xmm2, [rsi+192]
+        vinserti128 ymm2, ymm2, [rsi+1728], 1
+        vmovdqu xmm3, [rsi+288]
+        vinserti128 ymm3, ymm3, [rsi+1824], 1
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vpshufb ymm0, ymm0, ymm15
+        vmovdqu [rsp], ymm0
+        vpshufb ymm1, ymm1, ymm15
+        vmovdqu [rsp+32], ymm1
+        vpshufb ymm2, ymm2, ymm15
+        vmovdqu [rsp+64], ymm2
+        vpshufb ymm3, ymm3, ymm15
+        vmovdqu [rsp+96], ymm3
+        vmovdqu xmm0, [rsi+384]
+        vinserti128 ymm0, ymm0, [rsi+1920], 1
+        vmovdqu xmm1, [rsi+480]
+        vinserti128 ymm1, ymm1, [rsi+2016], 1
+        vmovdqu xmm2, [rsi+576]
+        vinserti128 ymm2, ymm2, [rsi+2112], 1
+        vmovdqu xmm3, [rsi+672]
+        vinserti128 ymm3, ymm3, [rsi+2208], 1
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vpshufb ymm0, ymm0, ymm15
+        vmovdqu [rsp+128], ymm0
+        vpshufb ymm1, ymm1, ymm15
+        vmovdqu [rsp+160], ymm1
+        vpshufb ymm2, ymm2, ymm15
+        vmovdqu [rsp+192], ymm2
+        vpshufb ymm3, ymm3, ymm15
+        vmovdqu [rsp+224], ymm3
+        vmovdqu xmm0, [rsi+768]
+        vinserti128 ymm0, ymm0, [rsi+2304], 1
+        vmovdqu xmm1, [rsi+864]
+        vinserti128 ymm1, ymm1, [rsi+2400], 1
+        vmovdqu xmm2, [rsi+960]
+        vinserti128 ymm2, ymm2, [rsi+2496], 1
+        vmovdqu xmm3, [rsi+1056]
+        vinserti128 ymm3, ymm3, [rsi+2592], 1
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vpshufb ymm0, ymm0, ymm15
+        vmovdqu [rsp+256], ymm0
+        vpshufb ymm1, ymm1, ymm15
+        vmovdqu [rsp+288], ymm1
+        vpshufb ymm2, ymm2, ymm15
+        vmovdqu [rsp+320], ymm2
+        vpshufb ymm3, ymm3, ymm15
+        vmovdqu [rsp+352], ymm3
+        vmovdqu xmm0, [rsi+1152]
+        vinserti128 ymm0, ymm0, [rsi+2688], 1
+        vmovdqu xmm1, [rsi+1248]
+        vinserti128 ymm1, ymm1, [rsi+2784], 1
+        vmovdqu xmm2, [rsi+1344]
+        vinserti128 ymm2, ymm2, [rsi+2880], 1
+        vmovdqu xmm3, [rsi+1440]
+        vinserti128 ymm3, ymm3, [rsi+2976], 1
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vpshufb ymm0, ymm0, ymm15
+        vmovdqu [rsp+384], ymm0
+        vpshufb ymm1, ymm1, ymm15
+        vmovdqu [rsp+416], ymm1
+        vpshufb ymm2, ymm2, ymm15
+        vmovdqu [rsp+448], ymm2
+        vpshufb ymm3, ymm3, ymm15
+        vmovdqu [rsp+480], ymm3
+        vmovdqu ymm0, [rsp]
+        vmovdqu ymm1, [rsp+128]
+        vmovdqu ymm2, [rsp+256]
+        vmovdqu ymm3, [rsp+384]
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vmovdqu [rdi], ymm0
+        vmovdqu [rdi+32], ymm1
+        vmovdqu [rdi+64], ymm2
+        vmovdqu [rdi+96], ymm3
+        vmovdqu ymm0, [rsp+32]
+        vmovdqu ymm1, [rsp+160]
+        vmovdqu ymm2, [rsp+288]
+        vmovdqu ymm3, [rsp+416]
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vmovdqu [rdi+128], ymm0
+        vmovdqu [rdi+160], ymm1
+        vmovdqu [rdi+192], ymm2
+        vmovdqu [rdi+224], ymm3
+        vmovdqu ymm0, [rsp+64]
+        vmovdqu ymm1, [rsp+192]
+        vmovdqu ymm2, [rsp+320]
+        vmovdqu ymm3, [rsp+448]
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vmovdqu [rdi+256], ymm0
+        vmovdqu [rdi+288], ymm1
+        vmovdqu [rdi+320], ymm2
+        vmovdqu [rdi+352], ymm3
+        vmovdqu ymm0, [rsp+96]
+        vmovdqu ymm1, [rsp+224]
+        vmovdqu ymm2, [rsp+352]
+        vmovdqu ymm3, [rsp+480]
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vmovdqu [rdi+384], ymm0
+        vmovdqu [rdi+416], ymm1
+        vmovdqu [rdi+448], ymm2
+        vmovdqu [rdi+480], ymm3
+        CFI_INC_RSP(520)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_transposeP)
+
+// ****************************************************************************
+// Local routine: 32 lookups. Arguments: rdi = output (the entry of digit j
+// at rdi + 96 * j), rsi = the byte planes, rdx = the 32 digit bytes (index
+// in bits 0..4). Six blocks of 16 planes (unrolled): the selected bytes
+// (selrows), then a transposition (transposeS) to bytes 16 k .. 16 k + 15 of
+// the entries.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_select)
+
+Lp384_jscalarmul_select:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_DEC_RSP(520)
+        mov     rbx, rdi
+        mov     rbp, rsi
+// The controls: ymm8 for digits 0..15, ymm9 for digits 16..31
+        mov     eax, 0x1f1f1f1f
+        vmovd   xmm10, eax
+        vpbroadcastd ymm10, xmm10
+        mov     eax, 0x10101010
+        vmovd   xmm11, eax
+        vpbroadcastd xmm11, xmm11
+        vpxor   xmm12, xmm12, xmm12
+        vinserti128 ymm11, ymm12, xmm11, 1
+        mov     eax, 0x70707070
+        vmovd   xmm12, eax
+        vpbroadcastd ymm12, xmm12
+        vmovdqu xmm8, [rdx]
+        vinserti128 ymm8, ymm8, xmm8, 1
+        vpand   ymm8, ymm8, ymm10
+        vpxor   ymm8, ymm8, ymm11
+        vpaddb  ymm8, ymm8, ymm12
+        vmovdqu xmm9, [rdx+16]
+        vinserti128 ymm9, ymm9, xmm9, 1
+        vpand   ymm9, ymm9, ymm10
+        vpxor   ymm9, ymm9, ymm11
+        vpaddb  ymm9, ymm9, ymm12
+// Block 0: planes 0..15, bytes 0..15 of the entries
+        mov     rdi, rsp
+        lea     rsi, [rbp]
+        CFI_CALL(Lp384_jscalarmul_selrows)
+        mov     rsi, rsp
+        lea     rdi, [rbx]
+        CFI_CALL(Lp384_jscalarmul_transposeS)
+// Block 1: planes 16..31, bytes 16..31 of the entries
+        mov     rdi, rsp
+        lea     rsi, [rbp+512]
+        CFI_CALL(Lp384_jscalarmul_selrows)
+        mov     rsi, rsp
+        lea     rdi, [rbx+16]
+        CFI_CALL(Lp384_jscalarmul_transposeS)
+// Block 2: planes 32..47, bytes 32..47 of the entries
+        mov     rdi, rsp
+        lea     rsi, [rbp+1024]
+        CFI_CALL(Lp384_jscalarmul_selrows)
+        mov     rsi, rsp
+        lea     rdi, [rbx+32]
+        CFI_CALL(Lp384_jscalarmul_transposeS)
+// Block 3: planes 48..63, bytes 48..63 of the entries
+        mov     rdi, rsp
+        lea     rsi, [rbp+1536]
+        CFI_CALL(Lp384_jscalarmul_selrows)
+        mov     rsi, rsp
+        lea     rdi, [rbx+48]
+        CFI_CALL(Lp384_jscalarmul_transposeS)
+// Block 4: planes 64..79, bytes 64..79 of the entries
+        mov     rdi, rsp
+        lea     rsi, [rbp+2048]
+        CFI_CALL(Lp384_jscalarmul_selrows)
+        mov     rsi, rsp
+        lea     rdi, [rbx+64]
+        CFI_CALL(Lp384_jscalarmul_transposeS)
+// Block 5: planes 80..95, bytes 80..95 of the entries
+        mov     rdi, rsp
+        lea     rsi, [rbp+2560]
+        CFI_CALL(Lp384_jscalarmul_selrows)
+        mov     rsi, rsp
+        lea     rdi, [rbx+80]
+        CFI_CALL(Lp384_jscalarmul_transposeS)
+        vzeroupper
+        CFI_INC_RSP(520)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_select)
+
+// ****************************************************************************
+// Local routine: the selected bytes of 16 planes. Arguments: rdi = output
+// (16 rows of 32 bytes), rsi = the 16 planes (32 bytes each), ymm8 and ymm9
+// = the controls of digits 0..15 and 16..31: for a digit with index t,
+// byte j of the low lane is (t XOR 0) + 0x70 and of the high lane (t XOR
+// 16) + 0x70, so vpshufb gives byte t of the low group (entries 0..15) in
+// the low lane if t < 16 and byte t - 16 of the high group in the high lane
+// if t >= 16, and zero otherwise. The two lanes are combined by XOR: row
+// r = [the bytes of digits 0..15 | of digits 16..31] of plane r.
+// Modifies ymm0-ymm3.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_selrows)
+
+Lp384_jscalarmul_selrows:
+        CFI_START
+        vmovdqu ymm0, [rsi]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi], ymm2
+        vmovdqu ymm0, [rsi+32]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+32], ymm2
+        vmovdqu ymm0, [rsi+64]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+64], ymm2
+        vmovdqu ymm0, [rsi+96]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+96], ymm2
+        vmovdqu ymm0, [rsi+128]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+128], ymm2
+        vmovdqu ymm0, [rsi+160]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+160], ymm2
+        vmovdqu ymm0, [rsi+192]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+192], ymm2
+        vmovdqu ymm0, [rsi+224]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+224], ymm2
+        vmovdqu ymm0, [rsi+256]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+256], ymm2
+        vmovdqu ymm0, [rsi+288]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+288], ymm2
+        vmovdqu ymm0, [rsi+320]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+320], ymm2
+        vmovdqu ymm0, [rsi+352]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+352], ymm2
+        vmovdqu ymm0, [rsi+384]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+384], ymm2
+        vmovdqu ymm0, [rsi+416]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+416], ymm2
+        vmovdqu ymm0, [rsi+448]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+448], ymm2
+        vmovdqu ymm0, [rsi+480]
+        vpshufb ymm1, ymm0, ymm8
+        vpshufb ymm0, ymm0, ymm9
+        vperm2i128 ymm2, ymm1, ymm0, 0x20
+        vperm2i128 ymm3, ymm1, ymm0, 0x31
+        vpxor   ymm2, ymm2, ymm3
+        vmovdqu [rdi+480], ymm2
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_selrows)
+
+// ****************************************************************************
+// Local routine: byte transposition for the lookups. Arguments: rsi = 16
+// rows of 32 bytes (row r at rsi + 32 * r), rdi = output: the low half of
+// column w at rdi + 96 * w and the high half at rdi + 96 * w + 1536. As
+// for transposeP. Modifies rax, ymm0-ymm5, ymm15 and its frame.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_transposeS)
+
+Lp384_jscalarmul_transposeS:
+        CFI_START
+        CFI_DEC_RSP(520)
+        mov     rax, 0x0d0905010c080400
+        vmovq   xmm15, rax
+        mov     rax, 0x0f0b07030e0a0602
+        vpinsrq xmm15, xmm15, rax, 1
+        vinserti128 ymm15, ymm15, xmm15, 1
+        vmovdqu ymm0, [rsi]
+        vmovdqu ymm1, [rsi+32]
+        vmovdqu ymm2, [rsi+64]
+        vmovdqu ymm3, [rsi+96]
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vpshufb ymm0, ymm0, ymm15
+        vmovdqu [rsp], ymm0
+        vpshufb ymm1, ymm1, ymm15
+        vmovdqu [rsp+32], ymm1
+        vpshufb ymm2, ymm2, ymm15
+        vmovdqu [rsp+64], ymm2
+        vpshufb ymm3, ymm3, ymm15
+        vmovdqu [rsp+96], ymm3
+        vmovdqu ymm0, [rsi+128]
+        vmovdqu ymm1, [rsi+160]
+        vmovdqu ymm2, [rsi+192]
+        vmovdqu ymm3, [rsi+224]
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vpshufb ymm0, ymm0, ymm15
+        vmovdqu [rsp+128], ymm0
+        vpshufb ymm1, ymm1, ymm15
+        vmovdqu [rsp+160], ymm1
+        vpshufb ymm2, ymm2, ymm15
+        vmovdqu [rsp+192], ymm2
+        vpshufb ymm3, ymm3, ymm15
+        vmovdqu [rsp+224], ymm3
+        vmovdqu ymm0, [rsi+256]
+        vmovdqu ymm1, [rsi+288]
+        vmovdqu ymm2, [rsi+320]
+        vmovdqu ymm3, [rsi+352]
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vpshufb ymm0, ymm0, ymm15
+        vmovdqu [rsp+256], ymm0
+        vpshufb ymm1, ymm1, ymm15
+        vmovdqu [rsp+288], ymm1
+        vpshufb ymm2, ymm2, ymm15
+        vmovdqu [rsp+320], ymm2
+        vpshufb ymm3, ymm3, ymm15
+        vmovdqu [rsp+352], ymm3
+        vmovdqu ymm0, [rsi+384]
+        vmovdqu ymm1, [rsi+416]
+        vmovdqu ymm2, [rsi+448]
+        vmovdqu ymm3, [rsi+480]
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vpshufb ymm0, ymm0, ymm15
+        vmovdqu [rsp+384], ymm0
+        vpshufb ymm1, ymm1, ymm15
+        vmovdqu [rsp+416], ymm1
+        vpshufb ymm2, ymm2, ymm15
+        vmovdqu [rsp+448], ymm2
+        vpshufb ymm3, ymm3, ymm15
+        vmovdqu [rsp+480], ymm3
+        vmovdqu ymm0, [rsp]
+        vmovdqu ymm1, [rsp+128]
+        vmovdqu ymm2, [rsp+256]
+        vmovdqu ymm3, [rsp+384]
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vmovdqu [rdi], xmm0
+        vextracti128 [rdi+1536], ymm0, 1
+        vmovdqu [rdi+96], xmm1
+        vextracti128 [rdi+1632], ymm1, 1
+        vmovdqu [rdi+192], xmm2
+        vextracti128 [rdi+1728], ymm2, 1
+        vmovdqu [rdi+288], xmm3
+        vextracti128 [rdi+1824], ymm3, 1
+        vmovdqu ymm0, [rsp+32]
+        vmovdqu ymm1, [rsp+160]
+        vmovdqu ymm2, [rsp+288]
+        vmovdqu ymm3, [rsp+416]
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vmovdqu [rdi+384], xmm0
+        vextracti128 [rdi+1920], ymm0, 1
+        vmovdqu [rdi+480], xmm1
+        vextracti128 [rdi+2016], ymm1, 1
+        vmovdqu [rdi+576], xmm2
+        vextracti128 [rdi+2112], ymm2, 1
+        vmovdqu [rdi+672], xmm3
+        vextracti128 [rdi+2208], ymm3, 1
+        vmovdqu ymm0, [rsp+64]
+        vmovdqu ymm1, [rsp+192]
+        vmovdqu ymm2, [rsp+320]
+        vmovdqu ymm3, [rsp+448]
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vmovdqu [rdi+768], xmm0
+        vextracti128 [rdi+2304], ymm0, 1
+        vmovdqu [rdi+864], xmm1
+        vextracti128 [rdi+2400], ymm1, 1
+        vmovdqu [rdi+960], xmm2
+        vextracti128 [rdi+2496], ymm2, 1
+        vmovdqu [rdi+1056], xmm3
+        vextracti128 [rdi+2592], ymm3, 1
+        vmovdqu ymm0, [rsp+96]
+        vmovdqu ymm1, [rsp+224]
+        vmovdqu ymm2, [rsp+352]
+        vmovdqu ymm3, [rsp+480]
+        vpshufd ymm4, ymm1, 0xb1
+        vpshufd ymm5, ymm0, 0xb1
+        vpblendd ymm0, ymm0, ymm4, 0xaa
+        vpblendd ymm1, ymm5, ymm1, 0xaa
+        vpshufd ymm4, ymm3, 0xb1
+        vpshufd ymm5, ymm2, 0xb1
+        vpblendd ymm2, ymm2, ymm4, 0xaa
+        vpblendd ymm3, ymm5, ymm3, 0xaa
+        vpunpcklqdq ymm4, ymm0, ymm2
+        vpunpckhqdq ymm2, ymm0, ymm2
+        vpunpcklqdq ymm5, ymm1, ymm3
+        vpunpckhqdq ymm3, ymm1, ymm3
+        vmovdqa ymm0, ymm4
+        vmovdqa ymm1, ymm5
+        vmovdqu [rdi+1152], xmm0
+        vextracti128 [rdi+2688], ymm0, 1
+        vmovdqu [rdi+1248], xmm1
+        vextracti128 [rdi+2784], ymm1, 1
+        vmovdqu [rdi+1344], xmm2
+        vextracti128 [rdi+2880], ymm2, 1
+        vmovdqu [rdi+1440], xmm3
+        vextracti128 [rdi+2976], ymm3, 1
+        CFI_INC_RSP(520)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_transposeS)
+
+// ****************************************************************************
+// Local routine: the start of the chain. Arguments: rdi = the state
+// (X, N, Z, L, G), rsi = the entry (X, 2Y), rdx = the scale F. X, N := the
+// entry, Z := 1, L := 3 (X - F^2) (X + F^2), G := -N^2.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_start)
+
+Lp384_jscalarmul_start:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_DEC_RSP(192)
+        mov     rbx, rdi
+        mov     rbp, rsi
+        mov     r12, rdx
+        mov     rax, [rbp]
+        mov     [rbx], rax
+        mov     rax, [rbp+8]
+        mov     [rbx+8], rax
+        mov     rax, [rbp+16]
+        mov     [rbx+16], rax
+        mov     rax, [rbp+24]
+        mov     [rbx+24], rax
+        mov     rax, [rbp+32]
+        mov     [rbx+32], rax
+        mov     rax, [rbp+40]
+        mov     [rbx+40], rax
+        mov     rax, [rbp+48]
+        mov     [rbx+48], rax
+        mov     rax, [rbp+56]
+        mov     [rbx+56], rax
+        mov     rax, [rbp+64]
+        mov     [rbx+64], rax
+        mov     rax, [rbp+72]
+        mov     [rbx+72], rax
+        mov     rax, [rbp+80]
+        mov     [rbx+80], rax
+        mov     rax, [rbp+88]
+        mov     [rbx+88], rax
+        mov     qword ptr [rbx+96], 1
+        mov     qword ptr [rbx+104], 0
+        mov     qword ptr [rbx+112], 0
+        mov     qword ptr [rbx+120], 0
+        mov     qword ptr [rbx+128], 0
+        mov     qword ptr [rbx+136], 0
+// ssf = sqr(Fs)
+        lea     rdi, [rsp]
+        lea     rsi, [r12]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// ssa = sub(xe, ssf)
+        lea     rdi, [rsp+48]
+        lea     rsi, [rbx]
+        lea     rdx, [rsp]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// ssb = add(xe, ssf)
+        lea     rdi, [rsp+96]
+        lea     rsi, [rbx]
+        lea     rdx, [rsp]
+        CFI_CALL(Lp384_jscalarmul_add)
+// sst = mul(ssa, ssb)
+        lea     rdi, [rsp]
+        lea     rsi, [rsp+48]
+        lea     rdx, [rsp+96]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// ssL = triple(sst)
+        lea     rdi, [rbx+144]
+        lea     rsi, [rsp]
+        CFI_CALL(Lp384_jscalarmul_triple)
+// ssG = negsqr(ne)
+        lea     rdi, [rbx+192]
+        lea     rsi, [rbx+48]
+        CFI_CALL(Lp384_jscalarmul_negsqr)
+        CFI_INC_RSP(192)
+        CFI_POP(r12)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_start)
+
+// ****************************************************************************
+// Local routine: the windows of one batch. Arguments: rdi = the state, rsi =
+// the 32 entries looked up (entry j at rsi + 96 * j), rdx = their 32 digit
+// bytes, rcx = the number of windows c (31 or 32). For j = c - 1 down to 0:
+// window j, with the entry negated iff (digit byte j >= 128) XOR (j odd)
+// (each doubling and addition negates the accumulator, and the windows of a
+// batch have the parity of their position in the scalar).
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_windows)
+
+Lp384_jscalarmul_windows:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_PUSH(r13)
+        CFI_DEC_RSP(8)
+        mov     rbx, rdi
+        mov     rbp, rsi
+        mov     r12, rdx
+        mov     r13, rcx
+Lp384_jscalarmul_windows_loop:
+        sub     r13, 1
+        movzx   eax, byte ptr [r12+r13]
+        shr     eax, 7
+        mov     edx, r13d
+        and     edx, 1
+        xor     edx, eax
+        neg     rdx
+        lea     rsi, [r13+2*r13]
+        shl     rsi, 5
+        add     rsi, rbp
+        mov     rdi, rbx
+        CFI_CALL(Lp384_jscalarmul_window)
+        test    r13, r13
+        jnz     Lp384_jscalarmul_windows_loop
+        CFI_INC_RSP(8)
+        CFI_POP(r13)
+        CFI_POP(r12)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_windows)
+
+// ****************************************************************************
+// Local routine: one window. Arguments: rdi = the state, rsi = the entry
+// looked up (X, 2Y), rdx = 0 or -1 (negate the entry). Five doublings with
+// the tangent, a doubling, the entry's 2Y negated mod p_384 (optneg) if
+// rdx = -1, and the mixed addition.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_window)
+
+Lp384_jscalarmul_window:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_DEC_RSP(48)
+        mov     rbx, rdi
+        mov     rbp, rsi
+        mov     r12, rdx
+        mov     rdi, rbx
+        CFI_CALL(Lp384_jscalarmul_dbltan)
+        mov     rdi, rbx
+        CFI_CALL(Lp384_jscalarmul_dbltan)
+        mov     rdi, rbx
+        CFI_CALL(Lp384_jscalarmul_dbltan)
+        mov     rdi, rbx
+        CFI_CALL(Lp384_jscalarmul_dbltan)
+        mov     rdi, rbx
+        CFI_CALL(Lp384_jscalarmul_dbltan)
+        mov     rdi, rbx
+        CFI_CALL(Lp384_jscalarmul_dbl)
+// ne = optneg(rdx, 2Y): the entry's 2Y, negated if rdx is nonzero
+        lea     rdi, [rsp]
+        mov     rsi, r12
+        lea     rdx, [rbp+48]
+        CFI_CALL(Lp384_jscalarmul_optneg)
+        mov     rdi, rbx
+        mov     rsi, rbp
+        mov     rdx, rsp
+        CFI_CALL(Lp384_jscalarmul_madd)
+        CFI_INC_RSP(48)
+        CFI_POP(r12)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_window)
+
+// ****************************************************************************
+// Local routine: a doubling with the tangent. Argument: rdi = the state
+// (X, N, Z, L, G), updated to the state of -2 times the point: v = X G,
+// X := L^2 + 2 v, D = X + v (not reduced), Z := Z N, N := G^2 + 2 L D,
+// L := L N + D^2, G := -N^2.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_dbltan)
+
+Lp384_jscalarmul_dbltan:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_DEC_RSP(96)
+        mov     rbx, rdi
+// dv = mul(X, G)
+        lea     rdi, [rsp]
+        lea     rsi, [rbx]
+        lea     rdx, [rbx+192]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// dX = sqrplus(L, dv)
+        lea     rdi, [rbx]
+        lea     rsi, [rbx+144]
+        lea     rdx, [rsp]
+        CFI_CALL(Lp384_jscalarmul_sqrplus)
+// dD = lazyadd(dX, dv)
+        lea     rdi, [rsp+48]
+        lea     rsi, [rbx]
+        lea     rdx, [rsp]
+        CFI_CALL(Lp384_jscalarmul_lazyadd)
+// dZ = mul(Z, N)
+        lea     rdi, [rbx+96]
+        lea     rsi, [rbx+96]
+        lea     rdx, [rbx+48]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// dN = sqr2dot(G, L, dD)
+        lea     rdi, [rbx+48]
+        lea     rsi, [rbx+192]
+        lea     rdx, [rbx+144]
+        lea     rcx, [rsp+48]
+        CFI_CALL(Lp384_jscalarmul_sqr2dot)
+// dL = dotsq(L, dN, dD)
+        lea     rdi, [rbx+144]
+        lea     rsi, [rbx+144]
+        lea     rdx, [rbx+48]
+        lea     rcx, [rsp+48]
+        CFI_CALL(Lp384_jscalarmul_dotsq)
+// dG = negsqr(dN)
+        lea     rdi, [rbx+192]
+        lea     rsi, [rbx+48]
+        CFI_CALL(Lp384_jscalarmul_negsqr)
+        CFI_INC_RSP(96)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_dbltan)
+
+// ****************************************************************************
+// Local routine: a doubling without the tangent (before an addition).
+// Argument: rdi = the state; X, N, Z updated as in dbltan, L and G not.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_dbl)
+
+Lp384_jscalarmul_dbl:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_DEC_RSP(96)
+        mov     rbx, rdi
+// dv = mul(X, G)
+        lea     rdi, [rsp]
+        lea     rsi, [rbx]
+        lea     rdx, [rbx+192]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// dX = sqrplus(L, dv)
+        lea     rdi, [rbx]
+        lea     rsi, [rbx+144]
+        lea     rdx, [rsp]
+        CFI_CALL(Lp384_jscalarmul_sqrplus)
+// dD = lazyadd(dX, dv)
+        lea     rdi, [rsp+48]
+        lea     rsi, [rbx]
+        lea     rdx, [rsp]
+        CFI_CALL(Lp384_jscalarmul_lazyadd)
+// dZ = mul(Z, N)
+        lea     rdi, [rbx+96]
+        lea     rsi, [rbx+96]
+        lea     rdx, [rbx+48]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// dN = sqr2dot(G, L, dD)
+        lea     rdi, [rbx+48]
+        lea     rsi, [rbx+192]
+        lea     rdx, [rbx+144]
+        lea     rcx, [rsp+48]
+        CFI_CALL(Lp384_jscalarmul_sqr2dot)
+        CFI_INC_RSP(96)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_dbl)
+
+// ****************************************************************************
+// Local routine: the mixed addition with the tangent. Arguments: rdi = the
+// state (X, N, Z) (L, G are outputs only), rsi = the X of the entry, rdx =
+// its 2Y. The state becomes that of -(R + T) for R the state point and T
+// the entry point, with L and G: zz = Z^2, h = x zz - X, zzz = Z zz, r =
+// n zzz - N, R = r / 2, hh = h^2, V = X hh, J = h hh, X := R^2 - 2 V - J,
+// w = X - V, vv = w - J, Z := Z h, N := r w + N J, L := w vv + R N,
+// G := -N^2.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_madd)
+
+Lp384_jscalarmul_madd:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_DEC_RSP(336)
+        mov     rbx, rdi
+        mov     rbp, rsi
+        mov     r12, rdx
+// mzz = sqr(Z)
+        lea     rdi, [rsp]
+        lea     rsi, [rbx+96]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// mt1 = mul(xe, mzz)
+        lea     rdi, [rsp+48]
+        lea     rsi, [rbp]
+        lea     rdx, [rsp]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// mh = sub(mt1, X)
+        lea     rdi, [rsp+96]
+        lea     rsi, [rsp+48]
+        lea     rdx, [rbx]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// mzzz = mul(Z, mzz)
+        lea     rdi, [rsp+48]
+        lea     rsi, [rbx+96]
+        lea     rdx, [rsp]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// mhh = sqr(mh)
+        lea     rdi, [rsp]
+        lea     rsi, [rsp+96]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// mt2 = mul(ne, mzzz)
+        lea     rdi, [rsp+144]
+        lea     rsi, [r12]
+        lea     rdx, [rsp+48]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// mr = sub(mt2, N)
+        lea     rdi, [rsp+48]
+        lea     rsi, [rsp+144]
+        lea     rdx, [rbx+48]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// mR = half(mr)
+        lea     rdi, [rsp+144]
+        lea     rsi, [rsp+48]
+        CFI_CALL(Lp384_jscalarmul_half)
+// mV = mul(X, mhh)
+        lea     rdi, [rsp+192]
+        lea     rsi, [rbx]
+        lea     rdx, [rsp]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// mJ = mul(mh, mhh)
+        lea     rdi, [rsp+240]
+        lea     rsi, [rsp+96]
+        lea     rdx, [rsp]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// mt3 = sqr(mR)
+        lea     rdi, [rsp]
+        lea     rsi, [rsp+144]
+        CFI_CALL(Lp384_jscalarmul_sqr)
+// mX1 = sub(mt3, mV)
+        lea     rdi, [rsp+288]
+        lea     rsi, [rsp]
+        lea     rdx, [rsp+192]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// mX2 = sub(mX1, mV)
+        lea     rdi, [rsp]
+        lea     rsi, [rsp+288]
+        lea     rdx, [rsp+192]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// mX = sub(mX2, mJ)
+        lea     rdi, [rbx]
+        lea     rsi, [rsp]
+        lea     rdx, [rsp+240]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// mw = sub(mX, mV)
+        lea     rdi, [rsp]
+        lea     rsi, [rbx]
+        lea     rdx, [rsp+192]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// mvv = sub(mw, mJ)
+        lea     rdi, [rsp+192]
+        lea     rsi, [rsp]
+        lea     rdx, [rsp+240]
+        CFI_CALL(Lp384_jscalarmul_sub)
+// mZ = mul(Z, mh)
+        lea     rdi, [rbx+96]
+        lea     rsi, [rbx+96]
+        lea     rdx, [rsp+96]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// mN = dot(mr, mw, N, mJ)
+        lea     rdi, [rbx+48]
+        lea     rsi, [rsp+48]
+        lea     rdx, [rsp]
+        lea     rcx, [rbx+48]
+        lea     r8, [rsp+240]
+        CFI_CALL(Lp384_jscalarmul_dot)
+// mL = dot(mw, mvv, mR, mN)
+        lea     rdi, [rbx+144]
+        lea     rsi, [rsp]
+        lea     rdx, [rsp+192]
+        lea     rcx, [rsp+144]
+        lea     r8, [rbx+48]
+        CFI_CALL(Lp384_jscalarmul_dot)
+// mG = negsqr(mN)
+        lea     rdi, [rbx+192]
+        lea     rsi, [rbx+48]
+        CFI_CALL(Lp384_jscalarmul_negsqr)
+        CFI_INC_RSP(336)
+        CFI_POP(r12)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_madd)
+
+// ****************************************************************************
+// Local routine: the end. Arguments: rdi = res, rsi = the state, rdx = F,
+// rcx = NEGM. res := (X, Y, Z F) with Y = N / 2, negated if NEGM = 0.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_end)
+
+Lp384_jscalarmul_end:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_PUSH(r13)
+        CFI_DEC_RSP(56)
+        mov     rbx, rdi
+        mov     rbp, rsi
+        mov     r12, rdx
+        mov     r13, rcx
+// zo = mul(Z, F): res.z
+        lea     rdi, [rbx+96]
+        lea     rsi, [rbp+96]
+        lea     rdx, [r12]
+        CFI_CALL(Lp384_jscalarmul_mul)
+// t = half(N)
+        lea     rdi, [rsp]
+        lea     rsi, [rbp+48]
+        CFI_CALL(Lp384_jscalarmul_half)
+// yo = optneg(t): res.y = -t if NEGM = 0, else t
+        lea     rdi, [rbx+48]
+        mov     rsi, r13
+        not     rsi
+        mov     rdx, rsp
+        CFI_CALL(Lp384_jscalarmul_optneg)
+// res.x = X
+        mov     rax, [rbp]
+        mov     [rbx], rax
+        mov     rax, [rbp+8]
+        mov     [rbx+8], rax
+        mov     rax, [rbp+16]
+        mov     [rbx+16], rax
+        mov     rax, [rbp+24]
+        mov     [rbx+24], rax
+        mov     rax, [rbp+32]
+        mov     [rbx+32], rax
+        mov     rax, [rbp+40]
+        mov     [rbx+40], rax
+        CFI_INC_RSP(56)
+        CFI_POP(r13)
+        CFI_POP(r12)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_end)
+
+// ****************************************************************************
+// Local copy of bignum_mul_p384
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_mul)
+
+Lp384_jscalarmul_mul:
         CFI_START
         CFI_PUSH(rbx)
         CFI_PUSH(rbp)
@@ -10882,190 +2763,190 @@ Lp384_jscalarmul_bignum_mul_p384:
         xor     ebp, ebp
         mulx    r9, r8, [rsi]
         mov     [rsp], r8
-        mulx    r10, rbx, [rsi+0x8]
+        mulx    r10, rbx, [rsi+8]
         adcx    r9, rbx
-        mulx    r11, rbx, [rsi+0x10]
+        mulx    r11, rbx, [rsi+16]
         adcx    r10, rbx
-        mulx    r12, rbx, [rsi+0x18]
+        mulx    r12, rbx, [rsi+24]
         adcx    r11, rbx
-        mulx    r13, rbx, [rsi+0x20]
+        mulx    r13, rbx, [rsi+32]
         adcx    r12, rbx
-        mulx    r8, rbx, [rsi+0x28]
+        mulx    r8, rbx, [rsi+40]
         adcx    r13, rbx
         adcx    r8, rbp
-        mov     rdx, [rcx+0x8]
+        mov     rdx, [rcx+8]
         xor     ebp, ebp
         mulx    rbx, rax, [rsi]
         adcx    r9, rax
         adox    r10, rbx
-        mov     [rsp+0x8], r9
-        mulx    rbx, rax, [rsi+0x8]
+        mov     [rsp+8], r9
+        mulx    rbx, rax, [rsi+8]
         adcx    r10, rax
         adox    r11, rbx
-        mulx    rbx, rax, [rsi+0x10]
+        mulx    rbx, rax, [rsi+16]
         adcx    r11, rax
         adox    r12, rbx
-        mulx    rbx, rax, [rsi+0x18]
+        mulx    rbx, rax, [rsi+24]
         adcx    r12, rax
         adox    r13, rbx
-        mulx    rbx, rax, [rsi+0x20]
+        mulx    rbx, rax, [rsi+32]
         adcx    r13, rax
         adox    r8, rbx
-        mulx    r9, rax, [rsi+0x28]
+        mulx    r9, rax, [rsi+40]
         adcx    r8, rax
         adox    r9, rbp
         adcx    r9, rbp
-        mov     rdx, [rcx+0x10]
+        mov     rdx, [rcx+16]
         xor     ebp, ebp
         mulx    rbx, rax, [rsi]
         adcx    r10, rax
         adox    r11, rbx
-        mov     [rsp+0x10], r10
-        mulx    rbx, rax, [rsi+0x8]
+        mov     [rsp+16], r10
+        mulx    rbx, rax, [rsi+8]
         adcx    r11, rax
         adox    r12, rbx
-        mulx    rbx, rax, [rsi+0x10]
+        mulx    rbx, rax, [rsi+16]
         adcx    r12, rax
         adox    r13, rbx
-        mulx    rbx, rax, [rsi+0x18]
+        mulx    rbx, rax, [rsi+24]
         adcx    r13, rax
         adox    r8, rbx
-        mulx    rbx, rax, [rsi+0x20]
+        mulx    rbx, rax, [rsi+32]
         adcx    r8, rax
         adox    r9, rbx
-        mulx    r10, rax, [rsi+0x28]
+        mulx    r10, rax, [rsi+40]
         adcx    r9, rax
         adox    r10, rbp
         adcx    r10, rbp
-        mov     rdx, [rcx+0x18]
+        mov     rdx, [rcx+24]
         xor     ebp, ebp
         mulx    rbx, rax, [rsi]
         adcx    r11, rax
         adox    r12, rbx
-        mov     [rsp+0x18], r11
-        mulx    rbx, rax, [rsi+0x8]
+        mov     [rsp+24], r11
+        mulx    rbx, rax, [rsi+8]
         adcx    r12, rax
         adox    r13, rbx
-        mulx    rbx, rax, [rsi+0x10]
+        mulx    rbx, rax, [rsi+16]
         adcx    r13, rax
         adox    r8, rbx
-        mulx    rbx, rax, [rsi+0x18]
+        mulx    rbx, rax, [rsi+24]
         adcx    r8, rax
         adox    r9, rbx
-        mulx    rbx, rax, [rsi+0x20]
+        mulx    rbx, rax, [rsi+32]
         adcx    r9, rax
         adox    r10, rbx
-        mulx    r11, rax, [rsi+0x28]
+        mulx    r11, rax, [rsi+40]
         adcx    r10, rax
         adox    r11, rbp
         adcx    r11, rbp
-        mov     rdx, [rcx+0x20]
+        mov     rdx, [rcx+32]
         xor     ebp, ebp
         mulx    rbx, rax, [rsi]
         adcx    r12, rax
         adox    r13, rbx
-        mov     [rsp+0x20], r12
-        mulx    rbx, rax, [rsi+0x8]
+        mov     [rsp+32], r12
+        mulx    rbx, rax, [rsi+8]
         adcx    r13, rax
         adox    r8, rbx
-        mulx    rbx, rax, [rsi+0x10]
+        mulx    rbx, rax, [rsi+16]
         adcx    r8, rax
         adox    r9, rbx
-        mulx    rbx, rax, [rsi+0x18]
+        mulx    rbx, rax, [rsi+24]
         adcx    r9, rax
         adox    r10, rbx
-        mulx    rbx, rax, [rsi+0x20]
+        mulx    rbx, rax, [rsi+32]
         adcx    r10, rax
         adox    r11, rbx
-        mulx    r12, rax, [rsi+0x28]
+        mulx    r12, rax, [rsi+40]
         adcx    r11, rax
         adox    r12, rbp
         adcx    r12, rbp
-        mov     rdx, [rcx+0x28]
+        mov     rdx, [rcx+40]
         xor     ebp, ebp
         mulx    rbx, rax, [rsi]
         adcx    r13, rax
         adox    r8, rbx
-        mov     [rsp+0x28], r13
-        mulx    rbx, rax, [rsi+0x8]
+        mov     [rsp+40], r13
+        mulx    rbx, rax, [rsi+8]
         adcx    r8, rax
         adox    r9, rbx
-        mulx    rbx, rax, [rsi+0x10]
+        mulx    rbx, rax, [rsi+16]
         adcx    r9, rax
         adox    r10, rbx
-        mulx    rbx, rax, [rsi+0x18]
+        mulx    rbx, rax, [rsi+24]
         adcx    r10, rax
         adox    r11, rbx
-        mulx    rbx, rax, [rsi+0x20]
+        mulx    rbx, rax, [rsi+32]
         adcx    r11, rax
         adox    r12, rbx
-        mulx    r13, rax, [rsi+0x28]
+        mulx    r13, rax, [rsi+40]
         adcx    r12, rax
         adox    r13, rbp
         adcx    r13, rbp
-        mov     rbx, [rsp+0x18]
-        mov     rcx, [rsp+0x20]
-        mov     rdx, [rsp+0x28]
+        mov     rbx, [rsp+24]
+        mov     rcx, [rsp+32]
+        mov     rdx, [rsp+40]
         xor     ebp, ebp
-        mov     esi, 0x1
+        mov     esi, 1
         mov     r14, rbp
         add     rbx, r11
         adc     rcx, r12
         adc     rdx, r13
         adc     r8, r12
         adc     r9, r13
-        adc     r14, 0x0
+        adc     r14, 0
         mov     rax, r11
-        shld    rbp, r13, 0x20
-        shld    r13, r12, 0x20
-        shld    r12, r11, 0x20
-        shl     rax, 0x20
+        shld    rbp, r13, 32
+        shld    r13, r12, 32
+        shld    r12, r11, 32
+        shl     rax, 32
         sub     rbx, rax
         sbb     rax, r12
         sbb     r12, r13
         sbb     r13, rbp
-        sbb     rbp, 0x0
+        sbb     rbp, 0
         add     r12, r11
         adc     r13, rsi
-        adc     rbp, 0x0
+        adc     rbp, 0
         add     rcx, rax
         adc     rdx, r12
         adc     r8, r13
         adc     r9, rbp
         adc     r10, r14
-        mov     ebp, 0x0
-        adc     rbp, 0x0
+        mov     ebp, 0
+        adc     rbp, 0
         mov     rsi, rbp
         mov     r11, [rsp]
-        mov     r12, [rsp+0x8]
-        mov     r13, [rsp+0x10]
+        mov     r12, [rsp+8]
+        mov     r13, [rsp+16]
         mov     r14, rbp
         add     r11, r8
         adc     r12, r9
         adc     r13, r10
         adc     rbx, r9
         adc     rcx, r10
-        adc     r14, 0x0
+        adc     r14, 0
         mov     rax, r8
-        shld    rbp, r10, 0x20
-        shld    r10, r9, 0x20
-        shld    r9, r8, 0x20
-        shl     rax, 0x20
+        shld    rbp, r10, 32
+        shld    r10, r9, 32
+        shld    r9, r8, 32
+        shl     rax, 32
         sub     r11, rax
         sbb     rax, r9
         sbb     r9, r10
         sbb     r10, rbp
-        sbb     rbp, 0x0
+        sbb     rbp, 0
         add     r9, r8
         adc     r10, rsi
-        adc     rbp, 0x0
+        adc     rbp, 0
         add     r12, rax
         adc     r13, r9
         adc     rbx, r10
         adc     rcx, rbp
         adc     rdx, r14
-        mov     rax, 0xffffffffffffffff
-        adc     rax, 0x0
+        mov     rax, -1
+        adc     rax, 0
         mov     r8d, eax
         mov     r9, rax
         xor     r9, r8
@@ -11077,11 +2958,11 @@ Lp384_jscalarmul_bignum_mul_p384:
         adc     rcx, rax
         adc     rdx, rax
         mov     [rdi], r11
-        mov     [rdi+0x8], r12
-        mov     [rdi+0x10], r13
-        mov     [rdi+0x18], rbx
-        mov     [rdi+0x20], rcx
-        mov     [rdi+0x28], rdx
+        mov     [rdi+8], r12
+        mov     [rdi+16], r13
+        mov     [rdi+24], rbx
+        mov     [rdi+32], rcx
+        mov     [rdi+40], rdx
         CFI_INC_RSP(48)
         CFI_POP(r15)
         CFI_POP(r14)
@@ -11091,7 +2972,2109 @@ Lp384_jscalarmul_bignum_mul_p384:
         CFI_POP(rbx)
         CFI_RET
 
-S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_bignum_mul_p384)
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_mul)
+
+// ****************************************************************************
+// Local copy of bignum_sqr_p384
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_sqr)
+
+Lp384_jscalarmul_sqr:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_PUSH(r13)
+        CFI_PUSH(r14)
+        CFI_PUSH(r15)
+        CFI_DEC_RSP(48)
+        mov     rdx, [rsi]
+        mulx    rbp, rbx, [rsi+8]
+        mulx    r15, r14, [rsi+24]
+        mulx    r8, r13, [rsi+40]
+        mov     rdx, [rsi+24]
+        mulx    r10, r9, [rsi+32]
+        xor     r12d, r12d
+        mov     rdx, [rsi+16]
+        mulx    rcx, rax, [rsi]
+        adcx    rbp, rax
+        adox    r14, rcx
+        mulx    rcx, rax, [rsi+8]
+        adcx    r14, rax
+        adox    r15, rcx
+        mov     rdx, [rsi+8]
+        mulx    rcx, rax, [rsi+24]
+        adcx    r15, rax
+        adox    r13, rcx
+        mulx    rcx, rax, [rsi+32]
+        adcx    r13, rax
+        adox    r8, rcx
+        mulx    rcx, rax, [rsi+40]
+        adcx    r8, rax
+        adox    r9, rcx
+        adcx    r9, r12
+        adox    r10, r12
+        adcx    r10, r12
+        xor     r12d, r12d
+        mov     rdx, [rsi+32]
+        mulx    rcx, rax, [rsi]
+        adcx    r15, rax
+        adox    r13, rcx
+        mov     rdx, [rsi+16]
+        mulx    rcx, rax, [rsi+24]
+        adcx    r13, rax
+        adox    r8, rcx
+        mulx    rcx, rax, [rsi+32]
+        adcx    r8, rax
+        adox    r9, rcx
+        mulx    rcx, rax, [rsi+40]
+        adcx    r9, rax
+        adox    r10, rcx
+        mov     rdx, [rsi+24]
+        mulx    r11, rax, [rsi+40]
+        adcx    r10, rax
+        adox    r11, r12
+        mov     rdx, [rsi+32]
+        mulx    r12, rax, [rsi+40]
+        adcx    r11, rax
+        mov     eax, 0
+        adox    r12, rax
+        adcx    r12, rax
+        xor     eax, eax
+        mov     rdx, [rsi]
+        mulx    rdx, rax, rdx
+        mov     [rsp], rax
+        adcx    rbx, rbx
+        adox    rbx, rdx
+        mov     rdx, [rsi+8]
+        mov     [rsp+8], rbx
+        mulx    rdx, rax, rdx
+        adcx    rbp, rbp
+        adox    rbp, rax
+        adcx    r14, r14
+        adox    r14, rdx
+        mov     rdx, [rsi+16]
+        mov     [rsp+16], rbp
+        mulx    rdx, rax, rdx
+        adcx    r15, r15
+        adox    r15, rax
+        adcx    r13, r13
+        adox    r13, rdx
+        mov     rdx, [rsi+24]
+        mov     [rsp+24], r14
+        mulx    rdx, rax, rdx
+        adcx    r8, r8
+        adox    r8, rax
+        adcx    r9, r9
+        adox    r9, rdx
+        mov     rdx, [rsi+32]
+        mov     [rsp+32], r15
+        mulx    rdx, rax, rdx
+        adcx    r10, r10
+        adox    r10, rax
+        adcx    r11, r11
+        adox    r11, rdx
+        mov     rdx, [rsi+40]
+        mov     [rsp+40], r13
+        mulx    r13, rax, rdx
+        adcx    r12, r12
+        adox    r12, rax
+        mov     eax, 0
+        adcx    r13, rax
+        adox    r13, rax
+        mov     rbx, [rsp+24]
+        mov     rcx, [rsp+32]
+        mov     rdx, [rsp+40]
+        xor     ebp, ebp
+        mov     esi, 1
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0
+        mov     rax, r11
+        shld    rbp, r13, 32
+        shld    r13, r12, 32
+        shld    r12, r11, 32
+        shl     rax, 32
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
+        sbb     rbp, 0
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0
+        adc     rbp, 0
+        mov     rsi, rbp
+        mov     r11, [rsp]
+        mov     r12, [rsp+8]
+        mov     r13, [rsp+16]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0
+        mov     rax, r8
+        shld    rbp, r10, 32
+        shld    r10, r9, 32
+        shld    r9, r8, 32
+        shl     rax, 32
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, -1
+        adc     rax, 0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rdi], r11
+        mov     [rdi+8], r12
+        mov     [rdi+16], r13
+        mov     [rdi+24], rbx
+        mov     [rdi+32], rcx
+        mov     [rdi+40], rdx
+        CFI_INC_RSP(48)
+        CFI_POP(r15)
+        CFI_POP(r14)
+        CFI_POP(r13)
+        CFI_POP(r12)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_sqr)
+
+// ****************************************************************************
+// Local copy of bignum_add_p384
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_add)
+
+Lp384_jscalarmul_add:
+        CFI_START
+        mov     rax, [rsi]
+        add     rax, [rdx]
+        mov     rcx, [rsi+8]
+        adc     rcx, [rdx+8]
+        mov     r8, [rsi+16]
+        adc     r8, [rdx+16]
+        mov     r9, [rsi+24]
+        adc     r9, [rdx+24]
+        mov     r10, [rsi+32]
+        adc     r10, [rdx+32]
+        mov     r11, [rsi+40]
+        adc     r11, [rdx+40]
+        mov     edx, 0
+        adc     rdx, rdx
+        mov     rsi, 0xffffffff00000001
+        add     rax, rsi
+        mov     esi, 0x00000000ffffffff
+        adc     rcx, rsi
+        adc     r8, 1
+        adc     r9, 0
+        adc     r10, 0
+        adc     r11, 0
+        adc     rdx, -1
+        and     rdx, rsi
+        xor     rsi, rsi
+        sub     rsi, rdx
+        sub     rax, rsi
+        mov     [rdi], rax
+        sbb     rcx, rdx
+        mov     [rdi+8], rcx
+        sbb     rax, rax
+        and     rdx, rsi
+        neg     rax
+        sbb     r8, rdx
+        mov     [rdi+16], r8
+        sbb     r9, 0
+        mov     [rdi+24], r9
+        sbb     r10, 0
+        mov     [rdi+32], r10
+        sbb     r11, 0
+        mov     [rdi+40], r11
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_add)
+
+// ****************************************************************************
+// Local copy of bignum_sub_p384
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_sub)
+
+Lp384_jscalarmul_sub:
+        CFI_START
+        mov     rax, [rsi]
+        sub     rax, [rdx]
+        mov     rcx, [rsi+8]
+        sbb     rcx, [rdx+8]
+        mov     r8, [rsi+16]
+        sbb     r8, [rdx+16]
+        mov     r9, [rsi+24]
+        sbb     r9, [rdx+24]
+        mov     r10, [rsi+32]
+        sbb     r10, [rdx+32]
+        mov     r11, [rsi+40]
+        sbb     r11, [rdx+40]
+        sbb     rdx, rdx
+        mov     esi, 0x00000000ffffffff
+        and     rdx, rsi
+        xor     rsi, rsi
+        sub     rsi, rdx
+        sub     rax, rsi
+        mov     [rdi], rax
+        sbb     rcx, rdx
+        mov     [rdi+8], rcx
+        sbb     rax, rax
+        and     rdx, rsi
+        neg     rax
+        sbb     r8, rdx
+        mov     [rdi+16], r8
+        sbb     r9, 0
+        mov     [rdi+24], r9
+        sbb     r10, 0
+        mov     [rdi+32], r10
+        sbb     r11, 0
+        mov     [rdi+40], r11
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_sub)
+
+// ****************************************************************************
+// Local copy of bignum_neg_p384
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_neg)
+
+Lp384_jscalarmul_neg:
+        CFI_START
+        mov     rax, [rsi]
+        or      rax, [rsi+8]
+        mov     rcx, [rsi+16]
+        or      rcx, [rsi+24]
+        mov     rdx, [rsi+32]
+        or      rdx, [rsi+40]
+        or      rax, rcx
+        or      rax, rdx
+        neg     rax
+        sbb     r10, r10
+        mov     eax, 0x00000000ffffffff
+        and     rax, r10
+        mov     rcx, 0xffffffff00000000
+        and     rcx, r10
+        mov     rdx, 0xfffffffffffffffe
+        and     rdx, r10
+        mov     r8, r10
+        mov     r9, r10
+        sub     rax, [rsi]
+        sbb     rcx, [rsi+8]
+        sbb     rdx, [rsi+16]
+        sbb     r8, [rsi+24]
+        sbb     r9, [rsi+32]
+        sbb     r10, [rsi+40]
+        mov     [rdi], rax
+        mov     [rdi+8], rcx
+        mov     [rdi+16], rdx
+        mov     [rdi+24], r8
+        mov     [rdi+32], r9
+        mov     [rdi+40], r10
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_neg)
+
+// ****************************************************************************
+// Local copy of bignum_half_p384
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_half)
+
+Lp384_jscalarmul_half:
+        CFI_START
+        mov     rax, [rsi]
+        mov     r9d, 1
+        and     r9, rax
+        neg     r9
+        mov     ecx, 0x00000000ffffffff
+        and     rcx, r9
+        mov     rdx, rcx
+        xor     rdx, r9
+        mov     r8, r9
+        add     r8, r8
+        and     r8, r9
+        mov     r10, r9
+        mov     r11, r9
+        add     rcx, rax
+        adc     rdx, [rsi+8]
+        adc     r8, [rsi+16]
+        adc     r9, [rsi+24]
+        adc     r10, [rsi+32]
+        adc     r11, [rsi+40]
+        sbb     rax, rax
+        shrd    rcx, rdx, 1
+        mov     [rdi], rcx
+        shrd    rdx, r8, 1
+        mov     [rdi+8], rdx
+        shrd    r8, r9, 1
+        mov     [rdi+16], r8
+        shrd    r9, r10, 1
+        mov     [rdi+24], r9
+        shrd    r10, r11, 1
+        mov     [rdi+32], r10
+        shrd    r11, rax, 1
+        mov     [rdi+40], r11
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_half)
+
+// ****************************************************************************
+// Local copy of bignum_triple_p384
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_triple)
+
+Lp384_jscalarmul_triple:
+        CFI_START
+        CFI_PUSH(rbx)
+        xor     eax, eax
+        mov     rdx, [rsi]
+        mov     r8, rdx
+        adcx    rdx, rdx
+        adox    r8, rdx
+        mov     rdx, [rsi+8]
+        mov     r9, rdx
+        adcx    rdx, rdx
+        adox    r9, rdx
+        mov     rdx, [rsi+16]
+        mov     r10, rdx
+        adcx    rdx, rdx
+        adox    r10, rdx
+        mov     rdx, [rsi+24]
+        mov     r11, rdx
+        adcx    rdx, rdx
+        adox    r11, rdx
+        mov     rdx, [rsi+32]
+        mov     rbx, rdx
+        adcx    rdx, rdx
+        adox    rbx, rdx
+        mov     rdx, [rsi+40]
+        mov     rsi, rdx
+        adcx    rdx, rdx
+        adox    rsi, rdx
+        mov     edx, 1
+        adcx    rdx, rax
+        adox    rdx, rax
+        mov     rcx, rdx
+        shl     rcx, 32
+        mov     rax, rdx
+        sub     rax, rcx
+        sbb     rcx, 0
+        add     r8, rax
+        adc     r9, rcx
+        adc     r10, rdx
+        adc     r11, 0
+        adc     rbx, 0
+        adc     rsi, 0
+        sbb     rcx, rcx
+        not     rcx
+        mov     edx, 0x00000000ffffffff
+        xor     eax, eax
+        and     rdx, rcx
+        sub     rax, rdx
+        neg     rcx
+        sub     r8, rax
+        mov     [rdi], r8
+        sbb     r9, rdx
+        mov     [rdi+8], r9
+        sbb     r10, rcx
+        mov     [rdi+16], r10
+        sbb     r11, 0
+        mov     [rdi+24], r11
+        sbb     rbx, 0
+        mov     [rdi+32], rbx
+        sbb     rsi, 0
+        mov     [rdi+40], rsi
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_triple)
+
+// ****************************************************************************
+// Local copy of bignum_optneg_p384
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_optneg)
+
+Lp384_jscalarmul_optneg:
+        CFI_START
+        mov     rax, [rdx]
+        or      rax, [rdx+8]
+        mov     rcx, [rdx+16]
+        or      rcx, [rdx+24]
+        mov     r8, [rdx+32]
+        or      r8, [rdx+40]
+        or      rax, rcx
+        or      rax, r8
+        neg     rax
+        sbb     rax, rax
+        and     rsi, rax
+        neg     rsi
+        sbb     rsi, rsi
+        not     rsi
+        mov     eax, 0x00000000ffffffff
+        or      rax, rsi
+        mov     rcx, 0xffffffff00000000
+        or      rcx, rsi
+        mov     r8, 0xfffffffffffffffe
+        or      r8, rsi
+        mov     r9, 0xffffffffffffffff
+        mov     r10, r9
+        mov     r11, r9
+        sub     rax, [rdx]
+        sbb     rcx, [rdx+8]
+        sbb     r8, [rdx+16]
+        sbb     r9, [rdx+24]
+        sbb     r10, [rdx+32]
+        sbb     r11, [rdx+40]
+        xor     rax, rsi
+        mov     [rdi], rax
+        xor     rcx, rsi
+        mov     [rdi+8], rcx
+        xor     r8, rsi
+        mov     [rdi+16], r8
+        xor     r9, rsi
+        mov     [rdi+24], r9
+        xor     r10, rsi
+        mov     [rdi+32], r10
+        xor     r11, rsi
+        mov     [rdi+40], r11
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_optneg)
+
+// ****************************************************************************
+// Local routine dot:
+// z = (a * b + c * d) mod p_384 (rdi = z, rsi = a, rdx = b, rcx = c,
+// r8 = d; inputs < 2^384): c * d, then the rows of a * b with it added,
+// and one reduction of the 13-word sum (top word <= 1).
+// The reduction: two 3-word folds of the words above 2^384 (2^384 ==
+// 2^128 + 2^96 - 2^32 + 1 mod p_384), the first with a bias of 2^384,
+// then p_384 added unless the second carries out (removing the bias).
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_dot)
+
+Lp384_jscalarmul_dot:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_PUSH(r13)
+        CFI_PUSH(r14)
+        CFI_PUSH(r15)
+        CFI_DEC_RSP(176)
+        mov     [rsp+64], rsi
+        mov     [rsp+72], rdx
+        mov     rsi, rcx
+        mov     rcx, r8
+        mov     rdx, [rcx]
+        xor     ebp, ebp
+        mulx    r9, r8, [rsi]
+        mov     [rsp+80], r8
+        mulx    r10, rbx, [rsi+8]
+        adcx    r9, rbx
+        mulx    r11, rbx, [rsi+16]
+        adcx    r10, rbx
+        mulx    r12, rbx, [rsi+24]
+        adcx    r11, rbx
+        mulx    r13, rbx, [rsi+32]
+        adcx    r12, rbx
+        mulx    r8, rbx, [rsi+40]
+        adcx    r13, rbx
+        adcx    r8, rbp
+        mov     rdx, [rcx+8]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r9, rax
+        adox    r10, rbx
+        mov     [rsp+88], r9
+        mulx    rbx, rax, [rsi+8]
+        adcx    r10, rax
+        adox    r11, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r11, rax
+        adox    r12, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r12, rax
+        adox    r13, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    r9, rax, [rsi+40]
+        adcx    r8, rax
+        adox    r9, rbp
+        adcx    r9, rbp
+        mov     rdx, [rcx+16]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r10, rax
+        adox    r11, rbx
+        mov     [rsp+96], r10
+        mulx    rbx, rax, [rsi+8]
+        adcx    r11, rax
+        adox    r12, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r12, rax
+        adox    r13, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    r10, rax, [rsi+40]
+        adcx    r9, rax
+        adox    r10, rbp
+        adcx    r10, rbp
+        mov     rdx, [rcx+24]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r11, rax
+        adox    r12, rbx
+        mov     [rsp+104], r11
+        mulx    rbx, rax, [rsi+8]
+        adcx    r12, rax
+        adox    r13, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r9, rax
+        adox    r10, rbx
+        mulx    r11, rax, [rsi+40]
+        adcx    r10, rax
+        adox    r11, rbp
+        adcx    r11, rbp
+        mov     rdx, [rcx+32]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r12, rax
+        adox    r13, rbx
+        mov     [rsp+112], r12
+        mulx    rbx, rax, [rsi+8]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r9, rax
+        adox    r10, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r10, rax
+        adox    r11, rbx
+        mulx    r12, rax, [rsi+40]
+        adcx    r11, rax
+        adox    r12, rbp
+        adcx    r12, rbp
+        mov     rdx, [rcx+40]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r13, rax
+        adox    r8, rbx
+        mov     [rsp+120], r13
+        mulx    rbx, rax, [rsi+8]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r9, rax
+        adox    r10, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r10, rax
+        adox    r11, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r11, rax
+        adox    r12, rbx
+        mulx    r13, rax, [rsi+40]
+        adcx    r12, rax
+        adox    r13, rbp
+        adcx    r13, rbp
+        mov     [rsp+128], r8
+        mov     [rsp+136], r9
+        mov     [rsp+144], r10
+        mov     [rsp+152], r11
+        mov     [rsp+160], r12
+        mov     [rsp+168], r13
+        mov     rsi, [rsp+64]
+        mov     rcx, [rsp+72]
+        mov     rdx, [rcx]
+        xor     ebp, ebp
+        mulx    r9, r8, [rsi]
+        adox    r8, [rsp+80]
+        mov     [rsp], r8
+        mulx    r10, rbx, [rsi+8]
+        adcx    r9, rbx
+        adox    r9, [rsp+88]
+        mulx    r11, rbx, [rsi+16]
+        adcx    r10, rbx
+        adox    r10, [rsp+96]
+        mulx    r12, rbx, [rsi+24]
+        adcx    r11, rbx
+        adox    r11, [rsp+104]
+        mulx    r13, rbx, [rsi+32]
+        adcx    r12, rbx
+        adox    r12, [rsp+112]
+        mulx    r8, rbx, [rsi+40]
+        adcx    r13, rbx
+        adox    r13, [rsp+120]
+        adcx    r8, rbp
+        adox    r8, rbp
+        mov     rdx, [rcx+8]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r9, rax
+        adox    r10, rbx
+        mov     [rsp+8], r9
+        mulx    rbx, rax, [rsi+8]
+        adcx    r10, rax
+        adox    r11, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r11, rax
+        adox    r12, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r12, rax
+        adox    r13, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    r9, rax, [rsi+40]
+        adcx    r8, rax
+        adox    r9, rbp
+        adcx    r9, rbp
+        mov     rdx, [rcx+16]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r10, rax
+        adox    r11, rbx
+        mov     [rsp+16], r10
+        mulx    rbx, rax, [rsi+8]
+        adcx    r11, rax
+        adox    r12, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r12, rax
+        adox    r13, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    r10, rax, [rsi+40]
+        adcx    r9, rax
+        adox    r10, rbp
+        adcx    r10, rbp
+        mov     rdx, [rcx+24]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r11, rax
+        adox    r12, rbx
+        mov     [rsp+24], r11
+        mulx    rbx, rax, [rsi+8]
+        adcx    r12, rax
+        adox    r13, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r9, rax
+        adox    r10, rbx
+        mulx    r11, rax, [rsi+40]
+        adcx    r10, rax
+        adox    r11, rbp
+        adcx    r11, rbp
+        mov     rdx, [rcx+32]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r12, rax
+        adox    r13, rbx
+        mov     [rsp+32], r12
+        mulx    rbx, rax, [rsi+8]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r9, rax
+        adox    r10, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r10, rax
+        adox    r11, rbx
+        mulx    r12, rax, [rsi+40]
+        adcx    r11, rax
+        adox    r12, rbp
+        adcx    r12, rbp
+        mov     rdx, [rcx+40]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r13, rax
+        adox    r8, rbx
+        mov     [rsp+40], r13
+        mulx    rbx, rax, [rsi+8]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r9, rax
+        adox    r10, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r10, rax
+        adox    r11, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r11, rax
+        adox    r12, rbx
+        mulx    r13, rax, [rsi+40]
+        adcx    r12, rax
+        adox    r13, rbp
+        adcx    r13, rbp
+        add     r8, [rsp+128]
+        adc     r9, [rsp+136]
+        adc     r10, [rsp+144]
+        adc     r11, [rsp+152]
+        adc     r12, [rsp+160]
+        adc     r13, [rsp+168]
+        mov     eax, 0
+        adc     rax, 0
+        mov     [rsp+48], rax
+        mov     rbx, [rsp+24]
+        mov     rcx, [rsp+32]
+        mov     rdx, [rsp+40]
+        mov     rbp, [rsp+48]
+        lea     rsi, [rbp+1]
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0
+        mov     rax, r11
+        shld    rbp, r13, 32
+        shld    r13, r12, 32
+        shld    r12, r11, 32
+        shl     rax, 32
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
+        sbb     rbp, 0
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0
+        adc     rbp, 0
+        mov     rsi, rbp
+        mov     r11, [rsp]
+        mov     r12, [rsp+8]
+        mov     r13, [rsp+16]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0
+        mov     rax, r8
+        shld    rbp, r10, 32
+        shld    r10, r9, 32
+        shld    r9, r8, 32
+        shl     rax, 32
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, -1
+        adc     rax, 0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rdi], r11
+        mov     [rdi+8], r12
+        mov     [rdi+16], r13
+        mov     [rdi+24], rbx
+        mov     [rdi+32], rcx
+        mov     [rdi+40], rdx
+        CFI_INC_RSP(176)
+        CFI_POP(r15)
+        CFI_POP(r14)
+        CFI_POP(r13)
+        CFI_POP(r12)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_dot)
+
+// ****************************************************************************
+// Local routine dotsq:
+// z = (a * b + c^2) mod p_384 (rdi = z, rsi = a, rdx = b, rcx = c; inputs
+// < 2^384): c^2 (the code of bignum_sqr_p384), then the rows of a * b with
+// it added, and one reduction.
+// The reduction: two 3-word folds of the words above 2^384 (2^384 ==
+// 2^128 + 2^96 - 2^32 + 1 mod p_384), the first with a bias of 2^384,
+// then p_384 added unless the second carries out (removing the bias).
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_dotsq)
+
+Lp384_jscalarmul_dotsq:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_PUSH(r13)
+        CFI_PUSH(r14)
+        CFI_PUSH(r15)
+        CFI_DEC_RSP(176)
+        mov     [rsp+64], rsi
+        mov     [rsp+72], rdx
+        mov     rsi, rcx
+        mov     rdx, [rsi]
+        mulx    rbp, rbx, [rsi+8]
+        mulx    r15, r14, [rsi+24]
+        mulx    r8, r13, [rsi+40]
+        mov     rdx, [rsi+24]
+        mulx    r10, r9, [rsi+32]
+        xor     r12d, r12d
+        mov     rdx, [rsi+16]
+        mulx    rcx, rax, [rsi]
+        adcx    rbp, rax
+        adox    r14, rcx
+        mulx    rcx, rax, [rsi+8]
+        adcx    r14, rax
+        adox    r15, rcx
+        mov     rdx, [rsi+8]
+        mulx    rcx, rax, [rsi+24]
+        adcx    r15, rax
+        adox    r13, rcx
+        mulx    rcx, rax, [rsi+32]
+        adcx    r13, rax
+        adox    r8, rcx
+        mulx    rcx, rax, [rsi+40]
+        adcx    r8, rax
+        adox    r9, rcx
+        adcx    r9, r12
+        adox    r10, r12
+        adcx    r10, r12
+        xor     r12d, r12d
+        mov     rdx, [rsi+32]
+        mulx    rcx, rax, [rsi]
+        adcx    r15, rax
+        adox    r13, rcx
+        mov     rdx, [rsi+16]
+        mulx    rcx, rax, [rsi+24]
+        adcx    r13, rax
+        adox    r8, rcx
+        mulx    rcx, rax, [rsi+32]
+        adcx    r8, rax
+        adox    r9, rcx
+        mulx    rcx, rax, [rsi+40]
+        adcx    r9, rax
+        adox    r10, rcx
+        mov     rdx, [rsi+24]
+        mulx    r11, rax, [rsi+40]
+        adcx    r10, rax
+        adox    r11, r12
+        mov     rdx, [rsi+32]
+        mulx    r12, rax, [rsi+40]
+        adcx    r11, rax
+        mov     eax, 0
+        adox    r12, rax
+        adcx    r12, rax
+        xor     eax, eax
+        mov     rdx, [rsi]
+        mulx    rdx, rax, rdx
+        mov     [rsp+80], rax
+        adcx    rbx, rbx
+        adox    rbx, rdx
+        mov     rdx, [rsi+8]
+        mov     [rsp+88], rbx
+        mulx    rdx, rax, rdx
+        adcx    rbp, rbp
+        adox    rbp, rax
+        adcx    r14, r14
+        adox    r14, rdx
+        mov     rdx, [rsi+16]
+        mov     [rsp+96], rbp
+        mulx    rdx, rax, rdx
+        adcx    r15, r15
+        adox    r15, rax
+        adcx    r13, r13
+        adox    r13, rdx
+        mov     rdx, [rsi+24]
+        mov     [rsp+104], r14
+        mulx    rdx, rax, rdx
+        adcx    r8, r8
+        adox    r8, rax
+        adcx    r9, r9
+        adox    r9, rdx
+        mov     rdx, [rsi+32]
+        mov     [rsp+112], r15
+        mulx    rdx, rax, rdx
+        adcx    r10, r10
+        adox    r10, rax
+        adcx    r11, r11
+        adox    r11, rdx
+        mov     rdx, [rsi+40]
+        mov     [rsp+120], r13
+        mulx    r13, rax, rdx
+        adcx    r12, r12
+        adox    r12, rax
+        mov     eax, 0
+        adcx    r13, rax
+        adox    r13, rax
+        mov     [rsp+128], r8
+        mov     [rsp+136], r9
+        mov     [rsp+144], r10
+        mov     [rsp+152], r11
+        mov     [rsp+160], r12
+        mov     [rsp+168], r13
+        mov     rsi, [rsp+64]
+        mov     rcx, [rsp+72]
+        mov     rdx, [rcx]
+        xor     ebp, ebp
+        mulx    r9, r8, [rsi]
+        adox    r8, [rsp+80]
+        mov     [rsp], r8
+        mulx    r10, rbx, [rsi+8]
+        adcx    r9, rbx
+        adox    r9, [rsp+88]
+        mulx    r11, rbx, [rsi+16]
+        adcx    r10, rbx
+        adox    r10, [rsp+96]
+        mulx    r12, rbx, [rsi+24]
+        adcx    r11, rbx
+        adox    r11, [rsp+104]
+        mulx    r13, rbx, [rsi+32]
+        adcx    r12, rbx
+        adox    r12, [rsp+112]
+        mulx    r8, rbx, [rsi+40]
+        adcx    r13, rbx
+        adox    r13, [rsp+120]
+        adcx    r8, rbp
+        adox    r8, rbp
+        mov     rdx, [rcx+8]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r9, rax
+        adox    r10, rbx
+        mov     [rsp+8], r9
+        mulx    rbx, rax, [rsi+8]
+        adcx    r10, rax
+        adox    r11, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r11, rax
+        adox    r12, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r12, rax
+        adox    r13, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    r9, rax, [rsi+40]
+        adcx    r8, rax
+        adox    r9, rbp
+        adcx    r9, rbp
+        mov     rdx, [rcx+16]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r10, rax
+        adox    r11, rbx
+        mov     [rsp+16], r10
+        mulx    rbx, rax, [rsi+8]
+        adcx    r11, rax
+        adox    r12, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r12, rax
+        adox    r13, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    r10, rax, [rsi+40]
+        adcx    r9, rax
+        adox    r10, rbp
+        adcx    r10, rbp
+        mov     rdx, [rcx+24]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r11, rax
+        adox    r12, rbx
+        mov     [rsp+24], r11
+        mulx    rbx, rax, [rsi+8]
+        adcx    r12, rax
+        adox    r13, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r9, rax
+        adox    r10, rbx
+        mulx    r11, rax, [rsi+40]
+        adcx    r10, rax
+        adox    r11, rbp
+        adcx    r11, rbp
+        mov     rdx, [rcx+32]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r12, rax
+        adox    r13, rbx
+        mov     [rsp+32], r12
+        mulx    rbx, rax, [rsi+8]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r9, rax
+        adox    r10, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r10, rax
+        adox    r11, rbx
+        mulx    r12, rax, [rsi+40]
+        adcx    r11, rax
+        adox    r12, rbp
+        adcx    r12, rbp
+        mov     rdx, [rcx+40]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r13, rax
+        adox    r8, rbx
+        mov     [rsp+40], r13
+        mulx    rbx, rax, [rsi+8]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r9, rax
+        adox    r10, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r10, rax
+        adox    r11, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r11, rax
+        adox    r12, rbx
+        mulx    r13, rax, [rsi+40]
+        adcx    r12, rax
+        adox    r13, rbp
+        adcx    r13, rbp
+        add     r8, [rsp+128]
+        adc     r9, [rsp+136]
+        adc     r10, [rsp+144]
+        adc     r11, [rsp+152]
+        adc     r12, [rsp+160]
+        adc     r13, [rsp+168]
+        mov     eax, 0
+        adc     rax, 0
+        mov     [rsp+48], rax
+        mov     rbx, [rsp+24]
+        mov     rcx, [rsp+32]
+        mov     rdx, [rsp+40]
+        mov     rbp, [rsp+48]
+        lea     rsi, [rbp+1]
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0
+        mov     rax, r11
+        shld    rbp, r13, 32
+        shld    r13, r12, 32
+        shld    r12, r11, 32
+        shl     rax, 32
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
+        sbb     rbp, 0
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0
+        adc     rbp, 0
+        mov     rsi, rbp
+        mov     r11, [rsp]
+        mov     r12, [rsp+8]
+        mov     r13, [rsp+16]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0
+        mov     rax, r8
+        shld    rbp, r10, 32
+        shld    r10, r9, 32
+        shld    r9, r8, 32
+        shl     rax, 32
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, -1
+        adc     rax, 0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rdi], r11
+        mov     [rdi+8], r12
+        mov     [rdi+16], r13
+        mov     [rdi+24], rbx
+        mov     [rdi+32], rcx
+        mov     [rdi+40], rdx
+        CFI_INC_RSP(176)
+        CFI_POP(r15)
+        CFI_POP(r14)
+        CFI_POP(r13)
+        CFI_POP(r12)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_dotsq)
+
+// ****************************************************************************
+// Local routine sqr2dot:
+// z = (a^2 + 2 * b * c) mod p_384 (rdi = z, rsi = a, rdx = b, rcx = c;
+// inputs < 2^384): b * c, then the off-diagonal products of a^2 with it
+// added before the doubling, the diagonal, and one reduction.
+// The reduction: two 3-word folds of the words above 2^384 (2^384 ==
+// 2^128 + 2^96 - 2^32 + 1 mod p_384), the first with a bias of 2^384,
+// then p_384 added unless the second carries out (removing the bias).
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_sqr2dot)
+
+Lp384_jscalarmul_sqr2dot:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_PUSH(r13)
+        CFI_PUSH(r14)
+        CFI_PUSH(r15)
+        CFI_DEC_RSP(176)
+        mov     [rsp+56], rdi
+        mov     [rsp+64], rsi
+        mov     rsi, rdx
+        mov     rdx, [rcx]
+        xor     ebp, ebp
+        mulx    r9, r8, [rsi]
+        mov     [rsp+80], r8
+        mulx    r10, rbx, [rsi+8]
+        adcx    r9, rbx
+        mulx    r11, rbx, [rsi+16]
+        adcx    r10, rbx
+        mulx    r12, rbx, [rsi+24]
+        adcx    r11, rbx
+        mulx    r13, rbx, [rsi+32]
+        adcx    r12, rbx
+        mulx    r8, rbx, [rsi+40]
+        adcx    r13, rbx
+        adcx    r8, rbp
+        mov     rdx, [rcx+8]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r9, rax
+        adox    r10, rbx
+        mov     [rsp+88], r9
+        mulx    rbx, rax, [rsi+8]
+        adcx    r10, rax
+        adox    r11, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r11, rax
+        adox    r12, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r12, rax
+        adox    r13, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    r9, rax, [rsi+40]
+        adcx    r8, rax
+        adox    r9, rbp
+        adcx    r9, rbp
+        mov     rdx, [rcx+16]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r10, rax
+        adox    r11, rbx
+        mov     [rsp+96], r10
+        mulx    rbx, rax, [rsi+8]
+        adcx    r11, rax
+        adox    r12, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r12, rax
+        adox    r13, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    r10, rax, [rsi+40]
+        adcx    r9, rax
+        adox    r10, rbp
+        adcx    r10, rbp
+        mov     rdx, [rcx+24]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r11, rax
+        adox    r12, rbx
+        mov     [rsp+104], r11
+        mulx    rbx, rax, [rsi+8]
+        adcx    r12, rax
+        adox    r13, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r9, rax
+        adox    r10, rbx
+        mulx    r11, rax, [rsi+40]
+        adcx    r10, rax
+        adox    r11, rbp
+        adcx    r11, rbp
+        mov     rdx, [rcx+32]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r12, rax
+        adox    r13, rbx
+        mov     [rsp+112], r12
+        mulx    rbx, rax, [rsi+8]
+        adcx    r13, rax
+        adox    r8, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r9, rax
+        adox    r10, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r10, rax
+        adox    r11, rbx
+        mulx    r12, rax, [rsi+40]
+        adcx    r11, rax
+        adox    r12, rbp
+        adcx    r12, rbp
+        mov     rdx, [rcx+40]
+        xor     ebp, ebp
+        mulx    rbx, rax, [rsi]
+        adcx    r13, rax
+        adox    r8, rbx
+        mov     [rsp+120], r13
+        mulx    rbx, rax, [rsi+8]
+        adcx    r8, rax
+        adox    r9, rbx
+        mulx    rbx, rax, [rsi+16]
+        adcx    r9, rax
+        adox    r10, rbx
+        mulx    rbx, rax, [rsi+24]
+        adcx    r10, rax
+        adox    r11, rbx
+        mulx    rbx, rax, [rsi+32]
+        adcx    r11, rax
+        adox    r12, rbx
+        mulx    r13, rax, [rsi+40]
+        adcx    r12, rax
+        adox    r13, rbp
+        adcx    r13, rbp
+        mov     [rsp+128], r8
+        mov     [rsp+136], r9
+        mov     [rsp+144], r10
+        mov     [rsp+152], r11
+        mov     [rsp+160], r12
+        mov     [rsp+168], r13
+        mov     rsi, [rsp+64]
+        mov     rdx, [rsi]
+        mulx    rbp, rbx, [rsi+8]
+        mulx    r15, r14, [rsi+24]
+        mulx    r8, r13, [rsi+40]
+        mov     rdx, [rsi+24]
+        mulx    r10, r9, [rsi+32]
+        xor     r12d, r12d
+        mov     rdx, [rsi+16]
+        mulx    rcx, rax, [rsi]
+        adcx    rbp, rax
+        adox    r14, rcx
+        mulx    rcx, rax, [rsi+8]
+        adcx    r14, rax
+        adox    r15, rcx
+        mov     rdx, [rsi+8]
+        mulx    rcx, rax, [rsi+24]
+        adcx    r15, rax
+        adox    r13, rcx
+        mulx    rcx, rax, [rsi+32]
+        adcx    r13, rax
+        adox    r8, rcx
+        mulx    rcx, rax, [rsi+40]
+        adcx    r8, rax
+        adox    r9, rcx
+        adcx    r9, r12
+        adox    r10, r12
+        adcx    r10, r12
+        xor     r12d, r12d
+        mov     rdx, [rsi+32]
+        mulx    rcx, rax, [rsi]
+        adcx    r15, rax
+        adox    r13, rcx
+        mov     rdx, [rsi+16]
+        mulx    rcx, rax, [rsi+24]
+        adcx    r13, rax
+        adox    r8, rcx
+        mulx    rcx, rax, [rsi+32]
+        adcx    r8, rax
+        adox    r9, rcx
+        mulx    rcx, rax, [rsi+40]
+        adcx    r9, rax
+        adox    r10, rcx
+        mov     rdx, [rsi+24]
+        mulx    r11, rax, [rsi+40]
+        adcx    r10, rax
+        adox    r11, r12
+        mov     rdx, [rsi+32]
+        mulx    r12, rax, [rsi+40]
+        adcx    r11, rax
+        mov     eax, 0
+        adox    r12, rax
+        adcx    r12, rax
+        mov     rcx, [rsp+80]
+        add     rbx, [rsp+88]
+        adc     rbp, [rsp+96]
+        adc     r14, [rsp+104]
+        adc     r15, [rsp+112]
+        adc     r13, [rsp+120]
+        adc     r8, [rsp+128]
+        adc     r9, [rsp+136]
+        adc     r10, [rsp+144]
+        adc     r11, [rsp+152]
+        adc     r12, [rsp+160]
+        mov     rdi, [rsp+168]
+        adc     rdi, 0
+        mov     eax, 0
+        adc     rax, 0
+        mov     [rsp+48], rax
+        xor     eax, eax
+        mov     rdx, [rsi]
+        mulx    rdx, rax, rdx
+        adcx    rcx, rcx
+        adox    rcx, rax
+        mov     [rsp], rcx
+        adcx    rbx, rbx
+        adox    rbx, rdx
+        mov     rdx, [rsi+8]
+        mov     [rsp+8], rbx
+        mulx    rdx, rax, rdx
+        adcx    rbp, rbp
+        adox    rbp, rax
+        adcx    r14, r14
+        adox    r14, rdx
+        mov     rdx, [rsi+16]
+        mov     [rsp+16], rbp
+        mulx    rdx, rax, rdx
+        adcx    r15, r15
+        adox    r15, rax
+        adcx    r13, r13
+        adox    r13, rdx
+        mov     rdx, [rsi+24]
+        mov     [rsp+24], r14
+        mulx    rdx, rax, rdx
+        adcx    r8, r8
+        adox    r8, rax
+        adcx    r9, r9
+        adox    r9, rdx
+        mov     rdx, [rsi+32]
+        mov     [rsp+32], r15
+        mulx    rdx, rax, rdx
+        adcx    r10, r10
+        adox    r10, rax
+        adcx    r11, r11
+        adox    r11, rdx
+        mov     rdx, [rsi+40]
+        mov     [rsp+40], r13
+        mulx    r13, rax, rdx
+        adcx    r12, r12
+        adox    r12, rax
+        adcx    rdi, rdi
+        adox    rdi, r13
+        mov     r13, rdi
+        mov     rax, [rsp+48]
+        mov     ecx, 0
+        adcx    rax, rax
+        adox    rax, rcx
+        mov     [rsp+48], rax
+        mov     rdi, [rsp+56]
+        mov     rbx, [rsp+24]
+        mov     rcx, [rsp+32]
+        mov     rdx, [rsp+40]
+        mov     rbp, [rsp+48]
+        lea     rsi, [rbp+1]
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0
+        mov     rax, r11
+        shld    rbp, r13, 32
+        shld    r13, r12, 32
+        shld    r12, r11, 32
+        shl     rax, 32
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
+        sbb     rbp, 0
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0
+        adc     rbp, 0
+        mov     rsi, rbp
+        mov     r11, [rsp]
+        mov     r12, [rsp+8]
+        mov     r13, [rsp+16]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0
+        mov     rax, r8
+        shld    rbp, r10, 32
+        shld    r10, r9, 32
+        shld    r9, r8, 32
+        shl     rax, 32
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, -1
+        adc     rax, 0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rdi], r11
+        mov     [rdi+8], r12
+        mov     [rdi+16], r13
+        mov     [rdi+24], rbx
+        mov     [rdi+32], rcx
+        mov     [rdi+40], rdx
+        CFI_INC_RSP(176)
+        CFI_POP(r15)
+        CFI_POP(r14)
+        CFI_POP(r13)
+        CFI_POP(r12)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_sqr2dot)
+
+// ****************************************************************************
+// Local routine sqrplus:
+// z = (a^2 + 2 * s) mod p_384 (rdi = z, rsi = a, rdx = s; inputs
+// < 2^384): s added to the off-diagonal products of a^2 before the
+// doubling, the diagonal, and one reduction.
+// The reduction: two 3-word folds of the words above 2^384 (2^384 ==
+// 2^128 + 2^96 - 2^32 + 1 mod p_384), the first with a bias of 2^384,
+// then p_384 added unless the second carries out (removing the bias).
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_sqrplus)
+
+Lp384_jscalarmul_sqrplus:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_PUSH(r13)
+        CFI_PUSH(r14)
+        CFI_PUSH(r15)
+        CFI_DEC_RSP(176)
+        mov     [rsp+56], rdi
+        mov     [rsp+72], rdx
+        mov     rdx, [rsi]
+        mulx    rbp, rbx, [rsi+8]
+        mulx    r15, r14, [rsi+24]
+        mulx    r8, r13, [rsi+40]
+        mov     rdx, [rsi+24]
+        mulx    r10, r9, [rsi+32]
+        xor     r12d, r12d
+        mov     rdx, [rsi+16]
+        mulx    rcx, rax, [rsi]
+        adcx    rbp, rax
+        adox    r14, rcx
+        mulx    rcx, rax, [rsi+8]
+        adcx    r14, rax
+        adox    r15, rcx
+        mov     rdx, [rsi+8]
+        mulx    rcx, rax, [rsi+24]
+        adcx    r15, rax
+        adox    r13, rcx
+        mulx    rcx, rax, [rsi+32]
+        adcx    r13, rax
+        adox    r8, rcx
+        mulx    rcx, rax, [rsi+40]
+        adcx    r8, rax
+        adox    r9, rcx
+        adcx    r9, r12
+        adox    r10, r12
+        adcx    r10, r12
+        xor     r12d, r12d
+        mov     rdx, [rsi+32]
+        mulx    rcx, rax, [rsi]
+        adcx    r15, rax
+        adox    r13, rcx
+        mov     rdx, [rsi+16]
+        mulx    rcx, rax, [rsi+24]
+        adcx    r13, rax
+        adox    r8, rcx
+        mulx    rcx, rax, [rsi+32]
+        adcx    r8, rax
+        adox    r9, rcx
+        mulx    rcx, rax, [rsi+40]
+        adcx    r9, rax
+        adox    r10, rcx
+        mov     rdx, [rsi+24]
+        mulx    r11, rax, [rsi+40]
+        adcx    r10, rax
+        adox    r11, r12
+        mov     rdx, [rsi+32]
+        mulx    r12, rax, [rsi+40]
+        adcx    r11, rax
+        mov     eax, 0
+        adox    r12, rax
+        adcx    r12, rax
+        mov     rdi, [rsp+72]
+        mov     rcx, [rdi]
+        add     rbx, [rdi+8]
+        adc     rbp, [rdi+16]
+        adc     r14, [rdi+24]
+        adc     r15, [rdi+32]
+        adc     r13, [rdi+40]
+        adc     r8, 0
+        adc     r9, 0
+        adc     r10, 0
+        adc     r11, 0
+        adc     r12, 0
+        mov     edi, 0
+        adc     rdi, 0
+        mov     eax, 0
+        adc     rax, 0
+        mov     [rsp+48], rax
+        xor     eax, eax
+        mov     rdx, [rsi]
+        mulx    rdx, rax, rdx
+        adcx    rcx, rcx
+        adox    rcx, rax
+        mov     [rsp], rcx
+        adcx    rbx, rbx
+        adox    rbx, rdx
+        mov     rdx, [rsi+8]
+        mov     [rsp+8], rbx
+        mulx    rdx, rax, rdx
+        adcx    rbp, rbp
+        adox    rbp, rax
+        adcx    r14, r14
+        adox    r14, rdx
+        mov     rdx, [rsi+16]
+        mov     [rsp+16], rbp
+        mulx    rdx, rax, rdx
+        adcx    r15, r15
+        adox    r15, rax
+        adcx    r13, r13
+        adox    r13, rdx
+        mov     rdx, [rsi+24]
+        mov     [rsp+24], r14
+        mulx    rdx, rax, rdx
+        adcx    r8, r8
+        adox    r8, rax
+        adcx    r9, r9
+        adox    r9, rdx
+        mov     rdx, [rsi+32]
+        mov     [rsp+32], r15
+        mulx    rdx, rax, rdx
+        adcx    r10, r10
+        adox    r10, rax
+        adcx    r11, r11
+        adox    r11, rdx
+        mov     rdx, [rsi+40]
+        mov     [rsp+40], r13
+        mulx    r13, rax, rdx
+        adcx    r12, r12
+        adox    r12, rax
+        adcx    rdi, rdi
+        adox    rdi, r13
+        mov     r13, rdi
+        mov     rax, [rsp+48]
+        mov     ecx, 0
+        adcx    rax, rax
+        adox    rax, rcx
+        mov     [rsp+48], rax
+        mov     rdi, [rsp+56]
+        mov     rbx, [rsp+24]
+        mov     rcx, [rsp+32]
+        mov     rdx, [rsp+40]
+        mov     rbp, [rsp+48]
+        lea     rsi, [rbp+1]
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0
+        mov     rax, r11
+        shld    rbp, r13, 32
+        shld    r13, r12, 32
+        shld    r12, r11, 32
+        shl     rax, 32
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
+        sbb     rbp, 0
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0
+        adc     rbp, 0
+        mov     rsi, rbp
+        mov     r11, [rsp]
+        mov     r12, [rsp+8]
+        mov     r13, [rsp+16]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0
+        mov     rax, r8
+        shld    rbp, r10, 32
+        shld    r10, r9, 32
+        shld    r9, r8, 32
+        shl     rax, 32
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, -1
+        adc     rax, 0
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, rax
+        adc     rcx, rax
+        adc     rdx, rax
+        mov     [rdi], r11
+        mov     [rdi+8], r12
+        mov     [rdi+16], r13
+        mov     [rdi+24], rbx
+        mov     [rdi+32], rcx
+        mov     [rdi+40], rdx
+        CFI_INC_RSP(176)
+        CFI_POP(r15)
+        CFI_POP(r14)
+        CFI_POP(r13)
+        CFI_POP(r12)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_sqrplus)
+
+// ****************************************************************************
+// Local routine negsqr:
+// z = p_384 - (a^2 mod p_384), in (0, p_384] (rdi = z, rsi = a; a < 2^384):
+// the square of bignum_sqr_p384 and the reduction with a negated end.
+// The reduction: two 3-word folds of the words above 2^384 (2^384 ==
+// 2^128 + 2^96 - 2^32 + 1 mod p_384), the first with a bias of 2^384,
+// then p_384 added unless the second carries out (removing the bias).
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_negsqr)
+
+Lp384_jscalarmul_negsqr:
+        CFI_START
+        CFI_PUSH(rbx)
+        CFI_PUSH(rbp)
+        CFI_PUSH(r12)
+        CFI_PUSH(r13)
+        CFI_PUSH(r14)
+        CFI_PUSH(r15)
+        CFI_DEC_RSP(56)
+        mov     rdx, [rsi]
+        mulx    rbp, rbx, [rsi+8]
+        mulx    r15, r14, [rsi+24]
+        mulx    r8, r13, [rsi+40]
+        mov     rdx, [rsi+24]
+        mulx    r10, r9, [rsi+32]
+        xor     r12d, r12d
+        mov     rdx, [rsi+16]
+        mulx    rcx, rax, [rsi]
+        adcx    rbp, rax
+        adox    r14, rcx
+        mulx    rcx, rax, [rsi+8]
+        adcx    r14, rax
+        adox    r15, rcx
+        mov     rdx, [rsi+8]
+        mulx    rcx, rax, [rsi+24]
+        adcx    r15, rax
+        adox    r13, rcx
+        mulx    rcx, rax, [rsi+32]
+        adcx    r13, rax
+        adox    r8, rcx
+        mulx    rcx, rax, [rsi+40]
+        adcx    r8, rax
+        adox    r9, rcx
+        adcx    r9, r12
+        adox    r10, r12
+        adcx    r10, r12
+        xor     r12d, r12d
+        mov     rdx, [rsi+32]
+        mulx    rcx, rax, [rsi]
+        adcx    r15, rax
+        adox    r13, rcx
+        mov     rdx, [rsi+16]
+        mulx    rcx, rax, [rsi+24]
+        adcx    r13, rax
+        adox    r8, rcx
+        mulx    rcx, rax, [rsi+32]
+        adcx    r8, rax
+        adox    r9, rcx
+        mulx    rcx, rax, [rsi+40]
+        adcx    r9, rax
+        adox    r10, rcx
+        mov     rdx, [rsi+24]
+        mulx    r11, rax, [rsi+40]
+        adcx    r10, rax
+        adox    r11, r12
+        mov     rdx, [rsi+32]
+        mulx    r12, rax, [rsi+40]
+        adcx    r11, rax
+        mov     eax, 0
+        adox    r12, rax
+        adcx    r12, rax
+        xor     eax, eax
+        mov     rdx, [rsi]
+        mulx    rdx, rax, rdx
+        mov     [rsp], rax
+        adcx    rbx, rbx
+        adox    rbx, rdx
+        mov     rdx, [rsi+8]
+        mov     [rsp+8], rbx
+        mulx    rdx, rax, rdx
+        adcx    rbp, rbp
+        adox    rbp, rax
+        adcx    r14, r14
+        adox    r14, rdx
+        mov     rdx, [rsi+16]
+        mov     [rsp+16], rbp
+        mulx    rdx, rax, rdx
+        adcx    r15, r15
+        adox    r15, rax
+        adcx    r13, r13
+        adox    r13, rdx
+        mov     rdx, [rsi+24]
+        mov     [rsp+24], r14
+        mulx    rdx, rax, rdx
+        adcx    r8, r8
+        adox    r8, rax
+        adcx    r9, r9
+        adox    r9, rdx
+        mov     rdx, [rsi+32]
+        mov     [rsp+32], r15
+        mulx    rdx, rax, rdx
+        adcx    r10, r10
+        adox    r10, rax
+        adcx    r11, r11
+        adox    r11, rdx
+        mov     rdx, [rsi+40]
+        mov     [rsp+40], r13
+        mulx    r13, rax, rdx
+        adcx    r12, r12
+        adox    r12, rax
+        mov     eax, 0
+        adcx    r13, rax
+        adox    r13, rax
+        mov     qword ptr [rsp+48], 0
+        mov     rbx, [rsp+24]
+        mov     rcx, [rsp+32]
+        mov     rdx, [rsp+40]
+        mov     rbp, [rsp+48]
+        lea     rsi, [rbp+1]
+        mov     r14, rbp
+        add     rbx, r11
+        adc     rcx, r12
+        adc     rdx, r13
+        adc     r8, r12
+        adc     r9, r13
+        adc     r14, 0
+        mov     rax, r11
+        shld    rbp, r13, 32
+        shld    r13, r12, 32
+        shld    r12, r11, 32
+        shl     rax, 32
+        sub     rbx, rax
+        sbb     rax, r12
+        sbb     r12, r13
+        sbb     r13, rbp
+        sbb     rbp, 0
+        add     r12, r11
+        adc     r13, rsi
+        adc     rbp, 0
+        add     rcx, rax
+        adc     rdx, r12
+        adc     r8, r13
+        adc     r9, rbp
+        adc     r10, r14
+        mov     ebp, 0
+        adc     rbp, 0
+        mov     rsi, rbp
+        mov     r11, [rsp]
+        mov     r12, [rsp+8]
+        mov     r13, [rsp+16]
+        mov     r14, rbp
+        add     r11, r8
+        adc     r12, r9
+        adc     r13, r10
+        adc     rbx, r9
+        adc     rcx, r10
+        adc     r14, 0
+        mov     rax, r8
+        shld    rbp, r10, 32
+        shld    r10, r9, 32
+        shld    r9, r8, 32
+        shl     rax, 32
+        sub     r11, rax
+        sbb     rax, r9
+        sbb     r9, r10
+        sbb     r10, rbp
+        sbb     rbp, 0
+        add     r9, r8
+        adc     r10, rsi
+        adc     rbp, 0
+        add     r12, rax
+        adc     r13, r9
+        adc     rbx, r10
+        adc     rcx, rbp
+        adc     rdx, r14
+        mov     rax, -1
+        adc     rax, 0
+        not     rax
+        mov     r8d, eax
+        mov     r9, rax
+        xor     r9, r8
+        lea     r10, [rax+rax]
+        sub     r8, r11
+        sbb     r9, r12
+        sbb     r10, r13
+        mov     r11, rax
+        sbb     r11, rbx
+        mov     rbx, rax
+        sbb     rbx, rcx
+        sbb     rax, rdx
+        mov     [rdi], r8
+        mov     [rdi+8], r9
+        mov     [rdi+16], r10
+        mov     [rdi+24], r11
+        mov     [rdi+32], rbx
+        mov     [rdi+40], rax
+        CFI_INC_RSP(56)
+        CFI_POP(r15)
+        CFI_POP(r14)
+        CFI_POP(r13)
+        CFI_POP(r12)
+        CFI_POP(rbp)
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_negsqr)
+
+// ****************************************************************************
+// Local routine lazyadd:
+// z = a + b if that is below 2^384, else a + b - p_384 (rdi = z, rsi = a,
+// rdx = b; a <= p_384, b < 2^384), so z < 2^384 and z == a + b.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp384_jscalarmul_lazyadd)
+
+Lp384_jscalarmul_lazyadd:
+        CFI_START
+        CFI_PUSH(rbx)
+        mov     rax, [rsi]
+        mov     rcx, [rsi+8]
+        mov     r8, [rsi+16]
+        mov     r9, [rsi+24]
+        mov     r10, [rsi+32]
+        mov     r11, [rsi+40]
+        add     rax, [rdx]
+        adc     rcx, [rdx+8]
+        adc     r8, [rdx+16]
+        adc     r9, [rdx+24]
+        adc     r10, [rdx+32]
+        adc     r11, [rdx+40]
+        sbb     rdx, rdx
+        mov     esi, edx
+        mov     rbx, rsi
+        neg     rbx
+        neg     rdx
+        add     rax, rbx
+        adc     rcx, rsi
+        adc     r8, rdx
+        adc     r9, 0
+        adc     r10, 0
+        adc     r11, 0
+        mov     [rdi], rax
+        mov     [rdi+8], rcx
+        mov     [rdi+16], r8
+        mov     [rdi+24], r9
+        mov     [rdi+32], r10
+        mov     [rdi+40], r11
+        CFI_POP(rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp384_jscalarmul_lazyadd)
 
 #if defined(__linux__) && defined(__ELF__)
 .section .note.GNU-stack, "", %progbits

@@ -552,6 +552,12 @@ P384_SCALARMULBASE_PROOF_UTILS = proofs/utils/p384_scalarmulbase_common.ml \
 P384_COMB4_PROOF_UTILS = proofs/utils/p384_comb4_common.ml \
                          ../common/p384_signed_comb.ml
 
+# The tangent-coordinate proof p384_jscalarmul uses the mathematics in
+# x86/proofs/utils/p384_jscalarmul_tangent.ml (with the field programs of
+# its code as HOL let-chains).
+P384_JSCALARMUL_PROOF_UTILS = proofs/utils/p384_jscalarmul_tangent.ml \
+                              ../common/p384_signed_comb.ml
+
 # The four P-384 double scalar multiplication proofs share the proofs in
 # x86/proofs/utils/p384_scalarmuldouble_common.ml and, with the ARM ones,
 # those in common/p384_scalarmuldouble.ml, which uses
@@ -588,9 +594,11 @@ p384/p384_jdouble.native: p384/bignum_sqr_p384.native p384/bignum_mul_p384.nativ
 p384/p384_jdouble_alt.native: p384/bignum_sqr_p384_alt.native p384/bignum_mul_p384_alt.native
 p384/p384_jmixadd.native: p384/bignum_sqr_p384.native p384/bignum_mul_p384.native
 p384/p384_jmixadd_alt.native: p384/bignum_sqr_p384_alt.native p384/bignum_mul_p384_alt.native
-p384/p384_jscalarmul.native: \
-    p384/p384_jadd.native p384/p384_jdouble.native p384/p384_jmixadd.native \
-    p384/bignum_inv_p384.native p384/bignum_mul_p384.native
+p384/p384_jscalarmul.native: $(P384_JSCALARMUL_PROOF_UTILS) \
+    p384/bignum_add_p384.native p384/bignum_half_p384.native \
+    p384/bignum_mul_p384.native p384/bignum_neg_p384.native \
+    p384/bignum_optneg_p384.native p384/bignum_sqr_p384.native \
+    p384/bignum_sub_p384.native p384/bignum_triple_p384.native
 p384/p384_jscalarmul_alt.native: \
     p384/p384_jadd_alt.native p384/p384_jdouble_alt.native p384/p384_jmixadd_alt.native \
     p384/bignum_inv_p384_alt.native p384/bignum_mul_p384_alt.native
