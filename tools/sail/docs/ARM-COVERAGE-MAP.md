@@ -69,12 +69,12 @@ such as `sail_hl_arm_5fSMULL_5fVEC128E8`, in
 | `arm-select` | `CSEL`, `CSINC`, `CSINV`, `CSNEG`, `CINC`, `CINV`, `CNEG`, `CSET`, `CSETM` |
 | `arm-sha2` | `SHA256H`, `SHA256H2`, `SHA256SU0`, `SHA256SU1`, `SHA512H`, `SHA512H2`, `SHA512SU0`, `SHA512SU1` |
 | `arm-shift` | `LSLV`, `LSRV`, `ASRV`, `RORV` |
-| `arm-vector-abs` | `ABS_VEC` |
+| `arm-vector-abs` | `ABS_VEC`, `NEG_VEC` |
 | `arm-vector-add-long-reduce` | `UADDLV` |
 | `arm-vector-add-reduce` | `ADDV` |
-| `arm-vector-addsub` | `ADD_VEC`, `SUB_VEC` |
+| `arm-vector-addsub` | `ADD_VEC`, `SUB_VEC`, `ADDP_VEC` |
 | `arm-vector-addsub-widen` | `SSUBL`, `SSUBL2`, `USUBL`, `USUBL2`, `SADDW`, `SADDW2`, `SSUBW`, `SSUBW2`, `USUBW`, `USUBW2` |
-| `arm-vector-compare` | `CMGT_VEC`, `CMHI_VEC`, `CMGE_VEC`, `CMEQ_VEC`, `CMLE_VEC_ZERO` |
+| `arm-vector-compare` | `CMGT_VEC`, `CMHI_VEC`, `CMGE_VEC`, `CMEQ_VEC`, `CMTST_VEC`, `CMLE_VEC_ZERO` |
 | `arm-vector-count` | `CNT` |
 | `arm-vector-doubling` | `SQDMULH_VEC`, `SQRDMULH_VEC` |
 | `arm-vector-duplicate-element` | `DUP_ELEM` |
@@ -84,7 +84,7 @@ such as `sail_hl_arm_5fSMULL_5fVEC128E8`, in
 | `arm-vector-fpbits` | `FMOV_FtoI`, `FMOV_ItoF` |
 | `arm-vector-insert` | `INS`, `INS_GEN` |
 | `arm-vector-left-shift` | `SHL_VEC` |
-| `arm-vector-logical` | `AND_VEC`, `BIC_VEC`, `ORR_VEC`, `EOR_VEC`, `BIT`, `BIF`, `MOV_VEC` |
+| `arm-vector-logical` | `AND_VEC`, `BIC_VEC`, `ORR_VEC`, `EOR_VEC`, `BIT`, `BIF`, `MOV_VEC`, `NOT_VEC` |
 | `arm-vector-max-reduce` | `UMAXV` |
 | `arm-vector-minmax` | `SMAX_VEC`, `UMAX_VEC`, `UMIN_VEC` |
 | `arm-vector-move` | `MOVI` |
@@ -102,7 +102,7 @@ such as `sail_hl_arm_5fSMULL_5fVEC128E8`, in
 | `arm-vector-saturating-narrow` | `SQSHRUN`, `SQSHRUN2`, `SQRSHRUN`, `SQRSHRUN2` |
 | `arm-vector-shift-insert` | `SLI_VEC`, `SRI_VEC` |
 | `arm-vector-shift-narrow` | `SHRN`, `SHRN2`, `RSHRN`, `RSHRN2` |
-| `arm-vector-table` | `TBL`, `TBL2`, `TBL3` |
+| `arm-vector-table` | `TBL`, `TBL2`, `TBL3`, `TBL4` |
 | `arm-vector-trn` | `TRN1`, `TRN2` |
 | `arm-vector-umov` | `UMOV` |
 | `arm-vector-uzp` | `UZP1`, `UZP2` |
@@ -121,10 +121,10 @@ them as the decoder does:
 
 - `arm_TBL`, `arm_LD3` and `arm_ST3` are defined only for one list shape
   (`[Rn]`, `[Rt1;Rt2;Rt3]`).
-- `arm_TBL2`, `arm_TBL3`, `arm_LDP3`, `arm_STP3`, `arm_LDP4`, `arm_STP4`, `arm_LD2`, `arm_ST2`,
-  `arm_LD3` and `arm_ST3` take independent register components; the
-  encodings use consecutive registers modulo 32, and so do the
-  statements.
+- `arm_TBL2`, `arm_TBL3`, `arm_TBL4`, `arm_LDP3`, `arm_STP3`, `arm_LDP4`,
+  `arm_STP4`, `arm_LD2`, `arm_ST2`, `arm_LD3` and `arm_ST3` take
+  independent register components; the encodings use consecutive
+  registers modulo 32, and so do the statements.
 - `arm_LDR`, `arm_STR`, `arm_LDP` and `arm_STP` serve several GPR, SIMD
   and structure encodings, each a separate form.
 
@@ -187,15 +187,16 @@ safety guard and compares through `sail_hl_without_events`.
 
 ## SIMD profiles
 
-- **U**: D64 with E8, E16, E32 and Q128 with E8 to E64: ABS, ADD, SUB,
-  CMGT, CMHI, CMGE, CMEQ, CMLE (zero), USHL, TRN1, TRN2, ZIP1, ZIP2 and
-  the shifts below. **U3** omits E64: MUL, MLA, MLS, SMAX, UMAX, UMIN,
-  URHADD. Most D64 results clear the upper half of the Q register.
+- **U**: D64 with E8, E16, E32 and Q128 with E8 to E64: ABS, NEG, ADD,
+  SUB, ADDP, CMGT, CMHI, CMGE, CMEQ, CMTST, CMLE (zero), USHL, TRN1, TRN2,
+  ZIP1, ZIP2 and the shifts below. **U3** omits E64: MUL, MLA, MLS, SMAX,
+  UMAX, UMIN, URHADD. Most D64 results clear the upper half of the Q
+  register.
 - **REV, CNT**: REV32 at Q128 with E8 and E16, REV64 at Q128 with E8 to
   E32; CNT at D64 and Q128.
-- **BITS**: AND, BIC, ORR, EOR, BIT, BIF and MOV at D64 and Q128 without
-  lanes. BIC_VEC also has a modified-immediate form with 16-bit lanes
-  shifted by 0 or 8, and ORR_VEC one with 32-bit lanes and shift 0.
+- **BITS**: AND, BIC, ORR, EOR, BIT, BIF, MOV and NOT at D64 and Q128
+  without lanes. BIC_VEC also has a modified-immediate form with 16-bit
+  lanes shifted by 0 or 8, and ORR_VEC one with 32-bit lanes and shift 0.
 - **DUP**: D64 and Q128, E8 to E64, except E64 at D64. DUP_ELEM selects
   any lane of a Q128 source; DUP_ELEM_SCALAR writes one lane as a
   scalar; DUP_GEN takes the low bits of a general register.
@@ -243,8 +244,9 @@ safety guard and compares through `sail_hl_without_events`.
   in the HOL decoder.
 - **PERMUTE**: TRN1, TRN2, ZIP1, ZIP2 at U; UZP1 and UZP2 at Q128 only,
   E8 to E64.
-- **TABLE**: TBL, TBL2 and TBL3 at D64 and Q128 with one, two or three
-  consecutive Q128 table registers; an out-of-range index gives zero.
+- **TABLE**: TBL, TBL2, TBL3 and TBL4 at D64 and Q128 with one, two,
+  three or four consecutive Q128 table registers; an out-of-range index
+  gives zero.
 - **POLY**: PMUL with E8 at D64 and Q128; PMULL and PMULL2 with E8 or E64
   sources and a Q128 result, under `FEAT_PMULL`.
 - **CRYPTO**: Q128. AESE, AESD, AESMC, AESIMC; SHA256H, SHA256H2,

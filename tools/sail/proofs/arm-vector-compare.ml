@@ -1,4 +1,4 @@
-(* Execution agreement for the five public vector comparison names.
+(* Execution agreement for the six public vector comparison names.
    All seven geometries, signed/unsigned lane values, vector31 and overlap
    cases are included. Source signed interpretation and all-ones/zero masks
    come from actual source/helper bodies, not replacement model templates.
@@ -55,12 +55,13 @@ let SAIL_HL_ARM_VECTOR_COMPARE_VALUE_TAC =
 let SAIL_HL_ARM_VECTOR_COMPARE_TAC definition =
   REPEAT GEN_TAC THEN
   REWRITE_TAC[definition; arm_CMGT_VEC; arm_CMHI_VEC; arm_CMGE_VEC;
-    arm_CMEQ_VEC; arm_CMLE_VEC_ZERO; assign; LET_DEF; LET_END_DEF; FST; SND;
-    NUM_OF_INT_OF_NUM; QREG'; DREG; READ_ZEROTOP_64; WRITE_ZEROTOP_64;
+    arm_CMEQ_VEC; arm_CMTST_VEC; arm_CMLE_VEC_ZERO; assign; LET_DEF;
+    LET_END_DEF; FST; SND; NUM_OF_INT_OF_NUM; QREG'; DREG;
+    READ_ZEROTOP_64; WRITE_ZEROTOP_64;
     SAIL_HL_ARM_VECTOR_COMPARE_JOIN5; SAIL_HL_ARM_VECTOR_COMPARE_JOIN4;
     SAIL_HL_ARM_INSERT_IF;
     simd16; simd8; simd4; simd2; masking; word_ugt; word_igt; word_ile;
-    relational2; irelational2; INT_GT; INT_GE; GT; GE; INT_OF_NUM_LT;
+    word_tst; relational2; irelational2; INT_GT; INT_GE; GT; GE; INT_OF_NUM_LT;
     IVAL_WORD_0;
     SAIL_HL_ARM_VECTOR_COMPARE_ONES8; SAIL_HL_ARM_VECTOR_COMPARE_ONES16;
     SAIL_HL_ARM_VECTOR_COMPARE_ONES32; SAIL_HL_ARM_VECTOR_COMPARE_ONES64;
@@ -120,6 +121,13 @@ let SAIL_HL_ARM_VECTOR_COMPARE_CLAIMS = map
   "CMEQ_VEC",128,16,sail_hl_arm_5fCMEQ_5fVEC128E16;
   "CMEQ_VEC",128,32,sail_hl_arm_5fCMEQ_5fVEC128E32;
   "CMEQ_VEC",128,64,sail_hl_arm_5fCMEQ_5fVEC128E64;
+  "CMTST_VEC",64,8,sail_hl_arm_5fCMTST_5fVEC64E8;
+  "CMTST_VEC",64,16,sail_hl_arm_5fCMTST_5fVEC64E16;
+  "CMTST_VEC",64,32,sail_hl_arm_5fCMTST_5fVEC64E32;
+  "CMTST_VEC",128,8,sail_hl_arm_5fCMTST_5fVEC128E8;
+  "CMTST_VEC",128,16,sail_hl_arm_5fCMTST_5fVEC128E16;
+  "CMTST_VEC",128,32,sail_hl_arm_5fCMTST_5fVEC128E32;
+  "CMTST_VEC",128,64,sail_hl_arm_5fCMTST_5fVEC128E64;
   "CMLE_VEC_ZERO",64,8,sail_hl_arm_5fCMLE_5fVEC_5fZERO64E8;
   "CMLE_VEC_ZERO",64,16,sail_hl_arm_5fCMLE_5fVEC_5fZERO64E16;
   "CMLE_VEC_ZERO",64,32,sail_hl_arm_5fCMLE_5fVEC_5fZERO64E32;

@@ -358,6 +358,7 @@ let vector_binary family operations source args =
 
 (* Whole-vector logical operations at widths 64/128. Fixed enum/inversion
    choices distinguish register forms; MOV repeats n in an ORR entry call.
+   NOT calls its own unary body, with width/8 byte lanes.
    Immediate BIC/ORR receive an already expanded full-vector mask. *)
 let vector_logical =
   List.concat_map (fun width ->
@@ -382,30 +383,41 @@ let vector_logical =
      bitop "BIT" "VBIT"; bitop "BIF" "VBIF";
      entry "vector-logical" (root "MOV_VEC" "REG") (gprs ["d"; "n"])
        (call (root "ORR_VEC" "REG") [id "d"; id "n"; id "n"]);
+     entry "vector-logical" (root "NOT_VEC" "REG") (gprs ["d"; "n"])
+       (call "execute_aarch64_instrs_vector_arithmetic_unary_not"
+         [unsigned "d"; number width; number (width / 8); number 8; unsigned "n"]);
      immediate "BIC"; immediate "ORR"]
   ) [64; 128]
 
 (* Per-lane wrapping ADD/SUB over the common geometries. The final boolean
-   selects subtraction; widths and lane count are literal source arguments. *)
+   selects subtraction; widths and lane count are literal source arguments.
+   ADDP calls the pairwise body, which adds adjacent lanes of the
+   concatenation of m and n, over the same geometries. *)
 let vector_addsub =
   vector_binary "vector-addsub" ["ADD_VEC"; "SUB_VEC"]
     "execute_aarch64_instrs_vector_arithmetic_binary_uniform_add_wrapping_single_sisd"
     (fun operation width element ->
       lane_arguments width element @
-      [unsigned "m"; unsigned "n"; boolean (operation = "SUB_VEC")])
+      [unsigned "m"; unsigned "n"; boolean (operation = "SUB_VEC")]) @
+  vector_binary "vector-addsub" ["ADDP_VEC"]
+    "execute_aarch64_instrs_vector_arithmetic_binary_uniform_add_wrapping_pair"
+    (fun _ width element -> lane_arguments width element @ [unsigned "m"; unsigned "n"])
 
-(* ABS uses the shared vector negate/absolute-value body with negation false.
+(* ABS and NEG use the shared vector negate/absolute-value body; the final
+   boolean selects negation, false for ABS and true for NEG.
    Source/destination fields stay symbolic over every common geometry. *)
 let vector_abs =
-  vector_forms vector_geometries "vector-abs" "ABS_VEC" (gprs ["d"; "n"])
-    "execute_aarch64_instrs_vector_arithmetic_unary_diff_neg_int_sisd"
-    (fun width element -> lane_arguments width element @ [unsigned "n"; boolean false])
+  List.concat_map (fun (operation, negate) ->
+    vector_forms vector_geometries "vector-abs" operation (gprs ["d"; "n"])
+      "execute_aarch64_instrs_vector_arithmetic_unary_diff_neg_int_sisd"
+      (fun width element -> lane_arguments width element @ [unsigned "n"; boolean negate])
+  ) ["ABS_VEC", false; "NEG_VEC", true]
 
 (* Signed greater-than/greater-or-equal and unsigned higher-than compare two
    vectors; the row fixes equality and unsigned selectors. CMEQ (register)
-   calls the bitwise body that it shares with CMTST, with and_test false
-   selecting lane equality. CMLE-zero uses the separate unary body with
-   CompareOp_LE, not a synthetic zero register. *)
+   and CMTST call the bitwise body that they share: and_test false selects
+   lane equality and true a nonzero lane conjunction. CMLE-zero uses the
+   separate unary body with CompareOp_LE, not a synthetic zero register. *)
 let vector_compare =
   vector_binary "vector-compare" ["CMGT_VEC"; "CMGE_VEC"; "CMHI_VEC"]
     "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_int_sisd"
@@ -413,11 +425,11 @@ let vector_compare =
       [boolean (operation = "CMGE_VEC"); unsigned "d"; number width;
        number (width / element); number element; unsigned "m"; unsigned "n";
        boolean (operation = "CMHI_VEC")]) @
-  vector_binary "vector-compare" ["CMEQ_VEC"]
+  vector_binary "vector-compare" ["CMEQ_VEC"; "CMTST_VEC"]
     "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd"
-    (fun _ width element ->
-      [boolean false; unsigned "d"; number width; number (width / element);
-       number element; unsigned "m"; unsigned "n"]) @
+    (fun operation width element ->
+      [boolean (operation = "CMTST_VEC"); unsigned "d"; number width;
+       number (width / element); number element; unsigned "m"; unsigned "n"]) @
   vector_forms vector_geometries "vector-compare" "CMLE_VEC_ZERO" (gprs ["d"; "n"])
     "execute_aarch64_instrs_vector_arithmetic_unary_cmp_int_bulk_sisd"
     (fun width element ->
@@ -1288,12 +1300,13 @@ let vector_fpbits =
      "FMOV_FtoI", 64, 64, 1; "FMOV_ItoF", 64, 64, 0;
      "FMOV_ItoF", 64, 64, 1]
 
-(* Byte-table lookup reads one, two or three consecutive complete Q128
+(* Byte-table lookup reads one, two, three or four consecutive complete Q128
    registers, with source register wrapping supplied by the upstream body.
    Keep the first table index and every byte index symbolic; out-of-range
    handling is source control flow. D64/Q128 destination widths are both
-   exported. HOL TBL2/TBL3 claims must instantiate the consecutive layout;
-   these entries do not claim agreement for arbitrary independent tables. *)
+   exported. HOL TBL2/TBL3/TBL4 claims must instantiate the consecutive
+   layout; these entries do not claim agreement for arbitrary independent
+   tables. *)
 let vector_table =
   List.concat_map (fun regs ->
     List.map (fun width ->
@@ -1304,7 +1317,7 @@ let vector_table =
           [unsigned "d"; number width; number (width / 8); boolean true;
            unsigned "m"; unsigned "n"; number regs])
     ) [64; 128]
-  ) [1; 2; 3]
+  ) [1; 2; 3; 4]
 
 (* Signed-to-unsigned narrowing saturation uses the actual UnsignedSatQ
    helper and source FPSR.QC update. Low/high result halves have distinct

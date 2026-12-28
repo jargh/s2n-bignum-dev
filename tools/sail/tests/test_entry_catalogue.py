@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check Arm's export requests using Sail's OCaml syntax-tree library.
 
-The fingerprint fixes all 1,572 names, operand types, modes and source
+The fingerprint fixes all 1,597 names, operand types, modes and source
 calls. Independent examples check aliases, field domains, operand order
 and feature/half selectors. All 392 memory forms and the 8
 scalar DUP forms are checked exhaustively. This does not count
@@ -22,7 +22,7 @@ from x86_forms import required_forms
 ROOT = _project.ROOT
 # Changes to operand types, encodings or Sail's AST rendering need a reviewed
 # update of this fingerprint, rather than being accepted silently.
-CATALOGUE_SHA256 = "be7abc860c1d32573255c93166ae6b1ac3b34824b011231e818a7226aa694678"
+CATALOGUE_SHA256 = "615de2f4b3bab153cc54190d3ba9be8319cc3092700b960235aab81ce635c3da"
 MEMORY_FAMILIES = (
     "memory-pair", "memory-three", "memory-four", "memory-lane",
     "memory-structure2", "memory-structure3", "memory-replicate",
@@ -61,7 +61,7 @@ let check_closure requested expected =
     ("incorrect alias closure: " ^ String.concat "," requested)
 
 let audit_catalogue () =
-  require (List.length entries = 1572) "complete Arm catalogue root count changed";
+  require (List.length entries = 1597) "complete Arm catalogue root count changed";
   require (List.length (names entries) =
     List.length (List.sort_uniq String.compare (names entries))) "duplicate Arm root";
   List.iter (fun (entry : Entry.t) ->
@@ -114,7 +114,7 @@ let audit_catalogue () =
     "vector-fpbits", ["arm_FMOV_FtoI32_LO"; "arm_FMOV_FtoI64_LO";
       "arm_FMOV_FtoI64_HI"; "arm_FMOV_ItoF64_LO"; "arm_FMOV_ItoF64_HI"]
   ];
-  Printf.printf "AUDIT\t1572 roots\t9 alias cases\t%d family bundles\n"
+  Printf.printf "AUDIT\t1597 roots\t9 alias cases\t%d family bundles\n"
     (List.length Arm.family_roots)
 
 (* Cut identities and value-effect permissions are separate choices. In
@@ -726,7 +726,7 @@ class EntryCatalogueTests(unittest.TestCase):
     def test_catalogue_matches_the_audited_baseline(self):
         rows = sorted(line for line in self.output.splitlines()
                       if line.startswith("ENTRY\t"))
-        self.assertEqual(len(rows), 1572)
+        self.assertEqual(len(rows), 1597)
         fingerprint = hashlib.sha256(("\n".join(rows) + "\n").encode()).hexdigest()
         self.assertEqual(fingerprint, CATALOGUE_SHA256)
 
@@ -755,7 +755,7 @@ class EntryCatalogueTests(unittest.TestCase):
         self.assertEqual(actual, expected)
 
     def test_alias_closure_and_family_bundles(self):
-        self.assertIn("AUDIT\t1572 roots\t9 alias cases\t71 family bundles",
+        self.assertIn("AUDIT\t1597 roots\t9 alias cases\t71 family bundles",
                       self.output)
 
     def test_operand_domains_and_selectors_have_independent_examples(self):

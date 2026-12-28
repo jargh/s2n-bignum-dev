@@ -1,8 +1,9 @@
-(* Exact vector ADD/SUB execution for all fourteen supported geometries.
-   D64E64 is reserved and absent. Vector register31 and every overlap are
-   included. Undefined source locals become observable only after every
-   result bit is initialized through actual Elem_set calls.
-   Decoding and full enabled-AdvSIMD access checks are not refined. *)
+(* Exact vector ADD/SUB and pairwise ADDP execution for all twenty-one
+   supported geometries. D64E64 is reserved and absent. Vector register31
+   and every overlap are included. Undefined source locals become
+   observable only after every result bit is initialized through actual
+   Elem_set calls. Decoding and full enabled-AdvSIMD access checks are not
+   refined. *)
 needs "tools/sail/proofs/report.ml";;
 loadt "tools/sail/_build/arm-vector-addsub.ml";;
 
@@ -25,9 +26,10 @@ let SAIL_HL_ARM_VECTOR_ADDSUB_VALUE_TAC =
 
 let SAIL_HL_ARM_VECTOR_ADDSUB_TAC definition =
   REPEAT GEN_TAC THEN
-  REWRITE_TAC[definition; arm_ADD_VEC; arm_SUB_VEC; assign;
+  REWRITE_TAC[definition; arm_ADD_VEC; arm_SUB_VEC; arm_ADDP_VEC; assign;
     LET_DEF; LET_END_DEF; FST; SND; NUM_OF_INT_OF_NUM; QREG'; DREG;
-    READ_ZEROTOP_64; WRITE_ZEROTOP_64; simd16; simd8; simd4; simd2] THEN
+    READ_ZEROTOP_64; WRITE_ZEROTOP_64; simd16; simd8; simd4; simd2;
+    usimd8; usimd4; usimd2] THEN
   CONV_TAC(DEPTH_CONV DIMINDEX_CONV) THEN
   CONV_TAC WORD_REDUCE_CONV THEN CONV_TAC NUM_REDUCE_CONV THEN
   CONV_TAC(DEPTH_CONV WORD_SIMPLE_SUBWORD_CONV) THEN
@@ -65,6 +67,13 @@ let SAIL_HL_ARM_VECTOR_ADDSUB_CLAIMS = map
   "SUB_VEC",128,16,sail_hl_arm_5fSUB_5fVEC128E16;
   "SUB_VEC",128,32,sail_hl_arm_5fSUB_5fVEC128E32;
   "SUB_VEC",128,64,sail_hl_arm_5fSUB_5fVEC128E64;
+  "ADDP_VEC",64,8,sail_hl_arm_5fADDP_5fVEC64E8;
+  "ADDP_VEC",64,16,sail_hl_arm_5fADDP_5fVEC64E16;
+  "ADDP_VEC",64,32,sail_hl_arm_5fADDP_5fVEC64E32;
+  "ADDP_VEC",128,8,sail_hl_arm_5fADDP_5fVEC128E8;
+  "ADDP_VEC",128,16,sail_hl_arm_5fADDP_5fVEC128E16;
+  "ADDP_VEC",128,32,sail_hl_arm_5fADDP_5fVEC128E32;
+  "ADDP_VEC",128,64,sail_hl_arm_5fADDP_5fVEC128E64;
 ];;
 check_axioms ();;
 print_endline "SAIL_HOL_LIGHT_ARM_VECTOR_ADDSUB_PROOFS_OK";;

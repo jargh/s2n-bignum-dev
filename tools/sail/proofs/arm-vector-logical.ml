@@ -3,7 +3,7 @@
    Q64 operations clear bits64..127; all32 vector fields, including31 and
    every operand/destination overlap, are quantified. Immediate roots take
    arbitrary predecoded masks, not a proved AdvSIMDExpandImm decoder.
-   The eighteen claims compare complete initial/final state relations. *)
+   The twenty claims compare complete initial/final state relations. *)
 needs "tools/sail/proofs/report.ml";;
 loadt "tools/sail/_build/arm-vector-logical.ml";;
 
@@ -48,12 +48,41 @@ let SAIL_HL_ARM_VECTOR_LOGICAL_NORM definitions =
   REWRITE_TAC[WORD_AND_SYM; WORD_OR_SYM; WORD_XOR_SYM] THEN
   CONV_TAC WORD_REDUCE_CONV;;
 
+(* The source NOT body inverts the byte lanes one at a time through
+   Elem_set. Compare the written values bit by bit, as the per-lane vector
+   suites do, rather than as whole words. *)
+let SAIL_HL_ARM_VECTOR_NOT_VALUE_TAC =
+  W(fun (_, goal) ->
+    let is_write term =
+      let head, arguments = strip_comb term in
+      is_const head && fst(dest_const head) = "write" &&
+      length arguments = 3 in
+    let _, source = strip_comb(find_term is_write (lhand goal)) in
+    let _, target = strip_comb(find_term is_write (rand goal)) in
+    SUBGOAL_THEN (mk_eq(el 1 source,el 1 target))
+      (fun theorem -> REWRITE_TAC[theorem; EQ_SYM_EQ]) THEN
+    REWRITE_TAC[WORD_EQ_BITS_ALT; BIT_WORD_INSERT; BIT_WORD_SUBWORD;
+      BIT_WORD_ZX; BIT_WORD_NOT; BIT_WORD_0] THEN
+    CONV_TAC(DEPTH_CONV DIMINDEX_CONV) THEN
+    CONV_TAC NUM_REDUCE_CONV THEN CONV_TAC EXPAND_CASES_CONV THEN
+    CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[]);;
+
+let SAIL_HL_ARM_VECTOR_NOT_TAC definition =
+  REWRITE_TAC[definition; arm_NOT_VEC; assign; LET_DEF; LET_END_DEF;
+    FST; SND; NUM_OF_INT_OF_NUM; QREG'; DREG;
+    READ_ZEROTOP_64; WRITE_ZEROTOP_64] THEN
+  CONV_TAC(DEPTH_CONV DIMINDEX_CONV) THEN
+  CONV_TAC WORD_REDUCE_CONV THEN CONV_TAC NUM_REDUCE_CONV THEN
+  CONV_TAC(DEPTH_CONV WORD_SIMPLE_SUBWORD_CONV) THEN
+  REWRITE_TAC[EQ_SYM_EQ] THEN
+  SAIL_HL_ARM_VECTOR_NOT_VALUE_TAC;;
+
 (* The table assembles handwritten proof claims only. Generated instruction
    definitions are consumed unchanged from the typed Sail backend. *)
 let SAIL_HL_ARM_VECTOR_LOGICAL_CLAIM immediate instruction width definition =
   let _, body = strip_forall (concl definition) in
   let source = fst(dest_const(fst(strip_comb(lhand body)))) in
-  let unary = instruction = "MOV_VEC" in
+  let unary = mem instruction ["MOV_VEC"; "NOT_VEC"] in
   let fields = if immediate then "d" else if unary then "d n" else "d n m" in
   let quantifiers = "!" ^ fields ^ ":5 word. " ^
     (if immediate then Printf.sprintf "!imm:%d word. " width else "") ^
@@ -65,8 +94,9 @@ let SAIL_HL_ARM_VECTOR_LOGICAL_CLAIM immediate instruction width definition =
           string_of_int width) in
   let statement = parse_term(quantifiers ^ source ^ " " ^ source_arguments ^
     " s t <=> arm_" ^ instruction ^ " " ^ target_arguments ^ " s t") in
-  let theorem = prove(statement,
-    REPEAT GEN_TAC THEN SAIL_HL_ARM_VECTOR_LOGICAL_NORM [definition]) in
+  let theorem = prove(statement, REPEAT GEN_TAC THEN
+    (if instruction = "NOT_VEC" then SAIL_HL_ARM_VECTOR_NOT_TAC definition
+     else SAIL_HL_ARM_VECTOR_LOGICAL_NORM [definition])) in
   let name = Printf.sprintf "SAIL_HL_ARM_%s%d_%s_EQ"
     instruction width (if immediate then "IMM" else "REG") in
   sail_hl_report (name, theorem);
@@ -89,6 +119,8 @@ let SAIL_HL_ARM_VECTOR_LOGICAL_REGISTER_CLAIMS = map
   "BIF",128,sail_hl_arm_5fBIF128_5fREG;
   "MOV_VEC",64,sail_hl_arm_5fMOV_5fVEC64_5fREG;
   "MOV_VEC",128,sail_hl_arm_5fMOV_5fVEC128_5fREG;
+  "NOT_VEC",64,sail_hl_arm_5fNOT_5fVEC64_5fREG;
+  "NOT_VEC",128,sail_hl_arm_5fNOT_5fVEC128_5fREG;
 ];;
 
 let SAIL_HL_ARM_VECTOR_LOGICAL_IMMEDIATE_CLAIMS = map

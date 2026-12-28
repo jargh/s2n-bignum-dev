@@ -207,7 +207,7 @@ ARM_FAMILIES = {
                 for form, width in (("E8", 3), ("E16", 4), ("E32", 5))}},
     },
     "vector-table": {
-        "instructions": ("TBL", "TBL2", "TBL3"),
+        "instructions": ("TBL", "TBL2", "TBL3", "TBL4"),
         "root_prefix": "arm_",
         "required_widths": (64, 128),
         "required_forms": ("complete-byte-indices-consecutive-q-tables",),
@@ -529,7 +529,8 @@ ARM_FAMILIES = {
     },
     "vector-logical": {
         "instructions": (
-            "AND_VEC", "BIC_VEC", "ORR_VEC", "EOR_VEC", "BIT", "BIF", "MOV_VEC"),
+            "AND_VEC", "BIC_VEC", "ORR_VEC", "EOR_VEC", "BIT", "BIF", "MOV_VEC",
+            "NOT_VEC"),
         "root_prefix": "arm_",
         "required_widths": (64, 128),
         "required_forms": ("REG",),
@@ -540,13 +541,14 @@ ARM_FAMILIES = {
             name: {
                 str(width) + "_" + form: (
                     ("5 word", f"{width} word") if form == "IMM" else
-                    ("5 word", "5 word") if name == "MOV_VEC" else
+                    ("5 word", "5 word") if name in ("MOV_VEC", "NOT_VEC") else
                     ("5 word", "5 word", "5 word"))
                 for width in (64, 128)
                 for form in (
                     ("REG", "IMM") if name in ("BIC_VEC", "ORR_VEC") else ("REG",))
             } for name in (
-                "AND_VEC", "BIC_VEC", "ORR_VEC", "EOR_VEC", "BIT", "BIF", "MOV_VEC")},
+                "AND_VEC", "BIC_VEC", "ORR_VEC", "EOR_VEC", "BIT", "BIF", "MOV_VEC",
+                "NOT_VEC")},
     },
     "vector-multiply-long": {
         "instructions": ("SMULL_VEC", "SMULL2_VEC", "UMULL_VEC", "UMULL2_VEC"),
@@ -603,7 +605,7 @@ ARM_FAMILIES = {
                   for width in (64, 128)}},
     },
     "vector-addsub": {
-        "instructions": ("ADD_VEC", "SUB_VEC"),
+        "instructions": ("ADD_VEC", "SUB_VEC", "ADDP_VEC"),
         "root_prefix": "arm_",
         "required_widths": (64, 128),
         "required_forms": ARM_VECTOR_ELEMENT_FORMS,
@@ -672,7 +674,8 @@ ARM_FAMILIES = {
     },
     "vector-compare": {
         "instructions": (
-            "CMGT_VEC", "CMHI_VEC", "CMGE_VEC", "CMEQ_VEC", "CMLE_VEC_ZERO"),
+            "CMGT_VEC", "CMHI_VEC", "CMGE_VEC", "CMEQ_VEC", "CMTST_VEC",
+            "CMLE_VEC_ZERO"),
         "root_prefix": "arm_",
         "required_widths": (64, 128),
         "required_forms": ARM_VECTOR_ELEMENT_FORMS,
@@ -688,7 +691,8 @@ ARM_FAMILIES = {
                 for width in (64, 128) for element in ARM_VECTOR_ELEMENT_FORMS
                 if width == 128 or element != "E64"}
             for instruction in (
-                "CMGT_VEC", "CMHI_VEC", "CMGE_VEC", "CMEQ_VEC", "CMLE_VEC_ZERO")},
+                "CMGT_VEC", "CMHI_VEC", "CMGE_VEC", "CMEQ_VEC", "CMTST_VEC",
+                "CMLE_VEC_ZERO")},
     },
     "vector-multiply": {
         "instructions": ("MUL_VEC", "MLA_VEC", "MLS_VEC"),
@@ -803,7 +807,7 @@ ARM_FAMILIES = {
             "SHA512SU0": {"128": ("5 word", "5 word")}},
     },
     "vector-abs": {
-        "instructions": ("ABS_VEC",),
+        "instructions": ("ABS_VEC", "NEG_VEC"),
         "root_prefix": "arm_",
         "required_widths": (64, 128),
         "required_forms": ARM_VECTOR_ELEMENT_FORMS,

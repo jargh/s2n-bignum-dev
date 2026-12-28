@@ -3280,6 +3280,188 @@ let sail_hl_arm_5fCMLE_5fVEC_5fZERO64E8 = new_definition
     (let v779 = (write (DREG (num_of_int (v4:int))) (v773:64 word) v775) in
     (v779 = t)))))))))))))`;;
 
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "IsZero declaration", "src/prelude.sail:160" *)
+(* Sail source "IsZero", "src/prelude.sail:161" *)
+(* Sail source "Ones declaration", "src/prelude.sail:154" *)
+(* Sail source "Ones", "src/prelude.sail:155" *)
+(* Sail source "Zeros declaration", "src/prelude.sail:157" *)
+(* Sail source "Zeros", "src/prelude.sail:158" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd declaration", "src/instrs64.sail:7302" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd", "src/instrs64.sail:7306" *)
+(* Sail source "sail_ones declaration", "sail/lib/vector.sail:394" *)
+(* Sail source "sail_ones", "sail/lib/vector.sail:396" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_CMTST_VEC128E16(d : bitvector(5), n : bitvector(5), m : bitvector(5)) = execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd(true, unsigned(d), 128, 8, 16, unsigned(m), unsigned(n))|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m.
+*)
+let sail_hl_arm_5fCMTST_5fVEC128E16 = new_definition
+ `sail_hl_arm_5fCMTST_5fVEC128E16 (v0:5 word) (v1:5 word) (v2:5 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v10 = ((& (val (v2:5 word))):int) in
+    (let v12 = ((& (val (v1:5 word))):int) in
+    (let (v20,v21) = (sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f12 (T:bool) (v5:int) (v10:int) (v12:int) s s) in
+    (v21 = t)))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "IsZero declaration", "src/prelude.sail:160" *)
+(* Sail source "IsZero", "src/prelude.sail:161" *)
+(* Sail source "Ones declaration", "src/prelude.sail:154" *)
+(* Sail source "Ones", "src/prelude.sail:155" *)
+(* Sail source "Zeros declaration", "src/prelude.sail:157" *)
+(* Sail source "Zeros", "src/prelude.sail:158" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd declaration", "src/instrs64.sail:7302" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd", "src/instrs64.sail:7306" *)
+(* Sail source "sail_ones declaration", "sail/lib/vector.sail:394" *)
+(* Sail source "sail_ones", "sail/lib/vector.sail:396" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_CMTST_VEC128E32(d : bitvector(5), n : bitvector(5), m : bitvector(5)) = execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd(true, unsigned(d), 128, 4, 32, unsigned(m), unsigned(n))|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m.
+*)
+let sail_hl_arm_5fCMTST_5fVEC128E32 = new_definition
+ `sail_hl_arm_5fCMTST_5fVEC128E32 (v0:5 word) (v1:5 word) (v2:5 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v10 = ((& (val (v2:5 word))):int) in
+    (let v12 = ((& (val (v1:5 word))):int) in
+    (let (v20,v21) = (sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f17 (T:bool) (v5:int) (v10:int) (v12:int) s s) in
+    (v21 = t)))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "IsZero declaration", "src/prelude.sail:160" *)
+(* Sail source "IsZero", "src/prelude.sail:161" *)
+(* Sail source "Ones declaration", "src/prelude.sail:154" *)
+(* Sail source "Ones", "src/prelude.sail:155" *)
+(* Sail source "Zeros declaration", "src/prelude.sail:157" *)
+(* Sail source "Zeros", "src/prelude.sail:158" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd declaration", "src/instrs64.sail:7302" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd", "src/instrs64.sail:7306" *)
+(* Sail source "sail_ones declaration", "sail/lib/vector.sail:394" *)
+(* Sail source "sail_ones", "sail/lib/vector.sail:396" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_CMTST_VEC128E64(d : bitvector(5), n : bitvector(5), m : bitvector(5)) = execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd(true, unsigned(d), 128, 2, 64, unsigned(m), unsigned(n))|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m.
+*)
+let sail_hl_arm_5fCMTST_5fVEC128E64 = new_definition
+ `sail_hl_arm_5fCMTST_5fVEC128E64 (v0:5 word) (v1:5 word) (v2:5 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v10 = ((& (val (v2:5 word))):int) in
+    (let v12 = ((& (val (v1:5 word))):int) in
+    (let (v20,v21) = (sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f20 (T:bool) (v5:int) (v10:int) (v12:int) s s) in
+    (v21 = t)))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "IsZero declaration", "src/prelude.sail:160" *)
+(* Sail source "IsZero", "src/prelude.sail:161" *)
+(* Sail source "Ones declaration", "src/prelude.sail:154" *)
+(* Sail source "Ones", "src/prelude.sail:155" *)
+(* Sail source "Zeros declaration", "src/prelude.sail:157" *)
+(* Sail source "Zeros", "src/prelude.sail:158" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd declaration", "src/instrs64.sail:7302" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd", "src/instrs64.sail:7306" *)
+(* Sail source "sail_ones declaration", "sail/lib/vector.sail:394" *)
+(* Sail source "sail_ones", "sail/lib/vector.sail:396" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_CMTST_VEC128E8(d : bitvector(5), n : bitvector(5), m : bitvector(5)) = execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd(true, unsigned(d), 128, 16, 8, unsigned(m), unsigned(n))|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m.
+*)
+let sail_hl_arm_5fCMTST_5fVEC128E8 = new_definition
+ `sail_hl_arm_5fCMTST_5fVEC128E8 (v0:5 word) (v1:5 word) (v2:5 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v10 = ((& (val (v2:5 word))):int) in
+    (let v12 = ((& (val (v1:5 word))):int) in
+    (let (v20,v21) = (sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f37 (T:bool) (v5:int) (v10:int) (v12:int) s s) in
+    (v21 = t)))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "IsZero declaration", "src/prelude.sail:160" *)
+(* Sail source "IsZero", "src/prelude.sail:161" *)
+(* Sail source "Ones declaration", "src/prelude.sail:154" *)
+(* Sail source "Ones", "src/prelude.sail:155" *)
+(* Sail source "Zeros declaration", "src/prelude.sail:157" *)
+(* Sail source "Zeros", "src/prelude.sail:158" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd declaration", "src/instrs64.sail:7302" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd", "src/instrs64.sail:7306" *)
+(* Sail source "sail_ones declaration", "sail/lib/vector.sail:394" *)
+(* Sail source "sail_ones", "sail/lib/vector.sail:396" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_CMTST_VEC64E16(d : bitvector(5), n : bitvector(5), m : bitvector(5)) = execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd(true, unsigned(d), 64, 4, 16, unsigned(m), unsigned(n))|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m.
+*)
+let sail_hl_arm_5fCMTST_5fVEC64E16 = new_definition
+ `sail_hl_arm_5fCMTST_5fVEC64E16 (v0:5 word) (v1:5 word) (v2:5 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v10 = ((& (val (v2:5 word))):int) in
+    (let v12 = ((& (val (v1:5 word))):int) in
+    (let (v20,v21) = (sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f42 (T:bool) (v5:int) (v10:int) (v12:int) s s) in
+    (v21 = t)))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "IsZero declaration", "src/prelude.sail:160" *)
+(* Sail source "IsZero", "src/prelude.sail:161" *)
+(* Sail source "Ones declaration", "src/prelude.sail:154" *)
+(* Sail source "Ones", "src/prelude.sail:155" *)
+(* Sail source "Zeros declaration", "src/prelude.sail:157" *)
+(* Sail source "Zeros", "src/prelude.sail:158" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd declaration", "src/instrs64.sail:7302" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd", "src/instrs64.sail:7306" *)
+(* Sail source "sail_ones declaration", "sail/lib/vector.sail:394" *)
+(* Sail source "sail_ones", "sail/lib/vector.sail:396" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_CMTST_VEC64E32(d : bitvector(5), n : bitvector(5), m : bitvector(5)) = execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd(true, unsigned(d), 64, 2, 32, unsigned(m), unsigned(n))|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m.
+*)
+let sail_hl_arm_5fCMTST_5fVEC64E32 = new_definition
+ `sail_hl_arm_5fCMTST_5fVEC64E32 (v0:5 word) (v1:5 word) (v2:5 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v10 = ((& (val (v2:5 word))):int) in
+    (let v12 = ((& (val (v1:5 word))):int) in
+    (let (v20,v21) = (sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f45 (T:bool) (v5:int) (v10:int) (v12:int) s s) in
+    (v21 = t)))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "IsZero declaration", "src/prelude.sail:160" *)
+(* Sail source "IsZero", "src/prelude.sail:161" *)
+(* Sail source "Ones declaration", "src/prelude.sail:154" *)
+(* Sail source "Ones", "src/prelude.sail:155" *)
+(* Sail source "Zeros declaration", "src/prelude.sail:157" *)
+(* Sail source "Zeros", "src/prelude.sail:158" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd declaration", "src/instrs64.sail:7302" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd", "src/instrs64.sail:7306" *)
+(* Sail source "sail_ones declaration", "sail/lib/vector.sail:394" *)
+(* Sail source "sail_ones", "sail/lib/vector.sail:396" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_CMTST_VEC64E8(d : bitvector(5), n : bitvector(5), m : bitvector(5)) = execute_aarch64_instrs_vector_arithmetic_binary_uniform_cmp_bitwise_sisd(true, unsigned(d), 64, 8, 8, unsigned(m), unsigned(n))|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m.
+*)
+let sail_hl_arm_5fCMTST_5fVEC64E8 = new_definition
+ `sail_hl_arm_5fCMTST_5fVEC64E8 (v0:5 word) (v1:5 word) (v2:5 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v10 = ((& (val (v2:5 word))):int) in
+    (let v12 = ((& (val (v1:5 word))):int) in
+    (let (v20,v21) = (sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f54 (T:bool) (v5:int) (v10:int) (v12:int) s s) in
+    (v21 = t)))))`;;
+
 (* Rebind each root's OCaml name to a theorem that the kernel derives
    from its definition, with the shared definitions above unfolded and
    numerals reduced. Proofs that use the name get this theorem; the
@@ -3459,3 +3641,38 @@ let sail_hl_arm_5fCMLE_5fVEC_5fZERO64E8 = CONV_RULE
 GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
 CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
 (REWRITE_RULE [sail_hl_shared_arm_2dvector_2dcompare_asl_5fInt_5f55; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f54; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f53; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f52; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f51; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f50; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f49; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f48; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f47; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f46; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f45; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f44; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f43; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f42; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f41; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f40; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f39; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f38; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f37; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f36; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f35; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f34; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f33; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f32; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f31; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f30; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f29; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f28; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f27; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f26; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f25; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f24; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f23; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f22; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f21; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f20; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f19; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f18; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f17; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f16; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f12; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dcompare_Ones_5f4; sail_hl_shared_arm_2dvector_2dcompare_sail_5fones_5f3; sail_hl_shared_arm_2dvector_2dcompare_Zeros_5f2; sail_hl_shared_arm_2dvector_2dcompare_IsZero_5f1; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f0] sail_hl_arm_5fCMLE_5fVEC_5fZERO64E8);;
+let sail_hl_arm_5fCMTST_5fVEC128E16 = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dcompare_asl_5fInt_5f55; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f54; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f53; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f52; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f51; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f50; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f49; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f48; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f47; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f46; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f45; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f44; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f43; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f42; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f41; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f40; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f39; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f38; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f37; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f36; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f35; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f34; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f33; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f32; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f31; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f30; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f29; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f28; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f27; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f26; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f25; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f24; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f23; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f22; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f21; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f20; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f19; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f18; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f17; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f16; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f12; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dcompare_Ones_5f4; sail_hl_shared_arm_2dvector_2dcompare_sail_5fones_5f3; sail_hl_shared_arm_2dvector_2dcompare_Zeros_5f2; sail_hl_shared_arm_2dvector_2dcompare_IsZero_5f1; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f0] sail_hl_arm_5fCMTST_5fVEC128E16);;
+let sail_hl_arm_5fCMTST_5fVEC128E32 = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dcompare_asl_5fInt_5f55; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f54; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f53; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f52; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f51; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f50; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f49; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f48; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f47; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f46; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f45; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f44; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f43; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f42; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f41; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f40; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f39; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f38; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f37; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f36; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f35; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f34; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f33; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f32; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f31; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f30; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f29; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f28; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f27; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f26; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f25; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f24; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f23; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f22; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f21; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f20; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f19; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f18; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f17; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f16; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f12; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dcompare_Ones_5f4; sail_hl_shared_arm_2dvector_2dcompare_sail_5fones_5f3; sail_hl_shared_arm_2dvector_2dcompare_Zeros_5f2; sail_hl_shared_arm_2dvector_2dcompare_IsZero_5f1; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f0] sail_hl_arm_5fCMTST_5fVEC128E32);;
+let sail_hl_arm_5fCMTST_5fVEC128E64 = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dcompare_asl_5fInt_5f55; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f54; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f53; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f52; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f51; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f50; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f49; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f48; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f47; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f46; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f45; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f44; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f43; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f42; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f41; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f40; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f39; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f38; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f37; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f36; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f35; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f34; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f33; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f32; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f31; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f30; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f29; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f28; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f27; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f26; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f25; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f24; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f23; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f22; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f21; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f20; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f19; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f18; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f17; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f16; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f12; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dcompare_Ones_5f4; sail_hl_shared_arm_2dvector_2dcompare_sail_5fones_5f3; sail_hl_shared_arm_2dvector_2dcompare_Zeros_5f2; sail_hl_shared_arm_2dvector_2dcompare_IsZero_5f1; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f0] sail_hl_arm_5fCMTST_5fVEC128E64);;
+let sail_hl_arm_5fCMTST_5fVEC128E8 = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dcompare_asl_5fInt_5f55; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f54; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f53; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f52; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f51; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f50; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f49; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f48; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f47; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f46; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f45; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f44; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f43; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f42; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f41; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f40; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f39; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f38; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f37; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f36; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f35; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f34; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f33; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f32; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f31; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f30; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f29; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f28; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f27; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f26; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f25; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f24; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f23; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f22; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f21; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f20; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f19; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f18; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f17; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f16; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f12; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dcompare_Ones_5f4; sail_hl_shared_arm_2dvector_2dcompare_sail_5fones_5f3; sail_hl_shared_arm_2dvector_2dcompare_Zeros_5f2; sail_hl_shared_arm_2dvector_2dcompare_IsZero_5f1; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f0] sail_hl_arm_5fCMTST_5fVEC128E8);;
+let sail_hl_arm_5fCMTST_5fVEC64E16 = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dcompare_asl_5fInt_5f55; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f54; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f53; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f52; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f51; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f50; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f49; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f48; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f47; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f46; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f45; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f44; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f43; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f42; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f41; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f40; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f39; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f38; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f37; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f36; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f35; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f34; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f33; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f32; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f31; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f30; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f29; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f28; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f27; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f26; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f25; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f24; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f23; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f22; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f21; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f20; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f19; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f18; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f17; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f16; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f12; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dcompare_Ones_5f4; sail_hl_shared_arm_2dvector_2dcompare_sail_5fones_5f3; sail_hl_shared_arm_2dvector_2dcompare_Zeros_5f2; sail_hl_shared_arm_2dvector_2dcompare_IsZero_5f1; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f0] sail_hl_arm_5fCMTST_5fVEC64E16);;
+let sail_hl_arm_5fCMTST_5fVEC64E32 = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dcompare_asl_5fInt_5f55; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f54; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f53; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f52; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f51; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f50; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f49; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f48; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f47; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f46; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f45; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f44; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f43; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f42; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f41; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f40; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f39; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f38; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f37; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f36; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f35; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f34; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f33; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f32; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f31; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f30; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f29; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f28; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f27; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f26; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f25; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f24; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f23; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f22; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f21; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f20; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f19; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f18; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f17; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f16; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f12; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dcompare_Ones_5f4; sail_hl_shared_arm_2dvector_2dcompare_sail_5fones_5f3; sail_hl_shared_arm_2dvector_2dcompare_Zeros_5f2; sail_hl_shared_arm_2dvector_2dcompare_IsZero_5f1; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f0] sail_hl_arm_5fCMTST_5fVEC64E32);;
+let sail_hl_arm_5fCMTST_5fVEC64E8 = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dcompare_asl_5fInt_5f55; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f54; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f53; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f52; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f51; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f50; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f49; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f48; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f47; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f46; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f45; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f44; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f43; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f42; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f41; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f40; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f39; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f38; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f37; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f36; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f35; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f34; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f33; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f32; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f31; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f30; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f29; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f28; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f27; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f26; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f25; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f24; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f23; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f22; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f21; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f20; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f19; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f18; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f17; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f16; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dcompare_execute_5faarch64_5finstrs_5fvector_5farithmetic_5fbinary_5funiform_5fcmp_5fbitwise_5fsisd_5f12; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dcompare_Ones_5f4; sail_hl_shared_arm_2dvector_2dcompare_sail_5fones_5f3; sail_hl_shared_arm_2dvector_2dcompare_Zeros_5f2; sail_hl_shared_arm_2dvector_2dcompare_IsZero_5f1; sail_hl_shared_arm_2dvector_2dcompare_Elem_5fread_5f0] sail_hl_arm_5fCMTST_5fVEC64E8);;
