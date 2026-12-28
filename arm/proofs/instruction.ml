@@ -716,6 +716,62 @@ let arm_ADD_VEC = define
             else simd8 word_add n m in
           (Rd := word_zx d:(128)word) s`;;
 
+(*** ADDP (vector): the pairwise sums of the lanes of the concatenation    ***)
+(*** Rm:Rn, so the lower half of the result has the sums of adjacent lanes ***)
+(*** of Rn and the upper half those of Rm.                                 ***)
+let arm_ADDP_VEC = define
+ `arm_ADDP_VEC Rd Rn Rm esize datasize =
+    \s. let n:(128)word = read Rn (s:armstate) in
+        let m:(128)word = read Rm (s:armstate) in
+        if datasize = 128 then
+          let pn:(64)word =
+            if esize = 64 then
+              word_add (word_subword n (0,64)) (word_subword n (64,64))
+            else if esize = 32 then
+              usimd2 (\x. word_add (word_subword x (0,32):(32)word)
+                                   (word_subword x (32,32))) n
+            else if esize = 16 then
+              usimd4 (\x. word_add (word_subword x (0,16):(16)word)
+                                   (word_subword x (16,16))) n
+            else
+              usimd8 (\x. word_add (word_subword x (0,8):(8)word)
+                                   (word_subword x (8,8))) n
+          and pm:(64)word =
+            if esize = 64 then
+              word_add (word_subword m (0,64)) (word_subword m (64,64))
+            else if esize = 32 then
+              usimd2 (\x. word_add (word_subword x (0,32):(32)word)
+                                   (word_subword x (32,32))) m
+            else if esize = 16 then
+              usimd4 (\x. word_add (word_subword x (0,16):(16)word)
+                                   (word_subword x (16,16))) m
+            else
+              usimd8 (\x. word_add (word_subword x (0,8):(8)word)
+                                   (word_subword x (8,8))) m in
+          (Rd := (word_join pm pn:(128)word)) s
+        else
+          let n:(64)word = word_subword n (0,64)
+          and m:(64)word = word_subword m (0,64) in
+          let pn:(32)word =
+            if esize = 32 then
+              word_add (word_subword n (0,32)) (word_subword n (32,32))
+            else if esize = 16 then
+              usimd2 (\x. word_add (word_subword x (0,16):(16)word)
+                                   (word_subword x (16,16))) n
+            else
+              usimd4 (\x. word_add (word_subword x (0,8):(8)word)
+                                   (word_subword x (8,8))) n
+          and pm:(32)word =
+            if esize = 32 then
+              word_add (word_subword m (0,32)) (word_subword m (32,32))
+            else if esize = 16 then
+              usimd2 (\x. word_add (word_subword x (0,16):(16)word)
+                                   (word_subword x (16,16))) m
+            else
+              usimd4 (\x. word_add (word_subword x (0,8):(8)word)
+                                   (word_subword x (8,8))) m in
+          (Rd := (word_zx (word_join pm pn:(64)word):(128)word)) s`;;
+
 let arm_ABS_VEC = define
  `arm_ABS_VEC Rd Rn esize datasize =
     \s. let n = read Rn (s:armstate) in
@@ -1019,6 +1075,30 @@ let arm_CMHI_VEC = define
             else simd8 (masking word_ugt) n m in
           (Rd := word_zx d:(128)word) s`;;
 
+let word_tst = new_definition
+ `(word_tst:N word->N word->bool) x y = ~(word_and x y = word 0)`;;
+
+let arm_CMTST_VEC = define
+ `arm_CMTST_VEC Rd Rn Rm esize datasize =
+    \s:armstate.
+        let n = read Rn s in
+        let m = read Rm s in
+        if datasize = 128 then
+          let d:(128)word =
+            if esize = 64 then simd2 (masking word_tst) n m
+            else if esize = 32 then simd4 (masking word_tst) n m
+            else if esize = 16 then simd8 (masking word_tst) n m
+            else simd16 (masking word_tst) n m in
+          (Rd := d) s
+        else
+          let n:(64)word = word_subword n (0,64) in
+          let m:(64)word = word_subword m (0,64) in
+          let d:(64)word =
+            if esize = 32 then simd2 (masking word_tst) n m
+            else if esize = 16 then simd4 (masking word_tst) n m
+            else simd8 (masking word_tst) n m in
+          (Rd := word_zx d:(128)word) s`;;
+
 let arm_CMGE_VEC = define
  `arm_CMGE_VEC Rd Rn Rm esize datasize =
     \s:armstate.
@@ -1188,6 +1268,34 @@ let arm_EOR_VEC = define
           (Rd := d) s
         else
           let d:(64)word = word_subword (word_xor m n) (0,64) in
+          (Rd := word_zx d:(128)word) s`;;
+
+let arm_NEG_VEC = define
+ `arm_NEG_VEC Rd Rn esize datasize =
+    \s. let n = read Rn (s:armstate) in
+        if datasize = 128 then
+          let d:(128)word =
+            if esize = 64 then usimd2 word_neg n
+            else if esize = 32 then usimd4 word_neg n
+            else if esize = 16 then usimd8 word_neg n
+            else usimd16 word_neg n in
+          (Rd := d) s
+        else
+          let n:(64)word = word_subword n (0,64) in
+          let d:(64)word =
+            if esize = 32 then usimd2 word_neg n
+            else if esize = 16 then usimd4 word_neg n
+            else usimd8 word_neg n in
+          (Rd := word_zx d:(128)word) s`;;
+
+let arm_NOT_VEC = define
+ `arm_NOT_VEC Rd Rn datasize =
+    \s. let n = read Rn s in
+        if datasize = 128 then
+          let d:(128)word = word_not n in
+          (Rd := d) s
+        else
+          let d:(64)word = word_subword (word_not n) (0,64) in
           (Rd := word_zx d:(128)word) s`;;
 
 let arm_EXT = define
@@ -2973,6 +3081,24 @@ let arm_TBL3 = define
              usimd8 (\x. word_subword table (8 * val x,8):byte) (word_zx m:int64) in
           (Rd := word_zx d:(128)word) s`;;
 
+let arm_TBL4 = define
+ `arm_TBL4 Rd Rn1 Rn2 Rn3 Rn4 Rm datasize =
+    \s:armstate.
+        let n1:int128 = read Rn1 s in
+        let n2:int128 = read Rn2 s in
+        let n3:int128 = read Rn3 s in
+        let n4:int128 = read Rn4 s in
+        let table:(512)word =
+          word_join (word_join n4 n3:(256)word) (word_join n2 n1:(256)word) in
+        let m = read Rm s in
+        if datasize = 128 then
+          let d = usimd16 (\x. word_subword table (8 * val x,8):byte) m in
+          (Rd := d) s
+        else
+          let d =
+             usimd8 (\x. word_subword table (8 * val x,8):byte) (word_zx m:int64) in
+          (Rd := word_zx d:(128)word) s`;;
+
 (* ------------------------------------------------------------------------- *)
 (* Load and store instructions.                                              *)
 (* ------------------------------------------------------------------------- *)
@@ -4139,11 +4265,14 @@ let EXPAND_SIMD_RULE =
   CONV_RULE (DEPTH_CONV DIMINDEX_CONV) o REWRITE_RULE all_simd_rules;;
 
 let arm_ADD_VEC_ALT =    EXPAND_SIMD_RULE arm_ADD_VEC;;
+let arm_ADDP_VEC_ALT =   EXPAND_SIMD_RULE arm_ADDP_VEC;;
 let arm_ABS_VEC_ALT =    EXPAND_SIMD_RULE arm_ABS_VEC;;
 let arm_CMEQ_VEC_ALT =   EXPAND_SIMD_RULE arm_CMEQ_VEC;;
 let arm_CMGE_VEC_ALT =   EXPAND_SIMD_RULE arm_CMGE_VEC;;
 let arm_CMGT_VEC_ALT =   EXPAND_SIMD_RULE arm_CMGT_VEC;;
 let arm_CMHI_VEC_ALT =   EXPAND_SIMD_RULE arm_CMHI_VEC;;
+let arm_CMTST_VEC_ALT =
+  REWRITE_RULE[word_tst] (EXPAND_SIMD_RULE arm_CMTST_VEC);;
 let arm_CMLE_VEC_ZERO_ALT = EXPAND_SIMD_RULE arm_CMLE_VEC_ZERO;;
 let arm_CNT_ALT =        EXPAND_SIMD_RULE arm_CNT;;
 let arm_DUP_ELEM_ALT =   EXPAND_SIMD_RULE arm_DUP_ELEM;;
@@ -4151,6 +4280,7 @@ let arm_DUP_GEN_ALT =    EXPAND_SIMD_RULE arm_DUP_GEN;;
 let arm_MLS_VEC_ALT =    EXPAND_SIMD_RULE arm_MLS_VEC;;
 let arm_MLA_VEC_ALT =    EXPAND_SIMD_RULE arm_MLA_VEC;;
 let arm_MUL_VEC_ALT =    EXPAND_SIMD_RULE arm_MUL_VEC;;
+let arm_NEG_VEC_ALT =    EXPAND_SIMD_RULE arm_NEG_VEC;;
 let arm_PMUL_VEC_ALT =   EXPAND_SIMD_RULE arm_PMUL_VEC;;
 let arm_PMULL_VEC_ALT =  EXPAND_SIMD_RULE arm_PMULL_VEC;;
 let arm_PMULL2_VEC_ALT = EXPAND_SIMD_RULE arm_PMULL2_VEC;;
@@ -4190,6 +4320,7 @@ let arm_SUB_VEC_ALT =    EXPAND_SIMD_RULE arm_SUB_VEC;;
 let arm_TBL_ALT =        EXPAND_SIMD_RULE arm_TBL;;
 let arm_TBL2_ALT =       EXPAND_SIMD_RULE arm_TBL2;;
 let arm_TBL3_ALT =       EXPAND_SIMD_RULE arm_TBL3;;
+let arm_TBL4_ALT =       EXPAND_SIMD_RULE arm_TBL4;;
 let arm_TRN1_ALT =       EXPAND_SIMD_RULE arm_TRN1;;
 let arm_TRN2_ALT =       EXPAND_SIMD_RULE arm_TRN2;;
 let arm_UADDLP_ALT =     EXPAND_SIMD_RULE arm_UADDLP;;
@@ -4328,12 +4459,12 @@ let arm_ST3_ALT = end_itlist CONJ
 let ARM_OPERATION_CLAUSES =
   map (CONV_RULE(TOP_DEPTH_CONV let_CONV) o SPEC_ALL)
     (*** Alphabetically sorted, new alphabet appears in the next line ***)
-      [arm_ADC; arm_ADCS_ALT; arm_ADD; arm_ADD_VEC_ALT; arm_ADDV_ALT; arm_ABS_VEC_ALT; arm_ADDS_ALT; arm_ADR;
+      [arm_ADC; arm_ADCS_ALT; arm_ADD; arm_ADD_VEC_ALT; arm_ADDP_VEC_ALT; arm_ADDV_ALT; arm_ABS_VEC_ALT; arm_ADDS_ALT; arm_ADR;
        arm_ADRP; arm_AND; arm_AND_VEC; arm_ANDS; arm_ASR; arm_ASRV;
        arm_B; arm_BCAX; arm_BFM; arm_BIC; arm_BIC_VEC; arm_BICS; arm_BIF; arm_BIT;
        arm_BL; arm_BL_ABSOLUTE; arm_Bcond;
        arm_CBNZ_ALT; arm_CBZ_ALT; arm_CCMN; arm_CCMP; arm_CLZ;
-       arm_CMEQ_VEC_ALT; arm_CMGE_VEC_ALT; arm_CMGT_VEC_ALT; arm_CMHI_VEC_ALT; arm_CMLE_VEC_ZERO_ALT; arm_CNT_ALT;
+       arm_CMEQ_VEC_ALT; arm_CMGE_VEC_ALT; arm_CMGT_VEC_ALT; arm_CMHI_VEC_ALT; arm_CMLE_VEC_ZERO_ALT; arm_CMTST_VEC_ALT; arm_CNT_ALT;
        arm_CSEL; arm_CSINC; arm_CSINV; arm_CSNEG;
        arm_DUP_ELEM_ALT; arm_DUP_ELEM_SCALAR; arm_DUP_GEN_ALT;
        arm_EON; arm_EOR; arm_EOR_VEC; arm_EOR3; arm_EXT; arm_EXTR;
@@ -4345,7 +4476,7 @@ let ARM_OPERATION_CLAUSES =
        arm_MOVI; arm_MOVK_ALT; arm_MOVN; arm_MOVZ; arm_MSUB;
        arm_MUL_VEC_ALT;
        arm_BTI;
-       arm_NOP;
+       arm_NEG_VEC_ALT; arm_NOP; arm_NOT_VEC;
        arm_ORN; arm_ORR; arm_ORR_VEC;
        arm_PMUL_VEC_ALT;
        arm_PMULL_VEC_ALT; arm_PMULL2_VEC_ALT;
@@ -4368,7 +4499,7 @@ let ARM_OPERATION_CLAUSES =
        arm_SQSHRUN_ALT; arm_SQSHRUN2_ALT;
        arm_SSUBL_ALT; arm_SSUBL2_ALT; arm_SSUBW_ALT; arm_SSUBW2_ALT;
        arm_SUB; arm_SUB_VEC_ALT; arm_SUBS_ALT;
-       arm_TBL_ALT; arm_TBL2_ALT; arm_TBL3_ALT; arm_TBNZ_ALT; arm_TBZ_ALT;
+       arm_TBL_ALT; arm_TBL2_ALT; arm_TBL3_ALT; arm_TBL4_ALT; arm_TBNZ_ALT; arm_TBZ_ALT;
        arm_TRN1_ALT; arm_TRN2_ALT;
        arm_UADALP_ALT; arm_UADDLP_ALT; arm_UADDLV_ALT; arm_UMAX_VEC_ALT; arm_UMAXV_ALT; arm_UBFM; arm_UMOV; arm_UMADDL;
        arm_UMLAL_VEC_ALT; arm_UMLAL2_VEC_ALT;

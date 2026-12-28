@@ -684,6 +684,14 @@ let decode = new_definition `!w:int32. decode w =
       SOME ((if u then arm_SUB_VEC else arm_ADD_VEC)
             (QREG' Rd) (QREG' Rn) (QREG' Rm) esize datasize)
 
+  | [0:1; q; 0b001110:6; size:2; 1:1; Rm:5; 0b101111:6; Rn:5; Rd:5] ->
+    // ADDP (vector)
+    if size = (word 0b11:(2)word) /\ ~q then NONE // "UNDEFINED"
+    else
+      let esize = 8 * (2 EXP (val size)) in
+      let datasize = if q then 128 else 64 in
+      SOME (arm_ADDP_VEC (QREG' Rd) (QREG' Rn) (QREG' Rm) esize datasize)
+
   | [0:1; q; 0b101110:6; size:2; 1:1; Rm:5; 0b010001:6; Rn:5; Rd:5] ->
     // USHL (vector, per-element variable shift)
     if size = (word 0b11:(2)word) /\ ~q then NONE
@@ -728,6 +736,13 @@ let decode = new_definition `!w:int32. decode w =
     let datasize = if q then 128 else 64 in
     SOME (arm_CMGE_VEC (QREG' Rd) (QREG' Rn) (QREG' Rm) esize datasize)
 
+  | [0:1; q; 0b001110:6; size:2; 1:1; Rm:5; 0b100011:6; Rn:5; Rd:5] ->
+    // CMTST (vector)
+    if size = word 0b11 /\ ~q then NONE else
+    let esize = 8 * 2 EXP val size in
+    let datasize = if q then 128 else 64 in
+    SOME (arm_CMTST_VEC (QREG' Rd) (QREG' Rn) (QREG' Rm) esize datasize)
+
   | [0:1; q; 0b101110:6; size:2; 1:1; Rm:5; 0b011011:6; Rn:5; Rd:5] ->
     // UMIN (vector)
     if size = word 0b11 then NONE else
@@ -738,6 +753,10 @@ let decode = new_definition `!w:int32. decode w =
   | [0:1; q; 0b101110001:9; Rm:5; 0b000111:6; Rn:5; Rd:5] ->
     // EOR
     SOME (arm_EOR_VEC (QREG' Rd) (QREG' Rn) (QREG' Rm) (if q then 128 else 64))
+
+  | [0:1; q; 0b10111000100000010110:20; Rn:5; Rd:5] ->
+    // NOT (vector), also known as MVN
+    SOME (arm_NOT_VEC (QREG' Rd) (QREG' Rn) (if q then 128 else 64))
 
   | [0:1; q; 0b101110101:9; Rm:5; 0b000111:6; Rn:5; Rd:5] ->
     // BIT
@@ -1008,6 +1027,14 @@ let decode = new_definition `!w:int32. decode w =
       let esize = 8 * (2 EXP (val size)) in
       let datasize = if q then 128 else 64 in
       SOME (arm_ABS_VEC (QREG' Rd) (QREG' Rn) esize datasize)
+
+  | [0:1; q; 0b101110:6; size:2; 0b100000101110:12; Rn:5; Rd:5] ->
+    // NEG (vector)
+    if size = word 0b11 /\ ~q then NONE // "UNDEFINED" - 64-bit only with Q=1
+    else
+      let esize = 8 * (2 EXP (val size)) in
+      let datasize = if q then 128 else 64 in
+      SOME (arm_NEG_VEC (QREG' Rd) (QREG' Rn) esize datasize)
 
   | [0:1; q; 0b001111:6; sz:2; L:1; M:1; R:4; 0b1000:4; H:1; 0:1; Rn:5; Rd:5] ->
     // MUL (by element)
@@ -1601,6 +1628,15 @@ let decode = new_definition `!w:int32. decode w =
     SOME(arm_TBL3 (QREG' Rd) (QREG' Rn)
                   (QREG' (word_add Rn (word 1:(5)word)))
                   (QREG' (word_add Rn (word 2:(5)word)))
+                  (QREG' Rm) datasize)
+
+  | [0:1; q; 0b001110000:9; Rm:5; 0b011000:6; Rn:5; Rd:5] ->
+    // TBL (4-register table, len = 3)
+    let datasize = if q then 128 else 64 in
+    SOME(arm_TBL4 (QREG' Rd) (QREG' Rn)
+                  (QREG' (word_add Rn (word 1:(5)word)))
+                  (QREG' (word_add Rn (word 2:(5)word)))
+                  (QREG' (word_add Rn (word 3:(5)word)))
                   (QREG' Rm) datasize)
 
   | [0b11001110000:11; Rm:5; 0:1; Ra:5; Rn:5; Rd:5] ->

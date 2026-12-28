@@ -174,8 +174,14 @@ let iclasses =
   (*** ADD ***)
   "0x001110xx1xxxxx100001xxxxxxxxxx";
 
+  (*** ADDP (vector) ***)
+  "0x001110xx1xxxxx101111xxxxxxxxxx";
+
   (*** ABS ***)
   "0x001110xx100000101110xxxxxxxxxx";
+
+  (*** NEG (vector) ***)
+  "0x101110xx100000101110xxxxxxxxxx";
 
   (*** AND ***)
   "0x001110001xxxxx000111xxxxxxxxxx";
@@ -201,6 +207,9 @@ let iclasses =
   (*** CMHI, vector ***)
   "0x101110xx1xxxxx001101xxxxxxxxxx";
 
+  (*** CMTST, vector ***)
+  "0x001110xx1xxxxx100011xxxxxxxxxx";
+
   (*** CMGE, vector ***)
   "0x001110xx1xxxxx001111xxxxxxxxxx";
 
@@ -223,6 +232,9 @@ let iclasses =
 
   (*** EOR ***)
   "0x101110001xxxxx000111xxxxxxxxxx";
+
+  (*** NOT (vector), also known as MVN ***)
+  "0x10111000100000010110xxxxxxxxxx";
 
   (*** EXT ***)
   "01101110000xxxxx0xxxx0xxxxxxxxxx"; (* q=1, 128 bits *)
@@ -505,6 +517,9 @@ let iclasses =
 
   (*** TBL3 (3-register table, len = 2) ***)
   "0x001110000xxxxx010000xxxxxxxxxx";
+
+  (*** TBL4 (4-register table, len = 3) ***)
+  "0x001110000xxxxx011000xxxxxxxxxx";
 
   (*** TRN1 and TRN2 ***)
   "0x001110xx0xxxxx0x1010xxxxxxxxxx";
