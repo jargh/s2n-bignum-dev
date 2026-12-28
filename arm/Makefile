@@ -542,9 +542,10 @@ P384_SCALARMULBASE_PROOF_UTILS = proofs/utils/p384_scalarmulbase_common.ml \
 P521_SCALARMULBASE_PROOF_UTILS = proofs/utils/p521_scalarmulbase_common.ml \
                                  ../common/p521_signed_comb.ml
 
-# The P-521 hybrid scalar multiplication p521_jscalarmul_alt uses the
-# proofs in arm/proofs/utils/p521_hybrid_kp.ml, which loads the proofs of
-# the shared local routines in arm/proofs/utils/p521_hybrid_common.ml.
+# The P-521 hybrid scalar multiplications p521_jscalarmul_alt and
+# p521_jscalarmuldouble_VARIABLE_TIME_alt share the proofs in
+# arm/proofs/utils/p521_hybrid_kp.ml, which loads the proofs of the
+# shared local routines in arm/proofs/utils/p521_hybrid_common.ml.
 P521_HYBRID_COMMON_PROOF_UTILS = proofs/utils/p521_hybrid_common.ml
 P521_HYBRID_KP_PROOF_UTILS = proofs/utils/p521_hybrid_kp.ml \
                              $(P521_HYBRID_COMMON_PROOF_UTILS)
@@ -662,7 +663,9 @@ p521/p521_jscalarmuldouble_VARIABLE_TIME.native: \
     p521/p521_jadd.native p521/p521_jdouble.native p521/p521_jmixadd.native \
     p521/bignum_inv_p521.native p521/bignum_mod_n521_9.native
 p521/p521_jscalarmuldouble_VARIABLE_TIME_alt.native: \
-    p521/bignum_mod_n521_9.native p521/bignum_inv_p521.native
+    $(P521_HYBRID_KP_PROOF_UTILS) p521/p521_jscalarmulbase_alt.native \
+    p521/p521_jadd_alt.native p521/bignum_mod_n521_9.native \
+    p521/bignum_mul_p521_alt.native p521/bignum_sqr_p521_alt.native
 sm2/sm2_montjscalarmul.native: sm2/sm2_montjadd.native sm2/sm2_montjdouble.native
 sm2/sm2_montjscalarmul_alt.native: sm2/sm2_montjadd_alt.native sm2/sm2_montjdouble_alt.native
 
@@ -675,13 +678,13 @@ p384/p384_jscalarmuldouble_VARIABLE_TIME.native: $(P384_DMUL_UTILS)
 p384/p384_montjscalarmuldouble_VARIABLE_TIME.native: $(P384_DMUL_UTILS)
 p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: $(P384_DMUL_UTILS)
 
-# The P-521 double scalar multiplications share the proofs in
+# The P-521 double scalar multiplication
+# p521_jscalarmuldouble_VARIABLE_TIME uses the proofs in
 # arm/proofs/utils/p521_scalarmuldouble_common.ml and
 # common/p521_scalarmuldouble.ml, which loads common/p521_signed_comb.ml.
 P521_DMUL_UTILS = proofs/utils/p521_scalarmuldouble_common.ml \
                   ../common/p521_scalarmuldouble.ml ../common/p521_signed_comb.ml
 p521/p521_jscalarmuldouble_VARIABLE_TIME.native: $(P521_DMUL_UTILS)
-p521/p521_jscalarmuldouble_VARIABLE_TIME_alt.native: $(P521_DMUL_UTILS)
 
 # The P-521 _alt point operations and scalar multiplications, which work in
 # radix 2^58 internally, share the proofs in arm/proofs/utils/p521_radix58.ml.
