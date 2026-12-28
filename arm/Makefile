@@ -541,6 +541,14 @@ P384_SCALARMULBASE_PROOF_UTILS = proofs/utils/p384_scalarmulbase_common.ml \
 # mathematics in common/p521_signed_comb.ml.
 P521_SCALARMULBASE_PROOF_UTILS = proofs/utils/p521_scalarmulbase_common.ml \
                                  ../common/p521_signed_comb.ml
+
+# The P-521 hybrid scalar multiplication p521_jscalarmul_alt uses the
+# proofs in arm/proofs/utils/p521_hybrid_kp.ml, which loads the proofs of
+# the shared local routines in arm/proofs/utils/p521_hybrid_common.ml.
+P521_HYBRID_COMMON_PROOF_UTILS = proofs/utils/p521_hybrid_common.ml
+P521_HYBRID_KP_PROOF_UTILS = proofs/utils/p521_hybrid_kp.ml \
+                             $(P521_HYBRID_COMMON_PROOF_UTILS)
+
 # The four-table comb p384_jscalarmulbase_alt uses the files
 # arm/proofs/utils/p384_comb4_*.ml; its mathematics also loads
 # common/p384_signed_comb.ml.
@@ -637,9 +645,7 @@ p521/p521_jdouble.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.nativ
 p521/p521_jscalarmul.native: p521/bignum_mod_n521_9.native p521/p521_jadd.native p521/p521_jdouble.native
 p521/p521_jscalarmulbase.native: $(P521_SCALARMULBASE_PROOF_UTILS) \
     p521/bignum_mod_n521_9.native p521/p521_jdouble.native
-p521/p521_jscalarmul_alt.native: \
-    p521/bignum_mod_n521_9.native p521/bignum_mod_p521_9.native \
-    p521/bignum_inv_p521.native
+p521/p521_jscalarmul_alt.native: $(P521_HYBRID_KP_PROOF_UTILS)
 p521/p521_jscalarmulbase_alt.native: $(P521_SCALARMULBASE_PROOF_UTILS) \
     p521/bignum_mod_n521_9.native
 p521/p521_jscalarmuldouble_VARIABLE_TIME.native: \
