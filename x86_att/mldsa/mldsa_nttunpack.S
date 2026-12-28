@@ -85,7 +85,7 @@
         vmovdqa         %ymm11, (\offset+224)(%rdi)
 .endm
 
-        .balign 4
+        .balign 64
 S2N_BN_SYMBOL(mldsa_nttunpack):
         CFI_START
         _CET_ENDBR

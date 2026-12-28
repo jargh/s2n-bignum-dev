@@ -23,7 +23,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_shr_small)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_shr_small)
         .text
-        .balign 32
+        .balign 64
 
 #define p %rdi
 #define z %rsi

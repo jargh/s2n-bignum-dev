@@ -29,7 +29,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_optsubadd)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_optsubadd)
         .text
-        .balign 32
+        .balign 64
 
 #define k %rdi
 #define z %rsi

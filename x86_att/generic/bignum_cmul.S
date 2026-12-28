@@ -28,7 +28,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_cmul)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_cmul)
         .text
-        .balign 32
+        .balign 64
 
 #define p %rdi
 #define z %rsi

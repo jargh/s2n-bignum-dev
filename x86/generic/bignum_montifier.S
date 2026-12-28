@@ -24,7 +24,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_montifier)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_montifier)
         .text
-        .balign 32
+        .balign 64
 
 #define k rdi
 #define z rsi

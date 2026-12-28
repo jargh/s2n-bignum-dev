@@ -35,7 +35,7 @@
 
 
         .text
-        .balign 32
+        .balign 64
 
 // Size of individual field elements
 

@@ -27,7 +27,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(mldsa_poly_use_hint_32)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(mldsa_poly_use_hint_32)
         .text
-        .balign 4
+        .balign 64
 
 S2N_BN_SYMBOL(mldsa_poly_use_hint_32):
         CFI_START

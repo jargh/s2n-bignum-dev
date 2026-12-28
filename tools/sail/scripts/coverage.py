@@ -328,7 +328,8 @@ ARM_FAMILIES = {
         "profiles_by_instruction": ARM_BRANCH_BASIC_PROFILES,
     },
     "vector-right-shift": {
-        "instructions": ("USHR_VEC", "SSHR_VEC", "SRSHR_VEC", "USRA_VEC"),
+        "instructions": ("USHR_VEC", "SSHR_VEC", "SRSHR_VEC", "USRA_VEC",
+                         "SSRA_VEC"),
         "root_prefix": "arm_",
         "required_widths": (64, 128),
         "required_forms": ARM_VECTOR_ELEMENT_FORMS,
@@ -551,25 +552,20 @@ ARM_FAMILIES = {
         "instructions": ("SMULL_VEC", "SMULL2_VEC", "UMULL_VEC", "UMULL2_VEC"),
         "root_prefix": "arm_",
         "required_widths": (128,),
-        "required_forms": ARM_VECTOR_WIDENING_FORMS,
-        "forms_by_instruction": {
-            instruction: (*ARM_VECTOR_WIDENING_FORMS,
-                          *ARM_VECTOR_WIDENING_INDEXED_FORMS)
-            for instruction in ("UMULL_VEC", "UMULL2_VEC")},
+        "required_forms": (
+            *ARM_VECTOR_WIDENING_FORMS, *ARM_VECTOR_WIDENING_INDEXED_FORMS),
         "form_root_suffixes": {
             form: form for form in
             (*ARM_VECTOR_WIDENING_FORMS, *ARM_VECTOR_WIDENING_INDEXED_FORMS)},
         "separate_form_exports": True,
         "signatures": {
-            instruction: {
+            "*": {
                 "128" + form: (
                     ("5 word", "5 word", "4 word", "2 word") if form.startswith("E16_")
                     else ("5 word", "5 word", "5 word", "1 word") if form.startswith("E32_")
                     else ("5 word", "5 word", "5 word"))
-                for form in (
-                    (*ARM_VECTOR_WIDENING_FORMS, *ARM_VECTOR_WIDENING_INDEXED_FORMS)
-                    if instruction.startswith("U") else ARM_VECTOR_WIDENING_FORMS)
-            } for instruction in ("SMULL_VEC", "SMULL2_VEC", "UMULL_VEC", "UMULL2_VEC")},
+                for form in
+                (*ARM_VECTOR_WIDENING_FORMS, *ARM_VECTOR_WIDENING_INDEXED_FORMS)}},
     },
     "vector-multiply-accumulate-long": {
         "instructions": ARM_VECTOR_WIDENING_ACCUMULATES,
@@ -675,7 +671,8 @@ ARM_FAMILIES = {
                 for form in ARM_VECTOR_WIDENING_FORMS}},
     },
     "vector-compare": {
-        "instructions": ("CMGT_VEC", "CMHI_VEC", "CMGE_VEC", "CMLE_VEC_ZERO"),
+        "instructions": (
+            "CMGT_VEC", "CMHI_VEC", "CMGE_VEC", "CMEQ_VEC", "CMLE_VEC_ZERO"),
         "root_prefix": "arm_",
         "required_widths": (64, 128),
         "required_forms": ARM_VECTOR_ELEMENT_FORMS,
@@ -690,7 +687,8 @@ ARM_FAMILIES = {
                     else ("5 word", "5 word", "5 word"))
                 for width in (64, 128) for element in ARM_VECTOR_ELEMENT_FORMS
                 if width == 128 or element != "E64"}
-            for instruction in ("CMGT_VEC", "CMHI_VEC", "CMGE_VEC", "CMLE_VEC_ZERO")},
+            for instruction in (
+                "CMGT_VEC", "CMHI_VEC", "CMGE_VEC", "CMEQ_VEC", "CMLE_VEC_ZERO")},
     },
     "vector-multiply": {
         "instructions": ("MUL_VEC", "MLA_VEC", "MLS_VEC"),

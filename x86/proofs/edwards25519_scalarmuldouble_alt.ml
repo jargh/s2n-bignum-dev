@@ -8,7 +8,7 @@
 (* ========================================================================= *)
 
 needs "x86/proofs/base.ml";;
-needs "x86/proofs/bignum_inv_p25519.ml";;
+needs "x86/proofs/bignum_inv_p25519_alt.ml";;
 needs "common/ecencoding.ml";;
 
 needs "EC/edwards25519.ml";;
@@ -9948,9 +9948,9 @@ let LOCAL_MODINV_TAC =
   (edwards25519_scalarmuldouble_alt_tmc',
    EDWARDS25519_SCALARMULDOUBLE_ALT_EXEC,
    0x1962,
-   (GEN_REWRITE_CONV RAND_CONV [bignum_inv_p25519_tmc] THENC TRIM_LIST_CONV)
-   `TRIM_LIST (17,18) bignum_inv_p25519_tmc`,
-   CORE_INV_P25519_CORRECT)
+   (GEN_REWRITE_CONV RAND_CONV [bignum_inv_p25519_alt_tmc] THENC TRIM_LIST_CONV)
+   `TRIM_LIST (17,18) bignum_inv_p25519_alt_tmc`,
+   CORE_INV_P25519_ALT_CORRECT)
   [`read RDI s`; `read RSI s`;
    `read (memory :> bytes(read RSI s,8 * 4)) s`;
    `pc + 0x1962`; `word_add stackpointer (word 200):int64`];;
@@ -12086,8 +12086,8 @@ let LOCAL_MODINV_SAFETY_TAC (assump_name:string) (n:int) =
         (edwards25519_scalarmuldouble_alt_tmc',
          EDWARDS25519_SCALARMULDOUBLE_ALT_EXEC,
          0x1962,
-        (GEN_REWRITE_CONV RAND_CONV [bignum_inv_p25519_tmc] THENC TRIM_LIST_CONV)
-        `TRIM_LIST (17,18) bignum_inv_p25519_tmc`,
+        (GEN_REWRITE_CONV RAND_CONV [bignum_inv_p25519_alt_tmc] THENC TRIM_LIST_CONV)
+        `TRIM_LIST (17,18) bignum_inv_p25519_alt_tmc`,
         safety_th)
         [`e:(uarch_event)list`; `read RDI s`; `read RSI s`;
         `pc + 0x1962`; `word_add stackpointer (word 200):int64`] n
@@ -12345,7 +12345,7 @@ let EDWARDS25519_SCALARMULDOUBLE_ALT_SAFE = time prove
 
   (* Prepare the safety theorem of subroutine to be used! This is necessary to
      keep introduction of metavariable in the right order. *)
-  ASSUME_CALLEE_SAFETY_TAILED_TAC CORE_INV_P25519_SAFE "H_INV" THEN
+  ASSUME_CALLEE_SAFETY_TAILED_TAC CORE_INV_P25519_ALT_SAFE "H_INV" THEN
   ASSUME_CALLEE_SAFETY_TAILED_TAC LOCAL_EPDOUBLE_SAFE "H_EPDOUBLE" THEN
   ASSUME_CALLEE_SAFETY_TAILED_TAC LOCAL_PDOUBLE_SAFE "H_PDOUBLE" THEN
   ASSUME_CALLEE_SAFETY_TAILED_TAC LOCAL_EPADD_SAFE "H_EPADD" THEN

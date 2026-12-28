@@ -19,6 +19,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_sqr_p384)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_sqr_p384)
         .text
+        .balign 64
 
 S2N_BN_SYMBOL(bignum_sqr_p384):
         CFI_START
@@ -50,19 +51,19 @@ S2N_BN_SYMBOL(bignum_sqr_p384):
 //
 // The product is then reduced using the special form of p_384. Since
 // p_384 = 2^384 - c where c = 2^128 + 2^96 - 2^32 + 1, we have
-// 2^384 == c (mod p_384), and h * c = h + 2^128 * h + 2^64 * s - s, where
-// s = 2^32 * h is a 7-word value formed with shl, shld and shr. The first
-// fold computes r1 = l + h * c + 2^384 < 2^513 as e + l + h + 2^128 * h +
-// 2^384 where e = 2^64 * s - s; the extra 2^384, congruent to c, makes the
-// part g of r1 above 2^384 at least 1 (and at most c + 1). The second fold
-// adds g * c, formed in the same way, to the low 384 bits of r1, giving r
-// with c <= r < 2^384 + 2^259 and r == x + c (mod p_384). The fully reduced
-// result is then r - 2^384 if r >= 2^384 and r - c otherwise, a
-// subtraction of c masked by bit 384 of r, with no comparison with p_384
-// needed. This works for any inputs < 2^384, whether or not they are
-// reduced mod p_384. The same
-// reduction code is used in bignum_mul_p384, bignum_sqr_p384,
-// bignum_mul_p384_alt and bignum_sqr_p384_alt.
+// 2^384 == c (mod p_384), so a part 2^384 * g of a number above a window
+// of 6 words can be folded into the window as c * g, where
+// c * g = g + 2^128 * g + 2^64 * s - s with s = 2^32 * g formed with shl
+// and shld, for g of 4 words with the top one < 2^32. The first fold
+// takes words 9..11 of the product t = l + 2^384 * h into words 3..8 and
+// adds 2^384, giving r1 == t + c (mod p_384) of 10 words whose part g
+// above 2^384 satisfies 1 <= g < 2^193. The second fold takes g into
+// words 0..5, giving r with c <= r < 2^384 + 2^322 and r == t + c
+// (mod p_384). The fully reduced result is then r - 2^384 if r >= 2^384
+// and r - c otherwise, an addition of p_384 modulo 2^384 masked by bit
+// 384 of r, with no comparison with p_384 needed. This works for any
+// inputs < 2^384, whether or not they are reduced mod p_384. The same
+// reduction code is used in bignum_mul_p384 and bignum_sqr_p384.
 
         movq    (%rsi), %rdx
         mulxq   8(%rsi), %rbx, %rbp
@@ -159,129 +160,117 @@ S2N_BN_SYMBOL(bignum_sqr_p384):
         adcxq   %rax, %r13
         adoxq   %rax, %r13
 
-// Fold 1: form s = 2^32 * h in [%r14;%rsi;%rbp;%rdx;%rcx;%rbx;%rax]
+// Fold 1: with g = [0;%r13;%r12;%r11] (words 9..11 of t) form
+// r1 = t - 2^576 * g + 2^192 * c * g + 2^384, adding c * g and 2^384 into
+// the window [%r10;%r9;%r8;l5;l4;l3] of words 3..8 of t. First add
+// g + 2^128 * g, except for g0 at window word 2 and g3 at window word 3,
+// which go in below, with the top window word part (g3 + carry) in %r14
 
-        movq    %r8, %rax
+        movq    24(%rsp), %rbx
+        movq    32(%rsp), %rcx
+        movq    40(%rsp), %rdx
+        xorl    %ebp, %ebp
+        movl    $1, %esi
+        movq    %rbp, %r14
+        addq    %r11, %rbx
+        adcq    %r12, %rcx
+        adcq    %r13, %rdx
+        adcq    %r12, %r8
+        adcq    %r13, %r9
+        adcq    $0, %r14
+
+// Form s = 2^32 * g = [%rbp;%r13;%r12;%rax], subtract its low word from window
+// word 0, and form the rest of 2^64 * s - s as
+// [%rbp;%r13;%r12;%rax] - [0;%rbp;%r13;%r12] with the borrow, which cannot be
+// negative. Add g0 at window word 2 and, from %rsi, g3 + 1 at window word 3
+// (the 1 being 2^384), then add all this and %r14 to window words 1..5.
+// This gives words 3..9 of r1 in [CF;%r10;%r9;%r8;%rdx;%rcx;%rbx], its words
+// 0..2 being l0, l1 and l2 on the stack.
+
+        movq    %r11, %rax
+        shldq   $32, %r13, %rbp
+        shldq   $32, %r12, %r13
+        shldq   $32, %r11, %r12
         shlq    $32, %rax
-        movq    %r9, %rbx
-        shldq   $32, %r8, %rbx
-        movq    %r10, %rcx
-        shldq   $32, %r9, %rcx
-        movq    %r11, %rdx
-        shldq   $32, %r10, %rdx
-        movq    %r12, %rbp
-        shldq   $32, %r11, %rbp
-        movq    %r13, %rsi
-        shldq   $32, %r12, %rsi
-        movq    %r13, %r14
-        shrq    $32, %r14
-
-// and e = 2^64 * s - s in [%r14;%rsi;%rbp;%rdx;%rcx;%rbx;%rax;%r15]
-
-        xorl    %r15d, %r15d
-        subq    %rax, %r15
-        sbbq    %rbx, %rax
-        sbbq    %rcx, %rbx
-        sbbq    %rdx, %rcx
-        sbbq    %rbp, %rdx
-        sbbq    %rsi, %rbp
-        sbbq    %r14, %rsi
-        sbbq    $0, %r14
-
-// Add l, h, 2^128 * h and 2^384, giving the 9-word r1 = l + c * h + 2^384
-// in [%r8;%r14;%rsi;%rbp;%rdx;%rcx;%rbx;%rax;%r15]
-
-        addq    (%rsp), %r15
-        adcq    8(%rsp), %rax
-        adcq    16(%rsp), %rbx
-        adcq    24(%rsp), %rcx
-        adcq    32(%rsp), %rdx
-        adcq    40(%rsp), %rbp
-        adcq    $1, %rsi
-        adcq    $0, %r14
-        addq    %r8, %r15
-        adcq    %r9, %rax
-        adcq    %r10, %rbx
-        adcq    %r11, %rcx
-        adcq    %r12, %rdx
-        adcq    %r13, %rbp
-        adcq    $0, %rsi
-        adcq    $0, %r14
-        addq    %r8, %rbx
-        adcq    %r9, %rcx
-        adcq    %r10, %rdx
-        adcq    %r11, %rbp
-        adcq    %r12, %rsi
-        adcq    %r13, %r14
-        movl    $0, %r8d
-        adcq    %r8, %r8
-
-// Fold 2: with g = [%r8;%r14;%rsi] (r1 DIV 2^384, from 1 to c + 1), form
-// s' = 2^32 * g in [%r11;%r10;%r9] (the top word g2 is at most 1)
-
-        movq    %rsi, %r9
-        shlq    $32, %r9
-        movq    %r14, %r10
-        shldq   $32, %rsi, %r10
-        movq    %r8, %r11
-        shldq   $32, %r14, %r11
-
-// and e' = 2^64 * s' - s' in [%r11;%r10;%r9;%r12]
-
-        xorl    %r12d, %r12d
-        subq    %r9, %r12
-        sbbq    %r10, %r9
-        sbbq    %r11, %r10
-        sbbq    $0, %r11
-
-// Add g and 2^128 * g, giving g * c in [%r8;%r11;%r10;%r9;%r12]
-
-        addq    %rsi, %r12
-        adcq    %r14, %r9
-        adcq    %r8, %r10
-        adcq    $0, %r11
-        addq    %rsi, %r10
-        adcq    %r14, %r11
-        adcq    $0, %r8
-
-// Add it to r1 MOD 2^384, giving r = r1 MOD 2^384 + g * c, so
-// c <= r < 2^384 + 2^259 and r == x + c (mod p_384),
-// in [%r13;%rbp;%rdx;%rcx;%rbx;%rax;%r15]
-
-        addq    %r12, %r15
-        adcq    %r9, %rax
-        adcq    %r10, %rbx
-        adcq    %r11, %rcx
-        adcq    %r8, %rdx
-        adcq    $0, %rbp
-        movl    $0, %r13d
-        adcq    $-1, %r13
-
-// Final correction: r == x + c (mod p_384) with c <= r < 2^384 + 2^259,
-// so the reduced result is r - 2^384 if bit 384 of r is set, otherwise
-// r - c. The mask %r13 = (bit 384 of r) - 1 is all ones iff r < 2^384,
-// so subtract c AND %r13 from the low 384 bits of r.
-
-        movq    $0xffffffff00000001, %r9
-        andq    %r13, %r9
-        movl    %r13d, %r10d
-        movq    %r13, %r11
-        negq    %r11
-        subq    %r9, %r15
-        sbbq    %r10, %rax
-        sbbq    %r11, %rbx
-        sbbq    $0, %rcx
-        sbbq    $0, %rdx
+        subq    %rax, %rbx
+        sbbq    %r12, %rax
+        sbbq    %r13, %r12
+        sbbq    %rbp, %r13
         sbbq    $0, %rbp
+        addq    %r11, %r12
+        adcq    %rsi, %r13
+        adcq    $0, %rbp
+        addq    %rax, %rcx
+        adcq    %r12, %rdx
+        adcq    %r13, %r8
+        adcq    %rbp, %r9
+        adcq    %r14, %r10
+
+// Fold 2: with g = [CF;%r10;%r9;%r8] = r1 DIV 2^384, where 1 <= g < 2^193,
+// form r = (r1 MOD 2^384) + c * g in the same way, adding c * g into the
+// window [%rdx;%rcx;%rbx;l2;l1;l0] of words 0..5 of r1, with g3 (in %rbp)
+// going in at window word 3 from %rsi. Then c <= r < 2^384 + 2^322 and
+// r == t + c (mod p_384), in [CF;%rdx;%rcx;%rbx;%r13;%r12;%r11]
+
+        movl    $0, %ebp
+        adcq    $0, %rbp
+        movq    %rbp, %rsi
+        movq    (%rsp), %r11
+        movq    8(%rsp), %r12
+        movq    16(%rsp), %r13
+        movq    %rbp, %r14
+        addq    %r8, %r11
+        adcq    %r9, %r12
+        adcq    %r10, %r13
+        adcq    %r9, %rbx
+        adcq    %r10, %rcx
+        adcq    $0, %r14
+        movq    %r8, %rax
+        shldq   $32, %r10, %rbp
+        shldq   $32, %r9, %r10
+        shldq   $32, %r8, %r9
+        shlq    $32, %rax
+        subq    %rax, %r11
+        sbbq    %r9, %rax
+        sbbq    %r10, %r9
+        sbbq    %rbp, %r10
+        sbbq    $0, %rbp
+        addq    %r8, %r9
+        adcq    %rsi, %r10
+        adcq    $0, %rbp
+        addq    %rax, %r12
+        adcq    %r9, %r13
+        adcq    %r10, %rbx
+        adcq    %rbp, %rcx
+        adcq    %r14, %rdx
+
+// Final correction: r == t + c (mod p_384) with c <= r < 2^384 + 2^322,
+// so the reduced result is r - 2^384 if bit 384 of r is set, otherwise
+// r - c = r + p_384 - 2^384. The mask %rax = (bit 384 of r) - 1 is all ones
+// iff r < 2^384, so add p_384 AND %rax to the low 384 bits of r, ignoring
+// the carry, with the words of p_384 AND %rax formed from %rax.
+
+        movq    $-1, %rax
+        adcq    $0, %rax
+        movl    %eax, %r8d
+        movq    %rax, %r9
+        xorq    %r8, %r9
+        leaq    (%rax,%rax), %r10
+        addq    %r8, %r11
+        adcq    %r9, %r12
+        adcq    %r10, %r13
+        adcq    %rax, %rbx
+        adcq    %rax, %rcx
+        adcq    %rax, %rdx
 
 // Store the result
 
-        movq    %r15, (%rdi)
-        movq    %rax, 8(%rdi)
-        movq    %rbx, 16(%rdi)
-        movq    %rcx, 24(%rdi)
-        movq    %rdx, 32(%rdi)
-        movq    %rbp, 40(%rdi)
+        movq    %r11, (%rdi)
+        movq    %r12, 8(%rdi)
+        movq    %r13, 16(%rdi)
+        movq    %rbx, 24(%rdi)
+        movq    %rcx, 32(%rdi)
+        movq    %rdx, 40(%rdi)
 
 // Restore registers and return
 

@@ -1,8 +1,9 @@
 (* Complete decoded immediate ranges, including the full lane width.
    Source RShr supplies the signed floor division and rounding offset;
-   USRA additionally preserves the original old-destination read. Every
-   vector register/value/overlap is universally quantified. No unsupported
-   D64E64/scalar alias, decoder or access-fault refinement is claimed. *)
+   USRA and SSRA additionally preserve the original old-destination read.
+   Every vector register/value/overlap is universally quantified. No
+   unsupported D64E64/scalar alias, decoder or access-fault refinement is
+   claimed. *)
 needs "tools/sail/proofs/report.ml";;
 loadt "tools/sail/_build/arm-vector-right-shift.ml";;
 needs "tools/sail/proofs/arm-lemmas.ml";;
@@ -49,7 +50,7 @@ let SAIL_HL_ARM_VECTOR_RIGHT_SHIFT_VALUE_TAC =
 let SAIL_HL_ARM_VECTOR_RIGHT_SHIFT_TAC definition =
   REPEAT GEN_TAC THEN
   REWRITE_TAC[definition; arm_USHR_VEC; arm_SSHR_VEC;
-    arm_SRSHR_VEC; arm_USRA_VEC; assign; LET_DEF; LET_END_DEF;
+    arm_SRSHR_VEC; arm_USRA_VEC; arm_SSRA_VEC; assign; LET_DEF; LET_END_DEF;
     FST; SND; QREG'; DREG; READ_ZEROTOP_64; WRITE_ZEROTOP_64;
     INT_OF_NUM_ADD; INT_ADD_SUB;
     SAIL_HL_ARM_PREDECESSOR; NUM_OF_INT_OF_NUM;
@@ -116,6 +117,13 @@ let SAIL_HL_ARM_VECTOR_RIGHT_SHIFT_CLAIMS = map
   "USRA_VEC",128,16,sail_hl_arm_5fUSRA_5fVEC128E16;
   "USRA_VEC",128,32,sail_hl_arm_5fUSRA_5fVEC128E32;
   "USRA_VEC",128,64,sail_hl_arm_5fUSRA_5fVEC128E64;
+  "SSRA_VEC",64,8,sail_hl_arm_5fSSRA_5fVEC64E8;
+  "SSRA_VEC",64,16,sail_hl_arm_5fSSRA_5fVEC64E16;
+  "SSRA_VEC",64,32,sail_hl_arm_5fSSRA_5fVEC64E32;
+  "SSRA_VEC",128,8,sail_hl_arm_5fSSRA_5fVEC128E8;
+  "SSRA_VEC",128,16,sail_hl_arm_5fSSRA_5fVEC128E16;
+  "SSRA_VEC",128,32,sail_hl_arm_5fSSRA_5fVEC128E32;
+  "SSRA_VEC",128,64,sail_hl_arm_5fSSRA_5fVEC128E64;
 ];;
 check_axioms ();;
 print_endline "SAIL_HOL_LIGHT_ARM_VECTOR_RIGHT_SHIFT_PROOFS_OK";;

@@ -33,6 +33,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(mldsa_ntt)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(mldsa_ntt)
         .text
+        .balign 64
 
 #define a rdi
 #define zetas rsi

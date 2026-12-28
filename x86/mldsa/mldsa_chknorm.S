@@ -26,6 +26,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(mldsa_chknorm)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(mldsa_chknorm)
         .text
+        .balign 64
 
 // For each 8-lane vector: OR into the accumulator ymm1 a mask that is
 // all-ones in any lane where |coefficient| > (bound - 1), i.e. >= bound.

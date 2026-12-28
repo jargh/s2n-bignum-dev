@@ -70,6 +70,7 @@ OBJ = bignum_add.o \
       word_clz.o \
       word_ctz.o \
       word_divstep59.o \
+      word_divstep59_alt.o \
       word_max.o \
       word_min.o \
       word_negmodinv.o \
