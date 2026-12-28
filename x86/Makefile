@@ -567,6 +567,14 @@ P384_SCALARMULDOUBLE_PROOF_UTILS = \
     ../common/p384_scalarmuldouble.ml \
     ../common/p384_signed_comb.ml
 
+# The double scalar multiplication p384_jscalarmuldouble_VARIABLE_TIME also
+# runs a copy of p384_jscalarmul, whose proof (with its mathematics) it loads,
+# and uses the chain mathematics in
+# x86/proofs/utils/p384_jscalarmuldouble_chain.ml.
+P384_JSCALARMULDOUBLE_PROOF_UTILS = \
+    proofs/utils/p384_jscalarmuldouble_chain.ml \
+    $(P384_JSCALARMUL_PROOF_UTILS)
+
 curve25519/curve25519_x25519.native: curve25519/bignum_inv_p25519.native
 curve25519/curve25519_x25519_alt.native: curve25519/bignum_inv_p25519_alt.native
 curve25519/curve25519_x25519_byte.native: curve25519/bignum_inv_p25519.native
@@ -610,7 +618,8 @@ p384/p384_jscalarmulbase.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
 p384/p384_jscalarmulbase_alt.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
     p384/bignum_mul_p384_alt.native p384/bignum_sqr_p384_alt.native
 p384/p384_jscalarmuldouble_VARIABLE_TIME.native: \
-    $(P384_SCALARMULDOUBLE_PROOF_UTILS) \
+    $(P384_SCALARMULDOUBLE_PROOF_UTILS) $(P384_JSCALARMULDOUBLE_PROOF_UTILS) \
+    p384/p384_jscalarmul.native \
     p384/bignum_inv_p384.native p384/bignum_mul_p384.native p384/bignum_sqr_p384.native
 p384/p384_jscalarmuldouble_VARIABLE_TIME_alt.native: \
     $(P384_SCALARMULDOUBLE_PROOF_UTILS) \

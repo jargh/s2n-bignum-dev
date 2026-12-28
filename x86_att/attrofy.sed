@@ -25,6 +25,11 @@ s/ movzx  +([a-z][a-z_0-9]*d?), *word ptr/ movzwl \1,/g
 s/ movzx  +([a-z][a-z_0-9]*d?), *BYTE PTR/ movzbl \1,/g
 s/ movzx  +([a-z][a-z_0-9]*d?), *byte ptr/ movzbl \1,/g
 
+# Likewise the sign-extending 16-bit load: "movsx reg, WORD PTR mem"
+# -> "movswl mem, reg".
+s/ movsx  +([a-z][a-z_0-9]*d?), *WORD PTR/ movswl \1,/g
+s/ movsx  +([a-z][a-z_0-9]*d?), *word ptr/ movswl \1,/g
+
 # Don't make any transforms on lines with most argument-taking macros
 # We need to be more careful with those taking ymm register arguments
 
@@ -74,6 +79,7 @@ s/^([^/][^[]+)[[]([0-9]+) *\- *([a-z][a-z_0-9]*)[]]/\1-\2\(\3\)/
 
 s/^([^/][^[]+)[[]([a-z_0-9]+)[]]/\1\(\2\)/
 s/^([^/][^[]+)[[]([a-z][a-z_0-9]*) *\+ *8\*([a-z][a-z_0-9]*) *\+ *([a-z_A-Z0-9]+)[]]/\1\4\(\2,\3,8\)/
+s/^([^/][^[]+)[[]([a-z][a-z_0-9]*) *\+ *2\*([a-z][a-z_0-9]*) *\+ *([a-z_A-Z0-9]+)[]]/\1\4\(\2,\3,2\)/
 s/^([^/][^[]+)[[]([a-z][a-z_0-9]*) *\+ *([a-z][a-z_0-9]*) *\+ *([a-z_A-Z0-9]+)[]]/\1\4\(\2,\3,1\)/
 s/^([^/][^[]+)[[]([a-z][a-z_0-9]*) *\+ *8\*([a-z][a-z_0-9]*) *\- *([a-z_A-Z0-9]+)[]]/\1\-\4\(\2,\3,8\)/
 s/^([^/][^[]+)[[]([a-z][a-z_0-9]*) *\+ *([a-z][a-z_0-9]*) *\- *([a-z_A-Z0-9]+)[]]/\1\-\4\(\2,\3,1\)/
@@ -100,6 +106,8 @@ s/ bl *$/ %bl/
 s/ bl,/ %bl,/
 s/ dl *$/ %dl/
 s/ dl,/ %dl,/
+s/ dx *$/ %dx/
+s/ dx,/ %dx,/
 s/([[(,.;: ])([re][abcd]x)/\1\%\2/g
 s/([[(,.;: ])([re]sp)/\1\%\2/g
 s/([[(,.;: ])([re]bp)/\1\%\2/g
@@ -183,6 +191,7 @@ s/q(  .*short)/l\1/
 s/q( .*%e)/l\1/
 s/q( .*%r[0-9]+d)/l\1/
 s/q( .*%ax)/w\1/
+s/q( .*%dx)/w\1/
 
 # Eliminate any trailing spaces, just to be tidy
 
