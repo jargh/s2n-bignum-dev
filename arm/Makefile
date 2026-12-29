@@ -550,6 +550,15 @@ P384_KP_PROOF_UTILS = proofs/utils/p384_kp_spec.ml \
                       proofs/utils/p384_kp_data.ml \
                       ../common/p384_signed_comb.ml
 
+# The inverses that interleave scalar divsteps with NEON updates share the
+# proofs in arm/proofs/utils/hybrid_inverse.ml, which loads
+# common/mlkem_mldsa.ml and so common/int_linear.ml.
+HYBRID_INVERSE_PROOF_UTILS = proofs/utils/hybrid_inverse.ml \
+                             ../common/mlkem_mldsa.ml ../common/int_linear.ml
+
+p256/bignum_inv_p256.native: $(HYBRID_INVERSE_PROOF_UTILS)
+p256/bignum_montinv_p256.native: $(HYBRID_INVERSE_PROOF_UTILS)
+
 p256/bignum_montmul_p256.native: p256/unopt/bignum_montmul_p256_base.o
 p384/bignum_montmul_p384.native: p384/unopt/bignum_montmul_p384_base.o
 p521/bignum_montmul_p521.native: p521/unopt/bignum_montmul_p521_base.o
