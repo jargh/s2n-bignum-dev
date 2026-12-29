@@ -559,6 +559,8 @@ HYBRID_INVERSE_PROOF_UTILS = proofs/utils/hybrid_inverse.ml \
 curve25519/bignum_inv_p25519.native: $(HYBRID_INVERSE_PROOF_UTILS)
 p256/bignum_inv_p256.native: $(HYBRID_INVERSE_PROOF_UTILS)
 p256/bignum_montinv_p256.native: $(HYBRID_INVERSE_PROOF_UTILS)
+p384/bignum_inv_p384.native: $(HYBRID_INVERSE_PROOF_UTILS)
+p384/bignum_montinv_p384.native: $(HYBRID_INVERSE_PROOF_UTILS)
 sm2/bignum_inv_sm2.native: $(HYBRID_INVERSE_PROOF_UTILS)
 sm2/bignum_montinv_sm2.native: $(HYBRID_INVERSE_PROOF_UTILS)
 
