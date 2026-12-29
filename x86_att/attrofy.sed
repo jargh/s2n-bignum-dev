@@ -132,6 +132,11 @@ s/^(([a-z_0-9]+\:)* +)movzx( +)BYTE PTR /\1movzbl\3/
 # before the generic "BYTE PTR" strip (else it would become "notq").
 s/^(([a-z_0-9]+\:)* +)not( +)(BYTE PTR|byte ptr) /\1notb\3/
 
+# A byte store of an immediate, "mov BYTE PTR mem, imm" (here already
+# "mov $imm, BYTE PTR mem") -> "movb $imm, mem", likewise before the generic
+# "BYTE PTR" strip (else it would become "movq").
+s/^(([a-z_0-9]+\:)* +)mov( +)(\$[^ ,]+, *)(BYTE PTR|byte ptr) /\1movb\3\4/
+
 s/YMMWORD PTR//g
 s/ymmword ptr//g
 s/XMMWORD PTR//g

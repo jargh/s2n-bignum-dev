@@ -583,6 +583,12 @@ P521_SCALARMULBASE_PROOF_UTILS = proofs/utils/p521_scalarmulbase_common.ml \
 P521_COMB4_PROOF_UTILS = ../common/p521_comb4_common.ml \
                          ../common/p521_signed_comb.ml
 
+# The radix-2^58 proof p521_jscalarmul uses the hint-driven method of
+# x86/proofs/utils/p521_radix58.ml (and the curve facts in
+# common/p521_signed_comb.ml).
+P521_JSCALARMUL_PROOF_UTILS = proofs/utils/p521_radix58.ml \
+                              ../common/p521_signed_comb.ml
+
 # The two P-521 double scalar multiplication proofs share the proofs in
 # x86/proofs/utils/p521_scalarmuldouble_common.ml and
 # common/p521_scalarmuldouble.ml, which uses common/p521_signed_comb.ml.
@@ -670,9 +676,9 @@ p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: \
     p384/bignum_montinv_p384_alt.native p384/bignum_montmul_p384_alt.native p384/bignum_montsqr_p384_alt.native
 p521/p521_jadd.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
 p521/p521_jdouble.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
-p521/p521_jscalarmul.native: \
-    p521/bignum_mod_n521_9.native p521/bignum_mod_p521_9.native \
-    p521/bignum_inv_p521.native
+p521/p521_jscalarmul.native: $(P521_JSCALARMUL_PROOF_UTILS) \
+    p521/bignum_mod_n521_9_alt.native p521/bignum_mod_p521_9.native \
+    p521/bignum_optneg_p521.native
 p521/p521_jscalarmul_alt.native: \
     p521/bignum_mod_n521_9_alt.native p521/bignum_mod_p521_9.native \
     p521/bignum_inv_p521_alt.native
