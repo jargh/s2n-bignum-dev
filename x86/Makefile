@@ -578,9 +578,9 @@ P521_SCALARMULBASE_PROOF_UTILS = proofs/utils/p521_scalarmulbase_common.ml \
                                  ../common/p521_signed_comb.ml
 
 # The four-table comb proof p521_jscalarmulbase uses the comb mathematics
-# in x86/proofs/utils/p521_comb4_common.ml, which also loads
+# in common/p521_comb4_common.ml, which also loads
 # common/p521_signed_comb.ml.
-P521_COMB4_PROOF_UTILS = proofs/utils/p521_comb4_common.ml \
+P521_COMB4_PROOF_UTILS = ../common/p521_comb4_common.ml \
                          ../common/p521_signed_comb.ml
 
 # The two P-521 double scalar multiplication proofs share the proofs in
@@ -590,6 +590,7 @@ P521_SCALARMULDOUBLE_PROOF_UTILS = \
     proofs/utils/p521_scalarmuldouble_common.ml \
     ../common/p521_scalarmuldouble.ml \
     ../common/p521_signed_comb.ml
+
 # The double scalar multiplication p384_jscalarmuldouble_VARIABLE_TIME also
 # runs a copy of p384_jscalarmul, whose proof (with its mathematics) it loads,
 # and uses the chain mathematics in

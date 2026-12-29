@@ -18,13 +18,13 @@
 (* routines are call sequences of byte-identical local copies of             *)
 (* bignum_mul_p521, bignum_sqr_p521, bignum_add_p521, bignum_sub_p521 and    *)
 (* bignum_double_p521 and of two new routines for 2 * a - b and 4 * a; their *)
-(* computations are the let-chains of x86/proofs/utils/p521_comb4_common.ml, *)
-(* which also has the mathematics of the comb (the states represent the     *)
-(* intended multiples and no addition before the last is exceptional).       *)
+(* computations are the let-chains of common/p521_comb4_common.ml, which     *)
+(* also has the mathematics of the comb (the states represent the intended   *)
+(* multiples and no addition before the last is exceptional).                *)
 (* ========================================================================= *)
 
 needs "x86/proofs/base.ml";;
-needs "x86/proofs/utils/p521_comb4_common.ml";;
+needs "common/p521_comb4_common.ml";;
 needs "x86/proofs/bignum_mul_p521.ml";;
 needs "x86/proofs/bignum_sqr_p521.ml";;
 needs "x86/proofs/bignum_add_p521.ml";;

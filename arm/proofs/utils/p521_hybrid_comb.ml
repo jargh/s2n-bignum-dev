@@ -15,7 +15,7 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/utils/p521_hybrid_common.ml";;
-needs "arm/proofs/utils/p521_comb4_common.ml";;
+needs "common/p521_comb4_common.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* The comb leaves and cb_lform.                                             *)

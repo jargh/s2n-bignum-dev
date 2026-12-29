@@ -553,9 +553,9 @@ P521_HYBRID_KP_PROOF_UTILS = proofs/utils/p521_hybrid_kp.ml \
 # The P-521 four-table comb p521_jscalarmulbase_alt uses the proofs in
 # arm/proofs/utils/p521_hybrid_comb.ml, which loads the proofs of the
 # shared local routines in arm/proofs/utils/p521_hybrid_common.ml and the
-# comb mathematics in arm/proofs/utils/p521_comb4_common.ml, which also
-# loads common/p521_signed_comb.ml.
-P521_COMB4_PROOF_UTILS = proofs/utils/p521_comb4_common.ml \
+# comb mathematics in common/p521_comb4_common.ml, which also loads
+# common/p521_signed_comb.ml.
+P521_COMB4_PROOF_UTILS = ../common/p521_comb4_common.ml \
                          ../common/p521_signed_comb.ml
 P521_HYBRID_COMB_PROOF_UTILS = proofs/utils/p521_hybrid_comb.ml \
                                $(P521_COMB4_PROOF_UTILS) \

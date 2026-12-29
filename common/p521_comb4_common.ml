@@ -6,10 +6,8 @@
 (* ========================================================================= *)
 (* The machine-independent mathematics of the four-table signed comb of the  *)
 (* ARM p521_jscalarmulbase_alt and of the x86 p521_jscalarmulbase (tables    *)
-(* of 8, 8, 8 and 9 teeth at spacing 16). This is a copy of                  *)
-(* x86/proofs/utils/p521_comb4_common.ml with the variable X3 of             *)
-(* P521_COMB_PAIR and P521_COMB_PAIR_AFF renamed X3' (X3 is a register of    *)
-(* the ARM model):                                                           *)
+(* of 8, 8, 8 and 9 teeth at spacing 16). It loads after arm/proofs/base.ml  *)
+(* or x86/proofs/base.ml:                                                    *)
 (*                                                                           *)
 (*  - the field operations as exact functions (p521_comb_add, _sub, _mul,    *)
 (*    _sqr, _dbl, _dsub, _quad), the column computations as let-chains       *)
@@ -23,7 +21,6 @@
 (*    no addition before the last is exceptional.                            *)
 (* ========================================================================= *)
 
-needs "arm/proofs/base.ml";;
 needs "common/ecencoding.ml";;
 needs "EC/jacobian.ml";;
 needs "EC/nistp521.ml";;
@@ -2212,8 +2209,9 @@ let P521_COMB_CONG_NZ = prove
 
 (* The pair sum of two points at a common scale F, both in true N: the      *)
 (* third point -(Pa + Pb) at scale 2 F Q, Q = (Xb - Xa) l, with W = 4 Q^2,  *)
-(* C = W Q, m = (Nb - Na) l, X3 = m^2 - W (Xa + Xb) and                     *)
-(* N3 = m (2 X3 - W (Xa + Xb)) + C (Na + Nb).                               *)
+(* C = W Q, m = (Nb - Na) l, X3' = m^2 - W (Xa + Xb) and                    *)
+(* N3 = m (2 X3' - W (Xa + Xb)) + C (Na + Nb). (The name X3' avoids the     *)
+(* register X3 of the ARM model.)                                           *)
 
 let P521_COMB_PAIR = prove
  (`!Pa Pb Xa Na Xb Nb Fz l m W C X3' N3.
