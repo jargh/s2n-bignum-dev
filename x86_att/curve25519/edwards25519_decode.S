@@ -35,7 +35,7 @@
 
 
         .text
-        .balign 32
+        .balign 64
 
 // Size in bytes of a 64-bit word
 

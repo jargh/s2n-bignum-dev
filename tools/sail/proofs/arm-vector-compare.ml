@@ -1,4 +1,4 @@
-(* Execution agreement for the four public vector comparison names.
+(* Execution agreement for the five public vector comparison names.
    All seven geometries, signed/unsigned lane values, vector31 and overlap
    cases are included. Source signed interpretation and all-ones/zero masks
    come from actual source/helper bodies, not replacement model templates.
@@ -55,7 +55,7 @@ let SAIL_HL_ARM_VECTOR_COMPARE_VALUE_TAC =
 let SAIL_HL_ARM_VECTOR_COMPARE_TAC definition =
   REPEAT GEN_TAC THEN
   REWRITE_TAC[definition; arm_CMGT_VEC; arm_CMHI_VEC; arm_CMGE_VEC;
-    arm_CMLE_VEC_ZERO; assign; LET_DEF; LET_END_DEF; FST; SND;
+    arm_CMEQ_VEC; arm_CMLE_VEC_ZERO; assign; LET_DEF; LET_END_DEF; FST; SND;
     NUM_OF_INT_OF_NUM; QREG'; DREG; READ_ZEROTOP_64; WRITE_ZEROTOP_64;
     SAIL_HL_ARM_VECTOR_COMPARE_JOIN5; SAIL_HL_ARM_VECTOR_COMPARE_JOIN4;
     SAIL_HL_ARM_INSERT_IF;
@@ -113,6 +113,13 @@ let SAIL_HL_ARM_VECTOR_COMPARE_CLAIMS = map
   "CMGE_VEC",128,16,sail_hl_arm_5fCMGE_5fVEC128E16;
   "CMGE_VEC",128,32,sail_hl_arm_5fCMGE_5fVEC128E32;
   "CMGE_VEC",128,64,sail_hl_arm_5fCMGE_5fVEC128E64;
+  "CMEQ_VEC",64,8,sail_hl_arm_5fCMEQ_5fVEC64E8;
+  "CMEQ_VEC",64,16,sail_hl_arm_5fCMEQ_5fVEC64E16;
+  "CMEQ_VEC",64,32,sail_hl_arm_5fCMEQ_5fVEC64E32;
+  "CMEQ_VEC",128,8,sail_hl_arm_5fCMEQ_5fVEC128E8;
+  "CMEQ_VEC",128,16,sail_hl_arm_5fCMEQ_5fVEC128E16;
+  "CMEQ_VEC",128,32,sail_hl_arm_5fCMEQ_5fVEC128E32;
+  "CMEQ_VEC",128,64,sail_hl_arm_5fCMEQ_5fVEC128E64;
   "CMLE_VEC_ZERO",64,8,sail_hl_arm_5fCMLE_5fVEC_5fZERO64E8;
   "CMLE_VEC_ZERO",64,16,sail_hl_arm_5fCMLE_5fVEC_5fZERO64E16;
   "CMLE_VEC_ZERO",64,32,sail_hl_arm_5fCMLE_5fVEC_5fZERO64E32;

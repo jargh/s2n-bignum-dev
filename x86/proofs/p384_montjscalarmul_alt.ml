@@ -19,7 +19,7 @@ prioritize_num();;
 needs "x86/proofs/p384_montjadd_alt.ml";;
 needs "x86/proofs/p384_montjdouble_alt.ml";;
 needs "x86/proofs/p384_montjmixadd_alt.ml";;
-needs "x86/proofs/bignum_montinv_p384.ml";;
+needs "x86/proofs/bignum_montinv_p384_alt.ml";;
 needs "x86/proofs/bignum_montmul_p384_alt.ml";;
 
 (* ------------------------------------------------------------------------- *)
@@ -20272,12 +20272,12 @@ let LOCAL_JMIXADD_TAC =
 
 let LOCAL_MONTINV_TAC =
   let th =
-    X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_P384_NOIBT_SUBROUTINE_CORRECT
-    (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_p384_tmc
-      BIGNUM_MONTINV_P384_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 384) in
+    X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_P384_ALT_NOIBT_SUBROUTINE_CORRECT
+    (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_p384_alt_tmc
+      BIGNUM_MONTINV_P384_ALT_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 384) in
   X86_SUBROUTINE_SIM_TAC
    (p384_montjscalarmul_alt_tmc,P384_MONTJSCALARMUL_ALT_EXEC,
-    0xeb84,bignum_montinv_p384_tmc,th)
+    0xeb84,bignum_montinv_p384_alt_tmc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 6)) s`;
    `pc + 0xeb84`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
@@ -21937,7 +21937,7 @@ let LOCAL_MONTINV_SAFETY_TAC (assump_name:string) (n:int) =
   REMOVE_THEN assump_name (fun safety_th ->
     X86_SUBROUTINE_SIM_TAC ~is_safety_thm:true
         (p384_montjscalarmul_alt_tmc,P384_MONTJSCALARMUL_ALT_EXEC,
-          0xeb84,bignum_montinv_p384_tmc,safety_th)
+          0xeb84,bignum_montinv_p384_alt_tmc,safety_th)
         ([`e:(uarch_event)list`] @ [`read RDI s`; `read RSI s`] @
          [`pc + 0xeb84`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`])
         n THENL [
@@ -22032,8 +22032,8 @@ let P384_MONTJSCALARMUL_ALT_SAFE = time prove
           baseth))
     "H_JMIXADD_SAFE" THEN
   ASSUME_CALLEE_SAFETY_TAILED_TAC
-     (X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_P384_NOIBT_SUBROUTINE_SAFE
-       (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_p384_tmc BIGNUM_MONTINV_P384_SAFE
+     (X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_P384_ALT_NOIBT_SUBROUTINE_SAFE
+       (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_p384_alt_tmc BIGNUM_MONTINV_P384_ALT_SAFE
           `[RBX; RBP; R12; R13; R14; R15]` 384 THEN
         DISCHARGE_SAFETY_PROPERTY_TAC))
     "H_MONTINV_SAFE" THEN

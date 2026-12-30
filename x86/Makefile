@@ -168,6 +168,7 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              curve25519/bignum_cmul_p25519_alt.o \
              curve25519/bignum_double_p25519.o \
              curve25519/bignum_inv_p25519.o \
+             curve25519/bignum_inv_p25519_alt.o \
              curve25519/bignum_invsqrt_p25519.o \
              curve25519/bignum_invsqrt_p25519_alt.o \
              curve25519/bignum_madd_n25519.o \
@@ -269,6 +270,7 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              generic/word_clz.o \
              generic/word_ctz.o \
              generic/word_divstep59.o \
+             generic/word_divstep59_alt.o \
              generic/word_max.o \
              generic/word_min.o \
              generic/word_negmodinv.o \
@@ -316,6 +318,7 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              p256/bignum_double_p256.o \
              p256/bignum_half_p256.o \
              p256/bignum_inv_p256.o \
+             p256/bignum_inv_p256_alt.o \
              p256/bignum_littleendian_4.o \
              p256/bignum_mod_n256.o \
              p256/bignum_mod_n256_alt.o \
@@ -324,6 +327,7 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              p256/bignum_mod_p256_alt.o \
              p256/bignum_mod_p256_4.o \
              p256/bignum_montinv_p256.o \
+             p256/bignum_montinv_p256_alt.o \
              p256/bignum_montmul_p256.o \
              p256/bignum_montmul_p256_alt.o \
              p256/bignum_montsqr_p256.o \
@@ -348,6 +352,7 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              p384/bignum_double_p384.o \
              p384/bignum_half_p384.o \
              p384/bignum_inv_p384.o \
+             p384/bignum_inv_p384_alt.o \
              p384/bignum_littleendian_6.o \
              p384/bignum_mod_n384.o \
              p384/bignum_mod_n384_alt.o \
@@ -356,6 +361,7 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              p384/bignum_mod_p384_alt.o \
              p384/bignum_mod_p384_6.o \
              p384/bignum_montinv_p384.o \
+             p384/bignum_montinv_p384_alt.o \
              p384/bignum_montmul_p384.o \
              p384/bignum_montmul_p384_alt.o \
              p384/bignum_montsqr_p384.o \
@@ -382,6 +388,7 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              p521/bignum_fromlebytes_p521.o \
              p521/bignum_half_p521.o \
              p521/bignum_inv_p521.o \
+             p521/bignum_inv_p521_alt.o \
              p521/bignum_mod_n521_9.o \
              p521/bignum_mod_n521_9_alt.o \
              p521/bignum_mod_p521_9.o \
@@ -437,12 +444,14 @@ BIGNUM_OBJ = curve25519/bignum_add_p25519.o \
              sm2/bignum_double_sm2.o \
              sm2/bignum_half_sm2.o \
              sm2/bignum_inv_sm2.o \
+             sm2/bignum_inv_sm2_alt.o \
              sm2/bignum_mod_nsm2.o \
              sm2/bignum_mod_nsm2_alt.o \
              sm2/bignum_mod_nsm2_4.o \
              sm2/bignum_mod_sm2.o \
              sm2/bignum_mod_sm2_4.o \
              sm2/bignum_montinv_sm2.o \
+             sm2/bignum_montinv_sm2_alt.o \
              sm2/bignum_montmul_sm2.o \
              sm2/bignum_montmul_sm2_alt.o \
              sm2/bignum_montsqr_sm2.o \
@@ -487,8 +496,8 @@ clean:; rm -f libs2nbignum.a */*.o */*.obj */*.correct */*.native
 # use BMI and/or ADX instructions in the x86 versions. These won't run
 # on some older x86 machines
 
-yesbmi_functions: $(OBJ) ; for i in */*.o; do objdump -d $$i | (egrep -qi '(mulx|adcx|adox)' && grep 'S2N_BN_SYMBOL' `echo $$i | sed -e 's/o$$/S/'`) ; done | sed -e 's/S2N_BN_SYMBOL(//; s/)://' | sort >yesbmi_functions
-nonbmi_functions: $(OBJ) ; for i in */*.o; do objdump -d $$i | (egrep -qi '(mulx|adcx|adox)' || grep 'S2N_BN_SYMBOL' `echo $$i | sed -e 's/o$$/S/'`) ; done | sed -e 's/S2N_BN_SYMBOL(//; s/)://' | sort >nonbmi_functions
+yesbmi_functions: $(OBJ) ; for i in */*.o; do objdump -d $$i | (egrep -qi '(mulx|adcx|adox|bzhi)' && grep 'S2N_BN_SYMBOL' `echo $$i | sed -e 's/o$$/S/'`) ; done | sed -e 's/S2N_BN_SYMBOL(//; s/)://' | sort >yesbmi_functions
+nonbmi_functions: $(OBJ) ; for i in */*.o; do objdump -d $$i | (egrep -qi '(mulx|adcx|adox|bzhi)' || grep 'S2N_BN_SYMBOL' `echo $$i | sed -e 's/o$$/S/'`) ; done | sed -e 's/S2N_BN_SYMBOL(//; s/)://' | sort >nonbmi_functions
 
 bmi: yesbmi_functions nonbmi_functions ; [ `cat ???bmi_functions | sort | uniq | wc -l` -eq `grep '^extern' ../include/s2n-bignum.h | grep -v _neon | wc -l` ]
 
@@ -551,6 +560,18 @@ P384_SCALARMULBASE_PROOF_UTILS = proofs/utils/p384_scalarmulbase_common.ml \
 P256_SCALARMULBASE_PROOF_UTILS = proofs/utils/p256_scalarmulbase_common.ml \
                                  ../common/p256_signed_comb.ml
 
+# The four-table comb proof p384_jscalarmulbase uses the comb mathematics
+# in x86/proofs/utils/p384_comb4_common.ml (a copy of the machine-independent
+# parts of the ARM proof of p384_jscalarmulbase_alt).
+P384_COMB4_PROOF_UTILS = proofs/utils/p384_comb4_common.ml \
+                         ../common/p384_signed_comb.ml
+
+# The tangent-coordinate proof p384_jscalarmul uses the mathematics in
+# x86/proofs/utils/p384_jscalarmul_tangent.ml (with the field programs of
+# its code as HOL let-chains).
+P384_JSCALARMUL_PROOF_UTILS = proofs/utils/p384_jscalarmul_tangent.ml \
+                              ../common/p384_signed_comb.ml
+
 # The four P-384 double scalar multiplication proofs share the proofs in
 # x86/proofs/utils/p384_scalarmuldouble_common.ml and, with the ARM ones,
 # those in common/p384_scalarmuldouble.ml, which uses
@@ -582,18 +603,26 @@ SM2_SCALARMULDOUBLE_PROOF_UTILS = \
     ../common/sm2_scalarmuldouble.ml \
     ../common/sm2_signed_comb.ml
 
+# The double scalar multiplication p384_jscalarmuldouble_VARIABLE_TIME also
+# runs a copy of p384_jscalarmul, whose proof (with its mathematics) it loads,
+# and uses the chain mathematics in
+# x86/proofs/utils/p384_jscalarmuldouble_chain.ml.
+P384_JSCALARMULDOUBLE_PROOF_UTILS = \
+    proofs/utils/p384_jscalarmuldouble_chain.ml \
+    $(P384_JSCALARMUL_PROOF_UTILS)
+
 curve25519/curve25519_x25519.native: curve25519/bignum_inv_p25519.native
-curve25519/curve25519_x25519_alt.native: curve25519/bignum_inv_p25519.native
+curve25519/curve25519_x25519_alt.native: curve25519/bignum_inv_p25519_alt.native
 curve25519/curve25519_x25519_byte.native: curve25519/bignum_inv_p25519.native
-curve25519/curve25519_x25519_byte_alt.native: curve25519/bignum_inv_p25519.native
+curve25519/curve25519_x25519_byte_alt.native: curve25519/bignum_inv_p25519_alt.native
 curve25519/curve25519_x25519base.native: curve25519/bignum_inv_p25519.native
-curve25519/curve25519_x25519base_alt.native: curve25519/bignum_inv_p25519.native
+curve25519/curve25519_x25519base_alt.native: curve25519/bignum_inv_p25519_alt.native
 curve25519/curve25519_x25519base_byte.native: curve25519/bignum_inv_p25519.native
-curve25519/curve25519_x25519base_byte_alt.native: curve25519/bignum_inv_p25519.native
+curve25519/curve25519_x25519base_byte_alt.native: curve25519/bignum_inv_p25519_alt.native
 curve25519/edwards25519_scalarmulbase.native: curve25519/bignum_inv_p25519.native
-curve25519/edwards25519_scalarmulbase_alt.native: curve25519/bignum_inv_p25519.native
+curve25519/edwards25519_scalarmulbase_alt.native: curve25519/bignum_inv_p25519_alt.native
 curve25519/edwards25519_scalarmuldouble.native: curve25519/bignum_inv_p25519.native
-curve25519/edwards25519_scalarmuldouble_alt.native: curve25519/bignum_inv_p25519.native
+curve25519/edwards25519_scalarmuldouble_alt.native: curve25519/bignum_inv_p25519_alt.native
 generic/bignum_modexp.native: generic/bignum_amontifier.native generic/bignum_amontmul.native generic/bignum_demont.native generic/bignum_mux.native
 p256/p256_montjadd.native: p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native
 p256/p256_montjdouble.native: p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native p256/bignum_add_p256.native
@@ -612,31 +641,37 @@ p256/p256_montjscalarmuldouble_VARIABLE_TIME_alt.native: \
     p256/bignum_montinv_p256_alt.native p256/bignum_montmul_p256_alt.native \
     p256/bignum_montsqr_p256_alt.native
 p256/p256_scalarmul.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/bignum_tomont_p256.native p256/p256_montjadd.native p256/p256_montjdouble.native p256/p256_montjmixadd.native
-p256/p256_scalarmul_alt.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/p256_montjadd_alt.native p256/p256_montjdouble_alt.native p256/p256_montjmixadd_alt.native
+p256/p256_scalarmul_alt.native: p256/bignum_demont_p256.native p256/bignum_inv_p256_alt.native p256/p256_montjadd_alt.native p256/p256_montjdouble_alt.native p256/p256_montjmixadd_alt.native
 p256/p256_scalarmulbase.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/p256_montjmixadd.native
-p256/p256_scalarmulbase_alt.native: p256/bignum_demont_p256.native p256/bignum_inv_p256.native p256/p256_montjmixadd_alt.native
+p256/p256_scalarmulbase_alt.native: p256/bignum_demont_p256.native p256/bignum_inv_p256_alt.native p256/p256_montjmixadd_alt.native
 p384/p384_jadd.native: p384/bignum_sqr_p384.native p384/bignum_mul_p384.native
 p384/p384_jadd_alt.native: p384/bignum_sqr_p384_alt.native p384/bignum_mul_p384_alt.native
 p384/p384_jdouble.native: p384/bignum_sqr_p384.native p384/bignum_mul_p384.native
 p384/p384_jdouble_alt.native: p384/bignum_sqr_p384_alt.native p384/bignum_mul_p384_alt.native
 p384/p384_jmixadd.native: p384/bignum_sqr_p384.native p384/bignum_mul_p384.native
 p384/p384_jmixadd_alt.native: p384/bignum_sqr_p384_alt.native p384/bignum_mul_p384_alt.native
-p384/p384_jscalarmul.native: \
-    p384/p384_jadd.native p384/p384_jdouble.native p384/p384_jmixadd.native \
-    p384/bignum_inv_p384.native p384/bignum_mul_p384.native
+p384/p384_jscalarmul.native: $(P384_JSCALARMUL_PROOF_UTILS) \
+    p384/bignum_add_p384.native p384/bignum_half_p384.native \
+    p384/bignum_mul_p384.native p384/bignum_neg_p384.native \
+    p384/bignum_optneg_p384.native p384/bignum_sqr_p384.native \
+    p384/bignum_sub_p384.native p384/bignum_triple_p384.native
 p384/p384_jscalarmul_alt.native: \
     p384/p384_jadd_alt.native p384/p384_jdouble_alt.native p384/p384_jmixadd_alt.native \
-    p384/bignum_inv_p384.native p384/bignum_mul_p384_alt.native
+    p384/bignum_inv_p384_alt.native p384/bignum_mul_p384_alt.native
 p384/p384_jscalarmulbase.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
-    p384/bignum_mul_p384.native p384/bignum_sqr_p384.native
+    $(P384_COMB4_PROOF_UTILS) \
+    p384/bignum_add_p384.native p384/bignum_half_p384.native \
+    p384/bignum_mul_p384.native p384/bignum_sqr_p384.native \
+    p384/bignum_sub_p384.native
 p384/p384_jscalarmulbase_alt.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
     p384/bignum_mul_p384_alt.native p384/bignum_sqr_p384_alt.native
 p384/p384_jscalarmuldouble_VARIABLE_TIME.native: \
-    $(P384_SCALARMULDOUBLE_PROOF_UTILS) \
+    $(P384_SCALARMULDOUBLE_PROOF_UTILS) $(P384_JSCALARMULDOUBLE_PROOF_UTILS) \
+    p384/p384_jscalarmul.native \
     p384/bignum_inv_p384.native p384/bignum_mul_p384.native p384/bignum_sqr_p384.native
 p384/p384_jscalarmuldouble_VARIABLE_TIME_alt.native: \
     $(P384_SCALARMULDOUBLE_PROOF_UTILS) \
-    p384/bignum_inv_p384.native p384/bignum_mul_p384_alt.native p384/bignum_sqr_p384_alt.native
+    p384/bignum_inv_p384_alt.native p384/bignum_mul_p384_alt.native p384/bignum_sqr_p384_alt.native
 p384/p384_montjadd.native: p384/bignum_montsqr_p384.native p384/bignum_montmul_p384.native p384/bignum_sub_p384.native
 p384/p384_montjdouble.native: p384/bignum_montsqr_p384.native p384/bignum_montmul_p384.native p384/bignum_sub_p384.native p384/bignum_add_p384.native
 p384/p384_montjscalarmul.native: \
@@ -645,7 +680,7 @@ p384/p384_montjscalarmul.native: \
     p384/bignum_sub_p384.native p384/bignum_add_p384.native
 p384/p384_montjscalarmul_alt.native: \
     p384/p384_montjadd_alt.native p384/p384_montjdouble_alt.native p384/p384_montjmixadd_alt.native \
-    p384/bignum_montinv_p384.native p384/bignum_montmul_p384_alt.native
+    p384/bignum_montinv_p384_alt.native p384/bignum_montmul_p384_alt.native
 p384/p384_montjscalarmulbase.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
     p384/bignum_montmul_p384.native p384/bignum_montsqr_p384.native
 p384/p384_montjscalarmulbase_alt.native: $(P384_SCALARMULBASE_PROOF_UTILS) \
@@ -656,7 +691,7 @@ p384/p384_montjscalarmuldouble_VARIABLE_TIME.native: \
     p384/bignum_montinv_p384.native p384/bignum_montmul_p384.native p384/bignum_montsqr_p384.native
 p384/p384_montjscalarmuldouble_VARIABLE_TIME_alt.native: \
     $(P384_SCALARMULDOUBLE_PROOF_UTILS) \
-    p384/bignum_montinv_p384.native p384/bignum_montmul_p384_alt.native p384/bignum_montsqr_p384_alt.native
+    p384/bignum_montinv_p384_alt.native p384/bignum_montmul_p384_alt.native p384/bignum_montsqr_p384_alt.native
 p521/p521_jadd.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
 p521/p521_jdouble.native: p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
 p521/p521_jscalarmul.native: p521/bignum_mod_n521_9.native p521/p521_jadd.native p521/p521_jdouble.native

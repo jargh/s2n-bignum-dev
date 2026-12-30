@@ -23,7 +23,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(mlkem_ntt_x86)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(mlkem_ntt_x86)
         .text
-        .balign 4
+        .balign 64
 
 S2N_BN_SYMBOL(mlkem_ntt_x86):
         CFI_START

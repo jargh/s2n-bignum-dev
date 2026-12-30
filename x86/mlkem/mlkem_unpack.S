@@ -21,7 +21,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(mlkem_unpack)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(mlkem_unpack)
         .text
-        .balign 4
+        .balign 64
 
 S2N_BN_SYMBOL(mlkem_unpack):
  CFI_START

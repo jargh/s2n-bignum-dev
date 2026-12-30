@@ -36,7 +36,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(mlkem_basemul_k2)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(mlkem_basemul_k2)
         .text
-        .balign 4
+        .balign 64
 
 S2N_BN_SYMBOL(mlkem_basemul_k2):
         CFI_START

@@ -30,7 +30,7 @@
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_sqrt_p25519_alt)
 
         .text
-        .balign 32
+        .balign 64
 
 // Size in bytes of a 64-bit word
 

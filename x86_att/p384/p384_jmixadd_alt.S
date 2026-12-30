@@ -23,7 +23,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(p384_jmixadd_alt)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(p384_jmixadd_alt)
         .text
-        .balign 4
+        .balign 64
 
 // Size of individual field elements
 
@@ -275,96 +275,85 @@
         mulq    0x28+P2;             \
         addq   %rax, %r12 ;                         \
         adcq   %rdx, %r13 ;                         \
-        movq   %r8, %rax ;                          \
+        movq   328(%rsp), %rbx ;                   \
+        movq   336(%rsp), %rcx ;                   \
+        movq   344(%rsp), %rdx ;                   \
+        xorl   %ebp, %ebp ;                         \
+        movl   $1, %esi ;                           \
+        movq   %rbp, %r14 ;                         \
+        addq   %r11, %rbx ;                         \
+        adcq   %r12, %rcx ;                         \
+        adcq   %r13, %rdx ;                         \
+        adcq   %r12, %r8 ;                          \
+        adcq   %r13, %r9 ;                          \
+        adcq   $0, %r14 ;                           \
+        movq   %r11, %rax ;                         \
+        shldq  $32, %r13, %rbp ;                      \
+        shldq  $32, %r12, %r13 ;                      \
+        shldq  $32, %r11, %r12 ;                      \
         shlq   $32, %rax ;                          \
-        movq   %r9, %rbx ;                          \
-        shldq  $32, %r8, %rbx ;                       \
-        movq   %r10, %rcx ;                         \
-        shldq  $32, %r9, %rcx ;                       \
-        movq   %r11, %rdx ;                         \
-        shldq  $32, %r10, %rdx ;                      \
-        movq   %r12, %rbp ;                         \
-        shldq  $32, %r11, %rbp ;                      \
-        movq   %r13, %rsi ;                         \
-        shldq  $32, %r12, %rsi ;                      \
-        movq   %r13, %r14 ;                         \
-        shrq   $32, %r14 ;                          \
-        xorl   %r15d, %r15d ;                       \
-        subq   %rax, %r15 ;                         \
-        sbbq   %rbx, %rax ;                         \
-        sbbq   %rcx, %rbx ;                         \
-        sbbq   %rdx, %rcx ;                         \
-        sbbq   %rbp, %rdx ;                         \
-        sbbq   %rsi, %rbp ;                         \
-        sbbq   %r14, %rsi ;                         \
-        sbbq   $0, %r14 ;                           \
-        addq   304(%rsp), %r15 ;                   \
-        adcq   312(%rsp), %rax ;               \
-        adcq   320(%rsp), %rbx ;              \
-        adcq   328(%rsp), %rcx ;              \
-        adcq   336(%rsp), %rdx ;              \
-        adcq   344(%rsp), %rbp ;              \
-        adcq   $1, %rsi ;                           \
-        adcq   $0, %r14 ;                           \
-        addq   %r8, %r15 ;                          \
-        adcq   %r9, %rax ;                          \
-        adcq   %r10, %rbx ;                         \
-        adcq   %r11, %rcx ;                         \
-        adcq   %r12, %rdx ;                         \
-        adcq   %r13, %rbp ;                         \
-        adcq   $0, %rsi ;                           \
-        adcq   $0, %r14 ;                           \
-        addq   %r8, %rbx ;                          \
-        adcq   %r9, %rcx ;                          \
-        adcq   %r10, %rdx ;                         \
-        adcq   %r11, %rbp ;                         \
-        adcq   %r12, %rsi ;                         \
-        adcq   %r13, %r14 ;                         \
-        movl   $0, %r8d ;                           \
-        adcq   %r8, %r8 ;                           \
-        movq   %rsi, %r9 ;                          \
-        shlq   $32, %r9 ;                           \
-        movq   %r14, %r10 ;                         \
-        shldq  $32, %rsi, %r10 ;                      \
-        movq   %r8, %r11 ;                          \
-        shldq  $32, %r14, %r11 ;                      \
-        xorl   %r12d, %r12d ;                       \
-        subq   %r9, %r12 ;                          \
-        sbbq   %r10, %r9 ;                          \
-        sbbq   %r11, %r10 ;                         \
-        sbbq   $0, %r11 ;                           \
-        addq   %rsi, %r12 ;                         \
-        adcq   %r14, %r9 ;                          \
-        adcq   %r8, %r10 ;                          \
-        adcq   $0, %r11 ;                           \
-        addq   %rsi, %r10 ;                         \
-        adcq   %r14, %r11 ;                         \
-        adcq   $0, %r8 ;                            \
-        addq   %r12, %r15 ;                         \
-        adcq   %r9, %rax ;                          \
-        adcq   %r10, %rbx ;                         \
-        adcq   %r11, %rcx ;                         \
-        adcq   %r8, %rdx ;                          \
-        adcq   $0, %rbp ;                           \
-        movl   $0, %r13d ;                          \
-        adcq   $-1, %r13 ;                          \
-        movq   $0xffffffff00000001, %r9 ;           \
-        andq   %r13, %r9 ;                          \
-        movl   %r13d, %r10d ;                       \
-        movq   %r13, %r11 ;                         \
-        negq   %r11;                             \
-        subq   %r9, %r15 ;                          \
-        sbbq   %r10, %rax ;                         \
-        sbbq   %r11, %rbx ;                         \
-        sbbq   $0, %rcx ;                           \
-        sbbq   $0, %rdx ;                           \
+        subq   %rax, %rbx ;                         \
+        sbbq   %r12, %rax ;                         \
+        sbbq   %r13, %r12 ;                         \
+        sbbq   %rbp, %r13 ;                         \
         sbbq   $0, %rbp ;                           \
-        movq   %r15, P0 ;                        \
-        movq   %rax, 0x8+P0 ;                    \
-        movq   %rbx, 0x10+P0 ;                   \
-        movq   %rcx, 0x18+P0 ;                   \
-        movq   %rdx, 0x20+P0 ;                   \
-        movq   %rbp, 0x28+P0
+        addq   %r11, %r12 ;                         \
+        adcq   %rsi, %r13 ;                         \
+        adcq   $0, %rbp ;                           \
+        addq   %rax, %rcx ;                         \
+        adcq   %r12, %rdx ;                         \
+        adcq   %r13, %r8 ;                          \
+        adcq   %rbp, %r9 ;                          \
+        adcq   %r14, %r10 ;                         \
+        movl   $0, %ebp ;                           \
+        adcq   $0, %rbp ;                           \
+        movq   %rbp, %rsi ;                         \
+        movq   304(%rsp), %r11 ;                   \
+        movq   312(%rsp), %r12 ;                   \
+        movq   320(%rsp), %r13 ;                   \
+        movq   %rbp, %r14 ;                         \
+        addq   %r8, %r11 ;                          \
+        adcq   %r9, %r12 ;                          \
+        adcq   %r10, %r13 ;                         \
+        adcq   %r9, %rbx ;                          \
+        adcq   %r10, %rcx ;                         \
+        adcq   $0, %r14 ;                           \
+        movq   %r8, %rax ;                          \
+        shldq  $32, %r10, %rbp ;                      \
+        shldq  $32, %r9, %r10 ;                       \
+        shldq  $32, %r8, %r9 ;                        \
+        shlq   $32, %rax ;                          \
+        subq   %rax, %r11 ;                         \
+        sbbq   %r9, %rax ;                          \
+        sbbq   %r10, %r9 ;                          \
+        sbbq   %rbp, %r10 ;                         \
+        sbbq   $0, %rbp ;                           \
+        addq   %r8, %r9 ;                           \
+        adcq   %rsi, %r10 ;                         \
+        adcq   $0, %rbp ;                           \
+        addq   %rax, %r12 ;                         \
+        adcq   %r9, %r13 ;                          \
+        adcq   %r10, %rbx ;                         \
+        adcq   %rbp, %rcx ;                         \
+        adcq   %r14, %rdx ;                         \
+        movq   $-1, %rax ;                          \
+        adcq   $0, %rax ;                           \
+        movl   %eax, %r8d ;                         \
+        movq   %rax, %r9 ;                          \
+        xorq   %r8, %r9 ;                           \
+        leaq   (%rax,%rax), %r10 ;                   \
+        addq   %r8, %r11 ;                          \
+        adcq   %r9, %r12 ;                          \
+        adcq   %r10, %r13 ;                         \
+        adcq   %rax, %rbx ;                         \
+        adcq   %rax, %rcx ;                         \
+        adcq   %rax, %rdx ;                         \
+        movq   %r11, P0 ;                        \
+        movq   %r12, 0x8+P0 ;                    \
+        movq   %r13, 0x10+P0 ;                   \
+        movq   %rbx, 0x18+P0 ;                   \
+        movq   %rcx, 0x20+P0 ;                   \
+        movq   %rdx, 0x28+P0
 
 // Corresponds to bignum_sqr_p384_alt,
 // with the low half of the product stored at %rsp+304
@@ -525,96 +514,85 @@
         mulq   %rax;                             \
         addq   %rax, %r12 ;                         \
         adcq   %rdx, %r13 ;                         \
-        movq   %r8, %rax ;                          \
+        movq   328(%rsp), %rbx ;                   \
+        movq   336(%rsp), %rcx ;                   \
+        movq   344(%rsp), %rdx ;                   \
+        xorl   %ebp, %ebp ;                         \
+        movl   $1, %esi ;                           \
+        movq   %rbp, %r14 ;                         \
+        addq   %r11, %rbx ;                         \
+        adcq   %r12, %rcx ;                         \
+        adcq   %r13, %rdx ;                         \
+        adcq   %r12, %r8 ;                          \
+        adcq   %r13, %r9 ;                          \
+        adcq   $0, %r14 ;                           \
+        movq   %r11, %rax ;                         \
+        shldq  $32, %r13, %rbp ;                      \
+        shldq  $32, %r12, %r13 ;                      \
+        shldq  $32, %r11, %r12 ;                      \
         shlq   $32, %rax ;                          \
-        movq   %r9, %rbx ;                          \
-        shldq  $32, %r8, %rbx ;                       \
-        movq   %r10, %rcx ;                         \
-        shldq  $32, %r9, %rcx ;                       \
-        movq   %r11, %rdx ;                         \
-        shldq  $32, %r10, %rdx ;                      \
-        movq   %r12, %rbp ;                         \
-        shldq  $32, %r11, %rbp ;                      \
-        movq   %r13, %rsi ;                         \
-        shldq  $32, %r12, %rsi ;                      \
-        movq   %r13, %r14 ;                         \
-        shrq   $32, %r14 ;                          \
-        xorl   %r15d, %r15d ;                       \
-        subq   %rax, %r15 ;                         \
-        sbbq   %rbx, %rax ;                         \
-        sbbq   %rcx, %rbx ;                         \
-        sbbq   %rdx, %rcx ;                         \
-        sbbq   %rbp, %rdx ;                         \
-        sbbq   %rsi, %rbp ;                         \
-        sbbq   %r14, %rsi ;                         \
-        sbbq   $0, %r14 ;                           \
-        addq   304(%rsp), %r15 ;                   \
-        adcq   312(%rsp), %rax ;               \
-        adcq   320(%rsp), %rbx ;              \
-        adcq   328(%rsp), %rcx ;              \
-        adcq   336(%rsp), %rdx ;              \
-        adcq   344(%rsp), %rbp ;              \
-        adcq   $1, %rsi ;                           \
-        adcq   $0, %r14 ;                           \
-        addq   %r8, %r15 ;                          \
-        adcq   %r9, %rax ;                          \
-        adcq   %r10, %rbx ;                         \
-        adcq   %r11, %rcx ;                         \
-        adcq   %r12, %rdx ;                         \
-        adcq   %r13, %rbp ;                         \
-        adcq   $0, %rsi ;                           \
-        adcq   $0, %r14 ;                           \
-        addq   %r8, %rbx ;                          \
-        adcq   %r9, %rcx ;                          \
-        adcq   %r10, %rdx ;                         \
-        adcq   %r11, %rbp ;                         \
-        adcq   %r12, %rsi ;                         \
-        adcq   %r13, %r14 ;                         \
-        movl   $0, %r8d ;                           \
-        adcq   %r8, %r8 ;                           \
-        movq   %rsi, %r9 ;                          \
-        shlq   $32, %r9 ;                           \
-        movq   %r14, %r10 ;                         \
-        shldq  $32, %rsi, %r10 ;                      \
-        movq   %r8, %r11 ;                          \
-        shldq  $32, %r14, %r11 ;                      \
-        xorl   %r12d, %r12d ;                       \
-        subq   %r9, %r12 ;                          \
-        sbbq   %r10, %r9 ;                          \
-        sbbq   %r11, %r10 ;                         \
-        sbbq   $0, %r11 ;                           \
-        addq   %rsi, %r12 ;                         \
-        adcq   %r14, %r9 ;                          \
-        adcq   %r8, %r10 ;                          \
-        adcq   $0, %r11 ;                           \
-        addq   %rsi, %r10 ;                         \
-        adcq   %r14, %r11 ;                         \
-        adcq   $0, %r8 ;                            \
-        addq   %r12, %r15 ;                         \
-        adcq   %r9, %rax ;                          \
-        adcq   %r10, %rbx ;                         \
-        adcq   %r11, %rcx ;                         \
-        adcq   %r8, %rdx ;                          \
-        adcq   $0, %rbp ;                           \
-        movl   $0, %r13d ;                          \
-        adcq   $-1, %r13 ;                          \
-        movq   $0xffffffff00000001, %r9 ;           \
-        andq   %r13, %r9 ;                          \
-        movl   %r13d, %r10d ;                       \
-        movq   %r13, %r11 ;                         \
-        negq   %r11;                             \
-        subq   %r9, %r15 ;                          \
-        sbbq   %r10, %rax ;                         \
-        sbbq   %r11, %rbx ;                         \
-        sbbq   $0, %rcx ;                           \
-        sbbq   $0, %rdx ;                           \
+        subq   %rax, %rbx ;                         \
+        sbbq   %r12, %rax ;                         \
+        sbbq   %r13, %r12 ;                         \
+        sbbq   %rbp, %r13 ;                         \
         sbbq   $0, %rbp ;                           \
-        movq   %r15, P0 ;                        \
-        movq   %rax, 0x8+P0 ;                    \
-        movq   %rbx, 0x10+P0 ;                   \
-        movq   %rcx, 0x18+P0 ;                   \
-        movq   %rdx, 0x20+P0 ;                   \
-        movq   %rbp, 0x28+P0
+        addq   %r11, %r12 ;                         \
+        adcq   %rsi, %r13 ;                         \
+        adcq   $0, %rbp ;                           \
+        addq   %rax, %rcx ;                         \
+        adcq   %r12, %rdx ;                         \
+        adcq   %r13, %r8 ;                          \
+        adcq   %rbp, %r9 ;                          \
+        adcq   %r14, %r10 ;                         \
+        movl   $0, %ebp ;                           \
+        adcq   $0, %rbp ;                           \
+        movq   %rbp, %rsi ;                         \
+        movq   304(%rsp), %r11 ;                   \
+        movq   312(%rsp), %r12 ;                   \
+        movq   320(%rsp), %r13 ;                   \
+        movq   %rbp, %r14 ;                         \
+        addq   %r8, %r11 ;                          \
+        adcq   %r9, %r12 ;                          \
+        adcq   %r10, %r13 ;                         \
+        adcq   %r9, %rbx ;                          \
+        adcq   %r10, %rcx ;                         \
+        adcq   $0, %r14 ;                           \
+        movq   %r8, %rax ;                          \
+        shldq  $32, %r10, %rbp ;                      \
+        shldq  $32, %r9, %r10 ;                       \
+        shldq  $32, %r8, %r9 ;                        \
+        shlq   $32, %rax ;                          \
+        subq   %rax, %r11 ;                         \
+        sbbq   %r9, %rax ;                          \
+        sbbq   %r10, %r9 ;                          \
+        sbbq   %rbp, %r10 ;                         \
+        sbbq   $0, %rbp ;                           \
+        addq   %r8, %r9 ;                           \
+        adcq   %rsi, %r10 ;                         \
+        adcq   $0, %rbp ;                           \
+        addq   %rax, %r12 ;                         \
+        adcq   %r9, %r13 ;                          \
+        adcq   %r10, %rbx ;                         \
+        adcq   %rbp, %rcx ;                         \
+        adcq   %r14, %rdx ;                         \
+        movq   $-1, %rax ;                          \
+        adcq   $0, %rax ;                           \
+        movl   %eax, %r8d ;                         \
+        movq   %rax, %r9 ;                          \
+        xorq   %r8, %r9 ;                           \
+        leaq   (%rax,%rax), %r10 ;                   \
+        addq   %r8, %r11 ;                          \
+        adcq   %r9, %r12 ;                          \
+        adcq   %r10, %r13 ;                         \
+        adcq   %rax, %rbx ;                         \
+        adcq   %rax, %rcx ;                         \
+        adcq   %rax, %rdx ;                         \
+        movq   %r11, P0 ;                        \
+        movq   %r12, 0x8+P0 ;                    \
+        movq   %r13, 0x10+P0 ;                   \
+        movq   %rbx, 0x18+P0 ;                   \
+        movq   %rcx, 0x20+P0 ;                   \
+        movq   %rdx, 0x28+P0
 
 // Corresponds exactly to bignum_sub_p384
 

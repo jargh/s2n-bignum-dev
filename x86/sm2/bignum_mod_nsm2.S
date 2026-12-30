@@ -21,7 +21,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_mod_nsm2)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_mod_nsm2)
         .text
-        .balign 32
+        .balign 64
 
 #define z rdi
 #define k rsi

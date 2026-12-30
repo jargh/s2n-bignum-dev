@@ -14,7 +14,7 @@ comparison does not establish.
 
 | Files | Source model | Theorems | Kinds |
 | --- | --- | ---: | --- |
-| `arm-*.txt` (71 files) | sail-arm | 1,550 | 1,158 `_EQ`; 392 `_SAFE_EQ`, one per memory form |
+| `arm-*.txt` (71 files) | sail-arm | 1,572 | 1,180 `_EQ`; 392 `_SAFE_EQ`, one per memory form |
 | `rv32.txt` | sail-riscv | 50 | 40 `_EQ`; 8 `_SAFE_EQ`, for branches/jumps; 2 `_DIFF`, for ECALL/EBREAK |
 | `x86-arithmetic.txt` | shina | 87 | 87 `_EQ` |
 | `x86-shift.txt` | shina | 41 | 41 `_EQ` |
@@ -32,7 +32,7 @@ comparison does not establish.
 | `x86-memory.txt` | shina | 7 | 3 `_EQ`, for LEA; 2 `_EXACT` and 2 `_DIFF`, for MOVSB and VMOVHPD |
 | `x86-rems-arithmetic.txt` | REMS | 78 | 78 `_EQ` |
 | `x86-rems-shift.txt` | REMS | 41 | 22 `_EQ`; 19 `_DIFF` |
-| 88 files | | 2,250 | 1,797 `_EQ`, 400 `_SAFE_EQ`, 16 `_EXACT`, 37 `_DIFF` |
+| 88 files | | 2,272 | 1,819 `_EQ`, 400 `_SAFE_EQ`, 16 `_EXACT`, 37 `_DIFF` |
 
 Every theorem compares a generated relation with s2n-bignum's. REMS and
 shina are not compared with each other.
