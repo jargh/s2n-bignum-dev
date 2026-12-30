@@ -8,7 +8,12 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/base.ml";;
-needs "Divstep/divstep_bounds.ml";;
+needs "arm/proofs/utils/hybrid_inverse.ml";;
+
+(* The proofs below need 128-bit memory reads whole: see the comment on    *)
+(* hinv_early_rewrites_begin in arm/proofs/utils/hybrid_inverse.ml.        *)
+
+hinv_early_rewrites_begin();;
 
 (* ------------------------------------------------------------------------- *)
 (* The code.                                                                 *)
@@ -17,606 +22,147 @@ needs "Divstep/divstep_bounds.ml";;
 (**** print_literal_from_elf "arm/p521/bignum_inv_p521.o";;
  ****)
 
-let bignum_inv_p521_mc =  define_assert_from_elf
- "bignum_inv_p521_mc" "arm/p521/bignum_inv_p521.o"
+let bignum_inv_p521_mc = define_assert_from_elf "bignum_inv_p521_mc" "arm/p521/bignum_inv_p521.o"
 [
   0xa9bf53f3;       (* arm_STP X19 X20 SP (Preimmediate_Offset (iword (-- &16))) *)
   0xa9bf5bf5;       (* arm_STP X21 X22 SP (Preimmediate_Offset (iword (-- &16))) *)
-  0xd10483ff;       (* arm_SUB SP SP (rvalue (word 288)) *)
+  0xd10243ff;       (* arm_SUB SP SP (rvalue (word 144)) *)
   0xaa0003f4;       (* arm_MOV X20 X0 *)
-  0x9280000a;       (* arm_MOVN X10 (word 0) 0 *)
-  0xa9002bea;       (* arm_STP X10 X10 SP (Immediate_Offset (iword (&0))) *)
-  0xa9012bea;       (* arm_STP X10 X10 SP (Immediate_Offset (iword (&16))) *)
-  0xa9022bea;       (* arm_STP X10 X10 SP (Immediate_Offset (iword (&32))) *)
-  0xa9032bea;       (* arm_STP X10 X10 SP (Immediate_Offset (iword (&48))) *)
-  0xd2803feb;       (* arm_MOV X11 (rvalue (word 511)) *)
-  0xf90023eb;       (* arm_STR X11 SP (Immediate_Offset (word 64)) *)
-  0xf9402028;       (* arm_LDR X8 X1 (Immediate_Offset (word 64)) *)
-  0xd349fd09;       (* arm_LSR X9 X8 9 *)
-  0xeb1f03ff;       (* arm_CMP XZR XZR *)
-  0xa9402c2a;       (* arm_LDP X10 X11 X1 (Immediate_Offset (iword (&0))) *)
-  0xba09015f;       (* arm_ADCS XZR X10 X9 *)
-  0xba1f017f;       (* arm_ADCS XZR X11 XZR *)
-  0xa941342c;       (* arm_LDP X12 X13 X1 (Immediate_Offset (iword (&16))) *)
-  0x8a0d0187;       (* arm_AND X7 X12 X13 *)
-  0xba1f00ff;       (* arm_ADCS XZR X7 XZR *)
-  0xa9423c2e;       (* arm_LDP X14 X15 X1 (Immediate_Offset (iword (&32))) *)
-  0x8a0f01c7;       (* arm_AND X7 X14 X15 *)
-  0xba1f00ff;       (* arm_ADCS XZR X7 XZR *)
-  0xa9434430;       (* arm_LDP X16 X17 X1 (Immediate_Offset (iword (&48))) *)
-  0x8a110207;       (* arm_AND X7 X16 X17 *)
-  0xba1f00ff;       (* arm_ADCS XZR X7 XZR *)
-  0xb277d907;       (* arm_ORR X7 X8 (rvalue (word 18446744073709551104)) *)
+  0xa9400c22;       (* arm_LDP X2 X3 X1 (Immediate_Offset (iword (&0))) *)
+  0xa9411424;       (* arm_LDP X4 X5 X1 (Immediate_Offset (iword (&16))) *)
+  0xa9421c26;       (* arm_LDP X6 X7 X1 (Immediate_Offset (iword (&32))) *)
+  0xa9432428;       (* arm_LDP X8 X9 X1 (Immediate_Offset (iword (&48))) *)
+  0xf940202a;       (* arm_LDR X10 X1 (Immediate_Offset (word 64)) *)
+  0xd349fd4b;       (* arm_LSR X11 X10 9 *)
+  0x9240214a;       (* arm_AND X10 X10 (rvalue (word 511)) *)
+  0xaa0b03ec;       (* arm_MOV X12 X11 *)
+  0xaa1f03ed;       (* arm_MOV X13 XZR *)
+  0xab0c0042;       (* arm_ADDS X2 X2 X12 *)
+  0xba0d0063;       (* arm_ADCS X3 X3 X13 *)
+  0xba1f0084;       (* arm_ADCS X4 X4 XZR *)
+  0xba1f00a5;       (* arm_ADCS X5 X5 XZR *)
+  0xba1f00c6;       (* arm_ADCS X6 X6 XZR *)
   0xba1f00e7;       (* arm_ADCS X7 X7 XZR *)
-  0xba09014a;       (* arm_ADCS X10 X10 X9 *)
-  0xba1f016b;       (* arm_ADCS X11 X11 XZR *)
-  0xba1f018c;       (* arm_ADCS X12 X12 XZR *)
-  0xba1f01ad;       (* arm_ADCS X13 X13 XZR *)
-  0xba1f01ce;       (* arm_ADCS X14 X14 XZR *)
-  0xba1f01ef;       (* arm_ADCS X15 X15 XZR *)
-  0xba1f0210;       (* arm_ADCS X16 X16 XZR *)
-  0xba1f0231;       (* arm_ADCS X17 X17 XZR *)
-  0x9a1f0108;       (* arm_ADC X8 X8 XZR *)
-  0x92402108;       (* arm_AND X8 X8 (rvalue (word 511)) *)
-  0xa904afea;       (* arm_STP X10 X11 SP (Immediate_Offset (iword (&72))) *)
-  0xa905b7ec;       (* arm_STP X12 X13 SP (Immediate_Offset (iword (&88))) *)
-  0xa906bfee;       (* arm_STP X14 X15 SP (Immediate_Offset (iword (&104))) *)
-  0xa907c7f0;       (* arm_STP X16 X17 SP (Immediate_Offset (iword (&120))) *)
-  0xf90047e8;       (* arm_STR X8 SP (Immediate_Offset (word 136)) *)
-  0xa9097fff;       (* arm_STP XZR XZR SP (Immediate_Offset (iword (&144))) *)
-  0xa90a7fff;       (* arm_STP XZR XZR SP (Immediate_Offset (iword (&160))) *)
-  0xa90b7fff;       (* arm_STP XZR XZR SP (Immediate_Offset (iword (&176))) *)
-  0xa90c7fff;       (* arm_STP XZR XZR SP (Immediate_Offset (iword (&192))) *)
-  0xf9006bff;       (* arm_STR XZR SP (Immediate_Offset (word 208)) *)
-  0xd280020a;       (* arm_MOV X10 (rvalue (word 16)) *)
-  0xa90dffff;       (* arm_STP XZR XZR SP (Immediate_Offset (iword (&216))) *)
-  0xa90effff;       (* arm_STP XZR XZR SP (Immediate_Offset (iword (&232))) *)
-  0xa90fabff;       (* arm_STP XZR X10 SP (Immediate_Offset (iword (&248))) *)
-  0xa910ffff;       (* arm_STP XZR XZR SP (Immediate_Offset (iword (&264))) *)
-  0xf9008fff;       (* arm_STR XZR SP (Immediate_Offset (word 280)) *)
-  0xd28002b5;       (* arm_MOV X21 (rvalue (word 21)) *)
-  0xd2800036;       (* arm_MOV X22 (rvalue (word 1)) *)
-  0x14000213;       (* arm_B (word 2124) *)
-  0xeb1f015f;       (* arm_CMP X10 XZR *)
-  0xda9f53ee;       (* arm_CSETM X14 Condition_MI *)
-  0xda8a554a;       (* arm_CNEG X10 X10 Condition_MI *)
-  0xeb1f017f;       (* arm_CMP X11 XZR *)
-  0xda9f53ef;       (* arm_CSETM X15 Condition_MI *)
-  0xda8b556b;       (* arm_CNEG X11 X11 Condition_MI *)
-  0xeb1f019f;       (* arm_CMP X12 XZR *)
-  0xda9f53f0;       (* arm_CSETM X16 Condition_MI *)
-  0xda8c558c;       (* arm_CNEG X12 X12 Condition_MI *)
-  0xeb1f01bf;       (* arm_CMP X13 XZR *)
-  0xda9f53f1;       (* arm_CSETM X17 Condition_MI *)
-  0xda8d55ad;       (* arm_CNEG X13 X13 Condition_MI *)
-  0x8a0e0140;       (* arm_AND X0 X10 X14 *)
-  0x8a0f0161;       (* arm_AND X1 X11 X15 *)
-  0x8b010009;       (* arm_ADD X9 X0 X1 *)
-  0x8a100180;       (* arm_AND X0 X12 X16 *)
-  0x8a1101a1;       (* arm_AND X1 X13 X17 *)
-  0x8b010013;       (* arm_ADD X19 X0 X1 *)
-  0xf94003e7;       (* arm_LDR X7 SP (Immediate_Offset (word 0)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000124;       (* arm_ADDS X4 X9 X0 *)
-  0x9a0103e2;       (* arm_ADC X2 XZR X1 *)
-  0xf94027e8;       (* arm_LDR X8 SP (Immediate_Offset (word 72)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0x9a010042;       (* arm_ADC X2 X2 X1 *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000265;       (* arm_ADDS X5 X19 X0 *)
-  0x9a0103e3;       (* arm_ADC X3 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0xf94007e7;       (* arm_LDR X7 SP (Immediate_Offset (word 8)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0103e6;       (* arm_ADC X6 XZR X1 *)
-  0xf9402be8;       (* arm_LDR X8 SP (Immediate_Offset (word 80)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0100c6;       (* arm_ADC X6 X6 X1 *)
-  0x93c4ec44;       (* arm_EXTR X4 X2 X4 59 *)
-  0xf90003e4;       (* arm_STR X4 SP (Immediate_Offset (word 0)) *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0x9a0103e4;       (* arm_ADC X4 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0x9a010084;       (* arm_ADC X4 X4 X1 *)
-  0x93c5ec65;       (* arm_EXTR X5 X3 X5 59 *)
-  0xf90027e5;       (* arm_STR X5 SP (Immediate_Offset (word 72)) *)
-  0xf9400be7;       (* arm_LDR X7 SP (Immediate_Offset (word 16)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0x9a0103e5;       (* arm_ADC X5 XZR X1 *)
-  0xf9402fe8;       (* arm_LDR X8 SP (Immediate_Offset (word 88)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0x9a0100a5;       (* arm_ADC X5 X5 X1 *)
-  0x93c2ecc2;       (* arm_EXTR X2 X6 X2 59 *)
-  0xf90007e2;       (* arm_STR X2 SP (Immediate_Offset (word 8)) *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0x9a0103e2;       (* arm_ADC X2 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0x9a010042;       (* arm_ADC X2 X2 X1 *)
-  0x93c3ec83;       (* arm_EXTR X3 X4 X3 59 *)
-  0xf9002be3;       (* arm_STR X3 SP (Immediate_Offset (word 80)) *)
-  0xf9400fe7;       (* arm_LDR X7 SP (Immediate_Offset (word 24)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a0103e3;       (* arm_ADC X3 XZR X1 *)
-  0xf94033e8;       (* arm_LDR X8 SP (Immediate_Offset (word 96)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0x93c6eca6;       (* arm_EXTR X6 X5 X6 59 *)
-  0xf9000be6;       (* arm_STR X6 SP (Immediate_Offset (word 16)) *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0103e6;       (* arm_ADC X6 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0100c6;       (* arm_ADC X6 X6 X1 *)
-  0x93c4ec44;       (* arm_EXTR X4 X2 X4 59 *)
-  0xf9002fe4;       (* arm_STR X4 SP (Immediate_Offset (word 88)) *)
-  0xf94013e7;       (* arm_LDR X7 SP (Immediate_Offset (word 32)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0x9a0103e4;       (* arm_ADC X4 XZR X1 *)
-  0xf94037e8;       (* arm_LDR X8 SP (Immediate_Offset (word 104)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0x9a010084;       (* arm_ADC X4 X4 X1 *)
-  0x93c5ec65;       (* arm_EXTR X5 X3 X5 59 *)
-  0xf9000fe5;       (* arm_STR X5 SP (Immediate_Offset (word 24)) *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0x9a0103e5;       (* arm_ADC X5 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0x9a0100a5;       (* arm_ADC X5 X5 X1 *)
-  0x93c2ecc2;       (* arm_EXTR X2 X6 X2 59 *)
-  0xf90033e2;       (* arm_STR X2 SP (Immediate_Offset (word 96)) *)
-  0xf94017e7;       (* arm_LDR X7 SP (Immediate_Offset (word 40)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0x9a0103e2;       (* arm_ADC X2 XZR X1 *)
-  0xf9403be8;       (* arm_LDR X8 SP (Immediate_Offset (word 112)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0x9a010042;       (* arm_ADC X2 X2 X1 *)
-  0x93c3ec83;       (* arm_EXTR X3 X4 X3 59 *)
-  0xf90013e3;       (* arm_STR X3 SP (Immediate_Offset (word 32)) *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a0103e3;       (* arm_ADC X3 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0x93c6eca6;       (* arm_EXTR X6 X5 X6 59 *)
-  0xf90037e6;       (* arm_STR X6 SP (Immediate_Offset (word 104)) *)
-  0xf9401be7;       (* arm_LDR X7 SP (Immediate_Offset (word 48)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0103e6;       (* arm_ADC X6 XZR X1 *)
-  0xf9403fe8;       (* arm_LDR X8 SP (Immediate_Offset (word 120)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0100c6;       (* arm_ADC X6 X6 X1 *)
-  0x93c4ec44;       (* arm_EXTR X4 X2 X4 59 *)
-  0xf90017e4;       (* arm_STR X4 SP (Immediate_Offset (word 40)) *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0x9a0103e4;       (* arm_ADC X4 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0x9a010084;       (* arm_ADC X4 X4 X1 *)
-  0x93c5ec65;       (* arm_EXTR X5 X3 X5 59 *)
-  0xf9003be5;       (* arm_STR X5 SP (Immediate_Offset (word 112)) *)
-  0xf9401fe7;       (* arm_LDR X7 SP (Immediate_Offset (word 56)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0x9a0103e5;       (* arm_ADC X5 XZR X1 *)
-  0xf94043e8;       (* arm_LDR X8 SP (Immediate_Offset (word 128)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0x9a0100a5;       (* arm_ADC X5 X5 X1 *)
-  0x93c2ecc2;       (* arm_EXTR X2 X6 X2 59 *)
-  0xf9001be2;       (* arm_STR X2 SP (Immediate_Offset (word 48)) *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0x9a0103e2;       (* arm_ADC X2 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0x9a010042;       (* arm_ADC X2 X2 X1 *)
-  0x93c3ec83;       (* arm_EXTR X3 X4 X3 59 *)
-  0xf9003fe3;       (* arm_STR X3 SP (Immediate_Offset (word 120)) *)
-  0xf94023e7;       (* arm_LDR X7 SP (Immediate_Offset (word 64)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x937ffc23;       (* arm_ASR X3 X1 63 *)
-  0x8a0a0063;       (* arm_AND X3 X3 X10 *)
-  0xcb0303e3;       (* arm_NEG X3 X3 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0xf94047e8;       (* arm_LDR X8 SP (Immediate_Offset (word 136)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x937ffc20;       (* arm_ASR X0 X1 63 *)
-  0x8a0b0000;       (* arm_AND X0 X0 X11 *)
-  0xcb000063;       (* arm_SUB X3 X3 X0 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0x93c6eca6;       (* arm_EXTR X6 X5 X6 59 *)
-  0xf9001fe6;       (* arm_STR X6 SP (Immediate_Offset (word 56)) *)
-  0x93c5ec65;       (* arm_EXTR X5 X3 X5 59 *)
-  0xf90023e5;       (* arm_STR X5 SP (Immediate_Offset (word 64)) *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x937ffc25;       (* arm_ASR X5 X1 63 *)
-  0x8a0c00a5;       (* arm_AND X5 X5 X12 *)
-  0xcb0503e5;       (* arm_NEG X5 X5 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0100a5;       (* arm_ADC X5 X5 X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x937ffc20;       (* arm_ASR X0 X1 63 *)
-  0x8a0d0000;       (* arm_AND X0 X0 X13 *)
-  0xcb0000a5;       (* arm_SUB X5 X5 X0 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0100a5;       (* arm_ADC X5 X5 X1 *)
-  0x93c4ec44;       (* arm_EXTR X4 X2 X4 59 *)
-  0xf90043e4;       (* arm_STR X4 SP (Immediate_Offset (word 128)) *)
-  0x93c2eca2;       (* arm_EXTR X2 X5 X2 59 *)
-  0xf90047e2;       (* arm_STR X2 SP (Immediate_Offset (word 136)) *)
-  0xf9404be7;       (* arm_LDR X7 SP (Immediate_Offset (word 144)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000124;       (* arm_ADDS X4 X9 X0 *)
-  0x9a0103e2;       (* arm_ADC X2 XZR X1 *)
-  0xf9406fe8;       (* arm_LDR X8 SP (Immediate_Offset (word 216)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0xf9004be4;       (* arm_STR X4 SP (Immediate_Offset (word 144)) *)
-  0x9a010042;       (* arm_ADC X2 X2 X1 *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000265;       (* arm_ADDS X5 X19 X0 *)
-  0x9a0103e3;       (* arm_ADC X3 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0xf9006fe5;       (* arm_STR X5 SP (Immediate_Offset (word 216)) *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0xf9404fe7;       (* arm_LDR X7 SP (Immediate_Offset (word 152)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0103e6;       (* arm_ADC X6 XZR X1 *)
-  0xf94073e8;       (* arm_LDR X8 SP (Immediate_Offset (word 224)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0xf9004fe2;       (* arm_STR X2 SP (Immediate_Offset (word 152)) *)
-  0x9a0100c6;       (* arm_ADC X6 X6 X1 *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0x9a0103e4;       (* arm_ADC X4 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0xf90073e3;       (* arm_STR X3 SP (Immediate_Offset (word 224)) *)
-  0x9a010084;       (* arm_ADC X4 X4 X1 *)
-  0xf94053e7;       (* arm_LDR X7 SP (Immediate_Offset (word 160)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0x9a0103e5;       (* arm_ADC X5 XZR X1 *)
-  0xf94077e8;       (* arm_LDR X8 SP (Immediate_Offset (word 232)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0xf90053e6;       (* arm_STR X6 SP (Immediate_Offset (word 160)) *)
-  0x9a0100a5;       (* arm_ADC X5 X5 X1 *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0x9a0103e2;       (* arm_ADC X2 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0xf90077e4;       (* arm_STR X4 SP (Immediate_Offset (word 232)) *)
-  0x9a010042;       (* arm_ADC X2 X2 X1 *)
-  0xf94057e7;       (* arm_LDR X7 SP (Immediate_Offset (word 168)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a0103e3;       (* arm_ADC X3 XZR X1 *)
-  0xf9407be8;       (* arm_LDR X8 SP (Immediate_Offset (word 240)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0xf90057e5;       (* arm_STR X5 SP (Immediate_Offset (word 168)) *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0103e6;       (* arm_ADC X6 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0xf9007be2;       (* arm_STR X2 SP (Immediate_Offset (word 240)) *)
-  0x9a0100c6;       (* arm_ADC X6 X6 X1 *)
-  0xf9405be7;       (* arm_LDR X7 SP (Immediate_Offset (word 176)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0x9a0103e4;       (* arm_ADC X4 XZR X1 *)
-  0xf9407fe8;       (* arm_LDR X8 SP (Immediate_Offset (word 248)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0xf9005be3;       (* arm_STR X3 SP (Immediate_Offset (word 176)) *)
-  0x9a010084;       (* arm_ADC X4 X4 X1 *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0x9a0103e5;       (* arm_ADC X5 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0xf9007fe6;       (* arm_STR X6 SP (Immediate_Offset (word 248)) *)
-  0x9a0100a5;       (* arm_ADC X5 X5 X1 *)
-  0xf9405fe7;       (* arm_LDR X7 SP (Immediate_Offset (word 184)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0x9a0103e2;       (* arm_ADC X2 XZR X1 *)
-  0xf94083e8;       (* arm_LDR X8 SP (Immediate_Offset (word 256)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0xf9005fe4;       (* arm_STR X4 SP (Immediate_Offset (word 184)) *)
-  0x9a010042;       (* arm_ADC X2 X2 X1 *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a0103e3;       (* arm_ADC X3 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0xf90083e5;       (* arm_STR X5 SP (Immediate_Offset (word 256)) *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0xf94063e7;       (* arm_LDR X7 SP (Immediate_Offset (word 192)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0103e6;       (* arm_ADC X6 XZR X1 *)
-  0xf94087e8;       (* arm_LDR X8 SP (Immediate_Offset (word 264)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0xf90063e2;       (* arm_STR X2 SP (Immediate_Offset (word 192)) *)
-  0x9a0100c6;       (* arm_ADC X6 X6 X1 *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0x9a0103e4;       (* arm_ADC X4 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0xf90087e3;       (* arm_STR X3 SP (Immediate_Offset (word 264)) *)
-  0x9a010084;       (* arm_ADC X4 X4 X1 *)
-  0xf94067e7;       (* arm_LDR X7 SP (Immediate_Offset (word 200)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0x9a0103e5;       (* arm_ADC X5 XZR X1 *)
-  0xf9408be8;       (* arm_LDR X8 SP (Immediate_Offset (word 272)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0xf90067e6;       (* arm_STR X6 SP (Immediate_Offset (word 200)) *)
-  0x9a0100a5;       (* arm_ADC X5 X5 X1 *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0x9a0103e2;       (* arm_ADC X2 XZR X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0xf9008be4;       (* arm_STR X4 SP (Immediate_Offset (word 272)) *)
-  0x9a010042;       (* arm_ADC X2 X2 X1 *)
-  0xf9406be7;       (* arm_LDR X7 SP (Immediate_Offset (word 208)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x8a0a01c3;       (* arm_AND X3 X14 X10 *)
-  0xcb0303e3;       (* arm_NEG X3 X3 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0xf9408fe8;       (* arm_LDR X8 SP (Immediate_Offset (word 280)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x8a0b01e0;       (* arm_AND X0 X15 X11 *)
-  0xcb000063;       (* arm_SUB X3 X3 X0 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0x93c52466;       (* arm_EXTR X6 X3 X5 9 *)
-  0xa94907e0;       (* arm_LDP X0 X1 SP (Immediate_Offset (iword (&144))) *)
-  0x8b83fcc6;       (* arm_ADD X6 X6 (Shiftedreg X3 ASR 63) *)
-  0xcb0624a5;       (* arm_SUB X5 X5 (Shiftedreg X6 LSL 9) *)
-  0xab060000;       (* arm_ADDS X0 X0 X6 *)
-  0x937ffcc6;       (* arm_ASR X6 X6 63 *)
-  0xba060021;       (* arm_ADCS X1 X1 X6 *)
-  0xa90907e0;       (* arm_STP X0 X1 SP (Immediate_Offset (iword (&144))) *)
-  0xa94a07e0;       (* arm_LDP X0 X1 SP (Immediate_Offset (iword (&160))) *)
-  0xba060000;       (* arm_ADCS X0 X0 X6 *)
-  0xba060021;       (* arm_ADCS X1 X1 X6 *)
-  0xa90a07e0;       (* arm_STP X0 X1 SP (Immediate_Offset (iword (&160))) *)
-  0xa94b07e0;       (* arm_LDP X0 X1 SP (Immediate_Offset (iword (&176))) *)
-  0xba060000;       (* arm_ADCS X0 X0 X6 *)
-  0xba060021;       (* arm_ADCS X1 X1 X6 *)
-  0xa90b07e0;       (* arm_STP X0 X1 SP (Immediate_Offset (iword (&176))) *)
-  0xa94c07e0;       (* arm_LDP X0 X1 SP (Immediate_Offset (iword (&192))) *)
-  0xba060000;       (* arm_ADCS X0 X0 X6 *)
-  0xba060021;       (* arm_ADCS X1 X1 X6 *)
-  0xa90c07e0;       (* arm_STP X0 X1 SP (Immediate_Offset (iword (&192))) *)
-  0x9a0600a5;       (* arm_ADC X5 X5 X6 *)
-  0xf9006be5;       (* arm_STR X5 SP (Immediate_Offset (word 208)) *)
-  0xca1000e1;       (* arm_EOR X1 X7 X16 *)
-  0x8a0c0205;       (* arm_AND X5 X16 X12 *)
-  0xcb0503e5;       (* arm_NEG X5 X5 *)
-  0x9b0c7c20;       (* arm_MUL X0 X1 X12 *)
-  0x9bcc7c21;       (* arm_UMULH X1 X1 X12 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0100a5;       (* arm_ADC X5 X5 X1 *)
-  0xca110101;       (* arm_EOR X1 X8 X17 *)
-  0x8a0d0220;       (* arm_AND X0 X17 X13 *)
-  0xcb0000a5;       (* arm_SUB X5 X5 X0 *)
-  0x9b0d7c20;       (* arm_MUL X0 X1 X13 *)
-  0x9bcd7c21;       (* arm_UMULH X1 X1 X13 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0100a5;       (* arm_ADC X5 X5 X1 *)
-  0x93c224a6;       (* arm_EXTR X6 X5 X2 9 *)
-  0xa94d87e0;       (* arm_LDP X0 X1 SP (Immediate_Offset (iword (&216))) *)
-  0x8b85fcc6;       (* arm_ADD X6 X6 (Shiftedreg X5 ASR 63) *)
-  0xcb062442;       (* arm_SUB X2 X2 (Shiftedreg X6 LSL 9) *)
-  0xab060000;       (* arm_ADDS X0 X0 X6 *)
-  0x937ffcc6;       (* arm_ASR X6 X6 63 *)
-  0xba060021;       (* arm_ADCS X1 X1 X6 *)
-  0xa90d87e0;       (* arm_STP X0 X1 SP (Immediate_Offset (iword (&216))) *)
-  0xa94e87e0;       (* arm_LDP X0 X1 SP (Immediate_Offset (iword (&232))) *)
-  0xba060000;       (* arm_ADCS X0 X0 X6 *)
-  0xba060021;       (* arm_ADCS X1 X1 X6 *)
-  0xa90e87e0;       (* arm_STP X0 X1 SP (Immediate_Offset (iword (&232))) *)
-  0xa94f87e0;       (* arm_LDP X0 X1 SP (Immediate_Offset (iword (&248))) *)
-  0xba060000;       (* arm_ADCS X0 X0 X6 *)
-  0xba060021;       (* arm_ADCS X1 X1 X6 *)
-  0xa90f87e0;       (* arm_STP X0 X1 SP (Immediate_Offset (iword (&248))) *)
-  0xa95087e0;       (* arm_LDP X0 X1 SP (Immediate_Offset (iword (&264))) *)
-  0xba060000;       (* arm_ADCS X0 X0 X6 *)
-  0xba060021;       (* arm_ADCS X1 X1 X6 *)
-  0xa91087e0;       (* arm_STP X0 X1 SP (Immediate_Offset (iword (&264))) *)
-  0x9a060042;       (* arm_ADC X2 X2 X6 *)
-  0xf9008fe2;       (* arm_STR X2 SP (Immediate_Offset (word 280)) *)
-  0xaa1603e1;       (* arm_MOV X1 X22 *)
-  0xf94003e2;       (* arm_LDR X2 SP (Immediate_Offset (word 0)) *)
-  0xf94027e3;       (* arm_LDR X3 SP (Immediate_Offset (word 72)) *)
-  0x9341fc21;       (* arm_ASR X1 X1 1 *)
-  0xd2a00111;       (* arm_MOVZ X17 (word 8) 16 *)
-  0x8b115631;       (* arm_ADD X17 X17 (Shiftedreg X17 LSL 21) *)
-  0xd3414c44;       (* arm_UBFM X4 X2 1 19 *)
-  0xb2585c84;       (* arm_ORR X4 X4 (rvalue (word 18446742974197923840)) *)
-  0x92404c65;       (* arm_AND X5 X3 (rvalue (word 1048575)) *)
-  0xb24204a5;       (* arm_ORR X5 X5 (rvalue (word 13835058055282163712)) *)
+  0xba1f0108;       (* arm_ADCS X8 X8 XZR *)
+  0xba1f0129;       (* arm_ADCS X9 X9 XZR *)
+  0x9a1f014a;       (* arm_ADC X10 X10 XZR *)
+  0x9280000b;       (* arm_MOVN X11 (word 0) 0 *)
+  0xeb0b004b;       (* arm_SUBS X11 X2 X11 *)
+  0x9280000c;       (* arm_MOVN X12 (word 0) 0 *)
+  0xfa0c006c;       (* arm_SBCS X12 X3 X12 *)
+  0x9280000d;       (* arm_MOVN X13 (word 0) 0 *)
+  0xfa0d008d;       (* arm_SBCS X13 X4 X13 *)
+  0x9280000e;       (* arm_MOVN X14 (word 0) 0 *)
+  0xfa0e00ae;       (* arm_SBCS X14 X5 X14 *)
+  0x9280000f;       (* arm_MOVN X15 (word 0) 0 *)
+  0xfa0f00cf;       (* arm_SBCS X15 X6 X15 *)
+  0x92800010;       (* arm_MOVN X16 (word 0) 0 *)
+  0xfa1000f0;       (* arm_SBCS X16 X7 X16 *)
+  0x92800011;       (* arm_MOVN X17 (word 0) 0 *)
+  0xfa110111;       (* arm_SBCS X17 X8 X17 *)
+  0x92800000;       (* arm_MOVN X0 (word 0) 0 *)
+  0xfa000120;       (* arm_SBCS X0 X9 X0 *)
+  0xd2803fe1;       (* arm_MOV X1 (rvalue (word 511)) *)
+  0xfa010141;       (* arm_SBCS X1 X10 X1 *)
+  0x9a822162;       (* arm_CSEL X2 X11 X2 Condition_CS *)
+  0x9a832183;       (* arm_CSEL X3 X12 X3 Condition_CS *)
+  0x9a8421a4;       (* arm_CSEL X4 X13 X4 Condition_CS *)
+  0x9a8521c5;       (* arm_CSEL X5 X14 X5 Condition_CS *)
+  0x9a8621e6;       (* arm_CSEL X6 X15 X6 Condition_CS *)
+  0x9a872207;       (* arm_CSEL X7 X16 X7 Condition_CS *)
+  0x9a882228;       (* arm_CSEL X8 X17 X8 Condition_CS *)
+  0x9a892009;       (* arm_CSEL X9 X0 X9 Condition_CS *)
+  0x9a8a202a;       (* arm_CSEL X10 X1 X10 Condition_CS *)
+  0xb24077ed;       (* arm_MOV X13 (rvalue (word 1073741823)) *)
+  0xd3407440;       (* arm_UBFM X0 X2 0 29 *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf90003e0;       (* arm_STR X0 SP (Immediate_Offset (word 0)) *)
+  0xd35eec40;       (* arm_UBFM X0 X2 30 59 *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf90007e0;       (* arm_STR X0 SP (Immediate_Offset (word 8)) *)
+  0x93c2f060;       (* arm_EXTR X0 X3 X2 60 *)
+  0x92407400;       (* arm_AND X0 X0 (rvalue (word 1073741823)) *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf9000be0;       (* arm_STR X0 SP (Immediate_Offset (word 16)) *)
+  0xd35adc60;       (* arm_UBFM X0 X3 26 55 *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf9000fe0;       (* arm_STR X0 SP (Immediate_Offset (word 24)) *)
+  0x93c3e080;       (* arm_EXTR X0 X4 X3 56 *)
+  0x92407400;       (* arm_AND X0 X0 (rvalue (word 1073741823)) *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf90013e0;       (* arm_STR X0 SP (Immediate_Offset (word 32)) *)
+  0xd356cc80;       (* arm_UBFM X0 X4 22 51 *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf90017e0;       (* arm_STR X0 SP (Immediate_Offset (word 40)) *)
+  0x93c4d0a0;       (* arm_EXTR X0 X5 X4 52 *)
+  0x92407400;       (* arm_AND X0 X0 (rvalue (word 1073741823)) *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf9001be0;       (* arm_STR X0 SP (Immediate_Offset (word 48)) *)
+  0xd352bca0;       (* arm_UBFM X0 X5 18 47 *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf9001fe0;       (* arm_STR X0 SP (Immediate_Offset (word 56)) *)
+  0x93c5c0c0;       (* arm_EXTR X0 X6 X5 48 *)
+  0x92407400;       (* arm_AND X0 X0 (rvalue (word 1073741823)) *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf90023e0;       (* arm_STR X0 SP (Immediate_Offset (word 64)) *)
+  0xd34eacc0;       (* arm_UBFM X0 X6 14 43 *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf90027e0;       (* arm_STR X0 SP (Immediate_Offset (word 72)) *)
+  0x93c6b0e0;       (* arm_EXTR X0 X7 X6 44 *)
+  0x92407400;       (* arm_AND X0 X0 (rvalue (word 1073741823)) *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf9002be0;       (* arm_STR X0 SP (Immediate_Offset (word 80)) *)
+  0xd34a9ce0;       (* arm_UBFM X0 X7 10 39 *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf9002fe0;       (* arm_STR X0 SP (Immediate_Offset (word 88)) *)
+  0x93c7a100;       (* arm_EXTR X0 X8 X7 40 *)
+  0x92407400;       (* arm_AND X0 X0 (rvalue (word 1073741823)) *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf90033e0;       (* arm_STR X0 SP (Immediate_Offset (word 96)) *)
+  0xd3468d00;       (* arm_UBFM X0 X8 6 35 *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf90037e0;       (* arm_STR X0 SP (Immediate_Offset (word 104)) *)
+  0x93c89120;       (* arm_EXTR X0 X9 X8 36 *)
+  0x92407400;       (* arm_AND X0 X0 (rvalue (word 1073741823)) *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf9003be0;       (* arm_STR X0 SP (Immediate_Offset (word 112)) *)
+  0xd3427d20;       (* arm_UBFM X0 X9 2 31 *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf9003fe0;       (* arm_STR X0 SP (Immediate_Offset (word 120)) *)
+  0xd360f520;       (* arm_UBFM X0 X9 32 61 *)
+  0xaa0081a0;       (* arm_ORR X0 X13 (Shiftedreg X0 LSL 32) *)
+  0xf90043e0;       (* arm_STR X0 SP (Immediate_Offset (word 128)) *)
+  0xd280ffec;       (* arm_MOV X12 (rvalue (word 2047)) *)
+  0x93c9f940;       (* arm_EXTR X0 X10 X9 62 *)
+  0x92407400;       (* arm_AND X0 X0 (rvalue (word 1073741823)) *)
+  0xaa008180;       (* arm_ORR X0 X12 (Shiftedreg X0 LSL 32) *)
+  0xf90047e0;       (* arm_STR X0 SP (Immediate_Offset (word 136)) *)
+  0xad4007e0;       (* arm_LDP Q0 Q1 SP (Immediate_Offset (iword (&0))) *)
+  0xad410fe2;       (* arm_LDP Q2 Q3 SP (Immediate_Offset (iword (&32))) *)
+  0xad4217e4;       (* arm_LDP Q4 Q5 SP (Immediate_Offset (iword (&64))) *)
+  0xad431fe6;       (* arm_LDP Q6 Q7 SP (Immediate_Offset (iword (&96))) *)
+  0x3dc023f0;       (* arm_LDR Q16 SP (Immediate_Offset (word 128)) *)
+  0xd2c00020;       (* arm_MOVZ X0 (word 1) 32 *)
+  0x9e670011;       (* arm_FMOV_ItoF Q17 X0 0 *)
+  0x6f00e412;       (* arm_MOVI Q18 (word 0) *)
+  0x6f00e413;       (* arm_MOVI Q19 (word 0) *)
+  0x6f00e414;       (* arm_MOVI Q20 (word 0) *)
+  0x6f00e415;       (* arm_MOVI Q21 (word 0) *)
+  0x6f00e416;       (* arm_MOVI Q22 (word 0) *)
+  0x6f00e417;       (* arm_MOVI Q23 (word 0) *)
+  0x6f00e418;       (* arm_MOVI Q24 (word 0) *)
+  0x6f00e419;       (* arm_MOVI Q25 (word 0) *)
+  0x92407443;       (* arm_AND X3 X2 (rvalue (word 1073741823)) *)
+  0xd35efc48;       (* arm_LSR X8 X2 30 *)
+  0xd2a80013;       (* arm_MOVZ X19 (word 16384) 16 *)
+  0xd29fffe2;       (* arm_MOV X2 (rvalue (word 65535)) *)
+  0xf2b7ffe2;       (* arm_MOVK X2 (word 49151) 16 *)
+  0xaa1f03e1;       (* arm_MOV X1 XZR *)
+  0xb24073e4;       (* arm_MOV X4 (rvalue (word 536870911)) *)
+  0xb2420065;       (* arm_ORR X5 X3 (rvalue (word 4611686018427387904)) *)
+  0xd2800029;       (* arm_MOV X9 (rvalue (word 1)) *)
+  0x1b097c69;       (* arm_MUL W9 W3 W9 *)
+  0x4b090116;       (* arm_SUB W22 W8 W9 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -626,6 +172,21 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0xd2800515;       (* arm_MOV X21 (rvalue (word 40)) *)
+  0x8b130088;       (* arm_ADD X8 X4 X19 *)
+  0x8b1304a9;       (* arm_ADD X9 X5 (Shiftedreg X19 LSL 1) *)
+  0x935ffd08;       (* arm_ASR X8 X8 31 *)
+  0x9360fd29;       (* arm_ASR X9 X9 32 *)
+  0xd37ff88a;       (* arm_LSL X10 X4 1 *)
+  0xaa0503eb;       (* arm_MOV X11 X5 *)
+  0x9b16290c;       (* arm_MADD X12 X8 X22 X10 *)
+  0x9b162d2d;       (* arm_MADD X13 X9 X22 X11 *)
+  0xd3417584;       (* arm_UBFM X4 X12 1 29 *)
+  0x924075ae;       (* arm_AND X14 X13 (rvalue (word 1073741823)) *)
+  0xb24201c5;       (* arm_ORR X5 X14 (rvalue (word 4611686018427387904)) *)
+  0x9100054a;       (* arm_ADD X10 X10 (rvalue (word 1)) *)
+  0xcb08814a;       (* arm_SUB X10 X10 (Shiftedreg X8 LSL 32) *)
+  0xcb09816b;       (* arm_SUB X11 X11 (Shiftedreg X9 LSL 32) *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -635,6 +196,9 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x1200758c;       (* arm_AND W12 W12 (rvalue (word 1073741823)) *)
+  0x3200018c;       (* arm_ORR W12 W12 (rvalue (word 1)) *)
+  0x120075ad;       (* arm_AND W13 W13 (rvalue (word 1073741823)) *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -644,6 +208,9 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x5280002e;       (* arm_MOV W14 (rvalue (word 1)) *)
+  0x1b0cb98f;       (* arm_MSUB W15 W12 W12 W14 *)
+  0x1b0f318f;       (* arm_MADD W15 W12 W15 W12 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -653,6 +220,9 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x1b0fb990;       (* arm_MSUB W16 W12 W15 W14 *)
+  0x1b103def;       (* arm_MADD W15 W15 W16 W15 *)
+  0x1b0fb990;       (* arm_MSUB W16 W12 W15 W14 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -662,6 +232,9 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x1b103def;       (* arm_MADD W15 W15 W16 W15 *)
+  0x1b0fb98c;       (* arm_MSUB W12 W12 W15 W14 *)
+  0x1b0c3dec;       (* arm_MADD W12 W15 W12 W15 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -671,6 +244,9 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x5302054e;       (* arm_LSL W14 W10 30 *)
+  0x1b03b90e;       (* arm_MSUB W14 W8 W3 W14 *)
+  0x1b027dce;       (* arm_MUL W14 W14 W2 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -680,6 +256,9 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x5302056f;       (* arm_LSL W15 W11 30 *)
+  0x1b03bd2f;       (* arm_MSUB W15 W9 W3 W15 *)
+  0x1b027def;       (* arm_MUL W15 W15 W2 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -689,6 +268,9 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0xaa0f81d0;       (* arm_ORR X16 X14 (Shiftedreg X15 LSL 32) *)
+  0x2a0803f1;       (* arm_MOV W17 W8 *)
+  0xaa098231;       (* arm_ORR X17 X17 (Shiftedreg X9 LSL 32) *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -698,6 +280,9 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x9e67021a;       (* arm_FMOV_ItoF Q26 X16 0 *)
+  0x4e181e3a;       (* arm_INS_GEN Q26 X17 64 64 *)
+  0x93407dce;       (* arm_SBFM X14 X14 0 31 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -707,6 +292,17 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0xb9400bf0;       (* arm_LDR W16 SP (Immediate_Offset (word 8)) *)
+  0x9b1029ca;       (* arm_MADD X10 X14 X16 X10 *)
+  0xb9400ff0;       (* arm_LDR W16 SP (Immediate_Offset (word 12)) *)
+  0x0f80a35b;       (* arm_SMULL_VEC Q27 Q26 (Q0 :> LANE_S 0) 32 *)
+  0x4fa0235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q0 :> LANE_S 1) 32 *)
+  0x0f80ab5c;       (* arm_SMULL_VEC Q28 Q26 (Q0 :> LANE_S 2) 32 *)
+  0x4fa02b5c;       (* arm_SMLAL2_VEC Q28 Q26 (Q0 :> LANE_S 3) 32 *)
+  0x4f62177c;       (* arm_SSRA_VEC Q28 Q27 30 64 128 *)
+  0x0f81a35b;       (* arm_SMULL_VEC Q27 Q26 (Q1 :> LANE_S 0) 32 *)
+  0x4fa1235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q1 :> LANE_S 1) 32 *)
+  0x4f62179b;       (* arm_SSRA_VEC Q27 Q28 30 64 128 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -716,6 +312,17 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x9b10290a;       (* arm_MADD X10 X8 X16 X10 *)
+  0xb94013f0;       (* arm_LDR W16 SP (Immediate_Offset (word 16)) *)
+  0x9b107dce;       (* arm_MUL X14 X14 X16 *)
+  0x4e9b1b80;       (* arm_UZP1 Q0 Q28 Q27 32 *)
+  0x4f225400;       (* arm_SHL_VEC Q0 Q0 2 32 128 *)
+  0x6f3e0400;       (* arm_USHR_VEC Q0 Q0 2 32 128 *)
+  0x0f81ab5c;       (* arm_SMULL_VEC Q28 Q26 (Q1 :> LANE_S 2) 32 *)
+  0x4fa12b5c;       (* arm_SMLAL2_VEC Q28 Q26 (Q1 :> LANE_S 3) 32 *)
+  0x4f62177c;       (* arm_SSRA_VEC Q28 Q27 30 64 128 *)
+  0x0f82a35b;       (* arm_SMULL_VEC Q27 Q26 (Q2 :> LANE_S 0) 32 *)
+  0x4fa2235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q2 :> LANE_S 1) 32 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -725,6 +332,17 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0xb94017f0;       (* arm_LDR W16 SP (Immediate_Offset (word 20)) *)
+  0x9b103908;       (* arm_MADD X8 X8 X16 X14 *)
+  0x8b087948;       (* arm_ADD X8 X10 (Shiftedreg X8 LSL 30) *)
+  0x4f62179b;       (* arm_SSRA_VEC Q27 Q28 30 64 128 *)
+  0x4e9b1b81;       (* arm_UZP1 Q1 Q28 Q27 32 *)
+  0x4f225421;       (* arm_SHL_VEC Q1 Q1 2 32 128 *)
+  0x6f3e0421;       (* arm_USHR_VEC Q1 Q1 2 32 128 *)
+  0x0f82ab5c;       (* arm_SMULL_VEC Q28 Q26 (Q2 :> LANE_S 2) 32 *)
+  0x4fa22b5c;       (* arm_SMLAL2_VEC Q28 Q26 (Q2 :> LANE_S 3) 32 *)
+  0x4f62177c;       (* arm_SSRA_VEC Q28 Q27 30 64 128 *)
+  0x0f83a35b;       (* arm_SMULL_VEC Q27 Q26 (Q3 :> LANE_S 0) 32 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -734,6 +352,17 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0xd35efd08;       (* arm_LSR X8 X8 30 *)
+  0x93407dea;       (* arm_SBFM X10 X15 0 31 *)
+  0xb9400bee;       (* arm_LDR W14 SP (Immediate_Offset (word 8)) *)
+  0x4fa3235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q3 :> LANE_S 1) 32 *)
+  0x4f62179b;       (* arm_SSRA_VEC Q27 Q28 30 64 128 *)
+  0x4e9b1b82;       (* arm_UZP1 Q2 Q28 Q27 32 *)
+  0x4f225442;       (* arm_SHL_VEC Q2 Q2 2 32 128 *)
+  0x6f3e0442;       (* arm_USHR_VEC Q2 Q2 2 32 128 *)
+  0x0f83ab5c;       (* arm_SMULL_VEC Q28 Q26 (Q3 :> LANE_S 2) 32 *)
+  0x4fa32b5c;       (* arm_SMLAL2_VEC Q28 Q26 (Q3 :> LANE_S 3) 32 *)
+  0x4f62177c;       (* arm_SSRA_VEC Q28 Q27 30 64 128 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -743,6 +372,17 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x9b0e2d4b;       (* arm_MADD X11 X10 X14 X11 *)
+  0xb9400fee;       (* arm_LDR W14 SP (Immediate_Offset (word 12)) *)
+  0x9b0e2d2b;       (* arm_MADD X11 X9 X14 X11 *)
+  0x0f84a35b;       (* arm_SMULL_VEC Q27 Q26 (Q4 :> LANE_S 0) 32 *)
+  0x4fa4235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q4 :> LANE_S 1) 32 *)
+  0x4f62179b;       (* arm_SSRA_VEC Q27 Q28 30 64 128 *)
+  0x4e9b1b83;       (* arm_UZP1 Q3 Q28 Q27 32 *)
+  0x4f225463;       (* arm_SHL_VEC Q3 Q3 2 32 128 *)
+  0x6f3e0463;       (* arm_USHR_VEC Q3 Q3 2 32 128 *)
+  0x0f84ab5c;       (* arm_SMULL_VEC Q28 Q26 (Q4 :> LANE_S 2) 32 *)
+  0x4fa42b5c;       (* arm_SMLAL2_VEC Q28 Q26 (Q4 :> LANE_S 3) 32 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -752,6 +392,17 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0xb94013ee;       (* arm_LDR W14 SP (Immediate_Offset (word 16)) *)
+  0x9b0e7d4a;       (* arm_MUL X10 X10 X14 *)
+  0xb94017ee;       (* arm_LDR W14 SP (Immediate_Offset (word 20)) *)
+  0x4f62177c;       (* arm_SSRA_VEC Q28 Q27 30 64 128 *)
+  0x0f85a35b;       (* arm_SMULL_VEC Q27 Q26 (Q5 :> LANE_S 0) 32 *)
+  0x4fa5235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q5 :> LANE_S 1) 32 *)
+  0x4f62179b;       (* arm_SSRA_VEC Q27 Q28 30 64 128 *)
+  0x4e9b1b84;       (* arm_UZP1 Q4 Q28 Q27 32 *)
+  0x4f225484;       (* arm_SHL_VEC Q4 Q4 2 32 128 *)
+  0x6f3e0484;       (* arm_USHR_VEC Q4 Q4 2 32 128 *)
+  0x0f85ab5c;       (* arm_SMULL_VEC Q28 Q26 (Q5 :> LANE_S 2) 32 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -761,6 +412,17 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x9b0e2929;       (* arm_MADD X9 X9 X14 X10 *)
+  0x8b097969;       (* arm_ADD X9 X11 (Shiftedreg X9 LSL 30) *)
+  0xd35efd29;       (* arm_LSR X9 X9 30 *)
+  0x4fa52b5c;       (* arm_SMLAL2_VEC Q28 Q26 (Q5 :> LANE_S 3) 32 *)
+  0x4f62177c;       (* arm_SSRA_VEC Q28 Q27 30 64 128 *)
+  0x0f86a35b;       (* arm_SMULL_VEC Q27 Q26 (Q6 :> LANE_S 0) 32 *)
+  0x4fa6235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q6 :> LANE_S 1) 32 *)
+  0x4f62179b;       (* arm_SSRA_VEC Q27 Q28 30 64 128 *)
+  0x4e9b1b85;       (* arm_UZP1 Q5 Q28 Q27 32 *)
+  0x4f2254a5;       (* arm_SHL_VEC Q5 Q5 2 32 128 *)
+  0x6f3e04a5;       (* arm_USHR_VEC Q5 Q5 2 32 128 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -770,6 +432,17 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x1b0c7daa;       (* arm_MUL W10 W13 W12 *)
+  0x1b087d4a;       (* arm_MUL W10 W10 W8 *)
+  0x4b0a0136;       (* arm_SUB W22 W9 W10 *)
+  0x0f86ab5c;       (* arm_SMULL_VEC Q28 Q26 (Q6 :> LANE_S 2) 32 *)
+  0x4fa62b5c;       (* arm_SMLAL2_VEC Q28 Q26 (Q6 :> LANE_S 3) 32 *)
+  0x4f62177c;       (* arm_SSRA_VEC Q28 Q27 30 64 128 *)
+  0x0f87a35b;       (* arm_SMULL_VEC Q27 Q26 (Q7 :> LANE_S 0) 32 *)
+  0x4fa7235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q7 :> LANE_S 1) 32 *)
+  0x4f62179b;       (* arm_SSRA_VEC Q27 Q28 30 64 128 *)
+  0x4e9b1b86;       (* arm_UZP1 Q6 Q28 Q27 32 *)
+  0x4f2254c6;       (* arm_SHL_VEC Q6 Q6 2 32 128 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -779,6 +452,16 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x2a0c03e2;       (* arm_MOV W2 W12 *)
+  0x2a0d03e3;       (* arm_MOV W3 W13 *)
+  0x6f3e04c6;       (* arm_USHR_VEC Q6 Q6 2 32 128 *)
+  0x0f87ab5c;       (* arm_SMULL_VEC Q28 Q26 (Q7 :> LANE_S 2) 32 *)
+  0x4fa72b5c;       (* arm_SMLAL2_VEC Q28 Q26 (Q7 :> LANE_S 3) 32 *)
+  0x4f62177c;       (* arm_SSRA_VEC Q28 Q27 30 64 128 *)
+  0x0f90a35b;       (* arm_SMULL_VEC Q27 Q26 (Q16 :> LANE_S 0) 32 *)
+  0x4fb0235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q16 :> LANE_S 1) 32 *)
+  0x4f62179b;       (* arm_SSRA_VEC Q27 Q28 30 64 128 *)
+  0x4e9b1b87;       (* arm_UZP1 Q7 Q28 Q27 32 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -788,6 +471,14 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x4f2254e7;       (* arm_SHL_VEC Q7 Q7 2 32 128 *)
+  0x6f3e04e7;       (* arm_USHR_VEC Q7 Q7 2 32 128 *)
+  0x0f90ab5c;       (* arm_SMULL_VEC Q28 Q26 (Q16 :> LANE_S 2) 32 *)
+  0x4fb02b5c;       (* arm_SMLAL2_VEC Q28 Q26 (Q16 :> LANE_S 3) 32 *)
+  0x4f62177c;       (* arm_SSRA_VEC Q28 Q27 30 64 128 *)
+  0x4f62079b;       (* arm_SSHR_VEC Q27 Q28 30 64 128 *)
+  0x4f5e577d;       (* arm_SHL_VEC Q29 Q27 30 64 128 *)
+  0x6efd879c;       (* arm_SUB_VEC Q28 Q28 Q29 64 128 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -797,26 +488,15 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0x91420088;       (* arm_ADD X8 X4 (rvalue (word 524288)) *)
-  0x9354a108;       (* arm_SBFM X8 X8 20 40 *)
-  0x8b110089;       (* arm_ADD X9 X4 X17 *)
-  0x9369fd29;       (* arm_ASR X9 X9 41 *)
-  0x914400aa;       (* arm_ADD X10 X5 (rvalue (word 1048576)) *)
-  0x9355a54a;       (* arm_SBFM X10 X10 21 41 *)
-  0x8b1104ab;       (* arm_ADD X11 X5 (Shiftedreg X17 LSL 1) *)
-  0x936afd6b;       (* arm_ASR X11 X11 42 *)
-  0x9b027d06;       (* arm_MUL X6 X8 X2 *)
-  0x9b037d27;       (* arm_MUL X7 X9 X3 *)
-  0x9b027d42;       (* arm_MUL X2 X10 X2 *)
-  0x9b037d63;       (* arm_MUL X3 X11 X3 *)
-  0x8b0700c4;       (* arm_ADD X4 X6 X7 *)
-  0x8b030045;       (* arm_ADD X5 X2 X3 *)
-  0x9354fc82;       (* arm_ASR X2 X4 20 *)
-  0x9354fca3;       (* arm_ASR X3 X5 20 *)
-  0xd3414c44;       (* arm_UBFM X4 X2 1 19 *)
-  0xb2585c84;       (* arm_ORR X4 X4 (rvalue (word 18446742974197923840)) *)
-  0x92404c65;       (* arm_AND X5 X3 (rvalue (word 1048575)) *)
-  0xb24204a5;       (* arm_ORR X5 X5 (rvalue (word 13835058055282163712)) *)
+  0x4e9b1b90;       (* arm_UZP1 Q16 Q28 Q27 32 *)
+  0x0f91a35b;       (* arm_SMULL_VEC Q27 Q26 (Q17 :> LANE_S 0) 32 *)
+  0x4fb1235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q17 :> LANE_S 1) 32 *)
+  0x4f62577c;       (* arm_SHL_VEC Q28 Q27 34 64 128 *)
+  0x6f5e079c;       (* arm_USHR_VEC Q28 Q28 34 64 128 *)
+  0x6efc877b;       (* arm_SUB_VEC Q27 Q27 Q28 64 128 *)
+  0x0f91ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q17 :> LANE_S 2) 32 *)
+  0x4fb12b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q17 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -826,6 +506,14 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x0f92a35b;       (* arm_SMULL_VEC Q27 Q26 (Q18 :> LANE_S 0) 32 *)
+  0x4fb2235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q18 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb1;       (* arm_UZP1 Q17 Q29 Q27 32 *)
+  0x4f225631;       (* arm_SHL_VEC Q17 Q17 2 32 128 *)
+  0x6f3e0631;       (* arm_USHR_VEC Q17 Q17 2 32 128 *)
+  0x0f92ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q18 :> LANE_S 2) 32 *)
+  0x4fb22b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q18 :> LANE_S 3) 32 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -835,6 +523,14 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f93a35b;       (* arm_SMULL_VEC Q27 Q26 (Q19 :> LANE_S 0) 32 *)
+  0x4fb3235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q19 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb2;       (* arm_UZP1 Q18 Q29 Q27 32 *)
+  0x4f225652;       (* arm_SHL_VEC Q18 Q18 2 32 128 *)
+  0x6f3e0652;       (* arm_USHR_VEC Q18 Q18 2 32 128 *)
+  0x0f93ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q19 :> LANE_S 2) 32 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -844,6 +540,14 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x4fb32b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q19 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f94a35b;       (* arm_SMULL_VEC Q27 Q26 (Q20 :> LANE_S 0) 32 *)
+  0x4fb4235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q20 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb3;       (* arm_UZP1 Q19 Q29 Q27 32 *)
+  0x4f225673;       (* arm_SHL_VEC Q19 Q19 2 32 128 *)
+  0x6f3e0673;       (* arm_USHR_VEC Q19 Q19 2 32 128 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -853,6 +557,14 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x0f94ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q20 :> LANE_S 2) 32 *)
+  0x4fb42b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q20 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f95a35b;       (* arm_SMULL_VEC Q27 Q26 (Q21 :> LANE_S 0) 32 *)
+  0x4fb5235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q21 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb4;       (* arm_UZP1 Q20 Q29 Q27 32 *)
+  0x4f225694;       (* arm_SHL_VEC Q20 Q20 2 32 128 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -862,6 +574,14 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x6f3e0694;       (* arm_USHR_VEC Q20 Q20 2 32 128 *)
+  0x0f95ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q21 :> LANE_S 2) 32 *)
+  0x4fb52b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q21 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f96a35b;       (* arm_SMULL_VEC Q27 Q26 (Q22 :> LANE_S 0) 32 *)
+  0x4fb6235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q22 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb5;       (* arm_UZP1 Q21 Q29 Q27 32 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -871,6 +591,14 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x4f2256b5;       (* arm_SHL_VEC Q21 Q21 2 32 128 *)
+  0x6f3e06b5;       (* arm_USHR_VEC Q21 Q21 2 32 128 *)
+  0x0f96ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q22 :> LANE_S 2) 32 *)
+  0x4fb62b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q22 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f97a35b;       (* arm_SMULL_VEC Q27 Q26 (Q23 :> LANE_S 0) 32 *)
+  0x4fb7235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q23 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -880,6 +608,14 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x4e9b1bb6;       (* arm_UZP1 Q22 Q29 Q27 32 *)
+  0x4f2256d6;       (* arm_SHL_VEC Q22 Q22 2 32 128 *)
+  0x6f3e06d6;       (* arm_USHR_VEC Q22 Q22 2 32 128 *)
+  0x0f97ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q23 :> LANE_S 2) 32 *)
+  0x4fb72b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q23 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f98a35b;       (* arm_SMULL_VEC Q27 Q26 (Q24 :> LANE_S 0) 32 *)
+  0x4fb8235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q24 :> LANE_S 1) 32 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -889,6 +625,14 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb7;       (* arm_UZP1 Q23 Q29 Q27 32 *)
+  0x4f2256f7;       (* arm_SHL_VEC Q23 Q23 2 32 128 *)
+  0x6f3e06f7;       (* arm_USHR_VEC Q23 Q23 2 32 128 *)
+  0x0f98ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q24 :> LANE_S 2) 32 *)
+  0x4fb82b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q24 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f99a35b;       (* arm_SMULL_VEC Q27 Q26 (Q25 :> LANE_S 0) 32 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -898,6 +642,14 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x4fb9235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q25 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb8;       (* arm_UZP1 Q24 Q29 Q27 32 *)
+  0x4f225718;       (* arm_SHL_VEC Q24 Q24 2 32 128 *)
+  0x6f3e0718;       (* arm_USHR_VEC Q24 Q24 2 32 128 *)
+  0x0f99ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q25 :> LANE_S 2) 32 *)
+  0x4fb92b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q25 :> LANE_S 3) 32 *)
+  0x4f4b579c;       (* arm_SHL_VEC Q28 Q28 11 64 128 *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -907,6 +659,14 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
+  0x4efc87bd;       (* arm_ADD_VEC Q29 Q29 Q28 64 128 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x4f6207bb;       (* arm_SSHR_VEC Q27 Q29 30 64 128 *)
+  0x4f5e577c;       (* arm_SHL_VEC Q28 Q27 30 64 128 *)
+  0x6efc87bc;       (* arm_SUB_VEC Q28 Q29 Q28 64 128 *)
+  0x4e9b1b99;       (* arm_UZP1 Q25 Q28 Q27 32 *)
+  0x3d8003e0;       (* arm_STR Q0 SP (Immediate_Offset (word 0)) *)
+  0x3d8007e1;       (* arm_STR Q1 SP (Immediate_Offset (word 16)) *)
   0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
   0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
   0x9341fca0;       (* arm_ASR X0 X5 1 *)
@@ -916,494 +676,232 @@ let bignum_inv_p521_mc =  define_assert_from_elf
   0xcb060005;       (* arm_SUB X5 X0 X6 *)
   0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
   0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0x9142008c;       (* arm_ADD X12 X4 (rvalue (word 524288)) *)
-  0x9354a18c;       (* arm_SBFM X12 X12 20 40 *)
-  0x8b11008d;       (* arm_ADD X13 X4 X17 *)
-  0x9369fdad;       (* arm_ASR X13 X13 41 *)
-  0x914400ae;       (* arm_ADD X14 X5 (rvalue (word 1048576)) *)
-  0x9355a5ce;       (* arm_SBFM X14 X14 21 41 *)
-  0x8b1104af;       (* arm_ADD X15 X5 (Shiftedreg X17 LSL 1) *)
-  0x936afdef;       (* arm_ASR X15 X15 42 *)
-  0x9b027d86;       (* arm_MUL X6 X12 X2 *)
-  0x9b037da7;       (* arm_MUL X7 X13 X3 *)
-  0x9b027dc2;       (* arm_MUL X2 X14 X2 *)
-  0x9b037de3;       (* arm_MUL X3 X15 X3 *)
-  0x8b0700c4;       (* arm_ADD X4 X6 X7 *)
-  0x8b030045;       (* arm_ADD X5 X2 X3 *)
-  0x9354fc82;       (* arm_ASR X2 X4 20 *)
-  0x9354fca3;       (* arm_ASR X3 X5 20 *)
-  0xd3414c44;       (* arm_UBFM X4 X2 1 19 *)
-  0xb2585c84;       (* arm_ORR X4 X4 (rvalue (word 18446742974197923840)) *)
-  0x92404c65;       (* arm_AND X5 X3 (rvalue (word 1048575)) *)
-  0xb24204a5;       (* arm_ORR X5 X5 (rvalue (word 13835058055282163712)) *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0x9b087d82;       (* arm_MUL X2 X12 X8 *)
-  0x9b097d83;       (* arm_MUL X3 X12 X9 *)
-  0x9b087dc6;       (* arm_MUL X6 X14 X8 *)
-  0x9b097dc7;       (* arm_MUL X7 X14 X9 *)
-  0x9b0a09a8;       (* arm_MADD X8 X13 X10 X2 *)
-  0x9b0b0da9;       (* arm_MADD X9 X13 X11 X3 *)
-  0x9b0a19f0;       (* arm_MADD X16 X15 X10 X6 *)
-  0x9b0b1df1;       (* arm_MADD X17 X15 X11 X7 *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0xf24000bf;       (* arm_TST X5 (rvalue (word 1)) *)
-  0xca81fc86;       (* arm_EOR X6 X4 (Shiftedreg X1 ASR 63) *)
-  0x9341fca0;       (* arm_ASR X0 X5 1 *)
-  0x9a9f10c6;       (* arm_CSEL X6 X6 XZR Condition_NE *)
-  0x91000427;       (* arm_ADD X7 X1 (rvalue (word 1)) *)
-  0xfa5f102a;       (* arm_CCMP X1 XZR (word 10) Condition_NE *)
-  0xcb060005;       (* arm_SUB X5 X0 X6 *)
-  0xda81b4e1;       (* arm_CSNEG X1 X7 X1 Condition_LT *)
-  0x9a80b084;       (* arm_CSEL X4 X4 X0 Condition_LT *)
-  0x9142008c;       (* arm_ADD X12 X4 (rvalue (word 524288)) *)
-  0x9355a58c;       (* arm_SBFM X12 X12 21 41 *)
-  0xd2a0010f;       (* arm_MOVZ X15 (word 8) 16 *)
-  0x8b0f55ef;       (* arm_ADD X15 X15 (Shiftedreg X15 LSL 21) *)
-  0x8b0f008d;       (* arm_ADD X13 X4 X15 *)
-  0x936afdad;       (* arm_ASR X13 X13 42 *)
-  0x914400ae;       (* arm_ADD X14 X5 (rvalue (word 1048576)) *)
-  0x9356a9ce;       (* arm_SBFM X14 X14 22 42 *)
-  0x8b0f04af;       (* arm_ADD X15 X5 (Shiftedreg X15 LSL 1) *)
-  0x936bfdef;       (* arm_ASR X15 X15 43 *)
-  0x9b08fd82;       (* arm_MNEG X2 X12 X8 *)
-  0x9b09fd83;       (* arm_MNEG X3 X12 X9 *)
-  0x9b08fdc4;       (* arm_MNEG X4 X14 X8 *)
-  0x9b09fdc5;       (* arm_MNEG X5 X14 X9 *)
-  0x9b1089aa;       (* arm_MSUB X10 X13 X16 X2 *)
-  0x9b118dab;       (* arm_MSUB X11 X13 X17 X3 *)
-  0x9b1091ec;       (* arm_MSUB X12 X15 X16 X4 *)
-  0x9b1195ed;       (* arm_MSUB X13 X15 X17 X5 *)
-  0x9a010021;       (* arm_ADC X1 X1 X1 *)
-  0xaa0103f6;       (* arm_MOV X22 X1 *)
   0xf10006b5;       (* arm_SUBS X21 X21 (rvalue (word 1)) *)
-  0x54ff7181;       (* arm_BNE (word 2092592) *)
-  0xf94003e0;       (* arm_LDR X0 SP (Immediate_Offset (word 0)) *)
-  0xf94027e1;       (* arm_LDR X1 SP (Immediate_Offset (word 72)) *)
-  0x9b0a7c00;       (* arm_MUL X0 X0 X10 *)
-  0x9b0b0021;       (* arm_MADD X1 X1 X11 X0 *)
-  0x937ffc20;       (* arm_ASR X0 X1 63 *)
-  0xeb1f015f;       (* arm_CMP X10 XZR *)
-  0xda9f53ee;       (* arm_CSETM X14 Condition_MI *)
-  0xda8a554a;       (* arm_CNEG X10 X10 Condition_MI *)
-  0xca0001ce;       (* arm_EOR X14 X14 X0 *)
-  0xeb1f017f;       (* arm_CMP X11 XZR *)
-  0xda9f53ef;       (* arm_CSETM X15 Condition_MI *)
-  0xda8b556b;       (* arm_CNEG X11 X11 Condition_MI *)
-  0xca0001ef;       (* arm_EOR X15 X15 X0 *)
-  0xeb1f019f;       (* arm_CMP X12 XZR *)
-  0xda9f53f0;       (* arm_CSETM X16 Condition_MI *)
-  0xda8c558c;       (* arm_CNEG X12 X12 Condition_MI *)
-  0xca000210;       (* arm_EOR X16 X16 X0 *)
-  0xeb1f01bf;       (* arm_CMP X13 XZR *)
-  0xda9f53f1;       (* arm_CSETM X17 Condition_MI *)
-  0xda8d55ad;       (* arm_CNEG X13 X13 Condition_MI *)
-  0xca000231;       (* arm_EOR X17 X17 X0 *)
-  0x8a0e0140;       (* arm_AND X0 X10 X14 *)
-  0x8a0f0161;       (* arm_AND X1 X11 X15 *)
-  0x8b010009;       (* arm_ADD X9 X0 X1 *)
-  0xf9404be7;       (* arm_LDR X7 SP (Immediate_Offset (word 144)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000124;       (* arm_ADDS X4 X9 X0 *)
-  0x9a0103e2;       (* arm_ADC X2 XZR X1 *)
-  0xf9406fe8;       (* arm_LDR X8 SP (Immediate_Offset (word 216)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0xf9004be4;       (* arm_STR X4 SP (Immediate_Offset (word 144)) *)
-  0x9a010042;       (* arm_ADC X2 X2 X1 *)
-  0xf9404fe7;       (* arm_LDR X7 SP (Immediate_Offset (word 152)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0103e6;       (* arm_ADC X6 XZR X1 *)
-  0xf94073e8;       (* arm_LDR X8 SP (Immediate_Offset (word 224)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0xf9004fe2;       (* arm_STR X2 SP (Immediate_Offset (word 152)) *)
-  0x9a0100c6;       (* arm_ADC X6 X6 X1 *)
-  0xf94053e7;       (* arm_LDR X7 SP (Immediate_Offset (word 160)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0x9a0103e5;       (* arm_ADC X5 XZR X1 *)
-  0xf94077e8;       (* arm_LDR X8 SP (Immediate_Offset (word 232)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0xf90053e6;       (* arm_STR X6 SP (Immediate_Offset (word 160)) *)
-  0x9a0100a5;       (* arm_ADC X5 X5 X1 *)
-  0xf94057e7;       (* arm_LDR X7 SP (Immediate_Offset (word 168)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a0103e3;       (* arm_ADC X3 XZR X1 *)
-  0xf9407be8;       (* arm_LDR X8 SP (Immediate_Offset (word 240)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0xf90057e5;       (* arm_STR X5 SP (Immediate_Offset (word 168)) *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0xf9405be7;       (* arm_LDR X7 SP (Immediate_Offset (word 176)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0x9a0103e4;       (* arm_ADC X4 XZR X1 *)
-  0xf9407fe8;       (* arm_LDR X8 SP (Immediate_Offset (word 248)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000063;       (* arm_ADDS X3 X3 X0 *)
-  0xf9005be3;       (* arm_STR X3 SP (Immediate_Offset (word 176)) *)
-  0x9a010084;       (* arm_ADC X4 X4 X1 *)
-  0xf9405fe7;       (* arm_LDR X7 SP (Immediate_Offset (word 184)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0x9a0103e2;       (* arm_ADC X2 XZR X1 *)
-  0xf94083e8;       (* arm_LDR X8 SP (Immediate_Offset (word 256)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000084;       (* arm_ADDS X4 X4 X0 *)
-  0xf9005fe4;       (* arm_STR X4 SP (Immediate_Offset (word 184)) *)
-  0x9a010042;       (* arm_ADC X2 X2 X1 *)
-  0xf94063e7;       (* arm_LDR X7 SP (Immediate_Offset (word 192)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0x9a0103e6;       (* arm_ADC X6 XZR X1 *)
-  0xf94087e8;       (* arm_LDR X8 SP (Immediate_Offset (word 264)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab000042;       (* arm_ADDS X2 X2 X0 *)
-  0xf90063e2;       (* arm_STR X2 SP (Immediate_Offset (word 192)) *)
-  0x9a0100c6;       (* arm_ADC X6 X6 X1 *)
-  0xf94067e7;       (* arm_LDR X7 SP (Immediate_Offset (word 200)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0x9a0103e5;       (* arm_ADC X5 XZR X1 *)
-  0xf9408be8;       (* arm_LDR X8 SP (Immediate_Offset (word 272)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab0000c6;       (* arm_ADDS X6 X6 X0 *)
-  0xf90067e6;       (* arm_STR X6 SP (Immediate_Offset (word 200)) *)
-  0x9a0100a5;       (* arm_ADC X5 X5 X1 *)
-  0xf9406be7;       (* arm_LDR X7 SP (Immediate_Offset (word 208)) *)
-  0xca0e00e1;       (* arm_EOR X1 X7 X14 *)
-  0x8a0a01c3;       (* arm_AND X3 X14 X10 *)
-  0xcb0303e3;       (* arm_NEG X3 X3 *)
-  0x9b0a7c20;       (* arm_MUL X0 X1 X10 *)
-  0x9bca7c21;       (* arm_UMULH X1 X1 X10 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0xf9408fe8;       (* arm_LDR X8 SP (Immediate_Offset (word 280)) *)
-  0xca0f0101;       (* arm_EOR X1 X8 X15 *)
-  0x8a0b01e0;       (* arm_AND X0 X15 X11 *)
-  0xcb000063;       (* arm_SUB X3 X3 X0 *)
-  0x9b0b7c20;       (* arm_MUL X0 X1 X11 *)
-  0x9bcb7c21;       (* arm_UMULH X1 X1 X11 *)
-  0xab0000a5;       (* arm_ADDS X5 X5 X0 *)
-  0x9a010063;       (* arm_ADC X3 X3 X1 *)
-  0x93c52466;       (* arm_EXTR X6 X3 X5 9 *)
-  0xa9492fea;       (* arm_LDP X10 X11 SP (Immediate_Offset (iword (&144))) *)
-  0x8b83fcc6;       (* arm_ADD X6 X6 (Shiftedreg X3 ASR 63) *)
-  0xcb0624a5;       (* arm_SUB X5 X5 (Shiftedreg X6 LSL 9) *)
-  0xab06014a;       (* arm_ADDS X10 X10 X6 *)
-  0x937ffcc6;       (* arm_ASR X6 X6 63 *)
-  0xba06016b;       (* arm_ADCS X11 X11 X6 *)
-  0xa94a37ec;       (* arm_LDP X12 X13 SP (Immediate_Offset (iword (&160))) *)
-  0xba06018c;       (* arm_ADCS X12 X12 X6 *)
-  0xba0601ad;       (* arm_ADCS X13 X13 X6 *)
-  0xa94b3fee;       (* arm_LDP X14 X15 SP (Immediate_Offset (iword (&176))) *)
-  0xba0601ce;       (* arm_ADCS X14 X14 X6 *)
-  0xba0601ef;       (* arm_ADCS X15 X15 X6 *)
-  0xa94c47f0;       (* arm_LDP X16 X17 SP (Immediate_Offset (iword (&192))) *)
-  0xba060210;       (* arm_ADCS X16 X16 X6 *)
-  0xba060231;       (* arm_ADCS X17 X17 X6 *)
-  0x9a0600b3;       (* arm_ADC X19 X5 X6 *)
-  0xb1000540;       (* arm_ADDS X0 X10 (rvalue (word 1)) *)
-  0xba1f0161;       (* arm_ADCS X1 X11 XZR *)
-  0xba1f0182;       (* arm_ADCS X2 X12 XZR *)
-  0xba1f01a3;       (* arm_ADCS X3 X13 XZR *)
-  0xba1f01c4;       (* arm_ADCS X4 X14 XZR *)
-  0xba1f01e5;       (* arm_ADCS X5 X15 XZR *)
-  0xba1f0206;       (* arm_ADCS X6 X16 XZR *)
-  0xba1f0227;       (* arm_ADCS X7 X17 XZR *)
-  0xd2803fe8;       (* arm_MOV X8 (rvalue (word 511)) *)
-  0xfa080268;       (* arm_SBCS X8 X19 X8 *)
-  0x9a8a2000;       (* arm_CSEL X0 X0 X10 Condition_CS *)
-  0x9a8b2021;       (* arm_CSEL X1 X1 X11 Condition_CS *)
-  0x9a8c2042;       (* arm_CSEL X2 X2 X12 Condition_CS *)
-  0x9a8d2063;       (* arm_CSEL X3 X3 X13 Condition_CS *)
-  0x9a8e2084;       (* arm_CSEL X4 X4 X14 Condition_CS *)
-  0x9a8f20a5;       (* arm_CSEL X5 X5 X15 Condition_CS *)
-  0x9a9020c6;       (* arm_CSEL X6 X6 X16 Condition_CS *)
-  0x9a9120e7;       (* arm_CSEL X7 X7 X17 Condition_CS *)
-  0x9a932108;       (* arm_CSEL X8 X8 X19 Condition_CS *)
-  0xa9000680;       (* arm_STP X0 X1 X20 (Immediate_Offset (iword (&0))) *)
-  0xa9010e82;       (* arm_STP X2 X3 X20 (Immediate_Offset (iword (&16))) *)
-  0xa9021684;       (* arm_STP X4 X5 X20 (Immediate_Offset (iword (&32))) *)
-  0xa9031e86;       (* arm_STP X6 X7 X20 (Immediate_Offset (iword (&48))) *)
-  0xf9002288;       (* arm_STR X8 X20 (Immediate_Offset (word 64)) *)
-  0x910483ff;       (* arm_ADD SP SP (rvalue (word 288)) *)
+  0x54ffc101;       (* arm_BNE (word 2095136) *)
+  0x8b130088;       (* arm_ADD X8 X4 X19 *)
+  0x935ffd08;       (* arm_ASR X8 X8 31 *)
+  0xd37ff889;       (* arm_LSL X9 X4 1 *)
+  0x9b16250a;       (* arm_MADD X10 X8 X22 X9 *)
+  0x935d754a;       (* arm_SBFM X10 X10 29 29 *)
+  0x91000529;       (* arm_ADD X9 X9 (rvalue (word 1)) *)
+  0xcb088129;       (* arm_SUB X9 X9 (Shiftedreg X8 LSL 32) *)
+  0x53020529;       (* arm_LSL W9 W9 30 *)
+  0x1b03a509;       (* arm_MSUB W9 W8 W3 W9 *)
+  0x1b027d29;       (* arm_MUL W9 W9 W2 *)
+  0x4a0a0129;       (* arm_EOR W9 W9 W10 *)
+  0x4b0a0129;       (* arm_SUB W9 W9 W10 *)
+  0xca0a0108;       (* arm_EOR X8 X8 X10 *)
+  0xcb0a0108;       (* arm_SUB X8 X8 X10 *)
+  0x2a0803e8;       (* arm_MOV W8 W8 *)
+  0x9e67013a;       (* arm_FMOV_ItoF Q26 X9 0 *)
+  0x4e181d1a;       (* arm_INS_GEN Q26 X8 64 64 *)
+  0x0f91a35b;       (* arm_SMULL_VEC Q27 Q26 (Q17 :> LANE_S 0) 32 *)
+  0x4fb1235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q17 :> LANE_S 1) 32 *)
+  0x4f62577c;       (* arm_SHL_VEC Q28 Q27 34 64 128 *)
+  0x6f5e079c;       (* arm_USHR_VEC Q28 Q28 34 64 128 *)
+  0x6efc877b;       (* arm_SUB_VEC Q27 Q27 Q28 64 128 *)
+  0x0f91ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q17 :> LANE_S 2) 32 *)
+  0x4fb12b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q17 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f92a35b;       (* arm_SMULL_VEC Q27 Q26 (Q18 :> LANE_S 0) 32 *)
+  0x4fb2235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q18 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb1;       (* arm_UZP1 Q17 Q29 Q27 32 *)
+  0x4f225631;       (* arm_SHL_VEC Q17 Q17 2 32 128 *)
+  0x6f3e0631;       (* arm_USHR_VEC Q17 Q17 2 32 128 *)
+  0x0f92ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q18 :> LANE_S 2) 32 *)
+  0x4fb22b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q18 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f93a35b;       (* arm_SMULL_VEC Q27 Q26 (Q19 :> LANE_S 0) 32 *)
+  0x4fb3235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q19 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb2;       (* arm_UZP1 Q18 Q29 Q27 32 *)
+  0x4f225652;       (* arm_SHL_VEC Q18 Q18 2 32 128 *)
+  0x6f3e0652;       (* arm_USHR_VEC Q18 Q18 2 32 128 *)
+  0x0f93ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q19 :> LANE_S 2) 32 *)
+  0x4fb32b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q19 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f94a35b;       (* arm_SMULL_VEC Q27 Q26 (Q20 :> LANE_S 0) 32 *)
+  0x4fb4235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q20 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb3;       (* arm_UZP1 Q19 Q29 Q27 32 *)
+  0x4f225673;       (* arm_SHL_VEC Q19 Q19 2 32 128 *)
+  0x6f3e0673;       (* arm_USHR_VEC Q19 Q19 2 32 128 *)
+  0x0f94ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q20 :> LANE_S 2) 32 *)
+  0x4fb42b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q20 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f95a35b;       (* arm_SMULL_VEC Q27 Q26 (Q21 :> LANE_S 0) 32 *)
+  0x4fb5235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q21 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb4;       (* arm_UZP1 Q20 Q29 Q27 32 *)
+  0x4f225694;       (* arm_SHL_VEC Q20 Q20 2 32 128 *)
+  0x6f3e0694;       (* arm_USHR_VEC Q20 Q20 2 32 128 *)
+  0x0f95ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q21 :> LANE_S 2) 32 *)
+  0x4fb52b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q21 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f96a35b;       (* arm_SMULL_VEC Q27 Q26 (Q22 :> LANE_S 0) 32 *)
+  0x4fb6235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q22 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb5;       (* arm_UZP1 Q21 Q29 Q27 32 *)
+  0x4f2256b5;       (* arm_SHL_VEC Q21 Q21 2 32 128 *)
+  0x6f3e06b5;       (* arm_USHR_VEC Q21 Q21 2 32 128 *)
+  0x0f96ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q22 :> LANE_S 2) 32 *)
+  0x4fb62b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q22 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f97a35b;       (* arm_SMULL_VEC Q27 Q26 (Q23 :> LANE_S 0) 32 *)
+  0x4fb7235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q23 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb6;       (* arm_UZP1 Q22 Q29 Q27 32 *)
+  0x4f2256d6;       (* arm_SHL_VEC Q22 Q22 2 32 128 *)
+  0x6f3e06d6;       (* arm_USHR_VEC Q22 Q22 2 32 128 *)
+  0x0f97ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q23 :> LANE_S 2) 32 *)
+  0x4fb72b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q23 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f98a35b;       (* arm_SMULL_VEC Q27 Q26 (Q24 :> LANE_S 0) 32 *)
+  0x4fb8235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q24 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb7;       (* arm_UZP1 Q23 Q29 Q27 32 *)
+  0x4f2256f7;       (* arm_SHL_VEC Q23 Q23 2 32 128 *)
+  0x6f3e06f7;       (* arm_USHR_VEC Q23 Q23 2 32 128 *)
+  0x0f98ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q24 :> LANE_S 2) 32 *)
+  0x4fb82b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q24 :> LANE_S 3) 32 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x0f99a35b;       (* arm_SMULL_VEC Q27 Q26 (Q25 :> LANE_S 0) 32 *)
+  0x4fb9235b;       (* arm_SMLAL2_VEC Q27 Q26 (Q25 :> LANE_S 1) 32 *)
+  0x4f6217bb;       (* arm_SSRA_VEC Q27 Q29 30 64 128 *)
+  0x4e9b1bb8;       (* arm_UZP1 Q24 Q29 Q27 32 *)
+  0x4f225718;       (* arm_SHL_VEC Q24 Q24 2 32 128 *)
+  0x6f3e0718;       (* arm_USHR_VEC Q24 Q24 2 32 128 *)
+  0x0f99ab5d;       (* arm_SMULL_VEC Q29 Q26 (Q25 :> LANE_S 2) 32 *)
+  0x4fb92b5d;       (* arm_SMLAL2_VEC Q29 Q26 (Q25 :> LANE_S 3) 32 *)
+  0x4f4b579c;       (* arm_SHL_VEC Q28 Q28 11 64 128 *)
+  0x4efc87bd;       (* arm_ADD_VEC Q29 Q29 Q28 64 128 *)
+  0x4f62177d;       (* arm_SSRA_VEC Q29 Q27 30 64 128 *)
+  0x4f6207bb;       (* arm_SSHR_VEC Q27 Q29 30 64 128 *)
+  0x4f5e577c;       (* arm_SHL_VEC Q28 Q27 30 64 128 *)
+  0x6efc87bc;       (* arm_SUB_VEC Q28 Q29 Q28 64 128 *)
+  0x4e9b1b99;       (* arm_UZP1 Q25 Q28 Q27 32 *)
+  0xad004bf1;       (* arm_STP Q17 Q18 SP (Immediate_Offset (iword (&0))) *)
+  0xad0153f3;       (* arm_STP Q19 Q20 SP (Immediate_Offset (iword (&32))) *)
+  0xad025bf5;       (* arm_STP Q21 Q22 SP (Immediate_Offset (iword (&64))) *)
+  0xad0363f7;       (* arm_STP Q23 Q24 SP (Immediate_Offset (iword (&96))) *)
+  0x3d8023f9;       (* arm_STR Q25 SP (Immediate_Offset (word 128)) *)
+  0xb94003e0;       (* arm_LDR W0 SP (Immediate_Offset (word 0)) *)
+  0xd340fc02;       (* arm_LSR X2 X0 0 *)
+  0xb9400be0;       (* arm_LDR W0 SP (Immediate_Offset (word 8)) *)
+  0xaa007842;       (* arm_ORR X2 X2 (Shiftedreg X0 LSL 30) *)
+  0xb94013e0;       (* arm_LDR W0 SP (Immediate_Offset (word 16)) *)
+  0xaa00f042;       (* arm_ORR X2 X2 (Shiftedreg X0 LSL 60) *)
+  0xb94013e0;       (* arm_LDR W0 SP (Immediate_Offset (word 16)) *)
+  0xd344fc03;       (* arm_LSR X3 X0 4 *)
+  0xb9401be0;       (* arm_LDR W0 SP (Immediate_Offset (word 24)) *)
+  0xaa006863;       (* arm_ORR X3 X3 (Shiftedreg X0 LSL 26) *)
+  0xb94023e0;       (* arm_LDR W0 SP (Immediate_Offset (word 32)) *)
+  0xaa00e063;       (* arm_ORR X3 X3 (Shiftedreg X0 LSL 56) *)
+  0xb94023e0;       (* arm_LDR W0 SP (Immediate_Offset (word 32)) *)
+  0xd348fc04;       (* arm_LSR X4 X0 8 *)
+  0xb9402be0;       (* arm_LDR W0 SP (Immediate_Offset (word 40)) *)
+  0xaa005884;       (* arm_ORR X4 X4 (Shiftedreg X0 LSL 22) *)
+  0xb94033e0;       (* arm_LDR W0 SP (Immediate_Offset (word 48)) *)
+  0xaa00d084;       (* arm_ORR X4 X4 (Shiftedreg X0 LSL 52) *)
+  0xb94033e0;       (* arm_LDR W0 SP (Immediate_Offset (word 48)) *)
+  0xd34cfc05;       (* arm_LSR X5 X0 12 *)
+  0xb9403be0;       (* arm_LDR W0 SP (Immediate_Offset (word 56)) *)
+  0xaa0048a5;       (* arm_ORR X5 X5 (Shiftedreg X0 LSL 18) *)
+  0xb94043e0;       (* arm_LDR W0 SP (Immediate_Offset (word 64)) *)
+  0xaa00c0a5;       (* arm_ORR X5 X5 (Shiftedreg X0 LSL 48) *)
+  0xb94043e0;       (* arm_LDR W0 SP (Immediate_Offset (word 64)) *)
+  0xd350fc06;       (* arm_LSR X6 X0 16 *)
+  0xb9404be0;       (* arm_LDR W0 SP (Immediate_Offset (word 72)) *)
+  0xaa0038c6;       (* arm_ORR X6 X6 (Shiftedreg X0 LSL 14) *)
+  0xb94053e0;       (* arm_LDR W0 SP (Immediate_Offset (word 80)) *)
+  0xaa00b0c6;       (* arm_ORR X6 X6 (Shiftedreg X0 LSL 44) *)
+  0xb94053e0;       (* arm_LDR W0 SP (Immediate_Offset (word 80)) *)
+  0xd354fc07;       (* arm_LSR X7 X0 20 *)
+  0xb9405be0;       (* arm_LDR W0 SP (Immediate_Offset (word 88)) *)
+  0xaa0028e7;       (* arm_ORR X7 X7 (Shiftedreg X0 LSL 10) *)
+  0xb94063e0;       (* arm_LDR W0 SP (Immediate_Offset (word 96)) *)
+  0xaa00a0e7;       (* arm_ORR X7 X7 (Shiftedreg X0 LSL 40) *)
+  0xb94063e0;       (* arm_LDR W0 SP (Immediate_Offset (word 96)) *)
+  0xd358fc08;       (* arm_LSR X8 X0 24 *)
+  0xb9406be0;       (* arm_LDR W0 SP (Immediate_Offset (word 104)) *)
+  0xaa001908;       (* arm_ORR X8 X8 (Shiftedreg X0 LSL 6) *)
+  0xb94073e0;       (* arm_LDR W0 SP (Immediate_Offset (word 112)) *)
+  0xaa009108;       (* arm_ORR X8 X8 (Shiftedreg X0 LSL 36) *)
+  0xb94073e0;       (* arm_LDR W0 SP (Immediate_Offset (word 112)) *)
+  0xd35cfc09;       (* arm_LSR X9 X0 28 *)
+  0xb9407be0;       (* arm_LDR W0 SP (Immediate_Offset (word 120)) *)
+  0xaa000929;       (* arm_ORR X9 X9 (Shiftedreg X0 LSL 2) *)
+  0xb94083e0;       (* arm_LDR W0 SP (Immediate_Offset (word 128)) *)
+  0xaa008129;       (* arm_ORR X9 X9 (Shiftedreg X0 LSL 32) *)
+  0xb9408be0;       (* arm_LDR W0 SP (Immediate_Offset (word 136)) *)
+  0x93407c00;       (* arm_SBFM X0 X0 0 31 *)
+  0xaa00f929;       (* arm_ORR X9 X9 (Shiftedreg X0 LSL 62) *)
+  0x9342fc0a;       (* arm_ASR X10 X0 2 *)
+  0x928007ec;       (* arm_MOVN X12 (word 63) 0 *)
+  0xab0c0042;       (* arm_ADDS X2 X2 X12 *)
+  0x9280000c;       (* arm_MOVN X12 (word 0) 0 *)
+  0xba0c0063;       (* arm_ADCS X3 X3 X12 *)
+  0x9280000c;       (* arm_MOVN X12 (word 0) 0 *)
+  0xba0c0084;       (* arm_ADCS X4 X4 X12 *)
+  0x9280000c;       (* arm_MOVN X12 (word 0) 0 *)
+  0xba0c00a5;       (* arm_ADCS X5 X5 X12 *)
+  0x9280000c;       (* arm_MOVN X12 (word 0) 0 *)
+  0xba0c00c6;       (* arm_ADCS X6 X6 X12 *)
+  0x9280000c;       (* arm_MOVN X12 (word 0) 0 *)
+  0xba0c00e7;       (* arm_ADCS X7 X7 X12 *)
+  0x9280000c;       (* arm_MOVN X12 (word 0) 0 *)
+  0xba0c0108;       (* arm_ADCS X8 X8 X12 *)
+  0x9280000c;       (* arm_MOVN X12 (word 0) 0 *)
+  0xba0c0129;       (* arm_ADCS X9 X9 X12 *)
+  0xd28fffec;       (* arm_MOV X12 (rvalue (word 32767)) *)
+  0x9a0c014a;       (* arm_ADC X10 X10 X12 *)
+  0xd349fd4c;       (* arm_LSR X12 X10 9 *)
+  0x9240214a;       (* arm_AND X10 X10 (rvalue (word 511)) *)
+  0xaa0c03ed;       (* arm_MOV X13 X12 *)
+  0xaa1f03ee;       (* arm_MOV X14 XZR *)
+  0xab0d0042;       (* arm_ADDS X2 X2 X13 *)
+  0xba0e0063;       (* arm_ADCS X3 X3 X14 *)
+  0xba1f0084;       (* arm_ADCS X4 X4 XZR *)
+  0xba1f00a5;       (* arm_ADCS X5 X5 XZR *)
+  0xba1f00c6;       (* arm_ADCS X6 X6 XZR *)
+  0xba1f00e7;       (* arm_ADCS X7 X7 XZR *)
+  0xba1f0108;       (* arm_ADCS X8 X8 XZR *)
+  0xba1f0129;       (* arm_ADCS X9 X9 XZR *)
+  0x9a1f014a;       (* arm_ADC X10 X10 XZR *)
+  0x9280000c;       (* arm_MOVN X12 (word 0) 0 *)
+  0xeb0c004c;       (* arm_SUBS X12 X2 X12 *)
+  0x9280000d;       (* arm_MOVN X13 (word 0) 0 *)
+  0xfa0d006d;       (* arm_SBCS X13 X3 X13 *)
+  0x9280000e;       (* arm_MOVN X14 (word 0) 0 *)
+  0xfa0e008e;       (* arm_SBCS X14 X4 X14 *)
+  0x9280000f;       (* arm_MOVN X15 (word 0) 0 *)
+  0xfa0f00af;       (* arm_SBCS X15 X5 X15 *)
+  0x92800010;       (* arm_MOVN X16 (word 0) 0 *)
+  0xfa1000d0;       (* arm_SBCS X16 X6 X16 *)
+  0x92800011;       (* arm_MOVN X17 (word 0) 0 *)
+  0xfa1100f1;       (* arm_SBCS X17 X7 X17 *)
+  0x92800000;       (* arm_MOVN X0 (word 0) 0 *)
+  0xfa000100;       (* arm_SBCS X0 X8 X0 *)
+  0x92800001;       (* arm_MOVN X1 (word 0) 0 *)
+  0xfa010121;       (* arm_SBCS X1 X9 X1 *)
+  0xd2803feb;       (* arm_MOV X11 (rvalue (word 511)) *)
+  0xfa0b014b;       (* arm_SBCS X11 X10 X11 *)
+  0x9a822182;       (* arm_CSEL X2 X12 X2 Condition_CS *)
+  0x9a8321a3;       (* arm_CSEL X3 X13 X3 Condition_CS *)
+  0x9a8421c4;       (* arm_CSEL X4 X14 X4 Condition_CS *)
+  0x9a8521e5;       (* arm_CSEL X5 X15 X5 Condition_CS *)
+  0x9a862206;       (* arm_CSEL X6 X16 X6 Condition_CS *)
+  0x9a872227;       (* arm_CSEL X7 X17 X7 Condition_CS *)
+  0x9a882008;       (* arm_CSEL X8 X0 X8 Condition_CS *)
+  0x9a892029;       (* arm_CSEL X9 X1 X9 Condition_CS *)
+  0x9a8a216a;       (* arm_CSEL X10 X11 X10 Condition_CS *)
+  0xa9000e82;       (* arm_STP X2 X3 X20 (Immediate_Offset (iword (&0))) *)
+  0xa9011684;       (* arm_STP X4 X5 X20 (Immediate_Offset (iword (&16))) *)
+  0xa9021e86;       (* arm_STP X6 X7 X20 (Immediate_Offset (iword (&32))) *)
+  0xa9032688;       (* arm_STP X8 X9 X20 (Immediate_Offset (iword (&48))) *)
+  0xf900228a;       (* arm_STR X10 X20 (Immediate_Offset (word 64)) *)
+  0x910243ff;       (* arm_ADD SP SP (rvalue (word 144)) *)
   0xa8c15bf5;       (* arm_LDP X21 X22 SP (Postimmediate_Offset (iword (&16))) *)
   0xa8c153f3;       (* arm_LDP X19 X20 SP (Postimmediate_Offset (iword (&16))) *)
   0xd65f03c0        (* arm_RET X30 *)
@@ -1411,889 +909,16 @@ let bignum_inv_p521_mc =  define_assert_from_elf
 
 let BIGNUM_INV_P521_EXEC = ARM_MK_EXEC_RULE bignum_inv_p521_mc;;
 
-(* ------------------------------------------------------------------------- *)
-(* Do the main proof for the core that is sometimes inlined elsewhere        *)
-(* ------------------------------------------------------------------------- *)
-
 let CORE_INV_P521_EXEC =
     ARM_MK_EXEC_RULE
      ((GEN_REWRITE_CONV RAND_CONV [bignum_inv_p521_mc] THENC TRIM_LIST_CONV)
       `TRIM_LIST (12,16) bignum_inv_p521_mc`);;
 
 (* ------------------------------------------------------------------------- *)
-(* A localized form of the word_divstep59 proof, almost identical            *)
-(* except for the context and the lack of store back to memory.              *)
-(* ------------------------------------------------------------------------- *)
-
-let lemma1,lemma2 = (CONJ_PAIR o prove)
- (`(--(&2 pow 20) <= h /\ h < &2 pow 20 /\ &0 <= l /\ l < &2 pow 43
-    ==> word_ishr (iword(&2 pow 43 * h + l):int64) 43 = iword h) /\
-   (--(&2 pow 20) <= h /\ h < &2 pow 20 /\ &0 <= l /\ l < &2 pow 42
-    ==> word_ishr (iword(&2 pow 42 * h + l):int64) 42 = iword h)`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[word_ishr] THEN
-  AP_TERM_TAC THEN MATCH_MP_TAC INT_DIV_UNIQ THEN
-  EXISTS_TAC `l:int` THEN ASM_REWRITE_TAC[INT_ABS_POW; INT_ABS_NUM] THEN
-  REWRITE_TAC[INT_MUL_SYM] THEN MATCH_MP_TAC IVAL_IWORD THEN
-  REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  ASM_INT_ARITH_TAC);;
-
-let INT_DIV2_LINEAR = prove
- (`!k b. (&2 * k + b) div &2 = k + b div &2`,
-  REPEAT GEN_TAC THEN ONCE_REWRITE_TAC[INT_MUL_SYM] THEN
-  SIMP_TAC[INT_DIV_MUL_ADD; INT_OF_NUM_EQ; ARITH_EQ]);;
-
-let INT_ODD_DIV2_SUB1 = prove
- (`!x:int. x rem &2 = &1 ==> x = &2 * (x - &1) div &2 + &1`,
-  REPEAT STRIP_TAC THEN
-  SUBGOAL_THEN `(x - &1) div &2 = x div &2` SUBST1_TAC THENL
-   [MATCH_MP_TAC INT_DIV_UNIQ THEN EXISTS_TAC `&0:int` THEN
-    MP_TAC(SPECL [`x:int`; `&2:int`] INT_DIVISION) THEN
-    ASM_REWRITE_TAC[] THEN INT_ARITH_TAC;
-    MP_TAC(SPECL [`x:int`; `&2:int`] INT_DIVISION) THEN
-    ASM_REWRITE_TAC[] THEN INT_ARITH_TAC]);;
-
-let IVAL_IWORD_64 = prove
- (`!x. --(&2 pow 63) <= x /\ x < &2 pow 63 ==> ival(iword x:int64) = x`,
-  REPEAT STRIP_TAC THEN MATCH_MP_TAC IVAL_IWORD THEN
-  ASM_REWRITE_TAC[DIMINDEX_64; ARITH_RULE `64 - 1 = 63`]);;
-
-let WORD_ISHR_1_IWORD = prove
- (`!x. --(&2 pow 63) <= x /\ x < &2 pow 63
-       ==> word_ishr (iword x:int64) 1 = iword(x div &2)`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[word_ishr; INT_POW_1] THEN
-  AP_TERM_TAC THEN AP_THM_TAC THEN AP_TERM_TAC THEN
-  MATCH_MP_TAC IVAL_IWORD THEN REWRITE_TAC[DIMINDEX_64] THEN
-  CONV_TAC NUM_REDUCE_CONV THEN ASM_INT_ARITH_TAC);;
-
-let WORD_ISHR_63_IWORD = prove
- (`!x. --(&2 pow 63) <= x /\ x < &2 pow 63
-       ==> word_ishr (iword x:int64) 63 = iword(if x < &0 then -- &1 else &0)`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[word_ishr] THEN
-  AP_TERM_TAC THEN
-  SUBGOAL_THEN `ival(iword x:int64) = x` SUBST1_TAC THENL
-   [MATCH_MP_TAC IVAL_IWORD THEN REWRITE_TAC[DIMINDEX_64] THEN
-    CONV_TAC NUM_REDUCE_CONV THEN ASM_INT_ARITH_TAC;
-    ALL_TAC] THEN
-  COND_CASES_TAC THEN MATCH_MP_TAC INT_DIV_UNIQ THENL
-   [EXISTS_TAC `x + (&2:int) pow 63`; EXISTS_TAC `x:int`] THEN
-  ASM_INT_ARITH_TAC);;
-
-let WORD_AND_1_IWORD = prove
- (`!x. val(word_and (iword x:int64) (word 1)) = 0 <=> ~(x rem &2 = &1)`,
-  REWRITE_TAC[WORD_AND_1_BITVAL; VAL_WORD_BITVAL; BITVAL_EQ_0; BIT_LSB_IWORD]);;
-
-let WORD_XOR_SIGNMASK_IWORD = prove
- (`!h b. word_xor (iword h:int64) (iword(if b then -- &1 else &0)) =
-         iword(if b then --h - &1 else h)`,
-  REPEAT GEN_TAC THEN COND_CASES_TAC THEN
-  REWRITE_TAC[IWORD_INT_SUB; IWORD_INT_NEG; GSYM WORD_IWORD] THEN
-  SPEC_TAC(`iword h:int64`,`x:int64`) THEN GEN_TAC THEN
-  CONV_TAC WORD_BLAST);;
-
-let divstep_fvec = define
- `divstep_fvec n (d,f,g) =
-    divstep_f n (d,f rem &2 pow 20,g rem &2 pow 20) -
-    &2 pow (41 - n) *
-    (divstep_mat n (d,f rem &2 pow 20,g rem &2 pow 20))$1$1 -
-    &2 pow (62 - n) *
-    (divstep_mat n (d,f rem &2 pow 20,g rem &2 pow 20))$1$2`;;
-
-let divstep_gvec = define
- `divstep_gvec n (d,f,g) =
-    divstep_g n (d,f rem &2 pow 20,g rem &2 pow 20) -
-    &2 pow (41 - n) *
-    (divstep_mat n (d,f rem &2 pow 20,g rem &2 pow 20))$2$1 -
-    &2 pow (62 - n) *
-    (divstep_mat n (d,f rem &2 pow 20,g rem &2 pow 20))$2$2`;;
-
-let divstep_dvec = define
- `divstep_dvec n (d,f,g) =
-  divstep_d n (d,f rem &2 pow 20,g rem &2 pow 20)`;;
-
-let DIVSTEP_DVEC_BOUND = prove
- (`!n d f g. abs(divstep_dvec n (d,f,g)) <= abs(d) + &2 * &n`,
-  REPLICATE_TAC 3 (GEN_REWRITE_TAC I [SWAP_FORALL_THM] THEN GEN_TAC) THEN
-  REWRITE_TAC[divstep_dvec] THEN
-  INDUCT_TAC THEN ASM_REWRITE_TAC[DIVSTEP_D; GSYM INT_OF_NUM_SUC] THEN
-  ASM_INT_ARITH_TAC);;
-
-let DIVSTEP_FVEC_PARITY = prove
- (`!n d f g.
-        n <= 20
-        ==> divstep_fvec n (d,f,g) rem &2 =
-            divstep_f n (d,f rem &2 pow 20,g rem &2 pow 20) rem &2`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[divstep_fvec; INT_REM_EQ] THEN
-  MATCH_MP_TAC(INTEGER_RULE
-   `n pow 1 divides p /\ n pow 1 divides q
-    ==> (x - p * a - q * b:int == x) (mod n)`) THEN
-  CONJ_TAC THEN MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN ASM_ARITH_TAC);;
-
-let DIVSTEP_GVEC_PARITY = prove
- (`!n d f g.
-        n <= 20
-        ==> divstep_gvec n (d,f,g) rem &2 =
-            divstep_g n (d,f rem &2 pow 20,g rem &2 pow 20) rem &2`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[divstep_gvec; INT_REM_EQ] THEN
-  MATCH_MP_TAC(INTEGER_RULE
-   `n pow 1 divides p /\ n pow 1 divides q
-    ==> (x - p * a - q * b:int == x) (mod n)`) THEN
-  CONJ_TAC THEN MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN ASM_ARITH_TAC);;
-
-let DIVSTEP_DVEC = prove
- (`(!d f g. divstep_dvec 0 (d,f,g) = d) /\
-   (!n t. n <= 20
-          ==> divstep_dvec (SUC n) t =
-              if divstep_dvec n t >= &0 /\ divstep_gvec n t rem &2 = &1
-              then &2 - divstep_dvec n t else &2 + divstep_dvec n t)`,
-  REWRITE_TAC[FORALL_PAIR_THM; divstep_dvec; DIVSTEP_D] THEN
-  SIMP_TAC[DIVSTEP_GVEC_PARITY]);;
-
-let DIVSTEP_FVEC = prove
- (`(!d f g. divstep_fvec 0 (d,f,g) = f rem &2 pow 20 - &2 pow 41) /\
-   (!n t. n <= 20
-          ==> divstep_fvec (SUC n) t =
-              if divstep_dvec n t >= &0 /\ divstep_gvec n t rem &2 = &1
-              then divstep_gvec n t else divstep_fvec n t)`,
-  REWRITE_TAC[FORALL_PAIR_THM; divstep_fvec; DIVSTEP_F; divstep_mat] THEN
-  SIMP_TAC[imat_I; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
-  CONJ_TAC THENL [CONV_TAC INT_ARITH; ALL_TAC] THEN
-  MAP_EVERY X_GEN_TAC [`n:num`; `d:int`; `f:int`; `g:int`] THEN
-  DISCH_TAC THEN ASM_SIMP_TAC[DIVSTEP_GVEC_PARITY] THEN
-  COND_CASES_TAC THEN ASM_REWRITE_TAC[divstep_dvec; divstep_gvec] THEN
-  ASM_SIMP_TAC[ARITH_RULE `n <= 20 ==> 41 - n = (41 - SUC n) + 1`] THEN
-  ASM_SIMP_TAC[ARITH_RULE `n <= 20 ==> 62 - n = (62 - SUC n) + 1`] THEN
-  REWRITE_TAC[INT_POW_ADD; INT_POW_1; GSYM INT_MUL_ASSOC] THEN
-  SIMP_TAC[imat_mul; VECTOR_2; ISUM_2; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
-  INT_ARITH_TAC);;
-
-let DIVSTEP_GVEC = prove
- (`(!d f g. divstep_gvec 0 (d,f,g) = g rem &2 pow 20 - &2 pow 62) /\
-   (!n t. n <= 20
-          ==> divstep_gvec (SUC n) t =
-              if divstep_dvec n t >= &0 /\ divstep_gvec n t rem &2 = &1
-              then (divstep_gvec n t - divstep_fvec n t) div &2
-              else (divstep_gvec n t +
-                    divstep_gvec n t rem &2 * divstep_fvec n t) div &2)`,
-  REWRITE_TAC[FORALL_PAIR_THM; divstep_gvec; DIVSTEP_G; divstep_mat] THEN
-  REWRITE_TAC[GSYM divstep_gvec] THEN
-  SIMP_TAC[imat_I; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
-  CONJ_TAC THENL [CONV_TAC INT_ARITH; ALL_TAC] THEN
-  MAP_EVERY X_GEN_TAC [`n:num`; `d:int`; `f:int`; `g:int`] THEN
-  DISCH_TAC THEN ASM_SIMP_TAC[DIVSTEP_GVEC_PARITY] THEN
-  COND_CASES_TAC THEN
-  ASM_REWRITE_TAC[divstep_dvec; divstep_fvec; divstep_gvec] THEN
-  ASM_SIMP_TAC[ARITH_RULE `n <= 20 ==> 41 - n = 1 + (41 - SUC n)`] THEN
-  ASM_SIMP_TAC[ARITH_RULE `n <= 20 ==> 62 - n = 1 + (62 - SUC n)`] THEN
-  REWRITE_TAC[INT_POW_ADD; INT_POW_1; GSYM INT_MUL_ASSOC] THEN
-  REWRITE_TAC[INT_ARITH
-   `(x - &2 * y - &2 * z) - (x' - &2 * y' - &2 * z'):int =
-    (x - x') + &2 * ((y' + z') - (y + z))`] THEN
-  REWRITE_TAC[INT_ARITH
-   `(x - &2 * y - &2 * z) + b * (x' - &2 * y' - &2 * z'):int =
-    (x + b * x') + &2 * --(b * (y' + z') + (y + z))`] THEN
-  SIMP_TAC[INT_DIV_MUL_ADD; INT_OF_NUM_EQ; ARITH_EQ] THEN
-  SIMP_TAC[imat_mul; VECTOR_2; ISUM_2; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
-  INT_ARITH_TAC);;
-
-let DIVSTEP_FGVEC_PACK = prove
- (`!d f g. word_or (word_and (iword f) (word 1048575))
-                   (word 18446741874686296064):int64 =
-           iword(divstep_fvec 0 (d,f,g)) /\
-           word_or (word_and (iword g) (word 1048575))
-                   (word 13835058055282163712):int64 =
-           iword(divstep_gvec 0 (d,f,g))`,
-  REPEAT STRIP_TAC THEN
-  REWRITE_TAC[DIVSTEP_FVEC; DIVSTEP_GVEC;
-              DIVSTEP_F; DIVSTEP_G; divstep_mat] THEN
-  SIMP_TAC[imat_I; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
-  W(MP_TAC o PART_MATCH (rand o rand) WORD_ADD_OR o lhand o snd) THEN
-  (ANTS_TAC THENL [CONV_TAC WORD_BLAST; DISCH_THEN(SUBST1_TAC o SYM)]) THEN
-  REWRITE_TAC[INT_SUB] THEN
-  CONV_TAC INT_REDUCE_CONV THEN REWRITE_TAC[IWORD_INT_ADD] THEN
-  CONV_TAC WORD_REDUCE_CONV THEN AP_THM_TAC THEN AP_TERM_TAC THEN
-  REWRITE_TAC[WORD_AND_MASK_WORD; GSYM(NUM_REDUCE_CONV `2 EXP 20 - 1`)] THEN
-  REWRITE_TAC[WORD_IWORD; IWORD_EQ; GSYM INT_OF_NUM_CLAUSES; DIMINDEX_64] THEN
-  REWRITE_TAC[GSYM INT_OF_NUM_REM; GSYM INT_OF_NUM_CLAUSES] THEN
-  MATCH_MP_TAC INT_EQ_IMP_CONG THEN REWRITE_TAC[INT_REM_EQ] THEN
-  CONV_TAC INT_REDUCE_CONV THEN REWRITE_TAC[INT_REM_EQ] THEN
-  MATCH_MP_TAC(INTEGER_RULE
-   `!m:int. (x == y) (mod m) /\ n divides m ==> (x == y) (mod n)`) THEN
-  EXISTS_TAC `(&2:int) pow dimindex(:64)` THEN REWRITE_TAC[VAL_IWORD_CONG] THEN
-  REWRITE_TAC[DIMINDEX_64; GSYM INT_REM_EQ_0] THEN CONV_TAC INT_REDUCE_CONV);;
-
-let DIVSTEP_FVEC_BOUNDS,DIVSTEP_GVEC_BOUNDS = (CONJ_PAIR o prove)
- (`(!n d f g.
-        n <= 20
-        ==> --(&2 pow 62) <= divstep_fvec n (d,f,g) /\
-            divstep_fvec n (d,f,g) < &2 pow 62) /\
-   (!n d f g.
-        n <= 20
-        ==> --(&2 pow 62) <= divstep_gvec n (d,f,g) /\
-            divstep_gvec n (d,f,g) < &2 pow 62)`,
-  REWRITE_TAC[AND_FORALL_THM; TAUT
-   `(p ==> q) /\ (p ==> r) <=> p ==> q /\ r`] THEN
-  REPLICATE_TAC 3 (GEN_REWRITE_TAC I [SWAP_FORALL_THM] THEN GEN_TAC) THEN
-  REWRITE_TAC[divstep_dvec] THEN INDUCT_TAC THENL
-   [REWRITE_TAC[DIVSTEP_FVEC; DIVSTEP_GVEC; ARITH] THEN
-    MP_TAC(SPECL [`f:int`; `(&2:int) pow 20`] INT_DIVISION) THEN
-    MP_TAC(SPECL [`g:int`; `(&2:int) pow 20`] INT_DIVISION) THEN
-    INT_ARITH_TAC;
-    DISCH_THEN(ASSUME_TAC o MATCH_MP
-     (ARITH_RULE `SUC n <= 20 ==> n <= 20`)) THEN
-    FIRST_X_ASSUM(MP_TAC o check (is_imp o concl)) THEN
-    ASM_SIMP_TAC[DIVSTEP_FVEC; DIVSTEP_GVEC] THEN STRIP_TAC] THEN
-  COND_CASES_TAC THEN
-  ASM_SIMP_TAC[INT_LE_DIV_EQ; INT_DIV_LT_EQ;  INT_ARITH `(&0:int) < &2`] THEN
-  DISJ_CASES_THEN SUBST1_TAC
-   (SPEC `divstep_gvec n (d,f,g)` INT_REM_2_CASES) THEN
-  ASM_INT_ARITH_TAC);;
-
-(* ------------------------------------------------------------------------- *)
-(* The code keeps c = (d - 1) / 2 instead of d, and floor(fuv / 2) instead   *)
-(* of fuv, which makes the divstep a little shorter. These are cvec and hvec *)
-(* here, with the obvious recurrences when d (and for gvec also f) is odd.   *)
-(* ------------------------------------------------------------------------- *)
-
-let divstep_cvec = define
- `divstep_cvec n (d,f,g) = (divstep_dvec n (d,f,g) - &1) div &2`;;
-
-let divstep_hvec = define
- `divstep_hvec n (d,f,g) = divstep_fvec n (d,f,g) div &2`;;
-
-let DIVSTEP_DVEC_ODD = prove
- (`!n d f g. d rem &2 = &1 ==> divstep_dvec n (d,f,g) rem &2 = &1`,
-  SIMP_TAC[divstep_dvec; DIVSTEP_D_PARITY]);;
-
-let DIVSTEP_FVEC_ODD = prove
- (`!n d f g. n <= 20 /\ f rem &2 = &1 ==> divstep_fvec n (d,f,g) rem &2 = &1`,
-  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[DIVSTEP_FVEC_PARITY] THEN
-  MATCH_MP_TAC DIVSTEP_F_ODD THEN
-  MP_TAC(SPECL [`f:int`; `&2:int`; `20`; `1`] INT_REM_REM_POW_MIN) THEN
-  CONV_TAC NUM_REDUCE_CONV THEN ASM_REWRITE_TAC[INT_POW_1]);;
-
-let DIVSTEP_DVEC_CVEC = prove
- (`!n d f g. d rem &2 = &1
-             ==> divstep_dvec n (d,f,g) = &2 * divstep_cvec n (d,f,g) + &1`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[divstep_cvec] THEN
-  MATCH_MP_TAC INT_ODD_DIV2_SUB1 THEN ASM_SIMP_TAC[DIVSTEP_DVEC_ODD]);;
-
-let DIVSTEP_CVEC = prove
- (`(!d f g. divstep_cvec 0 (d,f,g) = (d - &1) div &2) /\
-   (!n d f g.
-        n <= 20 /\ d rem &2 = &1
-        ==> divstep_cvec (SUC n) (d,f,g) =
-            if divstep_cvec n (d,f,g) >= &0 /\
-               divstep_gvec n (d,f,g) rem &2 = &1
-            then --(divstep_cvec n (d,f,g))
-            else divstep_cvec n (d,f,g) + &1)`,
-  CONJ_TAC THENL
-   [REWRITE_TAC[divstep_cvec; divstep_dvec; DIVSTEP_D]; ALL_TAC] THEN
-  REPEAT STRIP_TAC THEN
-  MP_TAC(SPECL [`SUC n`; `d:int`; `f:int`; `g:int`] DIVSTEP_DVEC_CVEC) THEN
-  ASM_SIMP_TAC[DIVSTEP_DVEC] THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DVEC_CVEC) THEN
-  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST1_TAC THEN
-  REWRITE_TAC[INT_ARITH `&2 * c + &1 >= &0 <=> c:int >= &0`] THEN
-  COND_CASES_TAC THEN INT_ARITH_TAC);;
-
-let DIVSTEP_HVEC = prove
- (`(!d f g. divstep_hvec 0 (d,f,g) = (f rem &2 pow 20 - &2 pow 41) div &2) /\
-   (!n d f g.
-        n <= 20 /\ d rem &2 = &1
-        ==> divstep_hvec (SUC n) (d,f,g) =
-            if divstep_cvec n (d,f,g) >= &0 /\
-               divstep_gvec n (d,f,g) rem &2 = &1
-            then divstep_gvec n (d,f,g) div &2
-            else divstep_hvec n (d,f,g))`,
-  CONJ_TAC THENL [REWRITE_TAC[divstep_hvec; DIVSTEP_FVEC]; ALL_TAC] THEN
-  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[divstep_hvec; DIVSTEP_FVEC] THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DVEC_CVEC) THEN
-  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST1_TAC THEN
-  REWRITE_TAC[INT_ARITH `&2 * c + &1 >= &0 <=> c:int >= &0`] THEN
-  COND_CASES_TAC THEN REWRITE_TAC[]);;
-
-let DIVSTEP_GVEC_H = prove
- (`!n d f g.
-        n <= 20 /\ d rem &2 = &1 /\ f rem &2 = &1
-        ==> divstep_gvec (SUC n) (d,f,g) =
-            divstep_gvec n (d,f,g) div &2 -
-            (if divstep_gvec n (d,f,g) rem &2 = &1
-             then if divstep_cvec n (d,f,g) < &0
-                  then --(divstep_hvec n (d,f,g)) - &1
-                  else divstep_hvec n (d,f,g)
-             else &0)`,
-  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[DIVSTEP_GVEC; divstep_hvec] THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DVEC_CVEC) THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_FVEC_ODD) THEN
-  ASM_REWRITE_TAC[] THEN
-  SPEC_TAC(`divstep_cvec n (d,f,g)`,`c:int`) THEN
-  SPEC_TAC(`divstep_dvec n (d,f,g)`,`e:int`) THEN
-  SPEC_TAC(`divstep_fvec n (d,f,g)`,`x:int`) THEN
-  SPEC_TAC(`divstep_gvec n (d,f,g)`,`y:int`) THEN
-  REPEAT GEN_TAC THEN DISCH_TAC THEN DISCH_THEN SUBST1_TAC THEN
-  REWRITE_TAC[INT_ARITH `&2 * c + &1 >= &0 <=> ~(c:int < &0)`] THEN
-  MP_TAC(SPECL [`x:int`; `&2:int`] INT_DIVISION) THEN
-  MP_TAC(SPECL [`y:int`; `&2:int`] INT_DIVISION) THEN
-  MP_TAC(SPECL [`y - x:int`; `&2:int`] INT_DIVISION) THEN
-  MP_TAC(SPECL [`y + x:int`; `&2:int`] INT_DIVISION) THEN
-  DISJ_CASES_THEN SUBST1_TAC (SPEC `y:int` INT_REM_2_CASES) THEN
-  ASM_CASES_TAC `c:int < &0` THEN
-  ASM_REWRITE_TAC[INT_MUL_LZERO; INT_MUL_LID; INT_ADD_RID] THEN
-  CONV_TAC INT_REDUCE_CONV THEN REWRITE_TAC[] THEN INT_ARITH_TAC);;
-
-let DIVSTEP_CVEC_BOUND = prove
- (`!n d f g. d rem &2 = &1
-             ==> &2 * abs(divstep_cvec n (d,f,g)) <= abs(d) + &2 * &n + &1`,
-  REPEAT STRIP_TAC THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DVEC_BOUND) THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DVEC_CVEC) THEN
-  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST1_TAC THEN INT_ARITH_TAC);;
-
-let DIVSTEP_HGVEC_PACK = prove
- (`!d f g. word_or (word_subword (iword f:int64) (1,19))
-                   (word 18446742974197923840):int64 =
-           iword(divstep_hvec 0 (d,f,g)) /\
-           word_or (word_and (iword g) (word 1048575))
-                   (word 13835058055282163712):int64 =
-           iword(divstep_gvec 0 (d,f,g))`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[DIVSTEP_FGVEC_PACK] THEN
-  REWRITE_TAC[divstep_hvec] THEN
-  W(MP_TAC o PART_MATCH (rand o rand) WORD_ISHR_1_IWORD o rand o snd) THEN
-  ANTS_TAC THENL
-   [REWRITE_TAC[DIVSTEP_FVEC] THEN
-    MP_TAC(SPECL [`f:int`; `(&2:int) pow 20`] INT_DIVISION) THEN
-    CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
-    DISCH_THEN(SUBST1_TAC o SYM)] THEN
-  REWRITE_TAC[GSYM DIVSTEP_FGVEC_PACK] THEN CONV_TAC WORD_BLAST);;
-
-let DIVSTEP_CVEC_PACK = prove
- (`!d f g. abs(d) < &2 pow 62 /\ d rem &2 = &1
-           ==> word_ishr (iword d) 1:int64 = iword(divstep_cvec 0 (d,f,g))`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[divstep_cvec; divstep_dvec; DIVSTEP_D] THEN
-  W(MP_TAC o PART_MATCH (lhand o rand) WORD_ISHR_1_IWORD o lhand o snd) THEN
-  ANTS_TAC THENL [ASM_INT_ARITH_TAC; DISCH_THEN SUBST1_TAC] THEN
-  AP_TERM_TAC THEN CONV_TAC SYM_CONV THEN
-  MATCH_MP_TAC INT_DIV_UNIQ THEN EXISTS_TAC `&0:int` THEN
-  MP_TAC(SPECL [`d:int`; `&2:int`] INT_DIVISION) THEN
-  ASM_REWRITE_TAC[] THEN CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC);;
-
-let WORD_DIVSTEP_D_RECOVER = prove
- (`!n d f g.
-        d rem &2 = &1
-        ==> word_add (word_add (iword((divstep_d n (d,f,g) - &1) div &2))
-                               (iword((divstep_d n (d,f,g) - &1) div &2)))
-                     (word 1):int64 =
-            iword(divstep_d n (d,f,g))`,
-  REPEAT STRIP_TAC THEN
-  MP_TAC(SPEC `divstep_d n (d,f,g)` INT_ODD_DIV2_SUB1) THEN
-  ASM_REWRITE_TAC[DIVSTEP_D_PARITY] THEN
-  DISCH_THEN(fun th -> GEN_REWRITE_TAC (RAND_CONV o RAND_CONV) [th]) THEN
-  SPEC_TAC(`(divstep_d n (d,f,g) - &1) div &2`,`y:int`) THEN GEN_TAC THEN
-  REWRITE_TAC[IWORD_INT_ADD; IWORD_INT_MUL; GSYM WORD_IWORD] THEN
-  SPEC_TAC(`iword y:int64`,`x:int64`) THEN GEN_TAC THEN
-  CONV_TAC WORD_RULE);;
-
-let PACKED_DIVSTEP_TAC n s =
-  let s' = s + 8 in
-  let k = mk_small_numeral(n-1) in
-  let tm_c = subst [k,`k:num`] `divstep_cvec k (d,f,g)`
-  and tm_g = subst [k,`k:num`] `divstep_gvec k (d,f,g)` in
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (s--s') THEN
-  SUBGOAL_THEN
-   (subst [k,`n:num`;
-           mk_var("s"^string_of_int s',`:armstate`),`s:armstate`]
-     `read X1 s = iword(divstep_cvec (SUC n) (d,f,g)) /\
-      read X4 s = iword(divstep_hvec (SUC n) (d,f,g)) /\
-      read X5 s = iword(divstep_gvec (SUC n) (d,f,g))`)
-  MP_TAC THENL
-   [ASM_SIMP_TAC(ARITH::DIVSTEP_GVEC_H::
-                 map CONJUNCT2 [DIVSTEP_CVEC; DIVSTEP_HVEC]) THEN
-    REWRITE_TAC[WORD_SUB_0; INT_SUB_RZERO; WORD_AND_1_IWORD] THEN
-    REWRITE_TAC[COND_ID; NOT_CLAUSES] THEN
-    REWRITE_TAC[TAUT `(if p then x else T) <=> p ==> x`] THEN
-    MP_TAC(SPECL [k; `d:int`; `f:int`; `g:int`] DIVSTEP_CVEC_BOUND) THEN
-    MP_TAC(SPECL [k; `d:int`; `f:int`; `g:int`] DIVSTEP_GVEC_BOUNDS) THEN
-    ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV THEN
-    REPEAT DISCH_TAC THEN
-    SUBGOAL_THEN
-     (subst [tm_c,`c:int`; tm_g,`y:int`]
-       `ival(iword c:int64) = c /\
-        word_ishr (iword c:int64) 63 = iword(if c < &0 then -- &1 else &0) /\
-        word_ishr (iword y:int64) 1 = iword(y div &2)`)
-    (fun th -> REWRITE_TAC[th]) THENL
-     [REPEAT CONJ_TAC THEN
-      FIRST (map MATCH_MP_TAC
-        [IVAL_IWORD_64; WORD_ISHR_63_IWORD; WORD_ISHR_1_IWORD]) THEN
-      ASM_INT_ARITH_TAC;
-      ALL_TAC] THEN
-    REWRITE_TAC[WORD_XOR_SIGNMASK_IWORD] THEN
-    ASM_CASES_TAC (subst [tm_g,`y:int`] `y rem &2 = &1`) THEN
-    ASM_CASES_TAC (subst [tm_c,`c:int`] `c:int < &0`) THEN
-    ASM_REWRITE_TAC[INT_ARITH `x:int >= &0 <=> ~(x < &0)`] THEN
-    REWRITE_TAC[IWORD_INT_ADD; IWORD_INT_SUB; IWORD_INT_NEG;
-                GSYM WORD_IWORD; WORD_SUB_0];
-    FIRST_X_ASSUM(K ALL_TAC o
-     check (can (term_match [] `read X5 s = x`) o concl)) THEN
-    FIRST_X_ASSUM(K ALL_TAC o
-     check (can (term_match [] `read X4 s = x`) o concl)) THEN
-    FIRST_X_ASSUM(K ALL_TAC o
-     check (can (term_match [] `read X1 s = x`) o concl)) THEN
-    CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV NUM_SUC_CONV)) THEN
-    STRIP_TAC];;
-
-let RENAME_DFG_TAC d0 f0 g0 =
-  POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o rev) THEN
-  SPEC_TAC(`f:int`,f0) THEN
-  SPEC_TAC(`g:int`,g0) THEN
-  SPEC_TAC(`d:int`,d0) THEN REPEAT STRIP_TAC THEN
-  FIRST_ASSUM(MP_TAC o MATCH_MP (MESON[]
-   (`read X1 s = iword((a - &1) div &2) ==> ?a'. a = a'`))) THEN
-  DISCH_THEN(X_CHOOSE_THEN `d:int`
-   (fun th -> SUBST_ALL_TAC th THEN ASSUME_TAC th)) THEN
-  FIRST_ASSUM(MP_TAC o MATCH_MP (MESON[]
-   (`read X2 s = iword a ==> ?a'. a = a'`))) THEN
-  DISCH_THEN(X_CHOOSE_THEN `f:int`
-   (fun th -> SUBST_ALL_TAC th THEN ASSUME_TAC th)) THEN
-  FIRST_ASSUM(MP_TAC o MATCH_MP (MESON[]
-   (`read X3 s = iword a ==> ?a'. a = a'`))) THEN
-  DISCH_THEN(X_CHOOSE_THEN `g:int`
-   (fun th -> SUBST_ALL_TAC th THEN ASSUME_TAC th));;
-
-let DIVSTEP_MAT_UNPACK_20 = prove
- (`word_sxfrom 20
-    (word_subword (word_add (iword(divstep_fvec 20 (d,f,g)):int64)
-                            (word 1048576))
-                  (21,21)):int64 =
-   iword(--(divstep_mat 20 (d,f rem &2 pow 20,g rem &2 pow 20)$1$1)) /\
-   word_ishr (word_add (iword (divstep_fvec 20 (d,f,g))) (word 2199024304128))
-             42:int64 =
-   iword(--(divstep_mat 20 (d,f rem &2 pow 20,g rem &2 pow 20)$1$2)) /\
-   word_sxfrom 20
-    (word_subword (word_add (iword(divstep_gvec 20 (d,f,g)):int64)
-                            (word 1048576))
-                  (21,21)):int64 =
-   iword(--(divstep_mat 20 (d,f rem &2 pow 20,g rem &2 pow 20)$2$1)) /\
-   word_ishr (word_add (iword (divstep_gvec 20 (d,f,g))) (word 2199024304128))
-             42:int64 =
-   iword(--(divstep_mat 20 (d,f rem &2 pow 20,g rem &2 pow 20)$2$2))`,
-  MP_TAC(GENL [`x:int64`; `pos:num`]
-   (ISPECL [`x:int64`; `pos:num`; `21`] WORD_SXFROM_SUBWORD_AS_ISHR_SHL)) THEN
-  REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  DISCH_THEN(fun th -> SIMP_TAC[th; ARITH]) THEN
-  REWRITE_TAC[WORD_RULE `word_add (iword x) (word y) = iword(x + &y)`] THEN
-  REWRITE_TAC[WORD_SHL_IWORD] THEN
-  REWRITE_TAC[divstep_fvec; divstep_gvec] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  REWRITE_TAC[INT_ARITH
-   `&2 pow 22 * (l - &2 pow 21 * m - &2 pow 42 * h + z):int =
-    &2 pow 64 * --h + &2 pow 43 * --m + &2 pow 22 * (l + z)`] THEN
-  REWRITE_TAC[INT_ARITH
-   `l - &2 pow 21 * m - &2 pow 42 * h + z:int =
-    &2 pow 42 * --h + &2 pow 21 * --m + (l + z)`] THEN
-  ONCE_REWRITE_TAC[GSYM IWORD_REM_SIZE] THEN
-  REWRITE_TAC[DIMINDEX_64; INT_REM_MUL_ADD] THEN
-  REWRITE_TAC[GSYM DIMINDEX_64; IWORD_REM_SIZE] THEN
-  REPEAT CONJ_TAC THEN
-  (MATCH_MP_TAC lemma1 ORELSE MATCH_MP_TAC lemma2) THEN
-  MP_TAC(SPECL [`20`; `(d:int,f rem &2 pow 20,g rem &2 pow 20)`]
-        DIVSTEP_MAT_BOUNDS) THEN
-  MP_TAC(SPECL [`(&2:int) pow 20`; `20`; `d:int`; `f rem &2 pow 20`;
-                `g rem &2 pow 20`] DIVSTEP_F_BOUNDS) THEN
-  MP_TAC(SPECL [`(&2:int) pow 20`; `20`; `d:int`; `f rem &2 pow 20`;
-                `g rem &2 pow 20`] DIVSTEP_G_BOUNDS) THEN
-  MP_TAC(SPECL [`f:int`; `(&2:int) pow 20`] INT_REM_POS) THEN
-  MP_TAC(SPECL [`f:int`; `(&2:int) pow 20`] INT_LT_REM) THEN
-  MP_TAC(SPECL [`g:int`; `(&2:int) pow 20`] INT_REM_POS) THEN
-  MP_TAC(SPECL [`g:int`; `(&2:int) pow 20`] INT_LT_REM) THEN
-  CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC);;
-
-let DIVSTEP_MAT_UNPACK_19 = prove
- (`word_sxfrom 20
-    (word_subword (word_add (iword(divstep_fvec 19 (d,f,g)):int64)
-                            (word 1048576))
-                  (22,21)):int64 =
-   iword(--(divstep_mat 19 (d,f rem &2 pow 20,g rem &2 pow 20)$1$1)) /\
-   word_ishr (word_add (iword(divstep_fvec 19 (d,f,g)):int64)
-                       (word 2199024304128)) 43:int64 =
-   iword(--(divstep_mat 19 (d,f rem &2 pow 20,g rem &2 pow 20)$1$2)) /\
-   word_sxfrom 20
-    (word_subword (word_add (iword(divstep_gvec 19 (d,f,g)):int64)
-                            (word 1048576))
-                  (22,21)):int64 =
-   iword(--(divstep_mat 19 (d,f rem &2 pow 20,g rem &2 pow 20)$2$1)) /\
-   word_ishr (word_add (iword(divstep_gvec 19 (d,f,g)):int64)
-                       (word 2199024304128)) 43:int64 =
-   iword(--(divstep_mat 19 (d,f rem &2 pow 20,g rem &2 pow 20)$2$2))`,
-  MP_TAC(GENL [`x:int64`; `pos:num`]
-   (ISPECL [`x:int64`; `pos:num`; `21`] WORD_SXFROM_SUBWORD_AS_ISHR_SHL)) THEN
-  REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  DISCH_THEN(fun th -> SIMP_TAC[th; ARITH]) THEN
-  REWRITE_TAC[WORD_RULE `word_add (iword x) (word y) = iword(x + &y)`] THEN
-  REWRITE_TAC[WORD_SHL_IWORD] THEN
-  REWRITE_TAC[divstep_fvec; divstep_gvec] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  REWRITE_TAC[INT_ARITH
-   `&2 pow 21 * (l - &2 pow 22 * m - &2 pow 43 * h + z):int =
-    &2 pow 64 * --h + &2 pow 43 * --m + &2 pow 21 * (l + z)`] THEN
-  REWRITE_TAC[INT_ARITH
-   `l - &2 pow 22 * m - &2 pow 43 * h + z:int =
-    &2 pow 43 * --h + &2 pow 22 * --m + (l + z)`] THEN
-  ONCE_REWRITE_TAC[GSYM IWORD_REM_SIZE] THEN
-  REWRITE_TAC[DIMINDEX_64; INT_REM_MUL_ADD] THEN
-  REWRITE_TAC[GSYM DIMINDEX_64; IWORD_REM_SIZE] THEN
-  REPEAT CONJ_TAC THEN MATCH_MP_TAC lemma1 THEN
-  MP_TAC(SPECL [`19`; `(d:int,f rem &2 pow 20,g rem &2 pow 20)`]
-        DIVSTEP_MAT_BOUNDS) THEN
-  MP_TAC(SPECL [`(&2:int) pow 20`; `19`; `d:int`; `f rem &2 pow 20`;
-                `g rem &2 pow 20`] DIVSTEP_F_BOUNDS) THEN
-  MP_TAC(SPECL [`(&2:int) pow 20`; `19`; `d:int`; `f rem &2 pow 20`;
-                `g rem &2 pow 20`] DIVSTEP_G_BOUNDS) THEN
-  MP_TAC(SPECL [`f:int`; `(&2:int) pow 20`] INT_REM_POS) THEN
-  MP_TAC(SPECL [`f:int`; `(&2:int) pow 20`] INT_LT_REM) THEN
-  MP_TAC(SPECL [`g:int`; `(&2:int) pow 20`] INT_REM_POS) THEN
-  MP_TAC(SPECL [`g:int`; `(&2:int) pow 20`] INT_LT_REM) THEN
-  CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC);;
-
-let DIVSTEP_HVEC_FVEC_UNPACK = prove
- (`!n d f g.
-     n <= 20
-     ==> word_add (iword(divstep_hvec n (d,f,g))) (word 524288):int64 =
-         word_ishr (word_add (iword(divstep_fvec n (d,f,g))) (word 1048576))
-                   1 /\
-         word_add (iword(divstep_hvec n (d,f,g))) (word 1099512152064):int64 =
-         word_ishr (word_add (iword(divstep_fvec n (d,f,g)))
-                             (word 2199024304128)) 1`,
-  REPEAT GEN_TAC THEN DISCH_TAC THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_FVEC_BOUNDS) THEN
-  ASM_REWRITE_TAC[divstep_hvec] THEN
-  SPEC_TAC(`divstep_fvec n (d,f,g)`,`x:int`) THEN GEN_TAC THEN STRIP_TAC THEN
-  REWRITE_TAC[WORD_IWORD; GSYM IWORD_INT_ADD] THEN
-  CONJ_TAC THEN
-  W(MP_TAC o PART_MATCH (lhand o rand) WORD_ISHR_1_IWORD o rand o snd) THEN
-  (ANTS_TAC THENL [ASM_INT_ARITH_TAC; DISCH_THEN SUBST1_TAC]) THEN
-  AP_TERM_TAC THEN CONV_TAC SYM_CONV THEN
-  REWRITE_TAC[INT_ARITH `x + &1048576:int = &2 * &524288 + x`;
-              INT_ARITH `x + &2199024304128:int = &2 * &1099512152064 + x`] THEN
-  REWRITE_TAC[INT_DIV2_LINEAR] THEN INT_ARITH_TAC);;
-
-let DIVSTEP_MAT_UNPACK_20H = prove
- (`word_sxfrom 20
-    (word_subword (word_add (iword(divstep_hvec 20 (d,f,g)):int64)
-                            (word 524288))
-                  (20,21)):int64 =
-   iword(--(divstep_mat 20 (d,f rem &2 pow 20,g rem &2 pow 20)$1$1)) /\
-   word_ishr (word_add (iword (divstep_hvec 20 (d,f,g)))
-                       (word 1099512152064)) 41:int64 =
-   iword(--(divstep_mat 20 (d,f rem &2 pow 20,g rem &2 pow 20)$1$2))`,
-  SIMP_TAC[DIVSTEP_HVEC_FVEC_UNPACK; ARITH_LE; ARITH_LT] THEN
-  REWRITE_TAC[WORD_BLAST
-   `word_sxfrom 20 (word_subword (word_ishr (y:int64) 1) (20,21)):int64 =
-    word_sxfrom 20 (word_subword y (21,21))`;
-   WORD_BLAST `word_ishr (word_ishr (y:int64) 1) 41 = word_ishr y 42`] THEN
-  REWRITE_TAC[DIVSTEP_MAT_UNPACK_20]);;
-
-let DIVSTEP_MAT_UNPACK_19H = prove
- (`word_sxfrom 20
-    (word_subword (word_add (iword(divstep_hvec 19 (d,f,g)):int64)
-                            (word 524288))
-                  (21,21)):int64 =
-   iword(--(divstep_mat 19 (d,f rem &2 pow 20,g rem &2 pow 20)$1$1)) /\
-   word_ishr (word_add (iword (divstep_hvec 19 (d,f,g)))
-                       (word 1099512152064)) 42:int64 =
-   iword(--(divstep_mat 19 (d,f rem &2 pow 20,g rem &2 pow 20)$1$2))`,
-  SIMP_TAC[DIVSTEP_HVEC_FVEC_UNPACK; ARITH_LE; ARITH_LT] THEN
-  REWRITE_TAC[WORD_BLAST
-   `word_sxfrom 20 (word_subword (word_ishr (y:int64) 1) (21,21)):int64 =
-    word_sxfrom 20 (word_subword y (22,21))`;
-   WORD_BLAST `word_ishr (word_ishr (y:int64) 1) 42 = word_ishr y 43`] THEN
-  REWRITE_TAC[DIVSTEP_MAT_UNPACK_19]);;
-
-let LOCAL_WORD_DIVSTEP59_CORRECT = prove
- (`!d f g pc.
-       ensures arm
-        (\s. aligned_bytes_loaded s (word pc)
-                 (TRIM_LIST (12,16) bignum_inv_p521_mc) /\
-             read PC s = word(pc + 0x92c) /\
-             read X1 s = d /\
-             read X2 s = f /\
-             read X3 s = g)
-        (\s. read PC s = word(pc + 0x12a0) /\
-             (ival d rem &2 = &1 /\
-              ival f rem &2 = &1 /\
-              abs(ival d) < &2 pow 62 ==>
-              read X1 s = iword(divstep_d 59 (ival d,ival f,ival g)) /\
-              let M = divstep_mat 59 (ival d,ival f,ival g) in
-              read X10 s = iword(M$1$1) /\
-              read X11 s = iword(M$1$2) /\
-              read X12 s = iword(M$2$1) /\
-              read X13 s = iword(M$2$2)))
-          (MAYCHANGE [PC; X0; X1; X2; X3; X4; X5; X6; X7; X7; X8; X9;
-                      X10; X11; X12; X13; X14; X15; X16; X17] ,,
-           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events])`,
-  MAP_EVERY
-    (fun t -> GEN_REWRITE_TAC I [FORALL_IVAL_GEN] THEN
-              X_GEN_TAC t THEN STRIP_TAC)
-    [`d:int`; `f:int`; `g:int`] THEN
-  RULE_ASSUM_TAC(REWRITE_RULE[DIMINDEX_64; ARITH_RULE `64 - 1 = 63`]) THEN
-  X_GEN_TAC `pc:num` THEN REWRITE_TAC[SOME_FLAGS] THEN
-
-  (*** Globalize the odd(d), odd(f) and |d| < 2^62 assumption ***)
-
-  ASM_CASES_TAC `d rem &2 = &1 /\ f rem &2 = &1 /\ abs(d:int) < &2 pow 62` THENL
-   [FIRST_X_ASSUM(CONJUNCTS_THEN STRIP_ASSUME_TAC) THEN ASM_REWRITE_TAC[];
-    ARM_QUICKSIM_TAC CORE_INV_P521_EXEC [`read X0 s = x`] (1--605)] THEN
-
-  (*** The conversion of d, the extraction constant and the first packing ***)
-
-  ENSURES_INIT_TAC "s0" THEN
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (1--7) THEN
-  RULE_ASSUM_TAC(REWRITE_RULE[DIVSTEP_HGVEC_PACK]) THEN
-  FIRST_X_ASSUM(MP_TAC o SPEC `iword(divstep_cvec 0 (d,f,g)):int64` o
-    MATCH_MP(MESON[] `read X1 s = a ==> !x. a = x ==> read X1 s = x`)) THEN
-  ANTS_TAC THENL
-   [MATCH_MP_TAC DIVSTEP_CVEC_PACK THEN ASM_REWRITE_TAC[]; DISCH_TAC] THEN
-
-  (*** The first block of 20 divsteps ***)
-
-  MAP_EVERY (fun n -> PACKED_DIVSTEP_TAC n (9*n-1)) (1--20) THEN
-
-  (*** The unpacking of the first block ***)
-
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (188--195) THEN
-  RULE_ASSUM_TAC(REWRITE_RULE
-   [DIVSTEP_MAT_UNPACK_20H; DIVSTEP_MAT_UNPACK_20]) THEN
-  RULE_ASSUM_TAC(SIMP_RULE
-   [DIVSTEP_MAT_MOD; divstep_cvec; divstep_dvec; DIVSTEP_D_MOD;
-    ARITH_LE; ARITH_LT]) THEN
-
-  (*** Application of first update matrix to f and g ***)
-
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (196--203) THEN
-   RULE_ASSUM_TAC(REWRITE_RULE[WORD_RULE
-   `word(0 + val(iword(--x):int64) * val(iword g:int64)):int64 =
-    iword(--(x * g))`]) THEN
-  RULE_ASSUM_TAC(REWRITE_RULE[word_ishr; GSYM IWORD_INT_ADD]) THEN
-
-  (*** Renaming new values and checking d bound and parity ***)
-
-  SUBGOAL_THEN
-    `abs(divstep_d 20 (d,f,g)) < &2 pow 62 + &40 /\
-     divstep_d 20 (d,f,g) rem &2 = &1`
-  STRIP_ASSUME_TAC THENL
-   [ASM_REWRITE_TAC[DIVSTEP_D_PARITY] THEN
-    MP_TAC(SPECL [`20`; `d:int`; `f:int`; `g:int`] DIVSTEP_D_BOUND) THEN
-    UNDISCH_TAC `abs(d:int) < &2 pow 62` THEN CONV_TAC INT_ARITH;
-    ALL_TAC] THEN
-  RENAME_DFG_TAC `d0:int` `f0:int` `g0:int` THEN
-
-  (*** Get congruences on the new f and g, and prove oddness ***)
-
-  SUBGOAL_THEN
-   `(divstep_f 20 (d0,f0,g0) == --f) (mod (&2 pow 40)) /\
-    (divstep_g 20 (d0,f0,g0) == --g) (mod (&2 pow 40))`
-  STRIP_ASSUME_TAC THENL
-   [MP_TAC(SPECL [`d0:int`; `f0:int`; `g0:int`; `20`] DIVSTEP_MAT) THEN
-    ASM_SIMP_TAC[CART_EQ; FORALL_2; VECTOR_2; imat_vmul;
-                 DIMINDEX_2; LAMBDA_BETA; ISUM_2] THEN
-    MAP_EVERY EXPAND_TAC ["f"; "g"] THEN
-    SIMP_TAC[GSYM IWORD_INT_NEG; GSYM IWORD_INT_ADD; GSYM IWORD_INT_MUL] THEN
-    REWRITE_TAC[GSYM INT_NEG_ADD] THEN
-    DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
-    ONCE_REWRITE_TAC[INTEGER_RULE
-     `(a:int == --b) (mod p) <=> (b == --a) (mod p)`] THEN
-    CONJ_TAC THEN MATCH_MP_TAC INT_CONG_DIV THEN
-    (CONJ_TAC THENL [INT_ARITH_TAC; ALL_TAC]) THEN
-    REWRITE_TAC[INT_MUL_RNEG] THEN MATCH_MP_TAC(INTEGER_RULE
-     `!m:int. (x == y) (mod m) /\ n divides m ==> (x == y) (mod n)`) THEN
-    EXISTS_TAC `(&2:int) pow dimindex(:64)` THEN
-    REWRITE_TAC[IVAL_IWORD_CONG; GSYM INT_POW_ADD] THEN
-    REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-    ASM_SIMP_TAC[INT_DIVIDES_POW_LE_IMP; ARITH_LE; ARITH_LT];
-    ALL_TAC] THEN
-  SUBGOAL_THEN `f rem &2 = &1` ASSUME_TAC THENL
-   [ONCE_REWRITE_TAC[GSYM INT_REM_2_NEG] THEN
-    TRANS_TAC EQ_TRANS `divstep_f 20 (d0,f0,g0) rem &2` THEN
-    REWRITE_TAC[INT_REM_EQ] THEN ASM_SIMP_TAC[DIVSTEP_F_ODD] THEN
-    FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-     `(d:int == f) (mod p) ==> q pow 1 divides p ==> (f == d) (mod q)`)) THEN
-    MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN ARITH_TAC;
-    ALL_TAC] THEN
-
-  (*** The second packing ***)
-
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (204--207) THEN
-  RULE_ASSUM_TAC(REWRITE_RULE[DIVSTEP_HGVEC_PACK]) THEN
-  FIRST_X_ASSUM(MP_TAC o SPEC `iword(divstep_cvec 0 (d,f,g)):int64` o
-    MATCH_MP(MESON[] `read X1 s = a ==> !x. a = x ==> read X1 s = x`)) THEN
-  ANTS_TAC THENL
-   [REWRITE_TAC[divstep_cvec; divstep_dvec; DIVSTEP_D]; DISCH_TAC] THEN
-
-  (*** The second block of 20 divsteps ***)
-
-  MAP_EVERY (fun n -> PACKED_DIVSTEP_TAC n (9*n+199)) (1--20) THEN
-
-  (*** The unpacking of the second block ***)
-
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (388--395) THEN
-  RULE_ASSUM_TAC(REWRITE_RULE
-   [DIVSTEP_MAT_UNPACK_20H; DIVSTEP_MAT_UNPACK_20]) THEN
-  RULE_ASSUM_TAC(SIMP_RULE
-   [DIVSTEP_MAT_MOD; divstep_cvec; divstep_dvec; DIVSTEP_D_MOD;
-    ARITH_LE; ARITH_LT]) THEN
-
-  (*** Application of second update matrix to f and g ***)
-
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (396--403) THEN
-  RULE_ASSUM_TAC(REWRITE_RULE[WORD_RULE
-   `word(0 + val(iword(--x):int64) * val(iword g:int64)):int64 =
-    iword(--(x * g))`]) THEN
-  RULE_ASSUM_TAC(REWRITE_RULE[word_ishr; GSYM IWORD_INT_ADD]) THEN
-
-  (*** Renaming new values and checking d bound and parity ***)
-
-  SUBGOAL_THEN
-    `abs(divstep_d 20 (d,f,g)) < &2 pow 62 + &80 /\
-     divstep_d 20 (d,f,g) rem &2 = &1`
-  STRIP_ASSUME_TAC THENL
-   [ASM_REWRITE_TAC[DIVSTEP_D_PARITY] THEN
-    MP_TAC(SPECL [`20`; `d:int`; `f:int`; `g:int`] DIVSTEP_D_BOUND) THEN
-    UNDISCH_TAC `abs(d:int) < &2 pow 62 + &40` THEN CONV_TAC INT_ARITH;
-    ALL_TAC] THEN
-  RENAME_DFG_TAC `d1:int` `f1:int` `g1:int` THEN
-
-  (*** Get congruences on the new f and g, and prove oddness ***)
-
-  SUBGOAL_THEN
-   `(divstep_f 20 (d1,f1,g1) == --f) (mod (&2 pow 40)) /\
-    (divstep_g 20 (d1,f1,g1) == --g) (mod (&2 pow 40))`
-  STRIP_ASSUME_TAC THENL
-   [MP_TAC(SPECL [`d1:int`; `f1:int`; `g1:int`; `20`] DIVSTEP_MAT) THEN
-    ASM_SIMP_TAC[CART_EQ; FORALL_2; VECTOR_2; imat_vmul;
-                 DIMINDEX_2; LAMBDA_BETA; ISUM_2] THEN
-    MAP_EVERY EXPAND_TAC ["f"; "g"] THEN
-    SIMP_TAC[GSYM IWORD_INT_NEG; GSYM IWORD_INT_ADD; GSYM IWORD_INT_MUL] THEN
-    REWRITE_TAC[GSYM INT_NEG_ADD] THEN
-    DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
-    ONCE_REWRITE_TAC[INTEGER_RULE
-     `(a:int == --b) (mod p) <=> (b == --a) (mod p)`] THEN
-    CONJ_TAC THEN MATCH_MP_TAC INT_CONG_DIV THEN
-    (CONJ_TAC THENL [INT_ARITH_TAC; ALL_TAC]) THEN
-    REWRITE_TAC[INT_MUL_RNEG] THEN MATCH_MP_TAC(INTEGER_RULE
-     `!m:int. (x == y) (mod m) /\ n divides m ==> (x == y) (mod n)`) THEN
-    EXISTS_TAC `(&2:int) pow dimindex(:64)` THEN
-    REWRITE_TAC[IVAL_IWORD_CONG; GSYM INT_POW_ADD] THEN
-    REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-    ASM_SIMP_TAC[INT_DIVIDES_POW_LE_IMP; ARITH_LE; ARITH_LT];
-    ALL_TAC] THEN
-  SUBGOAL_THEN `f rem &2 = &1` ASSUME_TAC THENL
-   [ONCE_REWRITE_TAC[GSYM INT_REM_2_NEG] THEN
-    TRANS_TAC EQ_TRANS `divstep_f 20 (d1,f1,g1) rem &2` THEN
-    REWRITE_TAC[INT_REM_EQ] THEN ASM_SIMP_TAC[DIVSTEP_F_ODD] THEN
-    FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-     `(d:int == f) (mod p) ==> q pow 1 divides p ==> (f == d) (mod q)`)) THEN
-    MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN ARITH_TAC;
-    ALL_TAC] THEN
-
-  (*** The third and final packing ***)
-
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (404--407) THEN
-  RULE_ASSUM_TAC(REWRITE_RULE[DIVSTEP_HGVEC_PACK]) THEN
-  FIRST_X_ASSUM(MP_TAC o SPEC `iword(divstep_cvec 0 (d,f,g)):int64` o
-    MATCH_MP(MESON[] `read X1 s = a ==> !x. a = x ==> read X1 s = x`)) THEN
-  ANTS_TAC THENL
-   [REWRITE_TAC[divstep_cvec; divstep_dvec; DIVSTEP_D]; DISCH_TAC] THEN
-
-  (*** The first 10 of the third block of 19 divsteps ***)
-
-  MAP_EVERY (fun n -> PACKED_DIVSTEP_TAC n (9*n+399)) (1--10) THEN
-
-  (*** The interspersed matrix multiplication ***)
-
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (498--505) THEN
-
-  (*** The final 9 of the third block of 19 divsteps ***)
-
-  MAP_EVERY (fun n -> PACKED_DIVSTEP_TAC n (9*n+407)) (11--19) THEN
-
-  (*** The final unpacking is a little different as it's 19 not 20 ***)
-
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (587--596) THEN
-  RULE_ASSUM_TAC(REWRITE_RULE
-   [DIVSTEP_MAT_UNPACK_19H; DIVSTEP_MAT_UNPACK_19]) THEN
-  RULE_ASSUM_TAC(SIMP_RULE
-   [DIVSTEP_MAT_MOD; divstep_cvec; divstep_dvec; DIVSTEP_D_MOD;
-    ARITH_LE; ARITH_LT]) THEN
-
-  (*** The final matrix multiplication and recovery of d ***)
-
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (597--605) THEN
-  FIRST_X_ASSUM(MP_TAC o REWRITE_RULE
-   [WORD_SUB_0; INT_SUB_RZERO; COND_ID; BITVAL_CLAUSES] o
-    check (can (term_match [] `read X1 s = x`) o concl)) THEN
-  ASM_SIMP_TAC[WORD_DIVSTEP_D_RECOVER] THEN DISCH_TAC THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-  DISCARD_STATE_TAC "s605" THEN
-
-  (*** The ending mathematics ***)
-
-  CONV_TAC(ONCE_DEPTH_CONV let_CONV) THEN
-  ASM_REWRITE_TAC[IWORD_IVAL; IWORD_INT_SUB; IWORD_INT_NEG; IWORD_INT_ADD;
-           IWORD_INT_MUL; WORD_ADD; WORD_MUL; ADD_CLAUSES; WORD_VAL] THEN
-  REWRITE_TAC[WORD_IWORD] THEN
-  REWRITE_TAC[GSYM IWORD_INT_MUL; GSYM IWORD_INT_ADD;
-              GSYM IWORD_INT_SUB; GSYM IWORD_INT_NEG] THEN
-  SUBGOAL_THEN
-   `divstep_d 59 (d0,f0,g0) = divstep_d 19 (d,f,g) /\
-    divstep_mat 59 (d0,f0,g0) =
-    imat_mul (divstep_mat 19 (d,f,g))
-             (imat_mul (divstep_mat 20 (d1,f1,g1))
-                       (divstep_mat 20 (d0,f0,g0)))`
-  (CONJUNCTS_THEN SUBST1_TAC) THENL
-   [REWRITE_TAC[ARITH_RULE `59 = 19 + 40`; DIVSTEP_MAT_ADD; DIVSTEP_DFG_ADD];
-    REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN AP_TERM_TAC THEN
-    SIMP_TAC[imat_mul; LAMBDA_BETA; DIMINDEX_2; ARITH; ISUM_2] THEN
-    INT_ARITH_TAC] THEN
-  SUBGOAL_THEN
-   `divstep_d 40 (d0,f0,g0) = d /\
-    (divstep_f 40 (d0,f0,g0) == f) (mod (&2 pow 19)) /\
-    (divstep_g 40 (d0,f0,g0) == g) (mod (&2 pow 19)) /\
-    divstep_mat 40 (d0,f0,g0) =
-    imat_mul (divstep_mat 20 (d1,f1,g1))
-             (divstep_mat 20 (d0,f0,g0))`
-  STRIP_ASSUME_TAC THENL
-   [ALL_TAC;
-    ASM_REWRITE_TAC[ARITH_RULE `59 = 19 + 40`;
-                    DIVSTEP_MAT_ADD; DIVSTEP_DFG_ADD] THEN
-    CONJ_TAC THENL
-     [MATCH_MP_TAC DIVSTEP_D_CONGRUENCE;
-      AP_THM_TAC THEN AP_TERM_TAC THEN
-      MATCH_MP_TAC DIVSTEP_MAT_CONGRUENCE] THEN
-    ASM_REWRITE_TAC[]] THEN
-  MP_TAC(SPECL
-   [`40`; `d1:int`; `divstep_f 20 (d0,f0,g0)`; `divstep_g 20 (d0,f0,g0)`;
-    `f1:int`; `g1:int`; `20`]
-   DIVSTEP_CONGRUENCE_NEG) THEN
-  ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  ANTS_TAC THENL [ASM_SIMP_TAC[DIVSTEP_F_ODD]; STRIP_TAC] THEN
-  ASM_REWRITE_TAC[ARITH_RULE `40 = 20 + 20`;
-                  DIVSTEP_DFG_ADD; DIVSTEP_MAT_ADD] THEN
-  CONJ_TAC THEN FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-   `(x:int == y) (mod p) ==> (y == z) (mod p) /\ q divides p
-    ==> (x == z) (mod q)`)) THEN
-  ASM_REWRITE_TAC[INTEGER_RULE
-   `(--x:int == y) (mod p) <=> (x == --y) (mod p)`] THEN
-  SIMP_TAC[INT_DIVIDES_POW_LE_IMP; ARITH_LE; ARITH_LT] THEN
-  FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-   `(x:int == y) (mod p) ==> q divides p ==> (x == y) (mod q)`)) THEN
-  SIMP_TAC[INT_DIVIDES_POW_LE_IMP; ARITH_LE; ARITH_LT]);;
-
-(* ------------------------------------------------------------------------- *)
-(* Proof.                                                                    *)
+(* Constants and their basic properties.                                     *)
 (* ------------------------------------------------------------------------- *)
 
 let p_521 = new_definition `p_521 = 6864797660130609714981900799081393217269435300143305409394463459185543183397656052122559640661454554977296311391480858037121987999716643812574028291115057151`;;
-
-let P_521 = prove
- (`p_521 = 2 EXP 521 - 1`,
-  REWRITE_TAC[p_521] THEN CONV_TAC NUM_REDUCE_CONV);;
 
 let PRIME_P521 = time prove
  (`prime p_521`,
@@ -2309,49 +934,1717 @@ let PRIME_P521 = time prove
    "24098228377"; "65427463921"; "674750394557"; "108140989558681";
    "145295143558111"; "361725589517273017"; "173308343918874810521923841"]);;
 
-let IWORD_CASES_ABS = prove
- (`!m. (if m < &0 then word_neg(iword m) else iword m) = iword(abs m)`,
-  GEN_TAC THEN REWRITE_TAC[GSYM IWORD_INT_NEG] THEN
-  COND_CASES_TAC THEN ASM_REWRITE_TAC[] THEN AP_TERM_TAC THEN
-  ASM_INT_ARITH_TAC);;
+let HINV_DFG_BOUNDS_P521 = prove
+ (`!k n. abs(divstep_f k (&1,&p_521,&n rem &p_521)) <= &2 pow 521 /\
+         abs(divstep_g k (&1,&p_521,&n rem &p_521)) <= &2 pow 521`,
+  REPEAT GEN_TAC THEN
+  MATCH_MP_TAC(INT_ARITH
+   `(--B <= x /\ x < B) /\ (--B <= y /\ y < B)
+    ==> abs x <= B /\ abs y <= (B:int)`) THEN
+  CONJ_TAC THENL
+   [MATCH_MP_TAC DIVSTEP_F_BOUNDS; MATCH_MP_TAC DIVSTEP_G_BOUNDS] THEN
+  REWRITE_TAC[INT_OF_NUM_REM] THEN
+  MP_TAC(SPECL [`n:num`; `p_521`] MOD_LT_EQ) THEN
+  REWRITE_TAC[p_521] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  REWRITE_TAC[GSYM INT_OF_NUM_LT] THEN CONV_TAC INT_REDUCE_CONV THEN
+  INT_ARITH_TAC);;
 
-let WORD_AND_ISHR_CASES = prove
- (`!x y:int64. word_and (word_ishr x 63) y =
-               if ival x < &0 then y else word 0`,
-  REPEAT GEN_TAC THEN MP_TAC(ISPEC `x:int64` WORD_ISHR_MSB) THEN
-  REWRITE_TAC[MSB_IVAL] THEN
-  REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  DISCH_THEN SUBST1_TAC THEN REWRITE_TAC[WORD_AND_MASK]);;
+let HINV_COPRIME2_P521 = prove
+ (`coprime(&2:int,&p_521)`,
+  REWRITE_TAC[GSYM num_coprime; COPRIME_2; p_521] THEN
+  CONV_TAC NUM_REDUCE_CONV);;
 
-let TWOS_COMPLEMENT_576 = prove
- (`(&(bignum_of_wordlist[n0;n1;n2;n3;n4;n5;n6;n7;n8]) == x) (mod (&2 pow 576))
-   ==> --(&2 pow 575) <= x /\ x:int < &2 pow 575
-       ==> x = &(bignum_of_wordlist[n0;n1;n2;n3;n4;n5;n6;n7;n8]) -
-               &2 pow 576 * &(bitval(bit 63 n8))`,
+(* ------------------------------------------------------------------------- *)
+(* The initial g as a single 576-bit word, and the setup of the limbs of f   *)
+(* and g when the top limbs do not cover the whole of that word: the value   *)
+(* of g is below 2^(30 * L) since it is reduced modulo p_521.                *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_VAL_JOIN9 = prove
+ (`!g0 g1 g2 g3 g4 g5 g6 g7 g8:int64.
+     val(word_join g8
+          (word_join
+            (word_join (word_join g7 g6:int128)
+             (word_join g5 g4:int128):256 word)
+            (word_join (word_join g3 g2:int128)
+             (word_join g1 g0:int128):256 word)
+           :512 word):576 word) =
+     bignum_of_wordlist [g0;g1;g2;g3;g4;g5;g6;g7;g8]`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[bignum_of_wordlist] THEN
+  CONV_TAC(LAND_CONV(TOP_DEPTH_CONV HINV_VAL_JOIN_CONV)) THEN
+  ARITH_TAC);;
+
+let hinv_init_gtm9 =
+  `word_join (g_8:int64)
+    (word_join
+      (word_join (word_join (g_7:int64) (g_6:int64):int128)
+                 (word_join (g_5:int64) (g_4:int64):int128):256 word)
+      (word_join (word_join (g_3:int64) (g_2:int64):int128)
+                 (word_join (g_1:int64) (g_0:int64):int128):256 word)
+     :512 word) : (576)word`;;
+
+let HINV_INIT_FG_FACTS_BOUNDED L qexprs cnum gtm bth =
+  let climbs = hinv_limbs_of cnum L in
+  let lanes0 = HINV_INIT_LANES qexprs climbs gtm in
+  let lanes = lanes0 @ map (CONV_RULE(LAND_CONV HINV_SUBWORD_CONV)) lanes0 in
+  let qs = mk_list(qexprs,`:int128`) in
+  let lt = mk_small_numeral L in
+  let normtm = list_mk_comb(`hinv_norm`,[lt; qs]) in
+  let normth = prove(normtm,
+    CONV_TAC HINV_NORM_CONV THEN REWRITE_TAC lanes THEN
+    REWRITE_TAC[HINV_IVAL_SUBWORD30; INT_POS; INT_OF_NUM_LE; HINV_MOD30_LE] THEN
+    CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN CONV_TAC INT_REDUCE_CONV) in
+  let v0tm = mk_eq(list_mk_comb(`hinv_val`,[lt; qs; `0`]),
+                   mk_comb(`(&):num->int`, mk_numeral cnum)) in
+  let v0th = prove(v0tm,
+    CONV_TAC(LAND_CONV HINV_VAL_CONV) THEN REWRITE_TAC lanes THEN
+    CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN CONV_TAC INT_REDUCE_CONV) in
+  let vg =
+    mk_comb(mk_const("val",[hd(snd(dest_type(type_of gtm))),`:N`]),gtm) in
+  let v1tm = mk_eq(list_mk_comb(`hinv_val`,[lt; qs; `1`]),
+                   mk_comb(`(&):num->int`, vg)) in
+  let v1th = MP (prove(mk_imp(concl bth,v1tm),
+    DISCH_TAC THEN
+    CONV_TAC(LAND_CONV HINV_VAL_CONV) THEN REWRITE_TAC lanes THEN
+    REWRITE_TAC[HINV_IVAL_SUBWORD30] THEN
+    REWRITE_TAC[INT_OF_NUM_POW; INT_OF_NUM_MUL; INT_OF_NUM_ADD;
+                INT_OF_NUM_EQ] THEN
+    MP_TAC(SPECL [vg; mk_small_numeral(L-1)] HINV_DIGITSUM30) THEN
+    CONV_TAC(LAND_CONV(LAND_CONV EXPAND_NSUM_CONV)) THEN
+    CONV_TAC(LAND_CONV(LAND_CONV(DEPTH_CONV BETA_CONV))) THEN
+    SUBGOAL_THEN (mk_eq(mk_binop `(MOD)` vg (mk_comb(`(EXP) 2`,
+                   mk_binop `( * ):num->num->num` `30`
+                    (mk_binop `(+):num->num->num` (mk_small_numeral(L-1))
+                     `1`))), vg))
+     SUBST1_TAC THENL
+     [MATCH_MP_TAC MOD_LT THEN POP_ASSUM MP_TAC THEN
+      CONV_TAC NUM_REDUCE_CONV THEN ARITH_TAC;
+      CONV_TAC NUM_REDUCE_CONV THEN DISCH_THEN(fun th -> REWRITE_TAC[th])]))
+    bth in
+  CONJ normth (CONJ v0th v1th);;
+
+let HINV_INIT_FG521_TAC qregs pnum sv =
+  let bt = mk_binop `(<):num->num->bool`
+             (mk_comb(`val:(576)word->num`,hinv_init_gtm9)) `2 EXP 540` in
+  SUBGOAL_THEN bt ASSUME_TAC THENL
+   [REWRITE_TAC[HINV_VAL_JOIN9] THEN
+    FIRST_ASSUM(SUBST1_TAC o SYM o check (fun th -> is_eq(concl th) &&
+      lhs(concl th) = `n MOD p_521`)) THEN
+    TRANS_TAC LTE_TRANS `p_521` THEN
+    REWRITE_TAC[MOD_LT_EQ; p_521] THEN CONV_TAC NUM_REDUCE_CONV;
+    ALL_TAC] THEN
+  FIRST_ASSUM(fun bth -> if concl bth <> bt then NO_TAC else
+    fun (asl,w as gl) ->
+      let qexprs = map (fun q -> hinv_qval asl (mk_var(sv,`:armstate`))
+                         (mk_const(q,[]))) qregs in
+      ASSUME_TAC(HINV_INIT_FG_FACTS_BOUNDED 18 qexprs pnum hinv_init_gtm9 bth)
+        gl);;
+
+(* ------------------------------------------------------------------------- *)
+(* Packing of the l signed radix-2^30 limbs of the final u into l/2 64-bit   *)
+(* words when the top limb straddles two words (l = 18): the words 0 to      *)
+(* l/2 - 2 hold limbs 0 to l - 2 as in HINV_PACK_RULE, the low bits of the   *)
+(* sign-extended top limb are or-ed into the top of word l/2 - 2 and the top *)
+(* word is that limb shifted right arithmetically.                           *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_PACK_WORD_OR_SHL = prove
+ (`!(a:int64) (t:int64) k.
+     k < 64 /\ val a < 2 EXP k
+     ==> val(word_or a (word_shl t k)) =
+         val a + 2 EXP k * val t MOD 2 EXP (64 - k)`,
   REPEAT STRIP_TAC THEN
-  FIRST_ASSUM(MP_TAC o MATCH_MP (REWRITE_RULE[IMP_CONJ] TWOS_COMPLEMENT)) THEN
-  ASM_REWRITE_TAC[ARITH_EQ; NUM_RED_CONV `576 - 1`] THEN
-  ANTS_TAC THENL [BOUNDER_TAC[]; ALL_TAC] THEN
-  CONV_TAC(ONCE_DEPTH_CONV BIGNUM_OF_WORDLIST_DIV_CONV) THEN
-  MP_TAC(SYM(ISPEC `n8:int64` BITVAL_MSB)) THEN
-  REWRITE_TAC[DIMINDEX_64; NUM_RED_CONV `64 - 1`] THEN MESON_TAC[]);;
+  SUBGOAL_THEN `word_and (a:int64) (word_shl t k) = word 0` ASSUME_TAC THENL
+   [REWRITE_TAC[WORD_EQ_BITS_ALT; BIT_WORD_AND; BIT_WORD_SHL; BIT_WORD_0;
+                DIMINDEX_64] THEN
+    X_GEN_TAC `i:num` THEN DISCH_TAC THEN
+    ASM_CASES_TAC `k:num <= i` THEN ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[BIT_VAL; DE_MORGAN_THM] THEN DISJ1_TAC THEN
+    SUBGOAL_THEN `val(a:int64) DIV 2 EXP i = 0` SUBST1_TAC THENL
+     [SIMP_TAC[DIV_EQ_0; EXP_EQ_0; ARITH_EQ] THEN
+      TRANS_TAC LTE_TRANS `2 EXP k` THEN
+      ASM_REWRITE_TAC[LE_EXP; ARITH_EQ];
+      REWRITE_TAC[ODD]];
+    ALL_TAC] THEN
+  ASM_SIMP_TAC[VAL_WORD_OR_DISJOINT; VAL_WORD_SHL; DIMINDEX_64] THEN
+  SUBGOAL_THEN `2 EXP 64 = 2 EXP k * 2 EXP (64 - k)` SUBST1_TAC THENL
+   [REWRITE_TAC[GSYM EXP_ADD] THEN AP_TERM_TAC THEN ASM_ARITH_TAC;
+    REWRITE_TAC[MOD_MULT2] THEN ARITH_TAC]);;
 
-let p521signedredlemma = prove
- (`!n:int.
-        abs(n) <= &2 pow 582
-        ==> let q = n div &2 pow 521 in
-            let q' = if n < &0 then q - &1 else q in
-            abs(q') < &2 pow 62 /\
-            &0 <= n - q' * &p_521 /\
-            n - q' * &p_521 < &2 * &p_521`,
-  REWRITE_TAC[p_521; LET_DEF; LET_END_DEF] THEN INT_ARITH_TAC);;
+let HINV_PACK_COMPACT_RULE l =
+  let ws = hinv_pack_wvars l and nw = l / 2 and num = mk_small_numeral in
+  let fty n = mk_finty(Num.num_of_int n) in
+  let zx i = mk_comb(`word_zx:int32->int64`, el i ws) in
+  let ushr t n = list_mk_comb(`word_ushr:int64->num->int64`,[t; num n])
+  and shl t n = list_mk_comb(`word_shl:int64->num->int64`,[t; num n])
+  and orr a b = list_mk_comb(`word_or:int64->int64->int64`,[a; b]) in
+  let full j = orr (orr (ushr (zx(2*j)) (4*j)) (shl (zx(2*j+1)) (30-4*j)))
+                   (shl (zx(2*j+2)) (60-4*j)) in
+  let fulls = map full (0--(nw-2)) in
+  let sh = 30 * (l - 1) - 64 * (nw - 2) in
+  let wt = el (l-1) ws in
+  let t = subst [wt,`w:int32`]
+   `word_sxfrom 31 (word_subword (word_zx (w:int32):int64) (0,32):int64)` in
+  let ftop = last fulls in
+  let wtop = orr ftop (shl t sh)
+  and whi = list_mk_comb(`word_ishr:int64->num->int64`,[t; num(64 - sh)]) in
+  let join (a,m) b =
+    list_mk_comb(mk_const("word_join",
+                          [fty m,`:M`; fty 64,`:N`; fty(m+64),`:P`]),
+                 [a; b]),m+64 in
+  let j = fst(rev_itlist (fun b acc -> join acc b) (rev(butlast fulls))
+                         (ftop,64)) in
+  let jn = fty(64 * (nw - 1)) in
+  let hyps = hinv_pack_hyps l in
+  let lanes = map (fun k ->
+    let sub = list_mk_comb(mk_const("word_subword",[jn,`:M`; `:32`,`:N`]),
+                           [j; mk_pair(num(30*k),`30`)]) in
+    BITBLAST_RULE(mk_imp(hyps, mk_eq(sub, el k ws)))) (0--(l-2)) in
+  let topth = BITBLAST_RULE(mk_imp(hyps,
+    mk_eq(list_mk_comb(mk_const("word_ushr",[jn,`:N`]),[j; num(30*(l-1))]),
+          mk_comb(mk_const("word",[jn,`:N`]),`0`)))) in
+  let vj = mk_comb(mk_const("val",[jn,`:N`]),j) in
+  let vw k = mk_comb(`val:int32->num`, el k ws) in
+  let vsum = end_itlist (fun a b -> mk_binop `(+):num->num->num` a b)
+   (map (fun k -> if k = 0 then vw 0 else
+           mk_binop `( * ):num->num->num`
+            (mk_binop `(EXP):num->num->num` `2` (num(30*k))) (vw k))
+        (0--(l-2))) in
+  let valj = prove
+   (mk_imp(hyps, mk_eq(vj, vsum)),
+    DISCH_TAC THEN
+    MP_TAC(MP topth (ASSUME hyps)) THEN
+    DISCH_THEN(MP_TAC o AP_TERM (mk_const("val",[jn,`:N`]))) THEN
+    REWRITE_TAC[VAL_WORD_USHR; VAL_WORD_0] THEN
+    SIMP_TAC[DIV_EQ_0; EXP_EQ_0; ARITH_EQ] THEN
+    DISCH_TAC THEN
+    MP_TAC(SPECL [vj; num(l-2)] HINV_DIGITSUM30) THEN
+    CONV_TAC(LAND_CONV(LAND_CONV EXPAND_NSUM_CONV)) THEN
+    CONV_TAC(LAND_CONV(LAND_CONV(DEPTH_CONV BETA_CONV))) THEN
+    CONV_TAC(LAND_CONV NUM_REDUCE_CONV) THEN
+    MAP_EVERY (fun th ->
+      let th' = CONV_RULE NUM_REDUCE_CONV
+        (REWRITE_RULE[VAL_WORD_SUBWORD; DIMINDEX_32]
+          (AP_TERM `val:int32->num` (MP th (ASSUME hyps)))) in
+      REWRITE_TAC[th']) lanes THEN
+    POP_ASSUM MP_TAC THEN CONV_TAC(LAND_CONV NUM_REDUCE_CONV) THEN
+    SIMP_TAC[MOD_LT] THEN DISCH_TAC THEN
+    DISCH_THEN(SUBST1_TAC o SYM) THEN CONV_TAC NUM_REDUCE_CONV THEN
+    ARITH_TAC) in
+  (* the top full word is below 2^sh, so the or adds the shifted limb *)
+  let ftopb = BITBLAST_RULE(mk_imp(hyps,
+    mk_eq(ushr ftop sh, `word 0:int64`))) in
+  let ftoplt = prove
+   (mk_imp(hyps, mk_binop `(<):num->num->bool`
+                   (mk_comb(`val:int64->num`, ftop))
+                   (mk_binop `(EXP):num->num->num` `2` (num sh))),
+    DISCH_THEN(MP_TAC o AP_TERM `val:int64->num` o MP ftopb) THEN
+    REWRITE_TAC[VAL_WORD_USHR; VAL_WORD_0] THEN
+    SIMP_TAC[DIV_EQ_0; EXP_EQ_0; ARITH_EQ]) in
+  let tsx = BITBLAST_RULE(subst [wt,`w:int32`]
+   `word_sxfrom 31 (word_subword (word_zx (w:int32):int64) (0,32):int64) =
+    word_sx w`) in
+  let ip k = mk_binop `(pow):int->num->int` `&2:int` (num k) in
+  let ml a b = mk_binop `( * ):int->int->int` a b
+  and ad a b = mk_binop `(+):int->int->int` a b in
+  let iv w = mk_comb(`(&):num->int`, mk_comb(`val:int64->num`, w))
+  and iw k = mk_comb(`(&):num->int`, vw k) in
+  let words = butlast fulls @ [wtop] in
+  let lhs = end_itlist ad
+   (map (fun i -> if i = 0 then iv (el 0 words)
+                  else ml (ip(64*i)) (iv (el i words)))
+        (0--(nw-2)) @
+    [ml (ip(64*(nw-1))) (mk_comb(`ival:int64->int`, whi))])
+  and rhs = end_itlist ad
+   (map (fun k -> if k = 0 then iw 0 else ml (ip(30*k)) (iw k)) (0--(l-2)) @
+    [ml (ip(30*(l-1))) (mk_comb(`ival:int32->int`, wt))]) in
+  prove
+   (mk_imp(hyps, mk_eq(lhs, rhs)),
+    DISCH_TAC THEN
+    MP_TAC(MP (SPECL [ftop; t; num sh] HINV_PACK_WORD_OR_SHL)
+              (CONJ (EQT_ELIM(NUM_REDUCE_CONV
+                       (mk_binop `(<):num->num->bool` (num sh) `64`)))
+                    (MP ftoplt (ASSUME hyps)))) THEN
+    CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV NUM_SUB_CONV)) THEN
+    DISCH_THEN SUBST1_TAC THEN
+    REWRITE_TAC[tsx; IVAL_WORD_ISHR] THEN
+    SIMP_TAC[IVAL_WORD_SX; DIMINDEX_32; DIMINDEX_64; ARITH] THEN
+    MP_TAC(MP valj (ASSUME hyps)) THEN
+    CONV_TAC(LAND_CONV(LAND_CONV(TOP_DEPTH_CONV HINV_VAL_JOIN_CONV))) THEN
+    REWRITE_TAC[GSYM INT_OF_NUM_CLAUSES] THEN
+    let mm = mk_small_numeral(1 lsl (64 - sh)) in
+    let im = mk_comb(`(&):num->int`, mm) in
+    SUBGOAL_THEN
+     (subst [wt,`w:int32`; mm,`m:num`; im,`im:int`]
+       `&(val(word_sx (w:int32):int64) MOD m):int = ival w rem im`)
+    SUBST1_TAC THENL
+     [REWRITE_TAC[GSYM INT_OF_NUM_REM] THEN
+      REWRITE_TAC[INT_REM_EQ] THEN
+      MP_TAC(ISPEC (subst [wt,`w:int32`] `word_sx (w:int32):int64`)
+                   IVAL_VAL_CONG) THEN
+      SIMP_TAC[IVAL_WORD_SX; DIMINDEX_32; DIMINDEX_64; ARITH] THEN
+      MATCH_MP_TAC(INTEGER_RULE
+       `(m:int) divides n ==> (a == b) (mod n) ==> (b == a) (mod m)`) THEN
+      REWRITE_TAC[int_divides] THEN EXISTS_TAC (ip sh) THEN
+      CONV_TAC INT_REDUCE_CONV;
+      ALL_TAC] THEN
+    REWRITE_TAC[INT_REDUCE_CONV (ip(64-sh))] THEN
+    MP_TAC(SPECL [mk_comb(`ival:int32->int`, wt); im] INT_DIVISION_SIMP) THEN
+    INT_ARITH_TAC);;
 
-let CORE_INV_P521_CORRECT = time prove
- (`!z x n pc stackpointer.
+(* ------------------------------------------------------------------------- *)
+(* The splitting of 9-word numbers at bit 521.                               *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_SPLIT521 = prove
+ (`!x0 x1 x2 x3 x4 x5 x6 x7 x8:int64.
+     bignum_of_wordlist [x0;x1;x2;x3;x4;x5;x6;x7;x8] DIV 2 EXP 521 =
+     val(word_ushr x8 9) /\
+     bignum_of_wordlist [x0;x1;x2;x3;x4;x5;x6;x7;x8] MOD 2 EXP 521 =
+     bignum_of_wordlist [x0;x1;x2;x3;x4;x5;x6;x7;word_and x8 (word 511)]`,
+  REPEAT GEN_TAC THEN CONJ_TAC THENL
+   [CONV_TAC(ONCE_DEPTH_CONV BIGNUM_OF_WORDLIST_DIV_CONV) THEN
+    REWRITE_TAC[VAL_WORD_USHR];
+    REWRITE_TAC[BIGNUM_OF_WORDLIST_SPLIT_RULE(8,1)] THEN
+    REWRITE_TAC[ARITH_RULE `2 EXP 521 = 2 EXP 512 * 2 EXP 9`] THEN
+    REWRITE_TAC[SYM(NUM_REDUCE_CONV `64 * 8`)] THEN
+    SIMP_TAC[LENGTH; ARITH_LT; ARITH_LE; MOD_MULT_MOD;
+             ARITH_SUC; BIGNUM_OF_WORDLIST_BOUND; MOD_LT; DIV_LT;
+             MOD_MULT_ADD; DIV_MULT_ADD; EXP_EQ_0; ARITH_EQ] THEN
+    REWRITE_TAC[BIGNUM_OF_WORDLIST_SING; ADD_CLAUSES] THEN
+    REWRITE_TAC[SYM(NUM_REDUCE_CONV `2 EXP 9 - 1`)] THEN
+    REWRITE_TAC[VAL_WORD_AND_MASK_WORD; ADD_CLAUSES] THEN ARITH_TAC]);;
+
+(* Folding a 9-word number at bit 521 gives a value below 2 * p_521.       *)
+
+let HINV_FOLD521_LT = prove
+ (`!x. x < 2 EXP 576 ==> x MOD 2 EXP 521 + x DIV 2 EXP 521 < 2 * p_521`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`x:num`; `2 EXP 521`] MOD_LT_EQ) THEN
+  SUBGOAL_THEN `x DIV 2 EXP 521 < 2 EXP 55` MP_TAC THENL
+   [SIMP_TAC[RDIV_LT_EQ; EXP_EQ_0; ARITH_EQ] THEN
+    REWRITE_TAC[GSYM EXP_ADD] THEN CONV_TAC(ONCE_DEPTH_CONV NUM_ADD_CONV) THEN
+    ASM_REWRITE_TAC[];
+    REWRITE_TAC[p_521; EXP_EQ_0; ARITH_EQ] THEN ARITH_TAC]);;
+
+(* Folding at bit 521 keeps the value modulo p_521.                        *)
+
+let HINV_FOLD521_CONG = prove
+ (`!x. (x MOD 2 EXP 521 + x DIV 2 EXP 521) MOD p_521 = x MOD p_521`,
+  GEN_TAC THEN
+  GEN_REWRITE_TAC (RAND_CONV o LAND_CONV)
+   [ARITH_RULE `x = 2 EXP 521 * x DIV 2 EXP 521 + x MOD 2 EXP 521`] THEN
+  REWRITE_TAC[GSYM CONG] THEN MATCH_MP_TAC(NUMBER_RULE
+   `(e == 1) (mod p) ==> (l + h == e * h + l) (mod p)`) THEN
+  REWRITE_TAC[p_521; CONG] THEN ARITH_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* The batch of 30 divsteps in the main loop.                                *)
+(* ------------------------------------------------------------------------- *)
+
+let hb_pnum = `&6864797660130609714981900799081393217269435300143305409394463459185543183397656052122559640661454554977296311391480858037121987999716643812574028291115057151:int`;;
+
+let hb_goal = subst [hb_pnum,`p:int`]
+ `!d f g finv gm q0 q1 q2 q3 q4 q5 q6 q7 q16 q17 q18 q19 q20 q21 q22 q23 q24
+  q25 nb B pc stackpointer.
+     nb <= 30 /\ d rem &2 = &1 /\ abs(d) < &2 pow 61 /\ f rem &2 = &1 /\
+     aligned 16 stackpointer /\
+     nonoverlapping (word pc,3496) (stackpointer,32) /\
+     hinv_norm 18 [q0;q1;q2;q3;q4;q5;q6;q7;q16] /\
+     hinv_val 18 [q0;q1;q2;q3;q4;q5;q6;q7;q16] 0 = f /\
+     hinv_val 18 [q0;q1;q2;q3;q4;q5;q6;q7;q16] 1 = g /\
+     abs(f) <= &2 pow 521 /\ abs(g) <= &2 pow 521 /\
+     hinv_norm 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] /\
+     abs(hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0) <= B /\
+     abs(hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1) <= B /\
+     B + p <= &2 pow 540 /\
+     finv < 2 EXP 32 /\
+     (f rem &2 pow 30 * &finv == &1) (mod (&2 pow 32)) /\
+     gm < 2 EXP 32 /\
+     (&gm == g div &2 pow 30 - g rem &2 pow 30 * &finv * f div &2 pow 30)
+     (mod (&2 pow 30))
+     ==> ensures arm
+          (\s. aligned_bytes_loaded s (word pc)
+                  (TRIM_LIST (12,16) bignum_inv_p521_mc) /\
+               read PC s = word(pc + 0x248) /\
+               read SP s = stackpointer /\
+               read X19 s = word 1073741824 /\
+               read X1 s = iword(divstep_cw nb (d,f,g)) /\
+               read X4 s = iword(divstep_hw nb (d,f,g)) /\
+               read X5 s = iword(divstep_gw nb (d,f,g)) /\
+               read X2 s = word finv /\
+               read X3 s = iword(g rem &2 pow 30) /\
+               read X22 s = word gm /\
+               read (memory :> bytes128 stackpointer) s = q0 /\
+               read (memory :> bytes128 (word_add stackpointer (word 16))) s =
+               q1 /\
+               read Q0 s = q0 /\ read Q1 s = q1 /\ read Q2 s = q2 /\
+               read Q3 s = q3 /\ read Q4 s = q4 /\ read Q5 s = q5 /\
+               read Q6 s = q6 /\ read Q7 s = q7 /\ read Q16 s = q16 /\
+               read Q17 s = q17 /\ read Q18 s = q18 /\ read Q19 s = q19 /\
+               read Q20 s = q20 /\ read Q21 s = q21 /\ read Q22 s = q22 /\
+               read Q23 s = q23 /\ read Q24 s = q24 /\ read Q25 s = q25)
+          (\s. read PC s = word(pc + 0xa24) /\
+               (let d' = divstep_d nb (d,f,g)
+                and f' = divstep_f nb (d,f,g)
+                and g' = divstep_g nb (d,f,g) in
+                read X1 s = iword(divstep_cw 30 (d',f',g')) /\
+                read X4 s = iword(divstep_hw 30 (d',f',g')) /\
+                read X5 s = iword(divstep_gw 30 (d',f',g')) /\
+                read X3 s = iword(g' rem &2 pow 30) /\
+                (?finv'. read X2 s = word finv' /\ finv' < 2 EXP 32 /\
+                         (f' rem &2 pow 30 * &finv' == &1)
+                         (mod (&2 pow 32)) /\
+                         ?gm'. read X22 s = word gm' /\ gm' < 2 EXP 32 /\
+                               (&gm' == g' div &2 pow 30 -
+                                        g' rem &2 pow 30 * &finv' *
+                                        f' div &2 pow 30)
+                               (mod (&2 pow 30))) /\
+                hinv_norm 18 [read Q0 s; read Q1 s; read Q2 s; read Q3 s;
+                              read Q4 s; read Q5 s; read Q6 s; read Q7 s;
+                              read Q16 s] /\
+                hinv_val 18 [read Q0 s; read Q1 s; read Q2 s; read Q3 s;
+                             read Q4 s; read Q5 s; read Q6 s; read Q7 s;
+                             read Q16 s] 0 = f' /\
+                hinv_val 18 [read Q0 s; read Q1 s; read Q2 s; read Q3 s;
+                             read Q4 s; read Q5 s; read Q6 s; read Q7 s;
+                             read Q16 s] 1 = g' /\
+                read (memory :> bytes128 stackpointer) s = read Q0 s /\
+                read (memory :> bytes128 (word_add stackpointer (word 16))) s =
+                read Q1 s) /\
+               hinv_norm 18 [read Q17 s; read Q18 s; read Q19 s; read Q20 s;
+                             read Q21 s; read Q22 s; read Q23 s; read Q24 s;
+                             read Q25 s] /\
+               (let M = divstep_mat nb (d,f,g) in
+                (?mu. &0 <= mu /\ mu < &2 pow 30 /\
+                      &2 pow 30 * hinv_val 18 [read Q17 s; read Q18 s;
+                                               read Q19 s; read Q20 s;
+                                               read Q21 s; read Q22 s;
+                                               read Q23 s; read Q24 s;
+                                               read Q25 s] 0 =
+                      &2 pow (30 - nb) *
+                      (M$1$1 * hinv_val 18
+                       [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0 +
+                       M$1$2 * hinv_val 18
+                         [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1) +
+                      mu * p) /\
+                (?mu. &0 <= mu /\ mu < &2 pow 30 /\
+                      &2 pow 30 * hinv_val 18 [read Q17 s; read Q18 s;
+                                               read Q19 s; read Q20 s;
+                                               read Q21 s; read Q22 s;
+                                               read Q23 s; read Q24 s;
+                                               read Q25 s] 1 =
+                      &2 pow (30 - nb) *
+                      (M$2$1 * hinv_val 18
+                       [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0 +
+                       M$2$2 * hinv_val 18
+                         [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1) +
+                      mu * p)))
+          (MAYCHANGE [PC; X0; X1; X2; X3; X4; X5; X6; X7; X8; X9;
+                      X10; X11; X12; X13; X14; X15; X16; X17; X22] ,,
+           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+           MAYCHANGE [Q0; Q1; Q2; Q3; Q4; Q5; Q6; Q7; Q16; Q17; Q18; Q19; Q20;
+                      Q21; Q22; Q23; Q24; Q25; Q26; Q27; Q28; Q29] ,,
+           MAYCHANGE [memory :> bytes(stackpointer,32)])`;;
+
+let hb_start = 0x248 and hb_end = 0xa24;;
+let hb_total,hb_cls = hinv_tables CORE_INV_P521_EXEC 0x220 hb_start hb_end;;
+
+let HINV_BATCH_P521 = time prove
+ (hb_goal,
+  REPEAT GEN_TAC THEN REWRITE_TAC[SOME_FLAGS; NONOVERLAPPING_CLAUSES] THEN
+  DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  ENSURES_INIT_TAC "s0" THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (1--14) THEN
+  MP_TAC(SPECL [`nb:num`; `d:int`; `f:int`; `g:int`] HINV_HO_ASR) THEN
+  ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(fun th -> HINV_GPR_NORM_TAC (CONJUNCTS th)) THEN
+  MP_TAC(SPECL [`nb:num`; `d:int`; `f:int`; `g:int`; `finv:num`; `gm:num`]
+     HINV_HO_STATE) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  CONV_TAC(LAND_CONV(TOP_DEPTH_CONV let_CONV)) THEN
+  DISCH_THEN(fun th -> match CONJUNCTS th with
+     [c1;c2;c3;c4;c5;c6;c7] ->
+       HINV_GPR_RULE_TAC(REWRITE_RULE [c2; c4; c5; c6; c7]) THEN
+       HINV_GPR_RULE_TAC(REWRITE_RULE [c3]) THEN
+       ASSUME_TAC c1 THEN ASSUME_TAC c3
+   | _ -> failwith "HINV_HO_STATE") THEN
+  SUBGOAL_THEN `divstep_d nb (d,f,g) rem &2 = &1 /\
+                divstep_f nb (d,f,g) rem &2 = &1 /\
+                abs(divstep_d nb (d,f,g)) < &2 pow 62` STRIP_ASSUME_TAC THENL
+  [ASM_SIMP_TAC[DIVSTEP_D_PARITY; DIVSTEP_F_ODD] THEN
+   MP_TAC(SPECL [`nb:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_D_BOUND) THEN
+   UNDISCH_TAC `abs(d:int) < &2 pow 61` THEN UNDISCH_TAC `nb <= 30` THEN
+   REWRITE_TAC[GSYM INT_OF_NUM_LE] THEN INT_ARITH_TAC; ALL_TAC] THEN
+  MP_TAC(SPECL [`nb:num`; `d:int`; `f:int`; `g:int`] HINV_SCALED_MAT) THEN
+  ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+  SUBGOAL_THEN
+   `abs(&2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$1) +
+    abs(&2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$2) <= &2 pow 30 /\
+    abs(&2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$1) +
+    abs(&2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$2) <= &2 pow 30`
+  STRIP_ASSUME_TAC THENL
+  [MP_TAC(SPECL [`nb:num`; `(d,f,g):int#int#int`] DIVSTEP_MAT_ABS_BOUNDS) THEN
+   REWRITE_TAC[INT_ABS_MUL; INT_ABS_POW; INT_ABS_NUM;
+               GSYM INT_ADD_LDISTRIB] THEN
+   SUBGOAL_THEN `(&2:int) pow 30 = &2 pow (30 - nb) * &2 pow nb`
+     SUBST1_TAC THENL
+    [REWRITE_TAC[GSYM INT_POW_ADD] THEN AP_TERM_TAC THEN ASM_ARITH_TAC;
+     ALL_TAC] THEN
+   SIMP_TAC[INT_LE_LMUL_EQ; INT_LT_POW2]; ALL_TAC] THEN
+  HINV_ABBREV_TAC `dn = divstep_d nb (d,f,g)` THEN
+  HINV_ABBREV_TAC `fn = divstep_f nb (d,f,g)` THEN
+  HINV_ABBREV_TAC `gn = divstep_g nb (d,f,g)` THEN
+  HINV_ABBREV_TAC `su = &2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$1` THEN
+  HINV_ABBREV_TAC `sv = &2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$2` THEN
+  HINV_ABBREV_TAC `sq = &2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$1` THEN
+  HINV_ABBREV_TAC `sr = &2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$2` THEN
+  HINV_ABBREV_TAC `fl = divstep_f nb (d,f rem &2 pow 30,g rem &2 pow 30)` THEN
+  HINV_ABBREV_TAC `gl = divstep_g nb (d,f rem &2 pow 30,g rem &2 pow 30)` THEN
+  HINV_ABBREV_TAC `tt = divstep_hw nb (d,f,g) * &2 pow 1 + sv * &gm` THEN
+  HINV_ABBREV_TAC `uu = divstep_gw nb (d,f,g) + sr * &gm` THEN
+  HINV_PACKED_DIVSTEP_GEN_TAC CORE_INV_P521_EXEC hinv_dfg 1 15 THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (24--26) THEN
+  SUBGOAL_THEN `(tt rem &2 pow 30) rem &2 = &0` ASSUME_TAC THENL
+   [MATCH_MP_TAC HINV_EVEN_PRED THEN EXISTS_TAC `fn rem &2 pow 30` THEN
+    ASM_SIMP_TAC[HINV_REM30_ODD]; ALL_TAC] THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE [HINV_ZX_IWORD_64_32; HINV_AND_M30_32;
+     HINV_ZX_IWORD_32_64; INT_REM_REM_POW_MIN; HINV_MIN_RULES]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE [MP (SPEC `tt rem &2 pow 30` HINV_ORR_1_32)
+     (ASSUME `(tt rem &2 pow 30) rem &2 = &0`)]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE
+    [ASSUME `tt rem &2 pow 30 + &1 = fn rem &2 pow 30`;
+     ASSUME `uu rem &2 pow 30 = gn rem &2 pow 30`]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE
+    [HINV_ZX_IWORD_32_64; INT_REM_REM_POW_MIN; HINV_MIN_RULES]) THEN
+  HINV_PACKED_DIVSTEP_GEN_TAC CORE_INV_P521_EXEC hinv_dfg 2 27 THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (36--38) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE HINV_NEWTON_RULES) THEN
+  HINV_PACKED_DIVSTEP_GEN_TAC CORE_INV_P521_EXEC hinv_dfg 3 39 THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (48--50) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE HINV_NEWTON_RULES) THEN
+  HINV_PACKED_DIVSTEP_GEN_TAC CORE_INV_P521_EXEC hinv_dfg 4 51 THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (60--62) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE HINV_NEWTON_RULES) THEN
+  MP_TAC(SPEC `fn:int` HINV_NEWTON_X12) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  DISCH_THEN(X_CHOOSE_THEN `fi:num` (CONJUNCTS_THEN2
+    (fun th -> HINV_GPR_RULE_TAC(REWRITE_RULE[th])) STRIP_ASSUME_TAC)) THEN
+  HINV_PACKED_DIVSTEP_GEN_TAC CORE_INV_P521_EXEC hinv_dfg 5 63 THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (72--74) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE HINV_REC_RULES) THEN
+  HINV_GPR_RULE_TAC
+    (REWRITE_RULE [INT_ARITH `&1073741824:int = &2 pow 30`]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE [GSYM IWORD_INT_MUL; GSYM IWORD_INT_SUB]) THEN
+  MP_TAC(SPECL [`su:int`; `sv:int`; `f rem &2 pow 30`;
+                `g rem &2 pow 30`; `fl:int`;
+                `&finv:int`] HINV_RECOVER) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_INT_ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[INT_ARITH `&2 pow 30 * fl:int = fl * &2 pow 30`] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 (fun th -> HINV_GPR_RULE_TAC(REWRITE_RULE[th]))
+    ASSUME_TAC) THEN
+  HINV_PACKED_DIVSTEP_GEN_TAC CORE_INV_P521_EXEC hinv_dfg 6 75 THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (84--86) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE HINV_REC_RULES) THEN
+  HINV_GPR_RULE_TAC
+    (REWRITE_RULE [INT_ARITH `&1073741824:int = &2 pow 30`]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE [GSYM IWORD_INT_MUL; GSYM IWORD_INT_SUB]) THEN
+  MP_TAC(SPECL [`sq:int`; `sr:int`; `f rem &2 pow 30`;
+                `g rem &2 pow 30`; `gl:int`;
+                `&finv:int`] HINV_RECOVER) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_INT_ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[INT_ARITH `&2 pow 30 * gl:int = gl * &2 pow 30`] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 (fun th -> HINV_GPR_RULE_TAC(REWRITE_RULE[th]))
+    ASSUME_TAC) THEN
+  HINV_PACKED_DIVSTEP_GEN_TAC CORE_INV_P521_EXEC hinv_dfg 7 87 THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (96--98) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE [HINV_ZX_IWORD_64_32]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE [HINV_PACK_JOIN1; HINV_PACK_JOIN2]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE [HINV_ZX_IWORD_64_32]) THEN
+  SUBGOAL_THEN `ival(iword sv:int32) = sv /\ ival(iword sr:int32) = sr`
+  STRIP_ASSUME_TAC THENL
+   [CONJ_TAC THEN MATCH_MP_TAC HINV_IVAL_IWORD_32 THEN ASM_INT_ARITH_TAC;
+    ALL_TAC] THEN
+  HINV_ABBREV_TAC `hu = iword su:int32` THEN
+  HINV_ABBREV_TAC `hq = iword sq:int32` THEN
+  HINV_ABBREV_TAC `hv = iword sv:int32` THEN
+  HINV_ABBREV_TAC `hr = iword sr:int32` THEN
+  HINV_PACKED_DIVSTEP_GEN_TAC CORE_INV_P521_EXEC hinv_dfg 8 99 THEN
+  HNEON_STEP_TAC CORE_INV_P521_EXEC 108 THEN
+  HNEON_STEP_TAC CORE_INV_P521_EXEC 109 THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC [110] THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE [HINV_SXTW_ZX]) THEN
+  HINV_GPR_RULE_TAC
+    (REWRITE_RULE [MATCH_MP HINV_SX_IVAL (ASSUME `ival(hu:int32) = su`)]) THEN
+  HNEON_PREP_TAC 18 [`[q0:int128;q1;q2;q3;q4;q5;q6;q7;q16]`;
+                     `[q17:int128;q18;q19;q20;q21;q22;q23;q24;q25]`] [] THEN
+  REPEAT(FIRST_X_ASSUM(STRIP_ASSUME_TAC o
+     CONV_RULE(READ_MEMORY_SPLIT_CONV 2 THENC HINV_SUBWORD_CONV) o
+     check (fun th -> let c = concl th in is_eq c &&
+       (match lhs c with
+          Comb(Comb(Const("read",_),Comb(Comb(Const(":>",_),Const("memory",_)),
+               Comb(Const("bytes128",_),_))),_) -> true
+        | _ -> false)))) THEN
+  HINV_STEPS_TAC CORE_INV_P521_EXEC hb_cls hinv_dfg
+   [121,HINV_LOW60_HOOK_TAC; 140,HINV_LOW60_HOOK_TAC; 142,HINV_LOW60_HOOK_TAC;
+    161,HINV_LOW60_HOOK_TAC; 162,HINV_LOW60_HOOK_TAC; 181,HINV_SXTW_HOOK_TAC;
+    200,HINV_LOW60_HOOK_TAC; 202,HINV_LOW60_HOOK_TAC; 221,HINV_LOW60_HOOK_TAC;
+    240,HINV_LOW60_HOOK_TAC; 241,HINV_LOW60_HOOK_TAC] 111 259 THEN
+  HINV_STEPS_TAC CORE_INV_P521_EXEC hb_cls hinv_dfg [262,HINV_REC_HOOK_TAC]
+    260 262 THEN
+  HINV_VAL_IVAL_TAC THEN
+  SUBGOAL_THEN (subst [hinv_zf,`zf:int`; hinv_zg,`zg:int`]
+    `(zf:int == fn) (mod (&2 pow 60)) /\ (zg:int == gn) (mod (&2 pow 60))`)
+  STRIP_ASSUME_TAC THENL
+   [CONJ_TAC THEN HINV_LOW60_TAC [`q0:int128`; `q1:int128`; `q2:int128`;
+                                  `q3:int128`; `q4:int128`; `q5:int128`;
+                                  `q6:int128`; `q7:int128`; `q16:int128`];
+                                  ALL_TAC] THEN
+  MP_TAC(SPECL [hinv_zf; hinv_zg; `fn:int`; `gn:int`; `fi:num`] HINV_GAMMA) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  DISCH_THEN(X_CHOOSE_THEN `gm':num` (CONJUNCTS_THEN2
+    (fun th -> HINV_GPR_RULE_TAC(REWRITE_RULE[th])) STRIP_ASSUME_TAC)) THEN
+  HINV_STEPS_TAC CORE_INV_P521_EXEC hb_cls hinv_dfg [281,HINV_X23_HOOK_TAC]
+    263 281 THEN
+  HINV_STEPS_TAC CORE_INV_P521_EXEC hb_cls hinv_dfg [] 282 503 THEN
+  HNEON_MAT_PREP_TAC 521
+    (`[q0:int128;q1;q2;q3;q4;q5;q6;q7;q16]`,`[q17:int128;q18;q19;q20;q21;q22;
+                                              q23;q24;q25]`)
+    (`hu:int32`,`hv:int32`,`hq:int32`,`hr:int32`) (`fn:int`,`gn:int`) THEN
+  ENSURES_FINAL_STATE_TAC THEN
+  CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN
+  REWRITE_TAC[HINV_HVAL_MUL_SYM; HINV_SCALE_ROW] THEN
+  REWRITE_TAC(map ASSUME
+   [`&2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$1 = su`;
+    `&2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$2 = sv`;
+    `&2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$1 = sq`;
+    `&2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$2 = sr`]) THEN
+  REWRITE_TAC(map (GSYM o ASSUME)
+   [`ival(hu:int32) = su`; `ival(hv:int32) = sv`;
+    `ival(hq:int32) = sq`; `ival(hr:int32) = sr`]) THEN
+  HNEON_FINISH_TAC ["Q0";"Q1";"Q2";"Q3";"Q4";"Q5";"Q6";"Q7";"Q16"]
+    ["Q17";"Q18";"Q19";"Q20";"Q21";"Q22";"Q23";"Q24";"Q25"]
+    `[q0:int128;q1;q2;q3;q4;q5;q6;q7;q16]`
+      `[q17:int128;q18;q19;q20;q21;q22;q23;q24;q25]`
+    (`hu:int32`,`hv:int32`,`hq:int32`,`hr:int32`) (`fn:int`,`gn:int`)
+    `B:int` hb_pnum THEN
+  EXISTS_TAC `fi:num` THEN ASM_REWRITE_TAC[] THEN
+  EXISTS_TAC `gm':num` THEN ASM_REWRITE_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The loop invariant and one iteration of the loop.                         *)
+(* ------------------------------------------------------------------------- *)
+
+(* The loop invariant at the head of iteration i (0 <= i <= 40): the    *)
+(* NEON registers have the state after k steps and the GPRs a further nb.  *)
+let hinv_inv_p521 = `\i s.
+   read SP s = stackpointer /\
+   read X20 s = z /\
+   read X21 s = word(40 - i) /\
+   read X19 s = word 1073741824 /\
+   (let nb = if i = 0 then 1 else 30
+    and k = if i = 0 then 0 else 30 * i - 29 in
+    let d = divstep_d k (&1,&p_521,&n rem &p_521)
+    and f = divstep_f k (&1,&p_521,&n rem &p_521)
+    and g = divstep_g k (&1,&p_521,&n rem &p_521) in
+    read X1 s = iword(divstep_cw nb (d,f,g)) /\
+    read X4 s = iword(divstep_hw nb (d,f,g)) /\
+    read X5 s = iword(divstep_gw nb (d,f,g)) /\
+    read X3 s = iword(g rem &2 pow 30) /\
+    (?finv. read X2 s = word finv /\ finv < 2 EXP 32 /\
+            (f rem &2 pow 30 * &finv == &1) (mod (&2 pow 32)) /\
+            ?gm. read X22 s = word gm /\ gm < 2 EXP 32 /\
+                 (&gm == g div &2 pow 30 -
+                         g rem &2 pow 30 * &finv * f div &2 pow 30)
+                 (mod (&2 pow 30))) /\
+    hinv_norm 18 [read Q0 s; read Q1 s; read Q2 s; read Q3 s; read Q4 s;
+                  read Q5 s; read Q6 s; read Q7 s; read Q16 s] /\
+    hinv_val 18 [read Q0 s; read Q1 s; read Q2 s; read Q3 s; read Q4 s;
+                 read Q5 s; read Q6 s; read Q7 s; read Q16 s] 0 = f /\
+    hinv_val 18 [read Q0 s; read Q1 s; read Q2 s; read Q3 s; read Q4 s;
+                 read Q5 s; read Q6 s; read Q7 s; read Q16 s] 1 = g /\
+    read (memory :> bytes128 stackpointer) s = read Q0 s /\
+    read (memory :> bytes128 (word_add stackpointer (word 16))) s =
+    read Q1 s /\
+    hinv_norm 18 [read Q17 s; read Q18 s; read Q19 s; read Q20 s; read Q21 s;
+                  read Q22 s; read Q23 s; read Q24 s; read Q25 s] /\
+    (&v0 * f == &n * hinv_val 18 [read Q17 s; read Q18 s; read Q19 s;
+                                  read Q20 s; read Q21 s; read Q22 s;
+                                  read Q23 s; read Q24 s;
+                                  read Q25 s] 0) (mod &p_521) /\
+    (&v0 * g == &n * hinv_val 18 [read Q17 s; read Q18 s; read Q19 s;
+                                  read Q20 s; read Q21 s; read Q22 s;
+                                  read Q23 s; read Q24 s;
+                                  read Q25 s] 1) (mod &p_521) /\
+    abs(hinv_val 18 [read Q17 s; read Q18 s; read Q19 s; read Q20 s;
+                     read Q21 s; read Q22 s; read Q23 s; read Q24 s;
+                     read Q25 s] 0) <= &(i + 1) * &p_521 /\
+    abs(hinv_val 18 [read Q17 s; read Q18 s; read Q19 s; read Q20 s;
+                     read Q21 s; read Q22 s; read Q23 s; read Q24 s;
+                     read Q25 s] 1) <= &(i + 1) * &p_521 /\
+    (p_521 divides n
+     ==> &p_521 divides hinv_val 18 [read Q17 s; read Q18 s; read Q19 s;
+                                     read Q20 s; read Q21 s; read Q22 s;
+                                     read Q23 s; read Q24 s; read Q25 s] 0))`;;
+
+let hinv_loop_goal = list_mk_forall
+ ([`i:num`; `n:num`; `v0:num`; `z:int64`; `pc:num`; `stackpointer:int64`],
+  subst [hinv_inv_p521,`invp:num->armstate->bool`]
+ `i < 40 /\
+     aligned 16 stackpointer /\
+     nonoverlapping (word pc,3496) (stackpointer,32)
+     ==> ensures arm
+          (\s. aligned_bytes_loaded s (word pc)
+                  (TRIM_LIST (12,16) bignum_inv_p521_mc) /\
+               read PC s = word(pc + 0x248) /\ invp i s)
+          (\s. read PC s = word(pc + 0xa28) /\ invp (i + 1) s /\
+               (read ZF s <=> i + 1 = 40))
+          (MAYCHANGE [PC; X0; X1; X2; X3; X4; X5; X6; X7; X8; X9;
+                      X10; X11; X12; X13; X14; X15; X16; X17; X21; X22] ,,
+           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+           MAYCHANGE [Q0; Q1; Q2; Q3; Q4; Q5; Q6; Q7; Q16; Q17; Q18; Q19; Q20;
+                      Q21; Q22; Q23; Q24; Q25; Q26; Q27; Q28; Q29] ,,
+           MAYCHANGE [memory :> bytes(stackpointer,32)])`);;
+
+let HINV_LOOP_P521 = time prove
+ (hinv_loop_goal,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN
+  DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  BETA_TAC THEN CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN
+  REWRITE_TAC[ADD_EQ_0; ARITH_EQ] THEN
+  MAP_EVERY (fun (v,c) -> GHOST_INTRO_TAC v c)
+   [`q0:int128`,`read Q0`; `q1:int128`,`read Q1`; `q2:int128`,`read Q2`;
+    `q3:int128`,`read Q3`; `q4:int128`,`read Q4`; `q5:int128`,`read Q5`;
+    `q6:int128`,`read Q6`; `q7:int128`,`read Q7`; `q16:int128`,`read Q16`;
+    `q17:int128`,`read Q17`; `q18:int128`,`read Q18`; `q19:int128`,`read Q19`;
+    `q20:int128`,`read Q20`; `q21:int128`,`read Q21`; `q22:int128`,`read Q22`;
+    `q23:int128`,`read Q23`; `q24:int128`,`read Q24`;
+    `q25:int128`,`read Q25`] THEN
+  ABBREV_TAC `t = (&1:int,&p_521:int,&n rem &p_521:int)` THEN
+  ABBREV_TAC `nb = if i = 0 then 1 else 30` THEN
+  ABBREV_TAC `k = if i = 0 then 0 else 30 * i - 29` THEN
+  SUBGOAL_THEN `nb <= 30 /\ nb + k = 30 * (i + 1) - 29 /\ k <= 1171`
+  STRIP_ASSUME_TAC THENL
+   [MAP_EVERY EXPAND_TAC ["nb"; "k"] THEN UNDISCH_TAC `i < 40` THEN
+    COND_CASES_TAC THEN ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `divstep_d nb (divstep_d k t,divstep_f k t,divstep_g k t) =
+    divstep_d (30 * (i + 1) - 29) t /\
+    divstep_f nb (divstep_d k t,divstep_f k t,divstep_g k t) =
+    divstep_f (30 * (i + 1) - 29) t /\
+    divstep_g nb (divstep_d k t,divstep_f k t,divstep_g k t) =
+    divstep_g (30 * (i + 1) - 29) t`
+  STRIP_ASSUME_TAC THENL
+   [ASM_REWRITE_TAC[GSYM DIVSTEP_DFG_ADD]; ALL_TAC] THEN
+  SUBGOAL_THEN
+   `divstep_d k t rem &2 = &1 /\
+    abs(divstep_d k t) < &2 pow 61 /\
+    divstep_f k t rem &2 = &1 /\
+    abs(divstep_f k t) <= &2 pow 521 /\
+    abs(divstep_g k t) <= &2 pow 521 /\
+    (p_521 divides n ==> divstep_g k t = &0)`
+  STRIP_ASSUME_TAC THENL
+   [EXPAND_TAC "t" THEN REWRITE_TAC[HINV_DFG_BOUNDS_P521] THEN
+    REPEAT CONJ_TAC THENL
+     [REWRITE_TAC[DIVSTEP_D_PARITY] THEN CONV_TAC INT_REDUCE_CONV;
+      MP_TAC(SPECL [`k:num`; `&1:int`; `&p_521:int`; `&n rem &p_521:int`]
+        DIVSTEP_D_BOUND) THEN
+      SUBGOAL_THEN `&k:int <= &1171` MP_TAC THENL
+       [ASM_REWRITE_TAC[INT_OF_NUM_LE]; ALL_TAC] THEN
+      CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
+      MATCH_MP_TAC DIVSTEP_F_ODD THEN REWRITE_TAC[p_521] THEN
+      CONV_TAC INT_REDUCE_CONV;
+      DISCH_TAC THEN MATCH_MP_TAC DIVSTEP_G_ZERO THEN
+      REWRITE_TAC[INT_OF_NUM_REM; INT_OF_NUM_EQ] THEN
+      ASM_REWRITE_TAC[GSYM DIVIDES_MOD]];
+    ALL_TAC] THEN
+  ABBREV_TAC `d1 = divstep_d (30 * (i + 1) - 29) t` THEN
+  ABBREV_TAC `f1 = divstep_f (30 * (i + 1) - 29) t` THEN
+  ABBREV_TAC `g1 = divstep_g (30 * (i + 1) - 29) t` THEN
+  ABBREV_TAC `d0 = divstep_d k t` THEN
+  ABBREV_TAC `f0 = divstep_f k t` THEN
+  ABBREV_TAC `g0 = divstep_g k t` THEN
+  SUBGOAL_THEN
+   `divstep_mat nb (d0,f0,g0)$1$1 * f0 + divstep_mat nb (d0,f0,g0)$1$2 * g0 =
+    &2 pow nb * f1 /\
+    divstep_mat nb (d0,f0,g0)$2$1 * f0 + divstep_mat nb (d0,f0,g0)$2$2 * g0 =
+    &2 pow nb * g1`
+  STRIP_ASSUME_TAC THENL
+   [MP_TAC(SPECL [`d0:int`; `f0:int`; `g0:int`; `nb:num`] DIVSTEP_MAT) THEN
+    ASM_REWRITE_TAC[] THEN
+    SIMP_TAC[CART_EQ; FORALL_2; VECTOR_2; imat_vmul; DIMINDEX_2;
+             LAMBDA_BETA; ISUM_2] THEN
+    ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  MP_TAC(SPECL [`nb:num`; `(d0:int,f0:int,g0:int)`] DIVSTEP_MAT_ABS_BOUNDS) THEN
+  STRIP_TAC THEN
+  SUBGOAL_THEN
+   `&2 pow (30 - nb) * (abs(divstep_mat nb (d0,f0,g0)$1$1) +
+                        abs(divstep_mat nb (d0,f0,g0)$1$2)) <= &2 pow 30 /\
+    &2 pow (30 - nb) * (abs(divstep_mat nb (d0,f0,g0)$2$1) +
+                        abs(divstep_mat nb (d0,f0,g0)$2$2)) <= &2 pow 30`
+  STRIP_ASSUME_TAC THENL
+   [CONJ_TAC THEN MATCH_MP_TAC HINV_SCALED_ABS THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+
+  (*** The batch body, then the subs ***)
+
+  ENSURES_INIT_TAC "s0" THEN
+  FIRST_X_ASSUM(STRIP_ASSUME_TAC o check (is_exists o concl)) THEN
+  MP_TAC(SPECL [`d0:int`; `f0:int`; `g0:int`; `finv:num`; `gm:num`;
+                `q0:int128`; `q1:int128`; `q2:int128`; `q3:int128`;
+                `q4:int128`; `q5:int128`; `q6:int128`; `q7:int128`;
+                `q16:int128`;
+                `q17:int128`; `q18:int128`; `q19:int128`; `q20:int128`;
+                `q21:int128`; `q22:int128`; `q23:int128`; `q24:int128`;
+                `q25:int128`; `nb:num`; `&(i + 1) * &p_521:int`; `pc:num`;
+                `stackpointer:int64`] HINV_BATCH_P521) THEN
+  CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN
+  REWRITE_TAC[ASSUME `divstep_d nb (d0,f0,g0) = d1`;
+              ASSUME `divstep_f nb (d0,f0,g0) = f1`;
+              ASSUME `divstep_g nb (d0,f0,g0) = g1`] THEN
+  ANTS_TAC THENL
+   [ASM_REWRITE_TAC[NONOVERLAPPING_CLAUSES] THEN
+    REWRITE_TAC[p_521; INT_OF_NUM_CLAUSES] THEN
+    UNDISCH_TAC `i < 40` THEN ARITH_TAC;
+    REWRITE_TAC[SOME_FLAGS] THEN ARM_BIGSTEP_TAC CORE_INV_P521_EXEC "s1"] THEN
+  REPEAT(FIRST_X_ASSUM(STRIP_ASSUME_TAC o check (is_exists o concl))) THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC [2] THEN
+  SUBGOAL_THEN `word_sub (word (40 - i)) (word 1):int64 = word(40 - (i + 1))`
+  SUBST_ALL_TAC THENL
+   [REWRITE_TAC[ARITH_RULE `40 - (i + 1) = (40 - i) - 1`] THEN
+    GEN_REWRITE_TAC RAND_CONV [WORD_SUB] THEN
+    ASM_SIMP_TAC[ARITH_RULE `i < 40 ==> 1 <= 40 - i`];
+    ALL_TAC] THEN
+  VAL_INT64_TAC `40 - (i + 1)` THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+
+  (*** The invariant for i + 1 ***)
+
+  RULE_ASSUM_TAC(REWRITE_RULE[GSYM p_521]) THEN
+  REPEAT CONJ_TAC THENL
+   [EXISTS_TAC `finv':num` THEN ASM_REWRITE_TAC[] THEN
+    EXISTS_TAC `gm':num` THEN ASM_REWRITE_TAC[];
+    MATCH_MP_TAC HINV_UV_CONG THEN
+    MAP_EVERY EXISTS_TAC
+     [`f0:int`; `g0:int`; `hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0`;
+      `hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1`;
+      `divstep_mat nb (d0,f0,g0)$1$1`;
+      `divstep_mat nb (d0,f0,g0)$1$2`; `nb:num`; `mu:int`] THEN
+    ASM_REWRITE_TAC[HINV_COPRIME2_P521];
+    MATCH_MP_TAC HINV_UV_CONG THEN
+    MAP_EVERY EXISTS_TAC
+     [`f0:int`; `g0:int`; `hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0`;
+      `hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1`;
+      `divstep_mat nb (d0,f0,g0)$2$1`;
+      `divstep_mat nb (d0,f0,g0)$2$2`; `nb:num`; `mu':int`] THEN
+    ASM_REWRITE_TAC[HINV_COPRIME2_P521];
+    MATCH_MP_TAC INT_LE_TRANS THEN
+    EXISTS_TAC `&(i + 1) * &p_521 + &p_521:int` THEN CONJ_TAC THENL
+     [MATCH_MP_TAC HINV_UV_BOUND THEN
+      MAP_EVERY EXISTS_TAC
+       [`hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0`;
+        `hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1`;
+        `divstep_mat nb (d0,f0,g0)$1$1`;
+        `divstep_mat nb (d0,f0,g0)$1$2`; `(&2:int) pow (30 - nb)`;
+        `mu:int`] THEN
+      ASM_SIMP_TAC[INT_POS; INT_POW_LE];
+      REWRITE_TAC[GSYM INT_OF_NUM_ADD] THEN INT_ARITH_TAC];
+    MATCH_MP_TAC INT_LE_TRANS THEN
+    EXISTS_TAC `&(i + 1) * &p_521 + &p_521:int` THEN CONJ_TAC THENL
+     [MATCH_MP_TAC HINV_UV_BOUND THEN
+      MAP_EVERY EXISTS_TAC
+       [`hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0`;
+        `hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1`;
+        `divstep_mat nb (d0,f0,g0)$2$1`;
+        `divstep_mat nb (d0,f0,g0)$2$2`; `(&2:int) pow (30 - nb)`;
+        `mu':int`] THEN
+      ASM_SIMP_TAC[INT_POS; INT_POW_LE];
+      REWRITE_TAC[GSYM INT_OF_NUM_ADD] THEN INT_ARITH_TAC];
+    DISCH_TAC THEN
+    SUBGOAL_THEN `divstep_mat nb (d0,f0,g0)$1$2 = &0` ASSUME_TAC THENL
+     [MATCH_MP_TAC DIVSTEP_MAT_DIAGONAL_1 THEN
+      FIRST_X_ASSUM(MATCH_MP_TAC o check (fun th ->
+        is_imp(concl th) && rand(concl th) = `(g0:int) = &0`)) THEN
+      ASM_REWRITE_TAC[];
+      ALL_TAC] THEN
+    MATCH_MP_TAC HINV_UV_DIVIDES THEN
+    MAP_EVERY EXISTS_TAC
+     [`hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0`;
+      `hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1`;
+      `divstep_mat nb (d0,f0,g0)$1$1`;
+      `(&2:int) pow (30 - nb)`; `mu:int`] THEN
+    ASM_SIMP_TAC[HINV_COPRIME2_P521];
+    UNDISCH_TAC `i < 40` THEN ARITH_TAC]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The initialization and the first batch.                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let hinv_init_goal = list_mk_forall
+ ([`z:int64`; `x:int64`; `n:num`; `pc:num`; `stackpointer:int64`],
+  subst [subst [`1`,`v0:num`] hinv_inv_p521,`invp:num->armstate->bool`]
+ `aligned 16 stackpointer /\
+  nonoverlapping (word pc,3496) (stackpointer,144)
+  ==> ensures arm
+       (\s. aligned_bytes_loaded s (word pc)
+               (TRIM_LIST (12,16) bignum_inv_p521_mc) /\
+            read PC s = word pc /\
+            read SP s = stackpointer /\
+            C_ARGUMENTS [z; x] s /\
+            bignum_from_memory (x,9) s = n)
+       (\s. read PC s = word(pc + 0x248) /\ invp 0 s)
+       (MAYCHANGE [PC; X0; X1; X2; X3; X4; X5; X6; X7; X8; X9;
+                   X10; X11; X12; X13; X14; X15; X16; X17; X19; X20; X21;
+                   X22] ,,
+        MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+        MAYCHANGE [Q0; Q1; Q2; Q3; Q4; Q5; Q6; Q7; Q16; Q17; Q18; Q19; Q20;
+                   Q21; Q22; Q23; Q24; Q25; Q26; Q27; Q28; Q29] ,,
+        MAYCHANGE [memory :> bytes(stackpointer,144)])`);;
+
+let hinv_init_pnum = num_of_string
+  "6864797660130609714981900799081393217269435300143305409394463459185543183397656052122559640661454554977296311391480858037121987999716643812574028291115057151";;
+
+let hinv_init_cls = snd(hinv_tables CORE_INV_P521_EXEC 0x220 0 0x248);;
+
+let HINV_INIT_P521 = time prove
+ (hinv_init_goal,
+  MAP_EVERY X_GEN_TAC
+   [`z:int64`; `x:int64`; `n:num`; `pc:num`; `stackpointer:int64`] THEN
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES; C_ARGUMENTS; SOME_FLAGS] THEN
+  DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  BETA_TAC THEN CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN
+  REWRITE_TAC[SUB_0; ADD_CLAUSES; CONJUNCT1 DIVSTEP_D; CONJUNCT1 DIVSTEP_F;
+              CONJUNCT1 DIVSTEP_G] THEN
+  BIGNUM_TERMRANGE_TAC `9` `n:num` THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN ENSURES_INIT_TAC "s0" THEN
+  BIGNUM_LDIGITIZE_TAC "n_" `read (memory :> bytes (x,8 * 9)) s0` THEN
+
+  (*** Fold the bits from 521 up into the bottom, then reduce ***)
+
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (1--10) THEN
+  ARM_ACCSTEPS_TAC CORE_INV_P521_EXEC [11;12;13;14;15;16;17;18;19] (11--19) THEN
+  SUBGOAL_THEN
+   `bignum_of_wordlist
+    [sum_s11;sum_s12;sum_s13;sum_s14;sum_s15;sum_s16;sum_s17;sum_s18;sum_s19] =
+    bignum_of_wordlist [n_0;n_1;n_2;n_3;n_4;n_5;n_6;n_7;n_8] MOD 2 EXP 521 +
+    bignum_of_wordlist [n_0;n_1;n_2;n_3;n_4;n_5;n_6;n_7;n_8] DIV 2 EXP 521`
+  ASSUME_TAC THENL
+   [REWRITE_TAC[HINV_SPLIT521] THEN
+    SUBGOAL_THEN
+     `bignum_of_wordlist
+      [sum_s11;sum_s12;sum_s13;sum_s14;sum_s15;sum_s16;sum_s17;sum_s18;sum_s19]
+        + 2 EXP 576 * bitval carry_s19 =
+      bignum_of_wordlist [n_0;n_1;n_2;n_3;n_4;n_5;n_6;n_7;
+                          word_and (n_8:int64) (word 511)] +
+      val(word_ushr (n_8:int64) 9)`
+    MP_TAC THENL
+     [REWRITE_TAC[bignum_of_wordlist; GSYM REAL_OF_NUM_CLAUSES] THEN
+      ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ) THEN
+      REWRITE_TAC[VAL_WORD_0] THEN REAL_ARITH_TAC;
+      ALL_TAC] THEN
+    MP_TAC(SPEC
+           `[n_0;n_1;n_2;n_3;n_4;n_5;n_6;n_7; word_and (n_8:int64) (word 511)]`
+      BIGNUM_OF_WORDLIST_BOUND_LENGTH) THEN
+    SUBGOAL_THEN
+     `bignum_of_wordlist [n_0;n_1;n_2;n_3;n_4;n_5;n_6;n_7;
+                          word_and (n_8:int64) (word 511)] <
+      2 EXP 521`
+    MP_TAC THENL
+     [REWRITE_TAC[GSYM(CONJUNCT2(SPEC_ALL HINV_SPLIT521))] THEN
+      REWRITE_TAC[MOD_LT_EQ; EXP_EQ_0; ARITH_EQ];
+      ALL_TAC] THEN
+    MP_TAC(ISPECL [`word_ushr (n_8:int64) 9`] VAL_BOUND_64) THEN
+    REWRITE_TAC[VAL_WORD_USHR; LENGTH] THEN
+    MP_TAC(ISPEC `n_8:int64` VAL_BOUND_64) THEN
+    BOOL_CASES_TAC `carry_s19:bool` THEN REWRITE_TAC[BITVAL_CLAUSES] THEN
+    CONV_TAC NUM_REDUCE_CONV THEN ARITH_TAC;
+    ALL_TAC] THEN
+  ABBREV_TAC
+    `nn =
+     bignum_of_wordlist
+       [sum_s11;sum_s12;sum_s13;sum_s14;sum_s15;sum_s16;sum_s17;sum_s18;
+        sum_s19]` THEN
+  SUBGOAL_THEN `nn < 2 * p_521 /\ n MOD p_521 = nn MOD p_521`
+  STRIP_ASSUME_TAC THENL
+   [FIRST_X_ASSUM(SUBST1_TAC o check (fun th -> is_eq(concl th) &&
+      lhs(concl th) = `nn:num`)) THEN
+    EXPAND_TAC "n" THEN REWRITE_TAC[HINV_FOLD521_CONG] THEN
+    MATCH_MP_TAC HINV_FOLD521_LT THEN
+    MP_TAC(SPEC `[n_0:int64;n_1;n_2;n_3;n_4;n_5;n_6;n_7;n_8]`
+           BIGNUM_OF_WORDLIST_BOUND_LENGTH) THEN
+    REWRITE_TAC[LENGTH] THEN CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[];
+    ALL_TAC] THEN
+  ACCUMULATOR_POP_ASSUM_LIST(K ALL_TAC) THEN
+
+  (*** Conditional subtraction of p ***)
+
+  ARM_ACCSTEPS_TAC CORE_INV_P521_EXEC [21;23;25;27;29;31;33;35;37] (20--46) THEN
+  SUBGOAL_THEN
+   `nn MOD p_521 =
+    bignum_of_wordlist
+     [if ~carry_s37 then sum_s21 else sum_s11;
+      if ~carry_s37 then sum_s23 else sum_s12;
+      if ~carry_s37 then sum_s25 else sum_s13;
+      if ~carry_s37 then sum_s27 else sum_s14;
+      if ~carry_s37 then sum_s29 else sum_s15;
+      if ~carry_s37 then sum_s31 else sum_s16;
+      if ~carry_s37 then sum_s33 else sum_s17;
+      if ~carry_s37 then sum_s35 else sum_s18;
+      if ~carry_s37 then sum_s37 else sum_s19]`
+  ASSUME_TAC THENL
+   [MATCH_MP_TAC EQUAL_FROM_CONGRUENT_MOD_MOD THEN MAP_EVERY EXISTS_TAC
+     [`64 * 9`; `if nn < p_521 then &nn else &nn - &p_521:real`] THEN
+    REPEAT CONJ_TAC THENL
+     [CONV_TAC NUM_REDUCE_CONV THEN BOUNDER_TAC[];
+      REWRITE_TAC[p_521] THEN ARITH_TAC;
+      REWRITE_TAC[p_521] THEN ARITH_TAC;
+      ALL_TAC;
+      SIMP_TAC[GSYM NOT_LE; COND_SWAP; REAL_OF_NUM_SUB; GSYM COND_RAND] THEN
+      AP_TERM_TAC THEN REWRITE_TAC[GSYM NOT_LT; COND_SWAP] THEN
+      MATCH_MP_TAC MOD_CASES THEN ASM_REWRITE_TAC[]] THEN
+    SUBGOAL_THEN `carry_s37 <=> nn < p_521` (SUBST1_TAC o SYM) THENL
+     [MATCH_MP_TAC FLAG_FROM_CARRY_LT THEN EXISTS_TAC `576` THEN
+      EXPAND_TAC "nn" THEN
+      REWRITE_TAC[bignum_of_wordlist; MULT_CLAUSES; ADD_CLAUSES] THEN
+      REWRITE_TAC[GSYM REAL_OF_NUM_EQ; GSYM REAL_OF_NUM_ADD; p_521;
+                  GSYM REAL_OF_NUM_MUL; GSYM REAL_OF_NUM_POW] THEN
+      ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ o DECARRY_RULE) THEN
+      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
+      CONV_TAC(BINOP_CONV(BINOP_CONV REAL_POLY_CONV)) THEN BOUNDER_TAC[];
+      EXPAND_TAC "nn" THEN
+      ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ o DESUM_RULE) THEN
+      REWRITE_TAC[WORD_AND_MASK; GSYM NOT_LE] THEN
+      REWRITE_TAC[GSYM REAL_OF_NUM_CLAUSES; bignum_of_wordlist; p_521] THEN
+      COND_CASES_TAC THEN ASM_REWRITE_TAC[BITVAL_CLAUSES] THEN
+      CONV_TAC NUM_REDUCE_CONV THEN CONV_TAC WORD_REDUCE_CONV THEN
+      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN REAL_INTEGER_TAC];
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th -> is_eq(concl th) &&
+     lhs(concl th) = `nn MOD p_521`)) THEN
+  FIRST_X_ASSUM(SUBST1_TAC o SYM o check (fun th -> is_eq(concl th) &&
+     lhs(concl th) = `n MOD p_521`)) THEN
+  DISCH_TAC THEN
+
+  MAP_EVERY ABBREV_TAC
+   [`g_0 = if ~carry_s37 then sum_s21 else sum_s11:int64`;
+    `g_1 = if ~carry_s37 then sum_s23 else sum_s12:int64`;
+    `g_2 = if ~carry_s37 then sum_s25 else sum_s13:int64`;
+    `g_3 = if ~carry_s37 then sum_s27 else sum_s14:int64`;
+    `g_4 = if ~carry_s37 then sum_s29 else sum_s15:int64`;
+    `g_5 = if ~carry_s37 then sum_s31 else sum_s16:int64`;
+    `g_6 = if ~carry_s37 then sum_s33 else sum_s17:int64`;
+    `g_7 = if ~carry_s37 then sum_s35 else sum_s18:int64`;
+    `g_8 = if ~carry_s37 then sum_s37 else sum_s19:int64`] THEN
+
+  (*** Packing of the 30-bit limbs of f and g, and the setup ***)
+
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (47--110) THEN
+  HINV_Q_FROM_64_TAC "s110" [0;16;32;48;64;80;96;112;128] THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (111--115) THEN
+  HINV_INIT_FG521_TAC ["Q0";"Q1";"Q2";"Q3";"Q4";"Q5";"Q6";"Q7";"Q16"]
+    hinv_init_pnum
+    "s115" THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (116--136) THEN
+  SUBGOAL_THEN `g_0:int64 = iword(&n rem &p_521)`
+   (fun th -> HINV_GPR_RULE_TAC (REWRITE_RULE[th])) THENL
+   [ASM_REWRITE_TAC[INT_OF_NUM_REM; HINV_IWORD_BIGNUM_LOW]; ALL_TAC] THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE[HINV_AND_M30_64]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE[HINV_ORR_2E62]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE[HINV_ZX_IWORD_64_32; HINV_USHR30_ZX]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE[HINV_WORD_MULC_32]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE[HINV_ZX_IWORD_32_64]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE[HINV_ZX_IWORD_64_32]) THEN
+  MP_TAC(SPECL [`&n rem &p_521`;
+                `(&n rem &p_521 rem &2 pow 30 * &1) rem &2 pow 32`;
+                `&p_521:int`; `3221225471`; `1`] HINV_INIT_GAMMA) THEN
+  ANTS_TAC THENL
+   [REWRITE_TAC[INT_REM_MOD_SELF] THEN
+    REWRITE_TAC[p_521; GSYM INT_REM_EQ] THEN CONV_TAC INT_REDUCE_CONV;
+    ALL_TAC] THEN
+  DISCH_THEN(X_CHOOSE_THEN `gm:num` (CONJUNCTS_THEN2
+    (fun th -> HINV_GPR_RULE_TAC(REWRITE_RULE[th])) STRIP_ASSUME_TAC)) THEN
+  SUBGOAL_THEN
+   `read X1 s136 = iword(divstep_cw 0 (&1,&p_521,&n rem &p_521)) /\
+    read X4 s136 = iword(divstep_hw 0 (&1,&p_521,&n rem &p_521)) /\
+    read X5 s136 = iword(divstep_gw 0 (&1,&p_521,&n rem &p_521))`
+  MP_TAC THENL
+   [ASM_REWRITE_TAC[CONJUNCT1 DIVSTEP_CW; CONJUNCT1 DIVSTEP_HW;
+                    CONJUNCT1 DIVSTEP_GW] THEN
+    REWRITE_TAC[p_521] THEN CONV_TAC INT_REDUCE_CONV THEN
+    REWRITE_TAC[GSYM WORD_IWORD];
+    REPEAT(FIRST_X_ASSUM(K ALL_TAC o check (fun th -> let c = concl th in
+      is_eq c && mem (lhs c) [`read X1 s136`; `read X4 s136`;
+                              `read X5 s136`]))) THEN
+    STRIP_TAC] THEN
+  SUBGOAL_THEN `(&1:int) rem &2 = &1 /\ (&p_521:int) rem &2 = &1`
+  STRIP_ASSUME_TAC THENL
+   [REWRITE_TAC[p_521] THEN CONV_TAC INT_REDUCE_CONV; ALL_TAC] THEN
+
+  (*** The first batch of 1 divsteps, and the loop counter ***)
+
+  HINV_STEPS_TAC CORE_INV_P521_EXEC hinv_init_cls
+    (`&1:int`,`&p_521:int`,`&n rem &p_521`) [] 137 145 THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC [146] THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+
+  (*** The final mathematics ***)
+
+  CONJ_TAC THENL
+   [EXISTS_TAC `3221225471` THEN
+    CONJ_TAC THENL [REFL_TAC; ALL_TAC] THEN
+    CONJ_TAC THENL [CONV_TAC NUM_REDUCE_CONV; ALL_TAC] THEN
+    CONJ_TAC THENL
+     [REWRITE_TAC[p_521; GSYM INT_REM_EQ] THEN CONV_TAC INT_REDUCE_CONV;
+      ALL_TAC] THEN
+    EXISTS_TAC `gm:num` THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  CONJ_TAC THENL [REWRITE_TAC[p_521]; ALL_TAC] THEN
+  CONJ_TAC THENL [ASM_REWRITE_TAC[HINV_VAL_JOIN9; INT_OF_NUM_REM]; ALL_TAC] THEN
+  SUBGOAL_THEN
+   (subst [`[word 4294967296; word 0; word 0; word 0; word 0; word 0; word 0;
+             word 0; word 0]:int128 list`,
+           `l:int128 list`]
+     `hinv_norm 18 l /\ hinv_val 18 l 0 = &0 /\ hinv_val 18 l 1 = &1`)
+   (fun th -> REWRITE_TAC[th]) THENL
+   [REPEAT CONJ_TAC THENL
+     [CONV_TAC HINV_NORM_CONV THEN CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN
+      CONV_TAC INT_REDUCE_CONV;
+      CONV_TAC(LAND_CONV HINV_VAL_CONV) THEN
+      CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN CONV_TAC INT_REDUCE_CONV;
+      CONV_TAC(LAND_CONV HINV_VAL_CONV) THEN
+      CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN CONV_TAC INT_REDUCE_CONV];
+    ALL_TAC] THEN
+  REWRITE_TAC[INT_MUL_LID; INT_MUL_RID; INT_MUL_RZERO; INT_ABS_NUM;
+              INT_DIVIDES_0; INT_REM_MOD_SELF; INT_POS] THEN
+  REPEAT CONJ_TAC THEN
+  FIRST (map (fun t -> t THEN NO_TAC)
+   [SPEC_TAC(`&p_521:int`,`p:int`) THEN CONV_TAC INTEGER_RULE;
+    REWRITE_TAC[p_521; INT_OF_NUM_LE] THEN CONV_TAC NUM_REDUCE_CONV]));;
+
+(* ------------------------------------------------------------------------- *)
+(* The final update of u, and the final reduction.                           *)
+(* ------------------------------------------------------------------------- *)
+
+let hf_goal = subst [hb_pnum,`p:int`]
+ `!ma0 ma1 mb0 mb1 q17 q18 q19 q20 q21 q22 q23 q24 q25 B pc.
+     abs(ival(ma0:int32)) + abs(ival(mb0:int32)) <= &2 pow 30 /\
+     abs(ival(ma1:int32)) + abs(ival(mb1:int32)) <= &2 pow 30 /\
+     hinv_norm 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] /\
+     abs(hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0) <= B /\
+     abs(hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1) <= B /\
+     B + p <= &2 pow 540
+     ==> ensures arm
+          (\s. aligned_bytes_loaded s (word pc)
+                  (TRIM_LIST (12,16) bignum_inv_p521_mc) /\
+               read PC s = word(pc + 0xa70) /\
+               read Q26 s = word_join (word_join mb1 mb0:int64)
+                                      (word_join ma1 ma0:int64) /\
+               read Q17 s = q17 /\ read Q18 s = q18 /\ read Q19 s = q19 /\
+               read Q20 s = q20 /\ read Q21 s = q21 /\ read Q22 s = q22 /\
+               read Q23 s = q23 /\ read Q24 s = q24 /\ read Q25 s = q25)
+          (\s. read PC s = word(pc + 0xbc8) /\
+               hinv_norm 18 [read Q17 s; read Q18 s; read Q19 s; read Q20 s;
+                             read Q21 s; read Q22 s; read Q23 s; read Q24 s;
+                             read Q25 s] /\
+               (?mu. &0 <= mu /\ mu < &2 pow 30 /\
+                     &2 pow 30 * hinv_val 18 [read Q17 s; read Q18 s;
+                                              read Q19 s; read Q20 s;
+                                              read Q21 s; read Q22 s;
+                                              read Q23 s; read Q24 s;
+                                              read Q25 s] 0 =
+                     (ival ma0 * hinv_val 18
+                      [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0 +
+                      ival mb0 * hinv_val 18
+                        [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1) + mu * p) /\
+               (?mu. &0 <= mu /\ mu < &2 pow 30 /\
+                     &2 pow 30 * hinv_val 18 [read Q17 s; read Q18 s;
+                                              read Q19 s; read Q20 s;
+                                              read Q21 s; read Q22 s;
+                                              read Q23 s; read Q24 s;
+                                              read Q25 s] 1 =
+                     (ival ma1 * hinv_val 18
+                      [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0 +
+                      ival mb1 * hinv_val 18
+                        [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1) + mu * p))
+          (MAYCHANGE [PC] ,, MAYCHANGE [events] ,,
+           MAYCHANGE [Q17; Q18; Q19; Q20; Q21; Q22; Q23; Q24; Q25; Q26; Q27;
+                      Q28; Q29])`;;
+
+let HINV_FINAL_UV_P521 = time prove
+ (hf_goal,
+  REPEAT GEN_TAC THEN DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  HNEON_PREP_TAC 18 [`[q17:int128;q18;q19;q20;q21;q22;q23;q24;q25]`] [] THEN
+  HNEON_PREP_UV_TAC (`ma0:int32`,`mb0:int32`,`ma1:int32`,`mb1:int32`) THEN
+  ENSURES_INIT_TAC "s0" THEN
+  MAP_EVERY (fun c -> HNEON_STEP_TAC CORE_INV_P521_EXEC c) (1--86) THEN
+  ENSURES_FINAL_STATE_TAC THEN
+  HNEON_FINISH_UV_TAC 18 ["Q17";"Q18";"Q19";"Q20";"Q21";"Q22";"Q23";"Q24";"Q25"]
+    `[q17:int128;q18;q19;q20;q21;q22;q23;q24;q25]`
+    (`ma0:int32`,`mb0:int32`,`ma1:int32`,`mb1:int32`) `B:int` hb_pnum);;
+
+let hinv_fred_goal =
+ `!z q17 q18 q19 q20 q21 q22 q23 q24 q25 pc stackpointer.
+     aligned 16 stackpointer /\
+     nonoverlapping (word pc,3496) (stackpointer,144) /\
+     nonoverlapping (word pc,3496) (z,72) /\
+     nonoverlapping (z,72) (stackpointer,144) /\
+     hinv_norm 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] /\
+     abs(hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0) <= &42 * &p_521
+     ==> ensures arm
+          (\s. aligned_bytes_loaded s (word pc)
+                  (TRIM_LIST (12,16) bignum_inv_p521_mc) /\
+               read PC s = word(pc + 0xbc8) /\
+               read SP s = stackpointer /\ read X20 s = z /\
+               read Q17 s = q17 /\ read Q18 s = q18 /\ read Q19 s = q19 /\
+               read Q20 s = q20 /\ read Q21 s = q21 /\ read Q22 s = q22 /\
+               read Q23 s = q23 /\ read Q24 s = q24 /\ read Q25 s = q25)
+          (\s. read PC s = word(pc + 3496) /\
+               &(bignum_from_memory(z,9) s) =
+               hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0 rem &p_521)
+          (MAYCHANGE [PC; X0; X1; X2; X3; X4; X5; X6; X7; X8; X9;
+                      X10; X11; X12; X13; X14; X15; X16; X17] ,,
+           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+           MAYCHANGE [memory :> bytes(z,8 * 9);
+                      memory :> bytes(stackpointer,144)])`;;
+
+let hinv_fr_limbs = hinv_fr_limbs_of
+ [`q17:int128`; `q18:int128`; `q19:int128`; `q20:int128`; `q21:int128`;
+  `q22:int128`; `q23:int128`; `q24:int128`; `q25:int128`];;
+
+let HINV_PACK_COMPACT_18 = HINV_PACK_COMPACT_RULE 18;;
+
+let HINV_FRED_P521_TAC =
+  let packth = INST (zip hinv_fr_limbs (hinv_pack_wvars 18))
+                    HINV_PACK_COMPACT_18 in
+  MAP_EVERY X_GEN_TAC
+   [`z:int64`; `q17:int128`; `q18:int128`; `q19:int128`; `q20:int128`;
+    `q21:int128`; `q22:int128`; `q23:int128`; `q24:int128`; `q25:int128`;
+    `pc:num`; `stackpointer:int64`] THEN
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN
+  DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN ENSURES_INIT_TAC "s0" THEN
+
+  (*** Store the u row to the stack and reload it as 32-bit limbs ***)
+
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (1--5) THEN
+  HINV_W32_FROM_Q_TAC "s5" [0;16;32;48;64;80;96;112;128] THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (6--57) THEN
+
+  (*** The packed words represent the signed radix-2^30 value ***)
+
+  FIRST_ASSUM(MP_TAC o CONV_RULE HINV_NORM_CONV o
+    check
+      (fun th ->
+        concl th =
+          `hinv_norm 18 [q17:int128;q18;q19;q20;q21;q22;q23;q24;q25]`)) THEN
+  STRIP_TAC THEN
+  SUBGOAL_THEN (list_mk_conj (map (fun w -> mk_binop `(<):num->num->bool`
+      (mk_comb(`val:int32->num`,w)) `2 EXP 30`) (butlast hinv_fr_limbs)))
+  ASSUME_TAC THENL
+   [REPEAT CONJ_TAC THEN
+    REWRITE_TAC[GSYM INT_OF_NUM_LT; GSYM INT_OF_NUM_POW] THEN
+    ASM_SIMP_TAC[GSYM HINV_IVAL_NONNEG] THEN ASM_INT_ARITH_TAC;
+    ALL_TAC] THEN
+  MP_TAC packth THEN ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_TAC] THEN
+  SUBGOAL_THEN
+    (mk_eq(`hinv_val 18 [q17:int128;q18;q19;q20;q21;q22;q23;q24;q25] 0`,
+                      rand(rand(concl packth))))
+  ASSUME_TAC THENL
+   [CONV_TAC(LAND_CONV HNEON_VALC) THEN ASM_SIMP_TAC[HINV_IVAL_NONNEG] THEN
+    INT_ARITH_TAC;
+    ALL_TAC] THEN
+  MAP_EVERY (fun (r,v) -> HINV_ABBREV_READ_TAC r `s57:armstate` v)
+   [`X2`,"x2v"; `X3`,"x3v"; `X4`,"x4v"; `X5`,"x5v"; `X6`,"x6v"; `X7`,"x7v";
+    `X8`,"x8v"; `X9`,"x9v"; `X10`,"x10v"] THEN
+
+  (*** Add 64 * p to make it nonnegative ***)
+
+  ARM_ACCSTEPS_TAC CORE_INV_P521_EXEC [59;61;63;65;67;69;71;73;75] (58--75) THEN
+  SUBGOAL_THEN
+   `&(bignum_of_wordlist
+      [sum_s59;sum_s61;sum_s63;sum_s65;sum_s67;sum_s69;sum_s71;sum_s73;
+       sum_s75]):int =
+    hinv_val 18 [q17:int128;q18;q19;q20;q21;q22;q23;q24;q25] 0 + &64 * &p_521`
+  ASSUME_TAC THENL
+   [SUBGOAL_THEN
+     `bignum_of_wordlist
+      [sum_s59;sum_s61;sum_s63;sum_s65;sum_s67;sum_s69;sum_s71;
+       sum_s73;sum_s75] +
+      2 EXP 576 * bitval carry_s75 =
+      val(x2v:int64) +
+      2 EXP 64 * val(x3v:int64) +
+      2 EXP 128 * val(x4v:int64) +
+      2 EXP 192 * val(x5v:int64) +
+      2 EXP 256 * val(x6v:int64) +
+      2 EXP 320 * val(x7v:int64) +
+      2 EXP 384 * val(x8v:int64) +
+      2 EXP 448 * val(x9v:int64) +
+      2 EXP 512 * val(x10v:int64) + 64 * p_521`
+    MP_TAC THENL
+     [REWRITE_TAC[bignum_of_wordlist; p_521; GSYM REAL_OF_NUM_CLAUSES] THEN
+      ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ) THEN REAL_ARITH_TAC;
+      ALL_TAC] THEN
+    REWRITE_TAC[GSYM INT_OF_NUM_CLAUSES] THEN
+    MP_TAC(ISPEC `x10v:int64` IVAL_VAL) THEN
+    MP_TAC(SPEC `[sum_s59:int64; sum_s61; sum_s63; sum_s65; sum_s67; sum_s69;
+              sum_s71; sum_s73; sum_s75]`
+             BIGNUM_OF_WORDLIST_BOUND_LENGTH) THEN
+    REWRITE_TAC[LENGTH; GSYM INT_OF_NUM_CLAUSES; DIMINDEX_64] THEN
+    CONV_TAC NUM_REDUCE_CONV THEN
+    FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      concl th =
+        `abs(hinv_val 18 [q17:int128;q18;q19;q20;q21;q22;q23;q24;q25] 0) <=
+         &42 * &p_521`)) THEN
+    FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      is_eq(concl th) && lhs(concl th) =
+        `hinv_val 18 [q17:int128;q18;q19;q20;q21;q22;q23;q24;q25] 0`)) THEN
+    FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      is_eq(concl th) && can (find_term ((=) `ival(x10v:int64)`))
+        (concl th))) THEN
+    REWRITE_TAC[p_521] THEN
+    BOOL_CASES_TAC `carry_s75:bool` THEN
+    BOOL_CASES_TAC `bit 63 (x10v:int64)` THEN
+    REWRITE_TAC[BITVAL_CLAUSES] THEN INT_ARITH_TAC;
+    ALL_TAC] THEN
+
+  (*** Fold the bits from 521 up into the bottom ***)
+
+  ACCUMULATOR_POP_ASSUM_LIST(K ALL_TAC) THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (76--79) THEN
+  ARM_ACCSTEPS_TAC CORE_INV_P521_EXEC [80;81;82;83;84;85;86;87;88] (80--88) THEN
+  SUBGOAL_THEN
+   `bignum_of_wordlist
+    [sum_s80;sum_s81;sum_s82;sum_s83;sum_s84;sum_s85;sum_s86;sum_s87;sum_s88] =
+    bignum_of_wordlist
+      [sum_s59;sum_s61;sum_s63;sum_s65;sum_s67;sum_s69;sum_s71;sum_s73;sum_s75]
+        MOD 2 EXP 521 +
+    bignum_of_wordlist
+      [sum_s59;sum_s61;sum_s63;sum_s65;sum_s67;sum_s69;sum_s71;sum_s73;sum_s75]
+        DIV 2 EXP 521`
+  ASSUME_TAC THENL
+   [REWRITE_TAC[HINV_SPLIT521] THEN
+    SUBGOAL_THEN
+     `bignum_of_wordlist
+      [sum_s80;sum_s81;sum_s82;sum_s83;sum_s84;sum_s85;sum_s86;sum_s87;sum_s88]
+        + 2 EXP 576 * bitval carry_s88 =
+      bignum_of_wordlist
+        [sum_s59;sum_s61;sum_s63;sum_s65;sum_s67;sum_s69;sum_s71;sum_s73;
+         word_and (sum_s75:int64) (word 511)] +
+      val(word_ushr (sum_s75:int64) 9)`
+    MP_TAC THENL
+     [REWRITE_TAC[bignum_of_wordlist; GSYM REAL_OF_NUM_CLAUSES] THEN
+      ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ) THEN
+      REWRITE_TAC[VAL_WORD_0] THEN REAL_ARITH_TAC;
+      ALL_TAC] THEN
+    MP_TAC(SPEC
+           `[sum_s59;sum_s61;sum_s63;sum_s65;sum_s67;sum_s69;sum_s71;sum_s73;
+             word_and (sum_s75:int64) (word 511)]`
+      BIGNUM_OF_WORDLIST_BOUND_LENGTH) THEN
+    SUBGOAL_THEN
+     `bignum_of_wordlist
+      [sum_s59;sum_s61;sum_s63;sum_s65;sum_s67;sum_s69;sum_s71;sum_s73;
+       word_and (sum_s75:int64) (word 511)] <
+      2 EXP 521`
+    MP_TAC THENL
+     [REWRITE_TAC[GSYM(CONJUNCT2(SPEC_ALL HINV_SPLIT521))] THEN
+      REWRITE_TAC[MOD_LT_EQ; EXP_EQ_0; ARITH_EQ];
+      ALL_TAC] THEN
+    MP_TAC(ISPECL [`word_ushr (sum_s75:int64) 9`] VAL_BOUND_64) THEN
+    REWRITE_TAC[VAL_WORD_USHR; LENGTH] THEN
+    MP_TAC(ISPEC `sum_s75:int64` VAL_BOUND_64) THEN
+    BOOL_CASES_TAC `carry_s88:bool` THEN REWRITE_TAC[BITVAL_CLAUSES] THEN
+    CONV_TAC NUM_REDUCE_CONV THEN ARITH_TAC;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+    `bignum_of_wordlist
+     [sum_s80;sum_s81;sum_s82;sum_s83;sum_s84;sum_s85;sum_s86;sum_s87;sum_s88]
+       < 2 * p_521` ASSUME_TAC THENL
+   [FIRST_X_ASSUM(SUBST1_TAC o check (fun th -> is_eq(concl th) &&
+      lhs(concl th) =
+        `bignum_of_wordlist
+         [sum_s80;sum_s81;sum_s82;sum_s83;sum_s84;sum_s85;sum_s86;sum_s87;
+          sum_s88]`)) THEN
+    MATCH_MP_TAC HINV_FOLD521_LT THEN
+    MP_TAC(SPEC `[sum_s59:int64; sum_s61; sum_s63; sum_s65; sum_s67; sum_s69;
+              sum_s71; sum_s73; sum_s75]`
+             BIGNUM_OF_WORDLIST_BOUND_LENGTH) THEN
+    REWRITE_TAC[LENGTH] THEN CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[];
+    ALL_TAC] THEN
+
+  (*** Final conditional subtraction of p ***)
+
+  ACCUMULATOR_POP_ASSUM_LIST(K ALL_TAC) THEN
+  ARM_ACCSTEPS_TAC CORE_INV_P521_EXEC [90;92;94;96;98;100;102;104;106]
+    (89--115) THEN
+  SUBGOAL_THEN
+   `bignum_of_wordlist
+    [sum_s80;sum_s81;sum_s82;sum_s83;sum_s84;sum_s85;sum_s86;sum_s87;
+     sum_s88] MOD p_521 =
+    bignum_of_wordlist
+     [if ~carry_s106 then sum_s90 else sum_s80;
+      if ~carry_s106 then sum_s92 else sum_s81;
+      if ~carry_s106 then sum_s94 else sum_s82;
+      if ~carry_s106 then sum_s96 else sum_s83;
+      if ~carry_s106 then sum_s98 else sum_s84;
+      if ~carry_s106 then sum_s100 else sum_s85;
+      if ~carry_s106 then sum_s102 else sum_s86;
+      if ~carry_s106 then sum_s104 else sum_s87;
+      if ~carry_s106 then sum_s106 else sum_s88]`
+  ASSUME_TAC THENL
+   [ABBREV_TAC
+    `dd =
+     bignum_of_wordlist
+       [sum_s80;sum_s81;sum_s82;sum_s83;sum_s84;sum_s85;sum_s86;sum_s87;
+        sum_s88]` THEN
+    MATCH_MP_TAC EQUAL_FROM_CONGRUENT_MOD_MOD THEN MAP_EVERY EXISTS_TAC
+     [`64 * 9`; `if dd < p_521 then &dd else &dd - &p_521:real`] THEN
+    REPEAT CONJ_TAC THENL
+     [CONV_TAC NUM_REDUCE_CONV THEN BOUNDER_TAC[];
+      REWRITE_TAC[p_521] THEN ARITH_TAC;
+      REWRITE_TAC[p_521] THEN ARITH_TAC;
+      ALL_TAC;
+      SIMP_TAC[GSYM NOT_LE; COND_SWAP; REAL_OF_NUM_SUB; GSYM COND_RAND] THEN
+      AP_TERM_TAC THEN REWRITE_TAC[GSYM NOT_LT; COND_SWAP] THEN
+      MATCH_MP_TAC MOD_CASES THEN ASM_REWRITE_TAC[]] THEN
+    SUBGOAL_THEN `carry_s106 <=> dd < p_521` (SUBST1_TAC o SYM) THENL
+     [MATCH_MP_TAC FLAG_FROM_CARRY_LT THEN EXISTS_TAC `576` THEN
+      EXPAND_TAC "dd" THEN
+      REWRITE_TAC[bignum_of_wordlist; MULT_CLAUSES; ADD_CLAUSES] THEN
+      REWRITE_TAC[GSYM REAL_OF_NUM_EQ; GSYM REAL_OF_NUM_ADD; p_521;
+                  GSYM REAL_OF_NUM_MUL; GSYM REAL_OF_NUM_POW] THEN
+      ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ o DECARRY_RULE) THEN
+      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
+      CONV_TAC(BINOP_CONV(BINOP_CONV REAL_POLY_CONV)) THEN BOUNDER_TAC[];
+      EXPAND_TAC "dd" THEN
+      ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ o DESUM_RULE) THEN
+      REWRITE_TAC[WORD_AND_MASK; GSYM NOT_LE] THEN
+      REWRITE_TAC[GSYM REAL_OF_NUM_CLAUSES; bignum_of_wordlist; p_521] THEN
+      COND_CASES_TAC THEN ASM_REWRITE_TAC[BITVAL_CLAUSES] THEN
+      CONV_TAC NUM_REDUCE_CONV THEN CONV_TAC WORD_REDUCE_CONV THEN
+      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN REAL_INTEGER_TAC];
+    ALL_TAC] THEN
+
+  (*** Store the result and finish the arithmetic ***)
+
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (116--120) THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+  CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV BIGNUM_LEXPAND_CONV)) THEN
+  ASM_REWRITE_TAC[] THEN
+  FIRST_X_ASSUM(SUBST1_TAC o SYM o check (fun th -> is_eq(concl th) &&
+     is_binary "MOD" (lhs(concl th)))) THEN
+  FIRST_X_ASSUM(SUBST1_TAC o check (fun th -> is_eq(concl th) &&
+     lhs(concl th) =
+       `bignum_of_wordlist
+        [sum_s80;sum_s81;sum_s82;sum_s83;sum_s84;sum_s85;sum_s86;sum_s87;
+         sum_s88]`)) THEN
+  REWRITE_TAC[HINV_FOLD521_CONG] THEN
+  REWRITE_TAC[GSYM INT_OF_NUM_REM] THEN ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[INT_REM_EQ] THEN MATCH_ACCEPT_TAC HINV_ADDKP_CONG;;
+
+let HINV_FINAL_RED_P521 = time prove(hinv_fred_goal, HINV_FRED_P521_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* The final phase from the loop exit.                                       *)
+(* ------------------------------------------------------------------------- *)
+
+let hinv_final_goal = list_mk_forall
+ ([`n:num`; `v0:num`; `z:int64`; `pc:num`; `stackpointer:int64`],
+  subst [hinv_inv_p521,`invp:num->armstate->bool`]
+ `aligned 16 stackpointer /\
+  nonoverlapping (word pc,3496) (stackpointer,144) /\
+  nonoverlapping (word pc,3496) (z,72) /\
+  nonoverlapping (z,72) (stackpointer,144)
+  ==> ensures arm
+       (\s. aligned_bytes_loaded s (word pc)
+               (TRIM_LIST (12,16) bignum_inv_p521_mc) /\
+            read PC s = word(pc + 0xa2c) /\ invp 40 s)
+       (\s. read PC s = word(pc + 3496) /\
+            bignum_from_memory(z,9) s =
+            (if p_521 divides n then 0
+             else (v0 * inverse_mod p_521 n) MOD p_521))
+       (MAYCHANGE [PC; X0; X1; X2; X3; X4; X5; X6; X7; X8; X9;
+                   X10; X11; X12; X13; X14; X15; X16; X17] ,,
+        MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+        MAYCHANGE [Q17; Q18; Q19; Q20; Q21; Q22; Q23; Q24; Q25; Q26; Q27;
+                   Q28; Q29] ,,
+        MAYCHANGE [memory :> bytes(z,8 * 9);
+                   memory :> bytes(stackpointer,144)])`);;
+
+let HINV_FINAL_P521 = time prove
+ (hinv_final_goal,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN
+  DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  BETA_TAC THEN CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN
+  REWRITE_TAC[ARITH_RULE
+   `~(40 = 0) /\ 30 * 40 - 29 = 1171 /\ 40 - 40 = 0 /\ 40 + 1 = 41`] THEN
+  MAP_EVERY (fun (v,c) -> GHOST_INTRO_TAC v c)
+   [`q17:int128`,`read Q17`; `q18:int128`,`read Q18`; `q19:int128`,`read Q19`;
+    `q20:int128`,`read Q20`; `q21:int128`,`read Q21`; `q22:int128`,`read Q22`;
+    `q23:int128`,`read Q23`; `q24:int128`,`read Q24`;
+    `q25:int128`,`read Q25`] THEN
+  ABBREV_TAC `t = (&1:int,&p_521:int,&n rem &p_521:int)` THEN
+  SUBGOAL_THEN
+   `divstep_f 30 (divstep_d 1171 t,divstep_f 1171 t,divstep_g 1171 t) =
+    divstep_f 1201 t`
+  ASSUME_TAC THENL
+   [REWRITE_TAC[GSYM DIVSTEP_DFG_ADD] THEN AP_THM_TAC THEN AP_TERM_TAC THEN
+    ARITH_TAC;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `divstep_d 1171 t rem &2 = &1 /\
+    abs(divstep_d 1171 t) < &2 pow 61 /\
+    divstep_f 1171 t rem &2 = &1 /\
+    (p_521 divides n ==> divstep_g 1171 t = &0)`
+  STRIP_ASSUME_TAC THENL
+   [EXPAND_TAC "t" THEN REPEAT CONJ_TAC THENL
+     [REWRITE_TAC[DIVSTEP_D_PARITY] THEN CONV_TAC INT_REDUCE_CONV;
+      MP_TAC(SPECL [`1171`; `&1:int`; `&p_521:int`; `&n rem &p_521:int`]
+        DIVSTEP_D_BOUND) THEN
+      CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
+      MATCH_MP_TAC DIVSTEP_F_ODD THEN REWRITE_TAC[p_521] THEN
+      CONV_TAC INT_REDUCE_CONV;
+      DISCH_TAC THEN MATCH_MP_TAC DIVSTEP_G_ZERO THEN
+      REWRITE_TAC[INT_OF_NUM_REM; INT_OF_NUM_EQ] THEN
+      ASM_REWRITE_TAC[GSYM DIVIDES_MOD]];
+    ALL_TAC] THEN
+  ABBREV_TAC `f1 = divstep_f 1201 t` THEN
+  ABBREV_TAC `d0 = divstep_d 1171 t` THEN
+  ABBREV_TAC `f0 = divstep_f 1171 t` THEN
+  ABBREV_TAC `g0 = divstep_g 1171 t` THEN
+
+  (*** The hand-over of the last batch to the GPR recovery ***)
+
+  ENSURES_INIT_TAC "s0" THEN
+  FIRST_X_ASSUM(STRIP_ASSUME_TAC o check (is_exists o concl)) THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (1--7) THEN
+  MP_TAC(SPECL [`30`; `d0:int`; `f0:int`; `g0:int`] HINV_HO_ASR) THEN
+  ASM_REWRITE_TAC[LE_REFL] THEN
+  DISCH_THEN(fun th -> HINV_GPR_NORM_TAC (CONJUNCTS th)) THEN
+  MP_TAC(SPECL [`30`; `d0:int`; `f0:int`; `g0:int`; `finv:num`; `gm:num`]
+     HINV_HO_STATE) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[LE_REFL]; ALL_TAC] THEN
+  CONV_TAC(LAND_CONV(TOP_DEPTH_CONV let_CONV)) THEN
+  DISCH_THEN(fun th -> match CONJUNCTS th with
+     [c1;c2;c3;c4;c5;c6;c7] ->
+       HINV_GPR_RULE_TAC(REWRITE_RULE [c6]) THEN
+       ASSUME_TAC c1
+   | _ -> failwith "HINV_HO_STATE") THEN
+  MP_TAC(SPECL [`30`; `d0:int`; `f0:int`; `g0:int`] HINV_SCALED_MAT) THEN
+  ASM_REWRITE_TAC[LE_REFL] THEN STRIP_TAC THEN
+  ABBREV_TAC `su = &2 pow (30 - 30) * divstep_mat 30 (d0,f0,g0)$1$1` THEN
+  ABBREV_TAC `sv = &2 pow (30 - 30) * divstep_mat 30 (d0,f0,g0)$1$2` THEN
+  ABBREV_TAC `fl = divstep_f 30 (d0,f0 rem &2 pow 30,g0 rem &2 pow 30)` THEN
+  ABBREV_TAC `tt = divstep_hw 30 (d0,f0,g0) * &2 pow 1 + sv * &gm` THEN
+
+  (*** Recovery of u and v, and the sign of f ***)
+
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (8--10) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE HINV_REC_RULES) THEN
+  HINV_GPR_RULE_TAC
+    (REWRITE_RULE [INT_ARITH `&1073741824:int = &2 pow 30`]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE [GSYM IWORD_INT_MUL; GSYM IWORD_INT_SUB]) THEN
+  SUBGOAL_THEN `abs(su:int) + abs(sv:int) <= &2 pow 30` ASSUME_TAC THENL
+   [MAP_EVERY EXPAND_TAC ["su"; "sv"] THEN
+    MP_TAC(SPECL [`30`; `(d0:int,f0:int,g0:int)`] DIVSTEP_MAT_ABS_BOUNDS) THEN
+    CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[INT_POW; INT_MUL_LID] THEN
+    SIMP_TAC[];
+    ALL_TAC] THEN
+  MP_TAC(SPECL [`su:int`; `sv:int`; `f0 rem &2 pow 30`; `g0 rem &2 pow 30`;
+                `fl:int`; `&finv:int`] HINV_RECOVER) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_INT_ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[INT_ARITH `&2 pow 30 * fl:int = fl * &2 pow 30`] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 (fun th -> HINV_GPR_RULE_TAC(REWRITE_RULE[th]))
+    ASSUME_TAC) THEN
+  HINV_GPR_RULE_TAC(REWRITE_RULE[HINV_SBFX29]) THEN
+  ABBREV_TAC `bsgn <=> bit 29 (iword tt:int64)` THEN
+  ARM_STEPS_TAC CORE_INV_P521_EXEC (11--17) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[HINV_ZX_ZX_32; HINV_ZX_MASK_32]) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[HINV_ZX_ZX_32]) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[HINV_CNEG_IWORD_32; HINV_CNEG_IWORD]) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[HINV_ZX_IWORD_64_32]) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[HINV_INSERT_JOIN]) THEN
+  SUBGOAL_THEN
+   `ival(iword(if bsgn then --su else su):int32) =
+    (if bsgn then --su else su) /\
+    ival(iword(if bsgn then --sv else sv):int32) =
+    (if bsgn then --sv else sv) /\
+    abs(if bsgn then --su else su) + abs(if bsgn then --sv else sv)
+    <= &2 pow 30 /\
+    (if bsgn then --su else su) * f0 + (if bsgn then --sv else sv) * g0 =
+    &2 pow 30 * (if bsgn then --f1 else f1) /\
+    (sv = &0 ==> (if bsgn then --sv else sv) = &0)`
+  STRIP_ASSUME_TAC THENL
+   [MP_TAC(ASSUME `(su:int) * f0 + sv * g0 = &2 pow 30 * f1`) THEN
+    MP_TAC(ASSUME `abs(su:int) + abs(sv:int) <= &2 pow 30`) THEN
+    POP_ASSUM_LIST(K ALL_TAC) THEN REPEAT STRIP_TAC THEN
+    TRY(MATCH_MP_TAC IVAL_IWORD) THEN
+    REWRITE_TAC[DIMINDEX_32] THEN CONV_TAC NUM_REDUCE_CONV THEN
+    COND_CASES_TAC THEN ASM_REWRITE_TAC[INT_ABS_NEG; INT_NEG_0] THEN
+    RULE_ASSUM_TAC(CONV_RULE INT_REDUCE_CONV) THEN
+    CONV_TAC INT_REDUCE_CONV THEN ASM_INT_ARITH_TAC;
+    ALL_TAC] THEN
+
+  (*** The last u-row update and the final reduction ***)
+
+  MP_TAC(SPECL [`iword(if bsgn then --su else su):int32`; `word 0:int32`;
+                `iword(if bsgn then --sv else sv):int32`; `word 0:int32`;
+                `q17:int128`; `q18:int128`; `q19:int128`; `q20:int128`;
+                `q21:int128`; `q22:int128`; `q23:int128`; `q24:int128`;
+                `q25:int128`; `&41 * &p_521:int`;
+                `pc:num`] HINV_FINAL_UV_P521) THEN
+  ANTS_TAC THENL
+   [ASM_REWRITE_TAC[] THEN CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN
+    REWRITE_TAC[p_521] THEN CONV_TAC INT_REDUCE_CONV;
+    ARM_BIGSTEP_TAC CORE_INV_P521_EXEC "s18"] THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[GSYM p_521]) THEN
+  RULE_ASSUM_TAC(fun th ->
+    if can (find_term (fun t -> t = `mu:int` || t = `mu':int`)) (concl th)
+    then REWRITE_RULE
+     [ASSUME `ival(iword(if bsgn then --su else su):int32) =
+              (if bsgn then --su else su)`;
+      ASSUME `ival(iword(if bsgn then --sv else sv):int32) =
+              (if bsgn then --sv else sv)`] th
+    else th) THEN
+  MAP_EVERY (fun (v,c) -> ABBREV_TAC(mk_eq(v,mk_comb(c,`s18:armstate`))))
+   [`uu17:int128`,`read Q17`; `uu18:int128`,`read Q18`;
+    `uu19:int128`,`read Q19`; `uu20:int128`,`read Q20`;
+    `uu21:int128`,`read Q21`; `uu22:int128`,`read Q22`;
+    `uu23:int128`,`read Q23`; `uu24:int128`,`read Q24`;
+    `uu25:int128`,`read Q25`] THEN
+  MP_TAC(SPECL [`z:int64`; `uu17:int128`; `uu18:int128`; `uu19:int128`;
+                `uu20:int128`; `uu21:int128`; `uu22:int128`; `uu23:int128`;
+                `uu24:int128`; `uu25:int128`; `pc:num`; `stackpointer:int64`]
+               HINV_FINAL_RED_P521) THEN
+  ANTS_TAC THENL
+   [ASM_REWRITE_TAC[NONOVERLAPPING_CLAUSES] THEN
+    MATCH_MP_TAC INT_LE_TRANS THEN
+    EXISTS_TAC `&41 * &p_521 + &p_521:int` THEN CONJ_TAC THENL
+     [MATCH_MP_TAC HINV_UV_BOUND THEN
+      MAP_EVERY EXISTS_TAC
+       [`hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0`;
+        `hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1`;
+        `if bsgn then --su else su:int`; `if bsgn then --sv else sv:int`;
+        `&1:int`; `mu:int`] THEN
+      ASM_REWRITE_TAC[INT_POS; INT_MUL_LID];
+      INT_ARITH_TAC];
+    REWRITE_TAC[SOME_FLAGS] THEN ARM_BIGSTEP_TAC CORE_INV_P521_EXEC "s19"] THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+
+  (*** The mathematics of the result ***)
+
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN
+  ABBREV_TAC `r = read (memory :> bytes (z,8 * 9)) s19` THEN
+  ABBREV_TAC
+    `uu = hinv_val 18 [uu17; uu18; uu19; uu20; uu21; uu22; uu23; uu24;
+                       uu25] 0` THEN
+  SUBGOAL_THEN `r < p_521` ASSUME_TAC THENL
+   [REWRITE_TAC[GSYM INT_OF_NUM_LT] THEN ASM_REWRITE_TAC[] THEN
+    MP_TAC(SPECL [`uu:int`; `&p_521:int`] INT_DIVISION) THEN
+    REWRITE_TAC[INT_OF_NUM_EQ; INT_ABS_NUM; p_521] THEN
+    CONV_TAC NUM_REDUCE_CONV THEN SIMP_TAC[];
+    ALL_TAC] THEN
+  COND_CASES_TAC THENL
+   [REWRITE_TAC[GSYM INT_OF_NUM_EQ] THEN ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[INT_REM_EQ_0] THEN
+    SUBGOAL_THEN `(sv:int) = &0` ASSUME_TAC THENL
+     [FIRST_ASSUM(SUBST1_TAC o SYM o check ((=)
+        `&2 pow (30 - 30) * divstep_mat 30 (d0,f0,g0)$1$2 = sv` o concl)) THEN
+      SUBGOAL_THEN `divstep_mat 30 (d0,f0,g0)$1$2 = &0` SUBST1_TAC THENL
+       [MATCH_MP_TAC DIVSTEP_MAT_DIAGONAL_1 THEN
+        FIRST_X_ASSUM(MATCH_MP_TAC o check (fun th -> is_imp(concl th) &&
+          rand(concl th) = `(g0:int) = &0`)) THEN
+        ASM_REWRITE_TAC[];
+        REWRITE_TAC[INT_MUL_RZERO]];
+      ALL_TAC] THEN
+    MATCH_MP_TAC HINV_UV_DIVIDES THEN
+    MAP_EVERY EXISTS_TAC
+     [`hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0`;
+      `hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1`;
+      `if bsgn then --su else su:int`; `&1:int`; `mu:int`] THEN
+    REWRITE_TAC[HINV_COPRIME2_P521; INT_MUL_LID] THEN
+    CONJ_TAC THENL
+     [FIRST_ASSUM(MATCH_MP_TAC o check (fun th -> is_imp(concl th) &&
+        rand(concl th) =
+          `&p_521 divides hinv_val 18
+           [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0`)) THEN
+      FIRST_ASSUM ACCEPT_TAC;
+      SUBGOAL_THEN `(if bsgn then --sv else sv:int) = &0` ASSUME_TAC THENL
+       [FIRST_X_ASSUM(MATCH_MP_TAC o check (fun th -> is_imp(concl th) &&
+          lhand(concl th) = `(sv:int) = &0`)) THEN ASM_REWRITE_TAC[];
+        FIRST_X_ASSUM(MP_TAC o check (fun th -> is_eq(concl th) &&
+          lhand(concl th) = `&2 pow 30 * uu:int`)) THEN
+        ASM_REWRITE_TAC[]]];
+    ALL_TAC] THEN
+  MATCH_MP_TAC HINV_RESULT_FROM_CONG THEN ASM_REWRITE_TAC[PRIME_P521] THEN
+  SUBGOAL_THEN `coprime(p_521,n)` ASSUME_TAC THENL
+   [MP_TAC(ASSUME `~(p_521 divides n)`) THEN
+    SIMP_TAC[PRIME_COPRIME_EQ; PRIME_P521]; ALL_TAC] THEN
+  MP_TAC(SPECL [`&p_521:int`; `&n rem &p_521:int`; `521`; `1201`]
+        IDIVSTEP_ENDTOEND_BITS_SIMPLE) THEN
+  ANTS_TAC THENL
+   [CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[p_521] THEN INT_ARITH_TAC;
+    ASM_REWRITE_TAC[] THEN STRIP_TAC] THEN
+  SUBGOAL_THEN `gcd(&p_521,&n rem &p_521) = &1` SUBST_ALL_TAC THENL
+   [REWRITE_TAC[GSYM INT_COPRIME_GCD; INT_COPRIME_RREM] THEN
+    MP_TAC(ASSUME `coprime(p_521,n)`) THEN SIMP_TAC[GSYM num_coprime];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `(if bsgn then --f1 else f1:int) = &1` ASSUME_TAC THENL
+   [MP_TAC(SPECL [`tt:int`; `f1:int`] HINV_SIGN29) THEN
+    ANTS_TAC THENL
+     [CONJ_TAC THENL
+       [FIRST_ASSUM(MP_TAC o check (fun th -> concl th =
+          `tt rem &2 pow 30 + &1 = divstep_f 30 (d0,f0,g0) rem &2 pow 30`)) THEN
+        REWRITE_TAC[ASSUME `divstep_f 30 (d0,f0,g0) = f1`];
+        FIRST_ASSUM ACCEPT_TAC];
+      ALL_TAC] THEN
+    REWRITE_TAC[ASSUME `bit 29 (iword tt:int64) <=> bsgn`] THEN
+    MP_TAC(ASSUME `abs(f1:int) = &1`) THEN POP_ASSUM_LIST(K ALL_TAC) THEN
+    BOOL_CASES_TAC `bsgn:bool` THEN REWRITE_TAC[] THEN INT_ARITH_TAC;
+    ALL_TAC] THEN
+  MP_TAC(SPECL [`&p_521:int`; `&v0:int`; `&n:int`; `f0:int`; `g0:int`; `&1:int`;
+                `hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 0`;
+                `hinv_val 18 [q17;q18;q19;q20;q21;q22;q23;q24;q25] 1`;
+                `uu:int`; `if bsgn then --su else su:int`;
+                `if bsgn then --sv else sv:int`; `30`;
+                `mu:int`] HINV_UV_CONG) THEN
+  ASM_REWRITE_TAC[HINV_COPRIME2_P521; LE_REFL; INT_MUL_RID;
+                  ARITH_RULE `30 - 30 = 0`; INT_POW; INT_MUL_LID] THEN
+  DISCH_TAC THEN
+  REWRITE_TAC[num_congruent; GSYM INT_OF_NUM_CLAUSES] THEN
+  ASM_REWRITE_TAC[] THEN
+  MP_TAC(SPECL [`uu:int`; `&p_521:int`] INT_REM_MOD_SELF) THEN
+  UNDISCH_TAC `(&v0 == &n * uu:int) (mod &p_521)` THEN
+  SPEC_TAC(`uu rem &p_521`,`w:int`) THEN SPEC_TAC(`&p_521:int`,`q:int`) THEN
+  CONV_TAC INTEGER_RULE);;
+
+(* ------------------------------------------------------------------------- *)
+(* The full correctness theorems.                                            *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_INIT_P521_B =
+  CONV_RULE(ONCE_DEPTH_CONV let_CONV) (BETA_RULE HINV_INIT_P521);;
+
+let HINV_LOOP_P521_B =
+  CONV_RULE(ONCE_DEPTH_CONV let_CONV) (BETA_RULE HINV_LOOP_P521);;
+
+let HINV_FINAL_P521_B =
+  CONV_RULE(ONCE_DEPTH_CONV let_CONV) (BETA_RULE HINV_FINAL_P521);;
+
+let hinv_core_iv =
+  let iv = subst [`1`,`v0:num`] hinv_inv_p521 in
+  let gvs,bod = strip_abs iv in
+  list_mk_abs(gvs,mk_conj(bod,`read ZF s <=> i = 40`));;
+
+let hinv_core_goal =
+ `!z x n pc stackpointer.
         aligned 16 stackpointer /\
-        ALL (nonoverlapping (stackpointer,288))
-            [(word pc,0x1590); (z,8 * 9); (x,8 * 9)] /\
-        nonoverlapping (word pc,0x1590) (z,8 * 9)
+        ALL (nonoverlapping (stackpointer,144))
+            [(word pc,3496); (z,8 * 9); (x,8 * 9)] /\
+        nonoverlapping (word pc,3496) (z,8 * 9)
         ==> ensures arm
              (\s. aligned_bytes_loaded s (word pc)
                    (TRIM_LIST (12,16) bignum_inv_p521_mc) /\
@@ -2359,1397 +2652,100 @@ let CORE_INV_P521_CORRECT = time prove
                   read SP s = stackpointer /\
                   C_ARGUMENTS [z; x] s /\
                   bignum_from_memory (x,9) s = n)
-             (\s. read PC s = word (pc + 0x1590) /\
+             (\s. read PC s = word (pc + 3496) /\
                   bignum_from_memory(z,9) s =
                   (if p_521 divides n then 0 else inverse_mod p_521 n))
           (MAYCHANGE [PC; X0; X1; X2; X3; X4; X5; X6; X7; X8; X9;
                       X10; X11; X12; X13; X14; X15; X16; X17;
                       X19; X20; X21; X22] ,,
            MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+           MAYCHANGE [Q0; Q1; Q2; Q3; Q4; Q5; Q6; Q7; Q16; Q17; Q18; Q19;
+                      Q20; Q21; Q22; Q23; Q24; Q25; Q26; Q27; Q28; Q29] ,,
            MAYCHANGE [memory :> bytes(z,8 * 9);
-                      memory :> bytes(stackpointer,288)])`,
+                      memory :> bytes(stackpointer,144)])`;;
+
+let CORE_INV_P521_CORRECT = time prove
+ (hinv_core_goal,
   MAP_EVERY X_GEN_TAC
    [`z:int64`; `x:int64`; `n:num`; `pc:num`; `stackpointer:int64`] THEN
   REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN
-  REWRITE_TAC[C_ARGUMENTS; C_RETURN; SOME_FLAGS] THEN
+  REWRITE_TAC[C_ARGUMENTS; SOME_FLAGS] THEN
   DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
-
-  (*** Abbreviate the starting tuple for divstep ***)
-
-  ABBREV_TAC `t:int#int#int = (&1,&p_521,&n rem &p_521)` THEN
-
-  (*** Set up the main loop invariant ***)
-
-  ENSURES_WHILE_UP_TAC `20` `pc + 0x920` `pc + 0x920`
-   `\i s.
-      read SP s = stackpointer /\
-      read X20 s = z /\
-      read X21 s = word(21 - i) /\
-      read X22 s = iword(divstep_d (59 * i) t) /\
-      (&(read (memory :> bytes(stackpointer,8 * 9)) s) ==
-       divstep_f (59 * i) t) (mod (&2 pow 576)) /\
-      (&(read (memory :> bytes(word_add stackpointer (word 72),8 * 9)) s) ==
-       divstep_g (59 * i) t) (mod (&2 pow 576)) /\
-      read (memory :> bytes(word_add stackpointer (word 144),8 * 9)) s <
-      2 * p_521 /\
-      read (memory :> bytes(word_add stackpointer (word 216),8 * 9)) s <
-      2 * p_521 /\
-      (divstep_f (59 * i) t ==
-       &n * &2 pow (59 * (21 - i)) *
-       &(read (memory :> bytes(word_add stackpointer (word 144),8 * 9)) s))
-      (mod (&p_521)) /\
-      (divstep_g (59 * i) t ==
-       &n * &2 pow (59 * (21 - i)) *
-       &(read (memory :> bytes(word_add stackpointer (word 216),8 * 9)) s))
-      (mod (&p_521)) /\
-     (p_521 divides n
-      ==> read (memory :> bytes(word_add stackpointer (word 144),8 * 9)) s = 0)`
-  THEN REPEAT CONJ_TAC THENL
+  ENSURES_WHILE_PUP_TAC `40` `pc + 0x248` `pc + 0xa28` hinv_core_iv THEN
+  REPEAT CONJ_TAC THENL
    [ARITH_TAC;
 
-    (*** Initial holding of the invariant ***)
-    (*** Latter part is more or less a copy of bignum_mod_p521_9 proof ***)
+    (*** Initialization: reduction, packing and the first batch ***)
 
-    BIGNUM_TERMRANGE_TAC `9` `n:num` THEN
+    CONV_TAC(ONCE_DEPTH_CONV let_CONV) THEN
     REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN ENSURES_INIT_TAC "s0" THEN
-    BIGNUM_LDIGITIZE_TAC "n_" `read (memory :> bytes (x,8 * 9)) s0` THEN
-    ARM_ACCSTEPS_TAC CORE_INV_P521_EXEC
-     [13;14;17;20;23;25;26;27;28;29;30;31;32;33;34] (1--54) THEN
-    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-    REWRITE_TAC[MULT_CLAUSES; SUB_0] THEN EXPAND_TAC "t" THEN
-    REWRITE_TAC[DIVSTEP_D; DIVSTEP_F; DIVSTEP_G; GSYM WORD_IWORD] THEN
-    CONV_TAC(ONCE_DEPTH_CONV BIGNUM_LEXPAND_CONV) THEN ASM_REWRITE_TAC[] THEN
-    DISCARD_STATE_TAC "s54" THEN CONV_TAC NUM_REDUCE_CONV THEN
-    REWRITE_TAC[bignum_of_wordlist; GSYM INT_OF_NUM_CLAUSES; p_521;
-                GSYM INT_REM_EQ] THEN
-    CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN
-    ONCE_REWRITE_TAC[GSYM INT_MUL_REM] THEN
-    CONV_TAC INT_REDUCE_CONV THEN
-    REWRITE_TAC[INT_REM_REM; INT_MUL_RID; GSYM p_521] THEN
-    AP_THM_TAC THEN AP_TERM_TAC THEN
-    REWRITE_TAC[INT_OF_NUM_CLAUSES; INT_OF_NUM_REM] THEN
-    SUBGOAL_THEN `n MOD p_521 = (n DIV 2 EXP 521 + n MOD 2 EXP 521) MOD p_521`
-    SUBST1_TAC THENL
-     [GEN_REWRITE_TAC (LAND_CONV o LAND_CONV)
-       [ARITH_RULE `n = 2 EXP 521 * n DIV 2 EXP 521 + n MOD 2 EXP 521`] THEN
-      REWRITE_TAC[GSYM CONG] THEN MATCH_MP_TAC(NUMBER_RULE
-       `(e == 1) (mod p) ==> (e * h + l == h + l) (mod p)`) THEN
-      REWRITE_TAC[p_521; CONG] THEN ARITH_TAC;
-      ALL_TAC] THEN
-    SUBGOAL_THEN `n DIV 2 EXP 521 < 2 EXP 55 /\ n MOD 2 EXP 521 < 2 EXP 521`
-    STRIP_ASSUME_TAC THENL
-     [REWRITE_TAC[MOD_LT_EQ; EXP_EQ_0; ARITH_EQ; ARITH_RULE
-       `n DIV 2 EXP 521 < 2 EXP 55 <=> n < 2 EXP (64 * 9)`] THEN
-      EXPAND_TAC "n" THEN MATCH_MP_TAC BIGNUM_OF_WORDLIST_BOUND THEN
-      REWRITE_TAC[LENGTH] THEN ARITH_TAC;
-      ALL_TAC] THEN
-    ABBREV_TAC
-      `l = bignum_of_wordlist[n_0; n_1; n_2; n_3; n_4; n_5; n_6; n_7;
-                              word_and n_8 (word 511)]` THEN
-    ABBREV_TAC `h:int64 = word_ushr n_8 9` THEN
-    SUBGOAL_THEN
-     `n DIV 2 EXP 521 = val(h:int64) /\ n MOD 2 EXP 521 = l`
-    (CONJUNCTS_THEN SUBST_ALL_TAC) THENL
-     [MAP_EVERY EXPAND_TAC ["n"; "h"; "l"] THEN CONJ_TAC THENL
-       [CONV_TAC(ONCE_DEPTH_CONV BIGNUM_OF_WORDLIST_DIV_CONV) THEN
-        REWRITE_TAC[SYM(NUM_REDUCE_CONV `2 EXP 9 - 1`)] THEN
-        REWRITE_TAC[VAL_WORD_USHR; VAL_WORD_AND_MASK_WORD];
-        REWRITE_TAC[BIGNUM_OF_WORDLIST_SPLIT_RULE(8,1)] THEN
-        REWRITE_TAC[ARITH_RULE `2 EXP 521 = 2 EXP 512 * 2 EXP 9`] THEN
-        REWRITE_TAC[SYM(NUM_REDUCE_CONV `64 * 8`)] THEN
-        SIMP_TAC[LENGTH; ARITH_LT; ARITH_LE; MOD_MULT_MOD;
-                 ARITH_SUC; BIGNUM_OF_WORDLIST_BOUND; MOD_LT; DIV_LT;
-                 MOD_MULT_ADD; DIV_MULT_ADD; EXP_EQ_0; ARITH_EQ] THEN
-        REWRITE_TAC[BIGNUM_OF_WORDLIST_SING; ADD_CLAUSES] THEN
-        REWRITE_TAC[SYM(NUM_REDUCE_CONV `2 EXP 9 - 1`)] THEN
-        REWRITE_TAC[VAL_WORD_AND_MASK_WORD; ADD_CLAUSES] THEN ARITH_TAC];
-      ALL_TAC] THEN
-    SUBGOAL_THEN `carry_s25 <=> p_521 <= val(h:int64) + l` SUBST_ALL_TAC THENL
-     [TRANS_TAC EQ_TRANS
-       `2 EXP 329 <=
-        bignum_of_wordlist [n_0; n_1; word_and n_2 n_3; word_and n_4 n_5;
-                            word_and n_6 n_7; word_and n_8 (word 511)] +
-        val(h:int64) + 1` THEN
-      CONJ_TAC THENL
-       [MATCH_MP_TAC FLAG_FROM_CARRY_LE THEN EXISTS_TAC `384` THEN
-        REWRITE_TAC[bignum_of_wordlist; GSYM REAL_OF_NUM_CLAUSES] THEN
-        ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ o DECARRY_RULE) THEN
-        SUBGOAL_THEN
-         `&(val(word_or n_8 (word 18446744073709551104):int64)):real =
-           &2 pow 9 * (&2 pow 55 - &1) + &(val(word_and n_8 (word 511)))`
-        SUBST1_TAC THENL
-         [ONCE_REWRITE_TAC[WORD_BITWISE_RULE
-           `word_or a b = word_or b (word_and a (word_not b))`] THEN
-          SIMP_TAC[VAL_WORD_OR_DISJOINT; WORD_BITWISE_RULE
-           `word_and x (word_and y (word_not x)) = word 0`] THEN
-          CONV_TAC WORD_REDUCE_CONV THEN CONV_TAC REAL_RAT_REDUCE_CONV THEN
-          REWRITE_TAC[REAL_OF_NUM_ADD];
-          DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN BOUNDER_TAC[]];
-        EXPAND_TAC "l"] THEN
-      REWRITE_TAC[bignum_of_wordlist] THEN
-      REWRITE_TAC[SYM(NUM_REDUCE_CONV `2 EXP 9 - 1`)] THEN
-      REWRITE_TAC[VAL_WORD_AND_MASK_WORD] THEN
-      MP_TAC(ARITH_RULE `val(n_8:int64) MOD 2 EXP 9 < 2 EXP 9`) THEN
-      SPEC_TAC(`val(n_8:int64) MOD 2 EXP 9`,`n8:num`) THEN GEN_TAC THEN
-      UNDISCH_TAC `val(h:int64) < 2 EXP 55` THEN
-      POP_ASSUM_LIST(K ALL_TAC) THEN
-      MP_TAC(ISPECL [`n_2:int64`; `n_3:int64`] VAL_WORD_AND_EQ_MAX) THEN
-      MP_TAC(ISPECL [`n_4:int64`; `n_5:int64`] VAL_WORD_AND_EQ_MAX) THEN
-      MP_TAC(ISPECL [`n_6:int64`; `n_7:int64`] VAL_WORD_AND_EQ_MAX) THEN
-      REWRITE_TAC[TAUT
-       `(p <=> q /\ r) <=> ~p /\ (~q \/ ~r) \/ p /\ q /\ r`] THEN
-      SIMP_TAC[VAL_BOUND; ARITH_RULE
-       `n < e ==> (~(n = e - 1) <=> n < e - 1)`] THEN
-      MAP_EVERY (MP_TAC o C SPEC VAL_BOUND_64)
-       [`n_0:int64`; `n_1:int64`; `n_2:int64`; `n_3:int64`;
-        `n_4:int64`; `n_5:int64`; `n_6:int64`; `n_7:int64`;
-        `word_and n_2 n_3:int64`;
-        `word_and n_4 n_5:int64`;
-        `word_and n_6 n_7:int64`] THEN
-      REWRITE_TAC[DIMINDEX_64; p_521] THEN
-      REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
-      TRY ASM_ARITH_TAC THEN
-      FIRST_X_ASSUM(DISJ_CASES_THEN2 SUBST1_TAC ASSUME_TAC o MATCH_MP
-       (ARITH_RULE `n < 2 EXP 9 ==> n = 2 EXP 9 - 1 \/ n < 2 EXP 9 - 1`)) THEN
-      ASM_ARITH_TAC;
-      ALL_TAC] THEN
-    CONV_TAC SYM_CONV THEN ASM_REWRITE_TAC[] THEN
-    MATCH_MP_TAC EQUAL_FROM_CONGRUENT_MOD_MOD THEN
-    MAP_EVERY EXISTS_TAC
-     [`521`;
-      `if val(h:int64) + l < p_521
-       then &(val(h:int64) + l) else &(val(h:int64) + l) - &p_521`] THEN
-    REPEAT CONJ_TAC THENL
-     [BOUNDER_TAC[];
-      REWRITE_TAC[p_521] THEN ARITH_TAC;
-      REWRITE_TAC[p_521] THEN ARITH_TAC;
-      ALL_TAC;
-      W(MP_TAC o PART_MATCH (lhand o rand) MOD_CASES o rand o lhand o snd) THEN
-      ANTS_TAC THENL
-       [MAP_EVERY UNDISCH_TAC [`l < 2 EXP 521`; `val(h:int64) < 2 EXP 55`] THEN
-        REWRITE_TAC[p_521] THEN ARITH_TAC;
-        DISCH_THEN SUBST1_TAC] THEN
-      ONCE_REWRITE_TAC[COND_RAND] THEN
-      SIMP_TAC[GSYM NOT_LE; COND_SWAP; GSYM REAL_OF_NUM_SUB; COND_ID]] THEN
-    ABBREV_TAC `bb <=> val(h:int64) + l < p_521` THEN
-    EXPAND_TAC "l" THEN
-    REWRITE_TAC[SYM(NUM_REDUCE_CONV `2 EXP 9 - 1`)] THEN EXPAND_TAC "n" THEN
-    REWRITE_TAC[VAL_WORD_AND_MASK_WORD; bignum_of_wordlist] THEN
-    REWRITE_TAC[GSYM REAL_OF_NUM_CLAUSES] THEN
-    CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[REAL_OF_NUM_MOD; p_521] THEN
-    ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o DESUM_RULE) THEN
-    ASM_REWRITE_TAC[GSYM NOT_LT] THEN
-    COND_CASES_TAC THEN ASM_REWRITE_TAC[BITVAL_CLAUSES] THEN
-    DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN REAL_INTEGER_TAC;
+    MP_TAC(REWRITE_RULE[C_ARGUMENTS]
+     (SPECL [`z:int64`; `x:int64`; `n:num`; `pc:num`; `stackpointer:int64`]
+            HINV_INIT_P521_B)) THEN
+    ANTS_TAC THENL
+     [ASM_REWRITE_TAC[] THEN NONOVERLAPPING_TAC;
+      REWRITE_TAC[SOME_FLAGS] THEN ARM_BIGSTEP_TAC CORE_INV_P521_EXEC "s1"] THEN
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[];
 
-    (*** Main invariant proof ***)
+    (*** The loop body ***)
 
     X_GEN_TAC `i:num` THEN STRIP_TAC THEN
-    GHOST_INTRO_TAC `f:num` `read (memory :> bytes (stackpointer,8 * 9))` THEN
-    GHOST_INTRO_TAC `g:num`
-     `read (memory :> bytes (word_add stackpointer (word 72),8 * 9))` THEN
-    GHOST_INTRO_TAC `u:num`
-     `read (memory :> bytes (word_add stackpointer (word 144),8 * 9))` THEN
-    GHOST_INTRO_TAC `v:num`
-     `read (memory :> bytes (word_add stackpointer (word 216),8 * 9))` THEN
-    REWRITE_TAC[GSYM BIGNUM_FROM_MEMORY_BYTES] THEN
-    MAP_EVERY (BIGNUM_TERMRANGE_TAC `9`) [`f:num`; `g:num`] THEN
-    REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN ENSURES_INIT_TAC "s0" THEN
-    BIGNUM_LDIGITIZE_TAC "f_"
-     `read (memory :> bytes(stackpointer,8 * 9)) s0` THEN
-    BIGNUM_LDIGITIZE_TAC "g_"
-     `read (memory :> bytes(word_add stackpointer (word 72),8 * 9)) s0` THEN
-    BIGNUM_LDIGITIZE_TAC "u_"
-     `read (memory :> bytes(word_add stackpointer (word 144),8 * 9)) s0` THEN
-    BIGNUM_LDIGITIZE_TAC "v_"
-     `read (memory :> bytes(word_add stackpointer (word 216),8 * 9)) s0` THEN
-
-    ARM_STEPS_TAC CORE_INV_P521_EXEC (1--3) THEN
-    MP_TAC(SPECL
-     [`iword (divstep_d (59 * i) t):int64`;
-      `f_0:int64`; `g_0:int64`; `pc:num`]
-     LOCAL_WORD_DIVSTEP59_CORRECT) THEN
-    REWRITE_TAC[SOME_FLAGS] THEN
-    ARM_BIGSTEP_TAC CORE_INV_P521_EXEC "s4" THEN
-    FIRST_X_ASSUM(MP_TAC o check (is_imp o concl)) THEN
-
-    SUBGOAL_THEN `abs(divstep_d (59 * i) t) < &2 pow 62` ASSUME_TAC THENL
-     [EXPAND_TAC "t" THEN W(MP_TAC o
-       PART_MATCH (lhand o rand o lhand) DIVSTEP_D_BOUND o lhand o snd) THEN
-      MATCH_MP_TAC(INT_ARITH
-       `e:int < &59 * &20
-        ==> abs(x - abs(&1)) <= &2 * e ==> x < &2 pow 62`) THEN
-      REWRITE_TAC[INT_OF_NUM_CLAUSES] THEN ASM BOUNDER_TAC[];
-      ALL_TAC] THEN
-    SUBGOAL_THEN
-     `ival(iword(divstep_d (59 * i) t):int64) = divstep_d (59 * i) t`
-    SUBST1_TAC THENL
-     [MATCH_MP_TAC IVAL_IWORD THEN REWRITE_TAC[DIMINDEX_64] THEN
-      CONV_TAC NUM_REDUCE_CONV THEN
-      POP_ASSUM MP_TAC THEN INT_ARITH_TAC;
-      ASM_REWRITE_TAC[]] THEN
-
+    CONV_TAC(ONCE_DEPTH_CONV let_CONV) THEN
+    ENSURES_INIT_TAC "s0" THEN
+    MP_TAC(SPECL [`i:num`; `n:num`; `1`; `z:int64`; `pc:num`;
+                  `stackpointer:int64`] HINV_LOOP_P521_B) THEN
     ANTS_TAC THENL
-     [EXPAND_TAC "t" THEN REWRITE_TAC[DIVSTEP_D_PARITY] THEN
-      CONV_TAC INT_REDUCE_CONV THEN
-      TRANS_TAC EQ_TRANS `divstep_f (59 * i) t rem &2` THEN
-      EXPAND_TAC "t" THEN CONJ_TAC THENL
-       [ASM_REWRITE_TAC[INT_REM_EQ];
-        MATCH_MP_TAC DIVSTEP_F_ODD THEN REWRITE_TAC[p_521] THEN
-        CONV_TAC INT_REDUCE_CONV] THEN
-      FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-       `(z:int == y) (mod q)
-        ==> !r. (p divides q /\ p divides r) /\ (z == x) (mod r)
-                ==> (x == y) (mod p)`)) THEN
-      EXISTS_TAC `(&2:int) pow 64` THEN REWRITE_TAC[GSYM INT_REM_EQ_0] THEN
-      CONJ_TAC THENL [CONV_TAC INT_REDUCE_CONV; ALL_TAC] THEN
-      EXPAND_TAC "f" THEN REWRITE_TAC[GSYM INT_REM_EQ] THEN
-      REWRITE_TAC[INT_OF_NUM_CLAUSES; INT_OF_NUM_REM] THEN
-      REWRITE_TAC[BIGNUM_OF_WORDLIST_MOD] THEN
-      REWRITE_TAC[GSYM DIMINDEX_64; GSYM INT_OF_NUM_POW] THEN
-      REWRITE_TAC[REWRITE_RULE[GSYM INT_REM_EQ] IVAL_VAL_CONG] THEN
-      REWRITE_TAC[DIMINDEX_64; INT_OF_NUM_CLAUSES; INT_OF_NUM_REM] THEN
-      SIMP_TAC[VAL_BOUND_64; MOD_LT];
-      ALL_TAC] THEN
+     [ASM_REWRITE_TAC[] THEN NONOVERLAPPING_TAC;
+      REWRITE_TAC[SOME_FLAGS] THEN ARM_BIGSTEP_TAC CORE_INV_P521_EXEC "s1"] THEN
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[];
 
-    SUBGOAL_THEN
-     `divstep_d 59 (divstep_d (59 * i) t,ival(f_0:int64),ival(g_0:int64)) =
-      divstep_d (59 * (i + 1)) t`
-    SUBST1_TAC THENL
-     [REWRITE_TAC[ARITH_RULE `59 * (i + 1) = 59 + 59 * i`] THEN
-      REWRITE_TAC[DIVSTEP_DFG_ADD] THEN
-      MATCH_MP_TAC DIVSTEP_D_CONGRUENCE THEN CONJ_TAC THEN
-      FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-       `(z:int == y) (mod q)
-        ==> !r. (p divides q /\ p divides r) /\ (z == x) (mod r)
-                ==> (x == y) (mod p)`)) THEN
-      EXISTS_TAC `(&2:int) pow 64` THEN REWRITE_TAC[GSYM INT_REM_EQ_0] THEN
-      (CONJ_TAC THENL [CONV_TAC INT_REDUCE_CONV; ALL_TAC]) THEN
-      MAP_EVERY EXPAND_TAC ["f"; "g"] THEN REWRITE_TAC[GSYM INT_REM_EQ] THEN
-      REWRITE_TAC[INT_OF_NUM_CLAUSES; INT_OF_NUM_REM] THEN
-      REWRITE_TAC[BIGNUM_OF_WORDLIST_MOD] THEN
-      REWRITE_TAC[GSYM DIMINDEX_64; GSYM INT_OF_NUM_POW] THEN
-      REWRITE_TAC[REWRITE_RULE[GSYM INT_REM_EQ] IVAL_VAL_CONG] THEN
-      REWRITE_TAC[DIMINDEX_64; INT_OF_NUM_CLAUSES; INT_OF_NUM_REM] THEN
-      SIMP_TAC[VAL_BOUND_64; MOD_LT];
-      ALL_TAC] THEN
+    (*** The back edge ***)
 
-    CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV let_CONV)) THEN
-    MAP_EVERY ABBREV_TAC
-     [`mm = divstep_mat 59
-             (divstep_d (59 * i) t,ival(f_0:int64),ival(g_0:int64))`;
-      `m00 = (mm:int^2^2)$1$1`;
-      `m01 = (mm:int^2^2)$1$2`;
-      `m10 = (mm:int^2^2)$2$1`;
-      `m11 = (mm:int^2^2)$2$2`] THEN
-    STRIP_TAC THEN
+    X_GEN_TAC `i:num` THEN STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
+    CONV_TAC(ONCE_DEPTH_CONV let_CONV) THEN
+    ENSURES_INIT_TAC "s0" THEN ARM_STEPS_TAC CORE_INV_P521_EXEC [1] THEN
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[];
 
-    (*** The trivial fact that we loop back ***)
+    (*** Loop exit and the final phase ***)
 
-    ARM_STEPS_TAC CORE_INV_P521_EXEC (5--7) THEN
-    SUBGOAL_THEN
-     `word_sub (word (21 - i)) (word 1):int64 = word(21 - (i + 1))`
-    SUBST_ALL_TAC THENL
-     [REWRITE_TAC[ARITH_RULE `21 - (i + 1) = (21 - i) - 1`] THEN
-      GEN_REWRITE_TAC RAND_CONV [WORD_SUB] THEN
-      ASM_SIMP_TAC[ARITH_RULE `i < 20 ==> 1 <= 21 - i`];
-      ALL_TAC] THEN
-    SUBGOAL_THEN `~(val(word(21 - (i + 1)):int64) = 0)`
-     (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]))
-    THENL
-     [VAL_INT64_TAC `21 - (i + 1)` THEN ASM_REWRITE_TAC[] THEN
-      UNDISCH_TAC `i < 20` THEN ARITH_TAC;
-      ALL_TAC] THEN
-
-    (*** Sign-magnitude breakdown of matrix entries ***)
-
-    ARM_STEPS_TAC CORE_INV_P521_EXEC (8--19) THEN
-    RULE_ASSUM_TAC(REWRITE_RULE[WORD_SUB_0; COND_SWAP]) THEN
-    RULE_ASSUM_TAC(REWRITE_RULE[WORD_UNMASK_64]) THEN
-    SUBGOAL_THEN
-     `abs(m00:int) <= &2 pow 59 /\
-      abs(m01:int) <= &2 pow 59 /\
-      abs(m10:int) <= &2 pow 59 /\
-      abs(m11:int) <= &2 pow 59`
-    STRIP_ASSUME_TAC THENL
-     [MAP_EVERY EXPAND_TAC ["m00"; "m01"; "m10"; "m11"; "mm"] THEN
-      SIMP_TAC[INT_ABS_BOUNDS; DIVSTEP_MAT_BOUNDS; INT_LT_IMP_LE];
-      ALL_TAC] THEN
-    SUBGOAL_THEN
-     `ival(iword m00:int64) = m00 /\
-      ival(iword m01:int64) = m01 /\
-      ival(iword m10:int64) = m10 /\
-      ival(iword m11:int64) = m11`
-    (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]) THEN STRIP_ASSUME_TAC th)
-    THENL
-     [REPEAT CONJ_TAC THEN MATCH_MP_TAC IVAL_IWORD THEN
-      REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-      ASM_SIMP_TAC[INT_ARITH
-       `abs(m:int) <= &2 pow 59 ==> --(&2 pow 63) <= m /\ m < &2 pow 63`];
-      ALL_TAC] THEN
-    RULE_ASSUM_TAC(REWRITE_RULE[IWORD_CASES_ABS]) THEN
-    SUBGOAL_THEN
-     `val(iword(abs m00):int64) <= 2 EXP 59 /\
-      val(iword(abs m01):int64) <= 2 EXP 59 /\
-      val(iword(abs m10):int64) <= 2 EXP 59 /\
-      val(iword(abs m11):int64) <= 2 EXP 59`
-    (STRIP_ASSUME_TAC o CONV_RULE NUM_REDUCE_CONV) THENL
-     [REWRITE_TAC[iword] THEN REPEAT CONJ_TAC THEN
-      MATCH_MP_TAC VAL_WORD_LE THEN
-      SIMP_TAC[GSYM INT_OF_NUM_CLAUSES; INT_OF_NUM_OF_INT; INT_ABS_POS;
-               INT_REM_POS_EQ] THEN
-      REWRITE_TAC[DIMINDEX_64] THEN MATCH_MP_TAC INT_REM_LE THEN
-      ASM_REWRITE_TAC[INT_ABS_POS];
-      ALL_TAC] THEN
-
-    SUBGOAL_THEN
-     `abs(real_of_int m00) = &(val(iword(abs m00):int64)) /\
-      abs(real_of_int m01) = &(val(iword(abs m01):int64)) /\
-      abs(real_of_int m10) = &(val(iword(abs m10):int64)) /\
-      abs(real_of_int m11) = &(val(iword(abs m11):int64))`
-    STRIP_ASSUME_TAC THENL
-    [REWRITE_TAC[REAL_OF_INT_CLAUSES] THEN REPEAT CONJ_TAC THEN
-     CONV_TAC SYM_CONV THEN MATCH_MP_TAC INT_VAL_IWORD THEN
-     REWRITE_TAC[INT_ABS_POS; DIMINDEX_64] THEN
-     ASM_SIMP_TAC[INT_ARITH `x:int <= &2 pow 59 ==> x < &2 pow 64`];
-     ALL_TAC] THEN
-
-    (*** Starting offset, common to both accumulations ***)
-
-    ARM_ACCSTEPS_TAC CORE_INV_P521_EXEC [22;25] (20--25) THEN
-
-    (*** Accumulation of new f and g (then keep 2 accumulations above) ***)
-
-    ARM_ACCSTEPS_TAC CORE_INV_P521_EXEC
-     [28;30;31;34;36;37;39;41;42;44;46;47;50;52;53;56;58;59;63;
-      65;66;68;70;71;76;78;79;82;84;85;89;91;92;94;96;97;102;
-      104;105;108;110;111;115;117;118;120;122;123;128;130;131;134;
-      136;137;141;143;144;146;148;149;154;156;157;160;162;163;167;
-      169;170;172;174;175;180;182;183;186;188;189;193;195;196;198;
-      200;201;206;208;209;212;214;215;219;221;222;224;226;227;235;
-      237;238;243;244;246;247;256;258;259;263;264;266;267]
-     (26--271) THEN
-    MAP_EVERY ABBREV_TAC
-     [`fup = bignum_of_wordlist
-        [sum_s36;sum_s58;sum_s84;sum_s110;sum_s136;
-         sum_s162;sum_s188;sum_s214;sum_s246;sum_s247]`;
-      `gup = bignum_of_wordlist
-        [sum_s46;sum_s70;sum_s96;sum_s122;sum_s148;
-         sum_s174;sum_s200;sum_s226;sum_s266;sum_s267]`] THEN
-    SUBGOAL_THEN
-     `(&fup:int ==
-       m00 * divstep_f (59 * i) t + m01 * divstep_g (59 * i) t)
-      (mod (&2 pow 640)) /\
-      (&gup:int ==
-       m10 * divstep_f (59 * i) t + m11 * divstep_g (59 * i) t)
-      (mod (&2 pow 640))`
-    STRIP_ASSUME_TAC THENL
-     [CONJ_TAC THEN MAP_EVERY
-       (SUBST1_TAC o C SPEC
-         (INT_ARITH `!m:int. m = if m < &0 then --(abs m) else abs m`))
-       [`m00:int`; `m01:int`; `m10:int`; `m11:int`] THEN
-      ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o rev) THEN
-      REPLICATE_TAC 2 (COND_CASES_TAC THEN ASM_REWRITE_TAC[]) THEN
-      ASM_REWRITE_TAC[WORD_XOR_MASK; WORD_AND_MASK] THEN
-      REWRITE_TAC[WORD_AND_ISHR_CASES; WORD_SUB_LZERO; REAL_VAL_WORD_NOT;
-                  VAL_WORD_0; DIMINDEX_64] THEN
-      STRIP_TAC THEN
-      UNDISCH_TAC `(&f == divstep_f (59 * i) t) (mod (&2 pow 576))` THEN
-      UNDISCH_TAC `(&g == divstep_g (59 * i) t) (mod (&2 pow 576))` THEN
-      MAP_EVERY EXPAND_TAC ["f"; "g"; "t"] THEN
-      (DISCH_THEN(MP_TAC o MATCH_MP TWOS_COMPLEMENT_576) THEN ANTS_TAC THENL
-       [MATCH_MP_TAC DIVSTEP_G_BOUNDS THEN
-        REWRITE_TAC[p_521] THEN CONV_TAC INT_REDUCE_CONV THEN
-        REWRITE_TAC[INT_OF_NUM_REM; INT_ARITH `--(&m):int <= &n`] THEN
-        REWRITE_TAC[INT_OF_NUM_LT] THEN ARITH_TAC;
-        DISCH_THEN SUBST1_TAC] THEN
-       DISCH_THEN(MP_TAC o MATCH_MP TWOS_COMPLEMENT_576) THEN ANTS_TAC THENL
-       [MATCH_MP_TAC DIVSTEP_F_BOUNDS THEN
-        REWRITE_TAC[p_521] THEN CONV_TAC INT_REDUCE_CONV THEN
-        REWRITE_TAC[INT_OF_NUM_REM; INT_ARITH `--(&m):int <= &n`] THEN
-        REWRITE_TAC[INT_OF_NUM_LT] THEN ARITH_TAC;
-        DISCH_THEN SUBST1_TAC]) THEN
-      REWRITE_TAC[REAL_INT_CONGRUENCE; GSYM REAL_OF_INT_CLAUSES] THEN
-      REWRITE_TAC[REAL_POW_EQ_0; ARITH_EQ; REAL_OF_NUM_EQ] THEN
-      MAP_EVERY EXPAND_TAC ["fup"; "gup"] THEN
-      REWRITE_TAC[bignum_of_wordlist; GSYM REAL_OF_NUM_CLAUSES] THEN
-      ASM_REWRITE_TAC[] THEN
-      ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ o DESUM_RULE) THEN
-      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
-      CONV_TAC(RAND_CONV REAL_POLY_CONV) THEN
-      ACCUMULATOR_ASSUM_LIST(fun ths ->
-        ASSUM_LIST(fun cths ->
-           let tts = filter (is_ratconst o rand o concl)
-                            (GEN_DECARRY_RULE cths ths) in
-           REWRITE_TAC tts)) THEN
-      CONV_TAC(RAND_CONV REAL_POLY_CONV) THEN
-      REWRITE_TAC[GSYM MSB_IVAL; DIMINDEX_64; ARITH] THEN
-      REWRITE_TAC[BIT_WORD_NOT; COND_SWAP; DIMINDEX_64; ARITH] THEN
-      REPEAT(COND_CASES_TAC THEN
-        ASM_REWRITE_TAC[WORD_NEG_0; VAL_WORD_0; REAL_VAL_WORD_NEG;
-                        BITVAL_CLAUSES; DIMINDEX_64]) THEN
-      REAL_INTEGER_TAC;
-
-      ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o
-        fst o chop_list 2 o rev) THEN
-      STRIP_TAC] THEN
-
-    (*** Accumulation of new u and v values before reduction ***)
-    (*** Keep all the accumulations for the modular reductions ***)
-
-    ARM_ACCSTEPS_TAC CORE_INV_P521_EXEC
-     [274;276;277;280;282;284;286;288;289;291;293;295;298;300;301;
-      304;306;308;310;312;313;315;317;319;322;324;325;328;330;332;
-      334;336;337;339;341;343;346;348;349;352;354;356;358;360;361;
-      363;365;367;370;372;373;376;378;380;382;384;385;387;389;391;
-      394;396;397;400;402;404;406;408;409;411;413;415;418;420;421;
-      424;426;428;430;432;433;435;437;439;442;444;445;448;450;452;
-      454;456;457;459;461;463;468;470;471;475;476;478;479;483;484;
-      486;489;490;493;494;497;498;500;505;507;508;511;512;514;515;
-      519;520;522;525;526;529;530;533;534;536]
-     (272--537) THEN
-    MAP_EVERY ABBREV_TAC
-     [`uup = bignum_of_wordlist
-              [sum_s282;sum_s306;sum_s330;sum_s354;sum_s378;
-               sum_s402;sum_s426;sum_s450;sum_s478;sum_s479]`;
-      `vup = bignum_of_wordlist
-              [sum_s293;sum_s317;sum_s341;sum_s365;sum_s389;
-               sum_s413;sum_s437;sum_s461;sum_s514;sum_s515]`] THEN
-    SUBGOAL_THEN
-     `(&uup:int == m00 * &u + m01 * &v) (mod (&2 pow 640)) /\
-      (&vup:int == m10 * &u + m11 * &v) (mod (&2 pow 640))`
-    STRIP_ASSUME_TAC THENL
-     [CONJ_TAC THEN MAP_EVERY
-       (SUBST1_TAC o C SPEC
-         (INT_ARITH `!m:int. m = if m < &0 then --(abs m) else abs m`))
-       [`m00:int`; `m01:int`; `m10:int`; `m11:int`] THEN
-      ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o rev) THEN
-      REPLICATE_TAC 2 (COND_CASES_TAC THEN ASM_REWRITE_TAC[]) THEN
-      ASM_REWRITE_TAC[WORD_XOR_MASK; WORD_AND_MASK] THEN
-      REWRITE_TAC[WORD_AND_ISHR_CASES; WORD_SUB_LZERO; REAL_VAL_WORD_NOT;
-                  VAL_WORD_0; DIMINDEX_64] THEN
-      STRIP_TAC THEN
-      REWRITE_TAC[REAL_INT_CONGRUENCE; GSYM REAL_OF_INT_CLAUSES] THEN
-      REWRITE_TAC[REAL_POW_EQ_0; ARITH_EQ; REAL_OF_NUM_EQ] THEN
-      MAP_EVERY EXPAND_TAC ["uup"; "vup"; "u"; "v"] THEN
-      REWRITE_TAC[bignum_of_wordlist; GSYM REAL_OF_NUM_CLAUSES] THEN
-      ASM_REWRITE_TAC[] THEN
-      ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ o DESUM_RULE) THEN
-      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
-      CONV_TAC(RAND_CONV REAL_POLY_CONV) THEN
-      ACCUMULATOR_ASSUM_LIST(fun ths ->
-        ASSUM_LIST(fun cths ->
-           let tts = filter (is_ratconst o rand o concl)
-                            (GEN_DECARRY_RULE cths ths) in
-           REWRITE_TAC tts)) THEN
-      CONV_TAC(RAND_CONV REAL_POLY_CONV) THEN
-      REWRITE_TAC[GSYM MSB_IVAL; DIMINDEX_64; ARITH] THEN
-      REWRITE_TAC[BIT_WORD_NOT; COND_SWAP; DIMINDEX_64; ARITH] THEN
-      ASM_REWRITE_TAC[WORD_NEG_0; VAL_WORD_0; REAL_VAL_WORD_NEG;
-                      BITVAL_CLAUSES; DIMINDEX_64] THEN
-      REAL_INTEGER_TAC;
-      ALL_TAC] THEN
-
-    (*** Finish the simulation before proceeding ***)
-
-    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-    CONV_TAC(ONCE_DEPTH_CONV BIGNUM_LEXPAND_CONV) THEN
-    ASM_REWRITE_TAC[] THEN DISCARD_STATE_TAC "s535" THEN
-
-    (*** Stepping mathematics for divstep ***)
-
-    REWRITE_TAC[ARITH_RULE `59 * (i + 1) = 59 + 59 * i`] THEN
-    REWRITE_TAC[DIVSTEP_DFG_ADD] THEN
-
-    MP_TAC(SPECL
-     [`divstep_d (59 * i) t`; `divstep_f (59 * i) t`; `divstep_g (59 * i) t`;
-      `59`] DIVSTEP_MAT) THEN
+    CONV_TAC(ONCE_DEPTH_CONV let_CONV) THEN
+    ENSURES_INIT_TAC "s0" THEN ARM_STEPS_TAC CORE_INV_P521_EXEC [1] THEN
+    MP_TAC(SPECL [`n:num`; `1`; `z:int64`; `pc:num`; `stackpointer:int64`]
+                 HINV_FINAL_P521_B) THEN
     ANTS_TAC THENL
-     [EXPAND_TAC "t" THEN MATCH_MP_TAC DIVSTEP_F_ODD THEN
-      REWRITE_TAC[p_521] THEN CONV_TAC INT_REDUCE_CONV;
-      GEN_REWRITE_TAC LAND_CONV [CART_EQ]] THEN
-    SIMP_TAC[DIMINDEX_2; FORALL_2; imat_vmul; VECTOR_2;
-             ISUM_2; LAMBDA_BETA; ARITH] THEN
-
-    MP_TAC(SPECL
-     [`divstep_d (59 * i) t`; `divstep_f (59 * i) t`; `divstep_g (59 * i) t`;
-      `ival(f_0:int64)`; `ival(g_0:int64)`; `59`]
-     DIVSTEP_MAT_CONGRUENCE) THEN
-    ASM_REWRITE_TAC[] THEN ANTS_TAC THENL
-     [CONJ_TAC THEN FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-       `(x:int == d) (mod p)
-        ==> q divides p /\ (x == x') (mod q) ==> (d == x') (mod q)`)) THEN
-      SIMP_TAC[INT_DIVIDES_POW_LE_IMP; ARITH_LE; ARITH_LT] THEN
-      MAP_EVERY EXPAND_TAC ["f"; "g"] THEN
-      ONCE_REWRITE_TAC[bignum_of_wordlist] THEN
-      REWRITE_TAC[GSYM INT_OF_NUM_CLAUSES] THEN
-      MATCH_MP_TAC(INTEGER_RULE
-       `(f':int == f) (mod e) /\ p divides e
-        ==> (f + e * x == f') (mod p)`) THEN
-      SIMP_TAC[INT_DIVIDES_POW_LE_IMP; ARITH_LE; ARITH_LT] THEN
-      REWRITE_TAC[GSYM DIMINDEX_64; IVAL_VAL_CONG];
-      DISCH_THEN SUBST1_TAC THEN ASM_REWRITE_TAC[] THEN
-      DISCH_THEN(STRIP_ASSUME_TAC o GSYM)] THEN
-
-    (*** The two right-shifts are easy now ***)
-
-    GEN_REWRITE_TAC I [CONJ_ASSOC] THEN CONJ_TAC THENL
-     [REPEAT(FIRST_X_ASSUM(SUBST1_TAC o MATCH_MP
-       (MESON[INT_DIV_MUL; INT_POW_EQ_0; INT_REDUCE_CONV `&2:int = &0`]
-         `&2 pow 59 * x = y ==> x = y div &2 pow 59`))) THEN
-      CONJ_TAC THEN MATCH_MP_TAC INT_CONG_TRANS THENL
-       [EXISTS_TAC `&fup div &2 pow 59`;
-        EXISTS_TAC `&gup div &2 pow 59`] THEN
-      (CONJ_TAC THENL
-        [REWRITE_TAC[INT_OF_NUM_REM; INT_OF_NUM_DIV; INT_OF_NUM_CLAUSES];
-         MATCH_MP_TAC INT_CONG_DIV2 THEN
-         FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP (REWRITE_RULE[IMP_CONJ]
-           INT_CONG_INT_DIVIDES_MODULUS)) THEN
-         REWRITE_TAC[GSYM INT_POW_ADD] THEN
-         SIMP_TAC[INT_DIVIDES_POW_LE_IMP; ARITH]]) THEN
-      REWRITE_TAC[GSYM num_congruent] THEN
-      MAP_EVERY EXPAND_TAC ["fup"; "gup"] THEN
-      GEN_REWRITE_TAC (LAND_CONV o ONCE_DEPTH_CONV) [bignum_of_wordlist] THEN
-      REWRITE_TAC[ARITH_RULE `2 EXP 64 = 2 EXP 59 * 2 EXP 5`] THEN
-      SIMP_TAC[GSYM MULT_ASSOC; DIV_MULT_ADD; ARITH_EQ; EXP_EQ_0] THEN
-      SIMP_TAC[bignum_of_wordlist; VAL_WORD_SUBWORD_JOIN_64;
-               ARITH_LE; ARITH_LT] THEN
-      CONV_TAC(DEPTH_CONV NUM_SUB_CONV) THEN
-      REWRITE_TAC[REAL_CONGRUENCE; EXP_EQ_0; ARITH_EQ] THEN
-      REWRITE_TAC[GSYM REAL_OF_NUM_CLAUSES; REAL_OF_NUM_MOD] THEN
-      REAL_INTEGER_TAC;
+     [ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN NONOVERLAPPING_TAC;
+      REWRITE_TAC[SOME_FLAGS] THEN ARM_BIGSTEP_TAC CORE_INV_P521_EXEC "s2"] THEN
+    SUBGOAL_THEN `(1 * inverse_mod p_521 n) MOD p_521 = inverse_mod p_521 n`
+     (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th])) THENL
+     [REWRITE_TAC[MULT_CLAUSES] THEN MATCH_MP_TAC MOD_LT THEN
+      REWRITE_TAC[INVERSE_MOD_BOUND; p_521] THEN ARITH_TAC;
       ALL_TAC] THEN
-
-    (*** The basic modular reduction mathematics ***)
-
-    REWRITE_TAC[GSYM INT_OF_NUM_CLAUSES] THEN
-    SUBGOAL_THEN
-     `abs(m00 * &u + m01 * &v:int) <= &2 pow 582 /\
-      abs(m10 * &u + m11 * &v:int) <= &2 pow 582`
-    STRIP_ASSUME_TAC THENL
-     [CONJ_TAC THEN MATCH_MP_TAC(INT_ARITH
-       `abs(x) <= &2 pow 59 * &2 pow 522 /\
-        abs(y) <= &2 pow 59 * &2 pow 522
-        ==> abs(x + y:int) <= &2 pow 582`) THEN
-      REWRITE_TAC[INT_ABS_MUL] THEN
-      CONJ_TAC THEN MATCH_MP_TAC INT_LE_MUL2 THEN
-      ASM_REWRITE_TAC[INT_ABS_NUM; INT_POS; INT_ABS_POS] THEN
-      REWRITE_TAC[INT_OF_NUM_CLAUSES] THEN
-      MAP_EVERY UNDISCH_TAC [`u < 2 * p_521`; `v < 2 * p_521`] THEN
-      REWRITE_TAC[p_521] THEN ARITH_TAC;
-      ALL_TAC] THEN
-    MP_TAC(CONV_RULE(TOP_DEPTH_CONV let_CONV)
-        (SPEC `m10 * &u + m11 * &v:int` p521signedredlemma)) THEN
-    MP_TAC(CONV_RULE(TOP_DEPTH_CONV let_CONV)
-        (SPEC `m00 * &u + m01 * &v:int` p521signedredlemma)) THEN
-    ASM_REWRITE_TAC[] THEN
-    MAP_EVERY ABBREV_TAC
-     [`usgn <=> m00 * &u + m01 * &v:int < &0`;
-      `vsgn <=> m10 * &u + m11 * &v:int < &0`;
-      `uq = (m00 * &u + m01 * &v) div &2 pow 521`;
-      `vq = (m10 * &u + m11 * &v) div &2 pow 521`;
-      `uq':int = if usgn then uq - &1 else uq`;
-      `vq':int = if vsgn then vq - &1 else vq`] THEN
-    STRIP_TAC THEN STRIP_TAC THEN
-
-    SUBGOAL_THEN
-     `&(bignum_of_wordlist
-          [sum_s484; sum_s486; sum_s489; sum_s490; sum_s493;
-           sum_s494; sum_s497; sum_s498; sum_s500]):int =
-      (m00 * &u + m01 * &v) - uq' * &p_521 /\
-      &(bignum_of_wordlist
-          [sum_s520; sum_s522; sum_s525; sum_s526; sum_s529;
-           sum_s530; sum_s533; sum_s534; sum_s536]):int =
-      (m10 * &u + m11 * &v) - vq' * &p_521`
-    (CONJUNCTS_THEN SUBST1_TAC) THENL
-     [ALL_TAC;
-      ASM_REWRITE_TAC[] THEN REWRITE_TAC[CONJ_ASSOC] THEN CONJ_TAC THENL
-       [CONJ_TAC THEN
-        FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-         `e * f:int = x
-          ==> coprime(e,p) /\
-              (f' * n * e * t == x) (mod p)
-          ==> (f == n * t * (f' - q * p)) (mod p)`)) THEN
-        (CONJ_TAC THENL
-          [REWRITE_TAC[INT_OF_NUM_CLAUSES; GSYM num_coprime] THEN
-           REWRITE_TAC[COPRIME_LEXP; p_521; ARITH_EQ] THEN
-           CONV_TAC COPRIME_CONV;
-           REWRITE_TAC[GSYM INT_POW_ADD]]) THEN
-        ASM_SIMP_TAC[ARITH_RULE
-         `i < 20 ==> (59 + 59 * (21 - (i + 1))) = 59 * (21 - i)`] THEN
-        MAP_EVERY UNDISCH_TAC
-         [`(divstep_f (59 * i) t == &n * &2 pow (59 * (21 - i)) * &u)
-           (mod &p_521)`;
-          `(divstep_g (59 * i) t == &n * &2 pow (59 * (21 - i)) * &v)
-           (mod &p_521)`] THEN
-        CONV_TAC INTEGER_RULE;
-        ALL_TAC] THEN
-      DISCH_TAC THEN MAP_EVERY EXPAND_TAC ["uq'"; "uq"; "usgn"] THEN
-      FIRST_X_ASSUM(MP_TAC o check (is_imp o concl)) THEN
-      ANTS_TAC THENL [ASM_REWRITE_TAC[]; DISCH_THEN SUBST1_TAC] THEN
-      SUBGOAL_THEN `m01:int = &0` SUBST1_TAC THENL
-       [SUBST1_TAC(SYM(ASSUME `(mm:int^2^2)$1$2 = m01`));
-        REWRITE_TAC[INT_MUL_LZERO; INT_MUL_RZERO; p_521] THEN
-        INT_ARITH_TAC] THEN
-      EXPAND_TAC "mm" THEN MATCH_MP_TAC DIVSTEP_MAT_DIAGONAL_1 THEN
-      SUBGOAL_THEN `g = 0` MP_TAC THENL
-       [REWRITE_TAC[GSYM INT_OF_NUM_EQ];
-        EXPAND_TAC "g" THEN
-        SIMP_TAC[BIGNUM_OF_WORDLIST_EQ_0; ALL; IVAL_WORD_0]] THEN
-      FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP
-       (MESON[INT_CONG_IMP_EQ;INT_SUB_RZERO]
-        `(x == y) (mod n) ==> y:int = &0 /\ abs(x) < n ==> x = &0`)) THEN
-      CONJ_TAC THENL
-       [EXPAND_TAC "t" THEN MATCH_MP_TAC DIVSTEP_G_ZERO THEN
-        ASM_REWRITE_TAC[INT_REM_EQ_0; GSYM num_divides];
-        REWRITE_TAC[INT_ABS_NUM; INT_OF_NUM_CLAUSES] THEN
-        EXPAND_TAC "g" THEN BOUNDER_TAC[]]] THEN
-    CONJ_TAC THEN MATCH_MP_TAC INT_CONG_IMP_EQ THEN
-    EXISTS_TAC `(&2:int) pow 576` THEN
-    (CONJ_TAC THENL
-      [MATCH_MP_TAC(INT_ARITH
-        `&x:int < p /\ &0 <= y /\ y < p ==> abs(&x - y) < p`) THEN
-       CONJ_TAC THENL
-        [REWRITE_TAC[INT_OF_NUM_CLAUSES] THEN BOUNDER_TAC[]; ALL_TAC] THEN
-       ASM_REWRITE_TAC[] THEN
-       TRANS_TAC INT_LTE_TRANS `&2 * &p_521:int` THEN
-       ASM_REWRITE_TAC[] THEN REWRITE_TAC[p_521] THEN INT_ARITH_TAC;
-       ALL_TAC]) THEN
-    FIRST_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-     `(y':int == y) (mod q) ==>  p divides q /\ (x == y' - z) (mod p)
-      ==> (x == y - z) (mod p)`)) THEN
-    SIMP_TAC[INT_DIVIDES_POW_LE_IMP; ARITH_LE; ARITH_LT] THENL
-
-    (*** The two actual modular reductions ***)
-
-     [ABBREV_TAC `qu:int64 =
-        word_add (word_subword
-                  ((word_join:int64->int64->int128) sum_s479 sum_s478) (9,64))
-                 (word_ishr sum_s479 63)` THEN
-
-      SUBGOAL_THEN
-       `word_subword ((word_join:int64->int64->int128) sum_s479 sum_s478)
-                     (9,64):int64 =
-        word(uup DIV 2 EXP 521)`
-      SUBST_ALL_TAC THENL
-       [EXPAND_TAC "uup" THEN
-        CONV_TAC(ONCE_DEPTH_CONV BIGNUM_OF_WORDLIST_DIV_CONV) THEN
-        REWRITE_TAC[word_subword; VAL_WORD_JOIN; WORD_EQ] THEN
-        REWRITE_TAC[CONG; DIMINDEX_64; DIMINDEX_128; MOD_MOD_REFL] THEN
-        SIMP_TAC[MOD_LT; VAL_BOUND_64; ARITH_RULE
-         `v < 2 EXP 64 /\ w < 2 EXP 64 ==> 2 EXP 64 * v + w < 2 EXP 128`] THEN
-        AP_THM_TAC THEN AP_TERM_TAC THEN AP_THM_TAC THEN AP_TERM_TAC THEN
-        REWRITE_TAC[bignum_of_wordlist] THEN ARITH_TAC;
-        ALL_TAC] THEN
-      SUBGOAL_THEN
-       `word_ishr (sum_s479:int64) 63 = word_neg(word(bitval usgn))`
-      SUBST_ALL_TAC THENL
-       [REWRITE_TAC[ARITH_RULE `63 = 64 - 1`; GSYM DIMINDEX_64;
-                    WORD_ISHR_MSB] THEN
-        REPLICATE_TAC 3 AP_TERM_TAC THEN REWRITE_TAC[MSB_VAL] THEN
-        MP_TAC(SPECL [`640`; `uup:num`; `m00 * &u + m01 * &v:int`]
-            TWOS_COMPLEMENT) THEN
-        ASM_REWRITE_TAC[ARITH_EQ; DIMINDEX_64] THEN
-        CONV_TAC(ONCE_DEPTH_CONV NUM_SUB_CONV) THEN
-        REWRITE_TAC[ARITH_RULE
-         `2 EXP 639 <= n <=> ~(n DIV 2 EXP 639 = 0)`] THEN
-        EXPAND_TAC "uup" THEN
-        CONV_TAC(ONCE_DEPTH_CONV BIGNUM_OF_WORDLIST_DIV_CONV) THEN
-        ANTS_TAC THENL
-         [CONJ_TAC THENL [BOUNDER_TAC []; ALL_TAC] THEN
-          UNDISCH_TAC `abs(m00 * &u + m01 * &v:int) <= &2 pow 582` THEN
-          CONV_TAC INT_ARITH;
-          SIMP_TAC[DIV_EQ_0; ARITH_EQ; EXP_EQ_0; NOT_LT]];
-        ALL_TAC] THEN
-      SUBGOAL_THEN `word(uup DIV 2 EXP 521):int64 = iword uq`
-      SUBST_ALL_TAC THENL
-       [EXPAND_TAC "uq" THEN
-        REWRITE_TAC[WORD_IWORD; GSYM INT_OF_NUM_DIV;
-                    GSYM INT_OF_NUM_CLAUSES] THEN
-        REWRITE_TAC[IWORD_EQ] THEN MATCH_MP_TAC INT_CONG_DIV2 THEN
-        FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP
-         (REWRITE_RULE[IMP_CONJ] INT_CONG_INT_DIVIDES_MODULUS)) THEN
-        REWRITE_TAC[GSYM INT_POW_ADD; DIMINDEX_64] THEN
-        MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN CONV_TAC NUM_REDUCE_CONV;
-        ALL_TAC] THEN
-      SUBGOAL_THEN
-       `word_add (iword uq) (word_neg (word (bitval usgn))):int64 =
-        iword uq'`
-      SUBST_ALL_TAC THENL
-       [EXPAND_TAC "uq'" THEN POP_ASSUM_LIST(K ALL_TAC) THEN
-        COND_CASES_TAC THEN ASM_REWRITE_TAC[BITVAL_CLAUSES] THEN
-        CONV_TAC WORD_RULE;
-        FIRST_ASSUM(MP_TAC o AP_TERM `ival:int64->int`)] THEN
-      W(MP_TAC o PART_MATCH (lhand o rand) IVAL_IWORD o
-        lhand o lhand o snd) THEN
-      ANTS_TAC THENL
-       [REWRITE_TAC[DIMINDEX_64; ARITH_RULE `64 - 1 = 63`] THEN
-        ASM_SIMP_TAC[INT_ARITH
-         `abs(x:int) < &2 pow 62 ==> --(&2 pow 63) <= x /\ x < &2 pow 63`];
-        DISCH_THEN SUBST1_TAC THEN DISCH_THEN SUBST_ALL_TAC] THEN
-      REWRITE_TAC[IVAL_VAL] THEN
-      REWRITE_TAC[REAL_INT_CONGRUENCE; INT_OF_NUM_EQ;
-                  INT_POW_EQ_0; ARITH_EQ] THEN
-      REWRITE_TAC[GSYM REAL_OF_INT_CLAUSES] THEN EXPAND_TAC "uup" THEN
-      REWRITE_TAC[GSYM REAL_OF_NUM_CLAUSES; bignum_of_wordlist] THEN
-      ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o
-        fst o chop_list 10 o snd o chop_list 105 o rev) THEN
-      MP_TAC(ISPEC `qu:int64` WORD_ISHR_MSB) THEN
-      REWRITE_TAC[DIMINDEX_64; p_521] THEN CONV_TAC NUM_REDUCE_CONV THEN
-      DISCH_THEN SUBST1_TAC THEN REWRITE_TAC[REAL_VAL_WORD_MASK] THEN
-      REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-      DISCH_THEN(MP_TAC o end_itlist CONJ o DESUM_RULE o CONJUNCTS) THEN
-      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
-      REWRITE_TAC[VAL_WORD_SHL; GSYM REAL_OF_NUM_CLAUSES;
-                  REAL_OF_NUM_MOD; DIMINDEX_64; REAL_VAL_WORD_MASK] THEN
-      REAL_INTEGER_TAC;
-
-      ABBREV_TAC `qv:int64 =
-        word_add (word_subword
-                  ((word_join:int64->int64->int128) sum_s515 sum_s514) (9,64))
-                 (word_ishr sum_s515 63)` THEN
-
-      SUBGOAL_THEN
-       `word_subword ((word_join:int64->int64->int128) sum_s515 sum_s514)
-                     (9,64):int64 =
-        word(vup DIV 2 EXP 521)`
-      SUBST_ALL_TAC THENL
-       [EXPAND_TAC "vup" THEN
-        CONV_TAC(ONCE_DEPTH_CONV BIGNUM_OF_WORDLIST_DIV_CONV) THEN
-        REWRITE_TAC[word_subword; VAL_WORD_JOIN; WORD_EQ] THEN
-        REWRITE_TAC[CONG; DIMINDEX_64; DIMINDEX_128; MOD_MOD_REFL] THEN
-        SIMP_TAC[MOD_LT; VAL_BOUND_64; ARITH_RULE
-         `v < 2 EXP 64 /\ w < 2 EXP 64 ==> 2 EXP 64 * v + w < 2 EXP 128`] THEN
-        AP_THM_TAC THEN AP_TERM_TAC THEN AP_THM_TAC THEN AP_TERM_TAC THEN
-        REWRITE_TAC[bignum_of_wordlist] THEN ARITH_TAC;
-        ALL_TAC] THEN
-      SUBGOAL_THEN
-       `word_ishr (sum_s515:int64) 63 = word_neg(word(bitval vsgn))`
-      SUBST_ALL_TAC THENL
-       [REWRITE_TAC[ARITH_RULE `63 = 64 - 1`; GSYM DIMINDEX_64;
-                    WORD_ISHR_MSB] THEN
-        REPLICATE_TAC 3 AP_TERM_TAC THEN REWRITE_TAC[MSB_VAL] THEN
-        MP_TAC(SPECL [`640`; `vup:num`; `m10 * &u + m11 * &v:int`]
-            TWOS_COMPLEMENT) THEN
-        ASM_REWRITE_TAC[ARITH_EQ; DIMINDEX_64] THEN
-        CONV_TAC(ONCE_DEPTH_CONV NUM_SUB_CONV) THEN
-        REWRITE_TAC[ARITH_RULE
-         `2 EXP 639 <= n <=> ~(n DIV 2 EXP 639 = 0)`] THEN
-        EXPAND_TAC "vup" THEN
-        CONV_TAC(ONCE_DEPTH_CONV BIGNUM_OF_WORDLIST_DIV_CONV) THEN
-        ANTS_TAC THENL
-         [CONJ_TAC THENL [BOUNDER_TAC []; ALL_TAC] THEN
-          UNDISCH_TAC `abs(m10 * &u + m11 * &v:int) <= &2 pow 582` THEN
-          CONV_TAC INT_ARITH;
-          SIMP_TAC[DIV_EQ_0; ARITH_EQ; EXP_EQ_0; NOT_LT]];
-        ALL_TAC] THEN
-      SUBGOAL_THEN `word(vup DIV 2 EXP 521):int64 = iword vq`
-      SUBST_ALL_TAC THENL
-       [EXPAND_TAC "vq" THEN
-        REWRITE_TAC[WORD_IWORD; GSYM INT_OF_NUM_DIV;
-                    GSYM INT_OF_NUM_CLAUSES] THEN
-        REWRITE_TAC[IWORD_EQ] THEN MATCH_MP_TAC INT_CONG_DIV2 THEN
-        FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP
-         (REWRITE_RULE[IMP_CONJ] INT_CONG_INT_DIVIDES_MODULUS)) THEN
-        REWRITE_TAC[GSYM INT_POW_ADD; DIMINDEX_64] THEN
-        MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN CONV_TAC NUM_REDUCE_CONV;
-        ALL_TAC] THEN
-      SUBGOAL_THEN
-       `word_add (iword vq) (word_neg (word (bitval vsgn))):int64 =
-        iword vq'`
-      SUBST_ALL_TAC THENL
-       [EXPAND_TAC "vq'" THEN POP_ASSUM_LIST(K ALL_TAC) THEN
-        COND_CASES_TAC THEN ASM_REWRITE_TAC[BITVAL_CLAUSES] THEN
-        CONV_TAC WORD_RULE;
-        FIRST_ASSUM(MP_TAC o AP_TERM `ival:int64->int`)] THEN
-      W(MP_TAC o PART_MATCH (lhand o rand) IVAL_IWORD o
-        lhand o lhand o snd) THEN
-      ANTS_TAC THENL
-       [REWRITE_TAC[DIMINDEX_64; ARITH_RULE `64 - 1 = 63`] THEN
-        ASM_SIMP_TAC[INT_ARITH
-         `abs(x:int) < &2 pow 62 ==> --(&2 pow 63) <= x /\ x < &2 pow 63`];
-        DISCH_THEN SUBST1_TAC THEN DISCH_THEN SUBST_ALL_TAC] THEN
-      REWRITE_TAC[IVAL_VAL] THEN
-      REWRITE_TAC[REAL_INT_CONGRUENCE; INT_OF_NUM_EQ;
-                  INT_POW_EQ_0; ARITH_EQ] THEN
-      REWRITE_TAC[GSYM REAL_OF_INT_CLAUSES] THEN EXPAND_TAC "vup" THEN
-      REWRITE_TAC[GSYM REAL_OF_NUM_CLAUSES; bignum_of_wordlist] THEN
-      ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o
-        rev o fst o chop_list 10) THEN
-      MP_TAC(ISPEC `qv:int64` WORD_ISHR_MSB) THEN
-      REWRITE_TAC[DIMINDEX_64; p_521] THEN CONV_TAC NUM_REDUCE_CONV THEN
-      DISCH_THEN SUBST1_TAC THEN REWRITE_TAC[REAL_VAL_WORD_MASK] THEN
-      REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-      DISCH_THEN(MP_TAC o end_itlist CONJ o DESUM_RULE o CONJUNCTS) THEN
-      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
-      REWRITE_TAC[VAL_WORD_SHL; GSYM REAL_OF_NUM_CLAUSES;
-                  REAL_OF_NUM_MOD; DIMINDEX_64; REAL_VAL_WORD_MASK] THEN
-      REAL_INTEGER_TAC];
-
-    (*** Because of the peculiar loop structure, completely trivial ***)
-
-    X_GEN_TAC `i:num` THEN STRIP_TAC THEN
-    ARM_SIM_TAC CORE_INV_P521_EXEC [] THEN ASM_REWRITE_TAC[];
-
-    ALL_TAC] THEN
-
-  (*** Start on the tail computation, with similar divstep reasoning ***)
-
-  CONV_TAC(DEPTH_CONV NUM_SUB_CONV) THEN
-  REWRITE_TAC[ARITH_RULE `59 * 20 = 1180`] THEN
-  GHOST_INTRO_TAC `f:num` `read (memory :> bytes (stackpointer,8 * 9))` THEN
-  GHOST_INTRO_TAC `g:num`
-   `read (memory :> bytes (word_add stackpointer (word 72),8 * 9))` THEN
-  GHOST_INTRO_TAC `u:num`
-   `read (memory :> bytes (word_add stackpointer (word 144),8 * 9))` THEN
-  GHOST_INTRO_TAC `v:num`
-   `read (memory :> bytes (word_add stackpointer (word 216),8 * 9))` THEN
-  REWRITE_TAC[GSYM BIGNUM_FROM_MEMORY_BYTES] THEN
-  MAP_EVERY (BIGNUM_TERMRANGE_TAC `9`) [`f:num`; `g:num`] THEN
-  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN ENSURES_INIT_TAC "s0" THEN
-  BIGNUM_LDIGITIZE_TAC "f_"
-   `read (memory :> bytes(stackpointer,8 * 9)) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "g_"
-   `read (memory :> bytes(word_add stackpointer (word 72),8 * 9)) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "u_"
-   `read (memory :> bytes(word_add stackpointer (word 144),8 * 9)) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "v_"
-   `read (memory :> bytes(word_add stackpointer (word 216),8 * 9)) s0` THEN
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (1--3) THEN
-  MP_TAC(SPECL
-   [`iword (divstep_d 1180 t):int64`;
-    `f_0:int64`; `g_0:int64`; `pc:num`]
-   LOCAL_WORD_DIVSTEP59_CORRECT) THEN
-  REWRITE_TAC[SOME_FLAGS] THEN
-  ARM_BIGSTEP_TAC CORE_INV_P521_EXEC "s4" THEN
-  FIRST_X_ASSUM(MP_TAC o check (is_imp o concl)) THEN
-
-  SUBGOAL_THEN `abs(divstep_d 1180 t) < &2 pow 62` ASSUME_TAC THENL
-   [EXPAND_TAC "t" THEN W(MP_TAC o
-     PART_MATCH (lhand o rand o lhand) DIVSTEP_D_BOUND o lhand o snd) THEN
-    MATCH_MP_TAC(INT_ARITH
-     `e:int < &1181
-      ==> abs(x - abs(&1)) <= &2 * e ==> x < &2 pow 62`) THEN
-    CONV_TAC INT_REDUCE_CONV;
-    ALL_TAC] THEN
-  SUBGOAL_THEN
-   `ival(iword(divstep_d 1180 t):int64) = divstep_d 1180 t`
-  SUBST1_TAC THENL
-   [MATCH_MP_TAC IVAL_IWORD THEN REWRITE_TAC[DIMINDEX_64] THEN
-    CONV_TAC NUM_REDUCE_CONV THEN
-    POP_ASSUM MP_TAC THEN INT_ARITH_TAC;
-    ASM_REWRITE_TAC[]] THEN
-
-  ANTS_TAC THENL
-   [EXPAND_TAC "t" THEN REWRITE_TAC[DIVSTEP_D_PARITY] THEN
-    CONV_TAC INT_REDUCE_CONV THEN
-    TRANS_TAC EQ_TRANS `divstep_f 1180 t rem &2` THEN
-    EXPAND_TAC "t" THEN CONJ_TAC THENL
-     [ASM_REWRITE_TAC[INT_REM_EQ];
-      MATCH_MP_TAC DIVSTEP_F_ODD THEN REWRITE_TAC[p_521] THEN
-      CONV_TAC INT_REDUCE_CONV] THEN
-    FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-     `(z:int == y) (mod q)
-      ==> !r. (p divides q /\ p divides r) /\ (z == x) (mod r)
-              ==> (x == y) (mod p)`)) THEN
-    EXISTS_TAC `(&2:int) pow 64` THEN REWRITE_TAC[GSYM INT_REM_EQ_0] THEN
-    CONJ_TAC THENL [CONV_TAC INT_REDUCE_CONV; ALL_TAC] THEN
-    EXPAND_TAC "f" THEN REWRITE_TAC[GSYM INT_REM_EQ] THEN
-    REWRITE_TAC[INT_OF_NUM_CLAUSES; INT_OF_NUM_REM] THEN
-    REWRITE_TAC[BIGNUM_OF_WORDLIST_MOD] THEN
-    REWRITE_TAC[GSYM DIMINDEX_64; GSYM INT_OF_NUM_POW] THEN
-    REWRITE_TAC[REWRITE_RULE[GSYM INT_REM_EQ] IVAL_VAL_CONG] THEN
-    REWRITE_TAC[DIMINDEX_64; INT_OF_NUM_CLAUSES; INT_OF_NUM_REM] THEN
-    SIMP_TAC[VAL_BOUND_64; MOD_LT];
-    ALL_TAC] THEN
-
-  SUBGOAL_THEN
-   `divstep_d 59 (divstep_d 1180 t,ival(f_0:int64),ival(g_0:int64)) =
-    divstep_d 1239 t`
-  SUBST1_TAC THENL
-   [REWRITE_TAC[ARITH_RULE `1239 = 59 + 1180`] THEN
-    REWRITE_TAC[DIVSTEP_DFG_ADD] THEN
-    MATCH_MP_TAC DIVSTEP_D_CONGRUENCE THEN CONJ_TAC THEN
-    FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-     `(z:int == y) (mod q)
-      ==> !r. (p divides q /\ p divides r) /\ (z == x) (mod r)
-              ==> (x == y) (mod p)`)) THEN
-    EXISTS_TAC `(&2:int) pow 64` THEN REWRITE_TAC[GSYM INT_REM_EQ_0] THEN
-    (CONJ_TAC THENL [CONV_TAC INT_REDUCE_CONV; ALL_TAC]) THEN
-    MAP_EVERY EXPAND_TAC ["f"; "g"] THEN REWRITE_TAC[GSYM INT_REM_EQ] THEN
-    REWRITE_TAC[INT_OF_NUM_CLAUSES; INT_OF_NUM_REM] THEN
-    REWRITE_TAC[BIGNUM_OF_WORDLIST_MOD] THEN
-    REWRITE_TAC[GSYM DIMINDEX_64; GSYM INT_OF_NUM_POW] THEN
-    REWRITE_TAC[REWRITE_RULE[GSYM INT_REM_EQ] IVAL_VAL_CONG] THEN
-    REWRITE_TAC[DIMINDEX_64; INT_OF_NUM_CLAUSES; INT_OF_NUM_REM] THEN
-    SIMP_TAC[VAL_BOUND_64; MOD_LT];
-    ALL_TAC] THEN
-
-  CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV let_CONV)) THEN
-  MAP_EVERY ABBREV_TAC
-   [`mm = divstep_mat 59
-           (divstep_d 1180 t,ival(f_0:int64),ival(g_0:int64))`;
-    `m00 = (mm:int^2^2)$1$1`;
-    `m01 = (mm:int^2^2)$1$2`;
-    `m10 = (mm:int^2^2)$2$1`;
-    `m11 = (mm:int^2^2)$2$2`] THEN
-  STRIP_TAC THEN
-
-  (*** Complete all the simulation first ***)
-
-  ARM_ACCSTEPS_TAC CORE_INV_P521_EXEC
-   [31;34;36;37;40;42;44;47;49;50;53;55;57;60;62;63;66;
-    68;70;73;75;76;79;81;83;86;88;89;92;94;96;99;101;102;
-    105;107;109;112;114;115;118;120;122;125;127;128;131;133;
-    135;140;142;143;147;148;150;151;155;156;158;160;161;163;
-    164;166;167;168;169;170;171;172;173;174;175;176;178]
-   (5--192) THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-  CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV BIGNUM_LEXPAND_CONV)) THEN
-  ASM_REWRITE_TAC[] THEN DISCARD_STATE_TAC "s192" THEN
-
-  (*** Deploy the divstep bound to deduce g = 0 ***)
-
-  MP_TAC(SPECL [`&p_521:int`; `&n rem &p_521`; `521`; `1239`]
-        IDIVSTEP_ENDTOEND_BITS_SIMPLE) THEN
-  ASM_REWRITE_TAC[] THEN ANTS_TAC THENL
-   [CONV_TAC NUM_REDUCE_CONV THEN
-    REWRITE_TAC[p_521] THEN INT_ARITH_TAC;
-    STRIP_TAC] THEN
-
-  (*** Sign-magnitude breakdown of matrix entries ***)
-
-  RULE_ASSUM_TAC(REWRITE_RULE[WORD_SUB_0; COND_SWAP]) THEN
-  RULE_ASSUM_TAC(REWRITE_RULE[WORD_UNMASK_64]) THEN
-  SUBGOAL_THEN
-   `abs(m00:int) <= &2 pow 59 /\
-    abs(m01:int) <= &2 pow 59 /\
-    abs(m10:int) <= &2 pow 59 /\
-    abs(m11:int) <= &2 pow 59`
-  STRIP_ASSUME_TAC THENL
-   [MAP_EVERY EXPAND_TAC ["m00"; "m01"; "m10"; "m11"; "mm"] THEN
-    SIMP_TAC[INT_ABS_BOUNDS; DIVSTEP_MAT_BOUNDS; INT_LT_IMP_LE];
-    ALL_TAC] THEN
-  SUBGOAL_THEN
-   `ival(iword m00:int64) = m00 /\
-    ival(iword m01:int64) = m01 /\
-    ival(iword m10:int64) = m10 /\
-    ival(iword m11:int64) = m11`
-  (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]) THEN STRIP_ASSUME_TAC th)
-  THENL
-   [REPEAT CONJ_TAC THEN MATCH_MP_TAC IVAL_IWORD THEN
-    REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-    ASM_SIMP_TAC[INT_ARITH
-     `abs(m:int) <= &2 pow 59 ==> --(&2 pow 63) <= m /\ m < &2 pow 63`];
-    ALL_TAC] THEN
-  RULE_ASSUM_TAC(REWRITE_RULE[IWORD_CASES_ABS]) THEN
-  SUBGOAL_THEN
-   `val(iword(abs m00):int64) <= 2 EXP 59 /\
-    val(iword(abs m01):int64) <= 2 EXP 59 /\
-    val(iword(abs m10):int64) <= 2 EXP 59 /\
-    val(iword(abs m11):int64) <= 2 EXP 59`
-  (STRIP_ASSUME_TAC o CONV_RULE NUM_REDUCE_CONV) THENL
-   [REWRITE_TAC[iword] THEN REPEAT CONJ_TAC THEN
-    MATCH_MP_TAC VAL_WORD_LE THEN
-    SIMP_TAC[GSYM INT_OF_NUM_CLAUSES; INT_OF_NUM_OF_INT; INT_ABS_POS;
-             INT_REM_POS_EQ] THEN
-    REWRITE_TAC[DIMINDEX_64] THEN MATCH_MP_TAC INT_REM_LE THEN
-    ASM_REWRITE_TAC[INT_ABS_POS];
-    ALL_TAC] THEN
-
-  SUBGOAL_THEN
-   `abs(real_of_int m00) = &(val(iword(abs m00):int64)) /\
-    abs(real_of_int m01) = &(val(iword(abs m01):int64)) /\
-    abs(real_of_int m10) = &(val(iword(abs m10):int64)) /\
-    abs(real_of_int m11) = &(val(iword(abs m11):int64))`
-  STRIP_ASSUME_TAC THENL
-   [REWRITE_TAC[REAL_OF_INT_CLAUSES] THEN REPEAT CONJ_TAC THEN
-    CONV_TAC SYM_CONV THEN MATCH_MP_TAC INT_VAL_IWORD THEN
-    REWRITE_TAC[INT_ABS_POS; DIMINDEX_64] THEN
-    ASM_SIMP_TAC[INT_ARITH `x:int <= &2 pow 59 ==> x < &2 pow 64`];
-    ALL_TAC] THEN
-
-  (*** Stepping mathematics for divstep ***)
-
-  MP_TAC(SPECL
-     [`divstep_d 1180 t`; `divstep_f 1180 t`; `divstep_g 1180 t`;
-      `59`] DIVSTEP_MAT) THEN
-  ANTS_TAC THENL
-   [EXPAND_TAC "t" THEN MATCH_MP_TAC DIVSTEP_F_ODD THEN
-    REWRITE_TAC[p_521] THEN CONV_TAC INT_REDUCE_CONV;
-    GEN_REWRITE_TAC LAND_CONV [CART_EQ]] THEN
-  SIMP_TAC[DIMINDEX_2; FORALL_2; imat_vmul; VECTOR_2;
-           ISUM_2; LAMBDA_BETA; ARITH] THEN
-  SUBGOAL_THEN
-   `divstep_mat 59 (divstep_d 1180 t,divstep_f 1180 t,divstep_g 1180 t) = mm`
-  SUBST1_TAC THENL
-   [EXPAND_TAC "mm" THEN
-    MATCH_MP_TAC DIVSTEP_MAT_CONGRUENCE THEN CONJ_TAC THEN
-    FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-     `(z:int == y) (mod q)
-      ==> !r. (p divides q /\ p divides r) /\ (z == x) (mod r)
-              ==> (y == x) (mod p)`)) THEN
-    EXISTS_TAC `(&2:int) pow 64` THEN REWRITE_TAC[GSYM INT_REM_EQ_0] THEN
-    (CONJ_TAC THENL [CONV_TAC INT_REDUCE_CONV; ALL_TAC]) THEN
-    MAP_EVERY EXPAND_TAC ["f"; "g"] THEN REWRITE_TAC[GSYM INT_REM_EQ] THEN
-    REWRITE_TAC[INT_OF_NUM_CLAUSES; INT_OF_NUM_REM] THEN
-    REWRITE_TAC[BIGNUM_OF_WORDLIST_MOD] THEN
-    REWRITE_TAC[GSYM DIMINDEX_64; GSYM INT_OF_NUM_POW] THEN
-    REWRITE_TAC[REWRITE_RULE[GSYM INT_REM_EQ] IVAL_VAL_CONG] THEN
-    REWRITE_TAC[DIMINDEX_64; INT_OF_NUM_CLAUSES; INT_OF_NUM_REM] THEN
-    SIMP_TAC[VAL_BOUND_64; MOD_LT];
-    ASM_REWRITE_TAC[GSYM DIVSTEP_DFG_ADD] THEN
-    CONV_TAC(ONCE_DEPTH_CONV NUM_ADD_CONV) THEN STRIP_TAC] THEN
-
-  (*** Final f sign in non-degenerate case ***)
-
-  RULE_ASSUM_TAC(REWRITE_RULE[ADD_CLAUSES]) THEN
-  MP_TAC(GEN `x:int64` (ISPEC `x:int64` WORD_ISHR_MSB)) THEN
-  REWRITE_TAC[DIMINDEX_64; ARITH_RULE `64 - 1 = 63`] THEN
-  DISCH_THEN(fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th])) THEN
-  ABBREV_TAC
-   `bsgn <=> bit 63 (word
-     (val(word(val(f_0:int64) * val(iword m00:int64)):int64) +
-      val(g_0:int64) * val(iword m01:int64)):int64)` THEN
-
-  (*** Accumulation of pre-reduction u value ***)
-
-  ABBREV_TAC
-   `uup = bignum_of_wordlist
-      [sum_s42;sum_s55;sum_s68;sum_s81;sum_s94;sum_s107;sum_s120;
-       sum_s133;sum_s150;sum_s151]` THEN
-  SUBGOAL_THEN
-   `(&uup:int ==
-     --(&1) pow bitval bsgn *
-     (m00 * &u + m01 * &v)) (mod (&2 pow 640))`
-  ASSUME_TAC THENL
-   [REWRITE_TAC[INT_POW_NEG; EVEN_BITVAL; COND_SWAP; INT_POW_ONE] THEN
-    MAP_EVERY
-     (SUBST1_TAC o C SPEC
-       (INT_ARITH `!m:int. m = if m < &0 then --(abs m) else abs m`))
-     [`m00:int`; `m01:int`] THEN
-    ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o rev o
-        snd o chop_list 19) THEN
-    REPLICATE_TAC 3 (COND_CASES_TAC THEN ASM_REWRITE_TAC[]) THEN
-    ASM_REWRITE_TAC[WORD_XOR_MASK; WORD_AND_MASK; WORD_NOT_MASK] THEN
-    REWRITE_TAC[WORD_AND_ISHR_CASES; WORD_SUB_LZERO; REAL_VAL_WORD_NOT;
-      WORD_NEG_0; WORD_NEG_NEG; WORD_SUB_0; VAL_WORD_0; DIMINDEX_64] THEN
-    STRIP_TAC THEN
-    REWRITE_TAC[REAL_INT_CONGRUENCE; GSYM REAL_OF_INT_CLAUSES] THEN
-    REWRITE_TAC[REAL_POW_EQ_0; ARITH_EQ; REAL_OF_NUM_EQ] THEN
-    MAP_EVERY EXPAND_TAC ["uup"; "u"; "v"] THEN
-    REWRITE_TAC[bignum_of_wordlist; GSYM REAL_OF_NUM_CLAUSES] THEN
-    ASM_REWRITE_TAC[] THEN
-    ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ o DESUM_RULE) THEN
-    DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
-    CONV_TAC(RAND_CONV REAL_POLY_CONV) THEN
-    ACCUMULATOR_ASSUM_LIST(fun ths ->
-      ASSUM_LIST(fun cths ->
-         let tts = filter (is_ratconst o rand o concl)
-                          (GEN_DECARRY_RULE cths ths) in
-         REWRITE_TAC tts)) THEN
-    CONV_TAC(RAND_CONV REAL_POLY_CONV) THEN
-    REWRITE_TAC[GSYM MSB_IVAL; DIMINDEX_64; ARITH] THEN
-    REWRITE_TAC[BIT_WORD_NOT; COND_SWAP; DIMINDEX_64; ARITH] THEN
-    ASM_REWRITE_TAC[WORD_NEG_0; VAL_WORD_0; REAL_VAL_WORD_NEG;
-                    BITVAL_CLAUSES; DIMINDEX_64] THEN
-    REAL_INTEGER_TAC;
-    ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o rev o
-      fst o chop_list 19) THEN
-    STRIP_TAC] THEN
-
-  (*** The basic modular reduction mathematics ***)
-
-  ABBREV_TAC `fsgn:int = -- &1 pow bitval bsgn` THEN
-  REWRITE_TAC[GSYM INT_OF_NUM_CLAUSES] THEN
-  SUBGOAL_THEN `abs(fsgn * (m00 * &u + m01 * &v):int) <= &2 pow 582`
-  ASSUME_TAC THENL
-   [EXPAND_TAC "fsgn" THEN
-    REWRITE_TAC[INT_ABS_MUL; INT_ABS_POW; INT_ABS_NEG; INT_POW_ONE;
-                INT_ABS_NUM; INT_MUL_LID] THEN
-    MATCH_MP_TAC(INT_ARITH
-     `abs(x) <= &2 pow 59 * &2 pow 522 /\
-      abs(y) <= &2 pow 59 * &2 pow 522
-      ==> abs(x + y:int) <= &2 pow 582`) THEN
-    REWRITE_TAC[INT_ABS_MUL] THEN
-    CONJ_TAC THEN MATCH_MP_TAC INT_LE_MUL2 THEN
-    ASM_REWRITE_TAC[INT_ABS_NUM; INT_POS; INT_ABS_POS] THEN
-    REWRITE_TAC[INT_OF_NUM_CLAUSES] THEN
-    MAP_EVERY UNDISCH_TAC [`u < 2 * p_521`; `v < 2 * p_521`] THEN
-    REWRITE_TAC[p_521] THEN ARITH_TAC;
-    ALL_TAC] THEN
-  MP_TAC(CONV_RULE(TOP_DEPTH_CONV let_CONV)
-      (SPEC `fsgn * (m00 * &u + m01 * &v):int` p521signedredlemma)) THEN
-  ASM_REWRITE_TAC[] THEN
-  MAP_EVERY ABBREV_TAC
-   [`usgn <=> fsgn * (m00 * &u + m01 * &v):int < &0`;
-    `uq = (fsgn * (m00 * &u + m01 * &v)) div &2 pow 521`;
-    `uq':int = if usgn then uq - &1 else uq`] THEN
-  STRIP_TAC THEN
-
-  SUBGOAL_THEN
-   `word_subword ((word_join:int64->int64->int128) sum_s151 sum_s150)
-                 (9,64):int64 =
-    word(uup DIV 2 EXP 521)`
-  SUBST_ALL_TAC THENL
-   [EXPAND_TAC "uup" THEN
-    CONV_TAC(ONCE_DEPTH_CONV BIGNUM_OF_WORDLIST_DIV_CONV) THEN
-    REWRITE_TAC[word_subword; VAL_WORD_JOIN; WORD_EQ] THEN
-    REWRITE_TAC[CONG; DIMINDEX_64; DIMINDEX_128; MOD_MOD_REFL] THEN
-    SIMP_TAC[MOD_LT; VAL_BOUND_64; ARITH_RULE
-     `v < 2 EXP 64 /\ w < 2 EXP 64 ==> 2 EXP 64 * v + w < 2 EXP 128`] THEN
-    AP_THM_TAC THEN AP_TERM_TAC THEN AP_THM_TAC THEN AP_TERM_TAC THEN
-    REWRITE_TAC[bignum_of_wordlist] THEN ARITH_TAC;
-    ALL_TAC] THEN
-
-  SUBGOAL_THEN `bit 63 (sum_s151:int64) <=> usgn` SUBST_ALL_TAC THENL
-   [REWRITE_TAC[ARITH_RULE `63 = 64 - 1`; GSYM DIMINDEX_64; MSB_VAL] THEN
-    MP_TAC(SPECL [`640`; `uup:num`; `fsgn * (m00 * &u + m01 * &v):int`]
-        TWOS_COMPLEMENT) THEN
-    ASM_REWRITE_TAC[ARITH_EQ; DIMINDEX_64] THEN
-    CONV_TAC(ONCE_DEPTH_CONV NUM_SUB_CONV) THEN
-    REWRITE_TAC[ARITH_RULE
-     `2 EXP 639 <= n <=> ~(n DIV 2 EXP 639 = 0)`] THEN
-    EXPAND_TAC "uup" THEN
-    CONV_TAC(ONCE_DEPTH_CONV BIGNUM_OF_WORDLIST_DIV_CONV) THEN
-    ANTS_TAC THENL
-     [CONJ_TAC THENL [BOUNDER_TAC []; ALL_TAC] THEN
-      UNDISCH_TAC `abs(fsgn * (m00 * &u + m01 * &v):int) <= &2 pow 582` THEN
-      CONV_TAC INT_ARITH;
-      SIMP_TAC[DIV_EQ_0; ARITH_EQ; EXP_EQ_0; NOT_LT]];
-    ALL_TAC] THEN
-
-  SUBGOAL_THEN `word(uup DIV 2 EXP 521):int64 = iword uq`
-  SUBST_ALL_TAC THENL
-   [EXPAND_TAC "uq" THEN
-    REWRITE_TAC[WORD_IWORD; GSYM INT_OF_NUM_DIV;
-                GSYM INT_OF_NUM_CLAUSES] THEN
-    REWRITE_TAC[IWORD_EQ] THEN MATCH_MP_TAC INT_CONG_DIV2 THEN
-    FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP
-     (REWRITE_RULE[IMP_CONJ] INT_CONG_INT_DIVIDES_MODULUS)) THEN
-    REWRITE_TAC[GSYM INT_POW_ADD; DIMINDEX_64] THEN
-    MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN CONV_TAC NUM_REDUCE_CONV;
-    ALL_TAC] THEN
-
-  ABBREV_TAC
-   `qu:int64 = word_add (iword uq) (word_neg (word (bitval usgn)))` THEN
-  SUBGOAL_THEN
-   `word_add (iword uq) (word_neg (word (bitval usgn))):int64 =
-    iword uq'`
-  SUBST_ALL_TAC THENL
-   [EXPAND_TAC "uq'" THEN POP_ASSUM_LIST(K ALL_TAC) THEN
-    COND_CASES_TAC THEN ASM_REWRITE_TAC[BITVAL_CLAUSES] THEN
-    CONV_TAC WORD_RULE;
-    FIRST_ASSUM(MP_TAC o AP_TERM `ival:int64->int`)] THEN
-  W(MP_TAC o PART_MATCH (lhand o rand) IVAL_IWORD o
-    lhand o lhand o snd) THEN
-  ANTS_TAC THENL
-   [REWRITE_TAC[DIMINDEX_64; ARITH_RULE `64 - 1 = 63`] THEN
-    ASM_SIMP_TAC[INT_ARITH
-     `abs(x:int) < &2 pow 62 ==> --(&2 pow 63) <= x /\ x < &2 pow 63`];
-    DISCH_THEN SUBST1_TAC THEN DISCH_THEN SUBST_ALL_TAC] THEN
-
-  MP_TAC(SPEC `fsgn * (m00 * &u + m01 * &v) - ival(qu:int64) * &p_521`
-        INT_OF_NUM_EXISTS) THEN
-  ASM_REWRITE_TAC[LEFT_IMP_EXISTS_THM] THEN X_GEN_TAC `r:num` THEN
-  DISCH_THEN(fun th -> SUBST_ALL_TAC th THEN ASSUME_TAC th) THEN
-
-  SUBGOAL_THEN
-   `bignum_of_wordlist
-      [sum_s156; sum_s158; sum_s160; sum_s161; sum_s163;
-       sum_s164; sum_s166;sum_s167; sum_s168] = r`
-  ASSUME_TAC THENL
-   [MATCH_MP_TAC CONG_IMP_EQ THEN EXISTS_TAC `2 EXP 576` THEN
-    CONJ_TAC THENL [BOUNDER_TAC[]; ALL_TAC] THEN CONJ_TAC THENL
-     [REWRITE_TAC[GSYM INT_OF_NUM_CLAUSES] THEN
-      TRANS_TAC INT_LTE_TRANS `&2 * &p_521:int` THEN
-      ASM_REWRITE_TAC[] THEN REWRITE_TAC[p_521] THEN INT_ARITH_TAC;
-      ALL_TAC] THEN
-    REWRITE_TAC[num_congruent] THEN FIRST_ASSUM(fun th ->
-      GEN_REWRITE_TAC LAND_CONV [SYM th]) THEN
-    REWRITE_TAC[GSYM INT_OF_NUM_CLAUSES] THEN
-    FIRST_ASSUM(MATCH_MP_TAC o MATCH_MP (INTEGER_RULE
-     `(y':int == y) (mod q) ==>  p divides q /\ (x == y' - z) (mod p)
-      ==> (x == y - z) (mod p)`)) THEN
-    SIMP_TAC[INT_DIVIDES_POW_LE_IMP; ARITH_LE; ARITH_LT] THEN
-    REWRITE_TAC[IVAL_VAL] THEN
-    REWRITE_TAC[REAL_INT_CONGRUENCE; INT_OF_NUM_EQ;
-                INT_POW_EQ_0; ARITH_EQ] THEN
-    REWRITE_TAC[GSYM REAL_OF_INT_CLAUSES] THEN EXPAND_TAC "uup" THEN
-    REWRITE_TAC[GSYM REAL_OF_NUM_CLAUSES; bignum_of_wordlist] THEN
-    ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o rev) THEN
-    MP_TAC(ISPEC `qu:int64` WORD_ISHR_MSB) THEN
-    REWRITE_TAC[DIMINDEX_64; p_521] THEN CONV_TAC NUM_REDUCE_CONV THEN
-    DISCH_THEN SUBST1_TAC THEN REWRITE_TAC[REAL_VAL_WORD_MASK] THEN
-    REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-    DISCH_THEN(MP_TAC o end_itlist CONJ o DESUM_RULE o CONJUNCTS) THEN
-    DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
-    REWRITE_TAC[VAL_WORD_SHL; GSYM REAL_OF_NUM_CLAUSES;
-                REAL_OF_NUM_MOD; DIMINDEX_64; REAL_VAL_WORD_MASK] THEN
-    REAL_INTEGER_TAC;
-    ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o rev o
-      fst o chop_list 9) THEN
-    STRIP_TAC] THEN
-
-  TRANS_TAC EQ_TRANS `&(r MOD p_521):int` THEN CONJ_TAC THENL
-   [REWRITE_TAC[INT_OF_NUM_CLAUSES; COND_SWAP] THEN RULE_ASSUM_TAC(REWRITE_RULE
-     [REAL_BITVAL_NOT; ADD_CLAUSES; VAL_WORD_BITVAL]) THEN
-    SUBGOAL_THEN `carry_s178 <=> r < p_521` SUBST_ALL_TAC  THENL
-     [MATCH_MP_TAC FLAG_FROM_CARRY_LT THEN EXISTS_TAC `576` THEN
-      EXPAND_TAC "r" THEN
-      REWRITE_TAC[p_521; bignum_of_wordlist; GSYM REAL_OF_NUM_CLAUSES] THEN
-      ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ o DECARRY_RULE) THEN
-      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN BOUNDER_TAC[];
-      ALL_TAC] THEN
-    W(MP_TAC o PART_MATCH (lhand o rand) MOD_CASES o rand o snd) THEN
-    ANTS_TAC THENL [ASM_REWRITE_TAC[GSYM INT_OF_NUM_CLAUSES]; ALL_TAC] THEN
-    DISCH_THEN SUBST1_TAC THEN COND_CASES_TAC THEN ASM_REWRITE_TAC[] THEN
-
-    RULE_ASSUM_TAC(REWRITE_RULE[NOT_LT]) THEN
-    MATCH_MP_TAC CONG_IMP_EQ THEN EXISTS_TAC `2 EXP 576` THEN
-    CONJ_TAC THENL [BOUNDER_TAC[]; ALL_TAC] THEN CONJ_TAC THENL
-     [UNDISCH_TAC `&r:int < &2 * &p_521` THEN UNDISCH_TAC `p_521 <= r` THEN
-      REWRITE_TAC[INT_OF_NUM_CLAUSES; p_521] THEN ARITH_TAC;
-      ALL_TAC] THEN
-    REWRITE_TAC[REAL_CONGRUENCE; EXP_EQ_0; ARITH_EQ] THEN
-    ASM_SIMP_TAC[GSYM REAL_OF_NUM_SUB] THEN EXPAND_TAC "r" THEN
-    REWRITE_TAC[bignum_of_wordlist; p_521; GSYM REAL_OF_NUM_CLAUSES] THEN
-    ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o DESUM_RULE) THEN
-    DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN REAL_INTEGER_TAC;
-    ALL_TAC] THEN
-
-  (*** Now finally handle the degenerate case ***)
-
-  COND_CASES_TAC THENL
-   [FIRST_X_ASSUM(MP_TAC o check (is_imp o concl)) THEN ASM_REWRITE_TAC[] THEN
-    DISCH_THEN(fun th ->
-      MP_TAC th THEN EXPAND_TAC "u" THEN SUBST_ALL_TAC th) THEN
-    REWRITE_TAC[BIGNUM_OF_WORDLIST_EQ_0; ALL] THEN
-    DISCH_THEN(fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]) THEN
-                         STRIP_ASSUME_TAC th) THEN
-    SUBGOAL_THEN `m01:int = &0` SUBST_ALL_TAC THENL
-     [SUBST1_TAC(SYM(ASSUME `(mm:int^2^2)$1$2 = m01`)) THEN
-      EXPAND_TAC "mm" THEN MATCH_MP_TAC DIVSTEP_MAT_DIAGONAL_1 THEN
-      SUBGOAL_THEN `g = 0` MP_TAC THENL
-       [REWRITE_TAC[GSYM INT_OF_NUM_EQ];
-        EXPAND_TAC "g" THEN
-        SIMP_TAC[BIGNUM_OF_WORDLIST_EQ_0; ALL; IVAL_WORD_0]] THEN
-      FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP
-       (MESON[INT_CONG_IMP_EQ;INT_SUB_RZERO]
-        `(x == y) (mod n) ==> y:int = &0 /\ abs(x) < n ==> x = &0`)) THEN
-      CONJ_TAC THENL
-       [EXPAND_TAC "t" THEN MATCH_MP_TAC DIVSTEP_G_ZERO THEN
-        ASM_REWRITE_TAC[INT_REM_EQ_0; GSYM num_divides];
-        REWRITE_TAC[INT_ABS_NUM; INT_OF_NUM_CLAUSES] THEN
-        EXPAND_TAC "g" THEN BOUNDER_TAC[]];
-      RULE_ASSUM_TAC(REWRITE_RULE[GSYM WORD_IWORD])] THEN
-    REWRITE_TAC[GSYM INT_OF_NUM_REM] THEN FIRST_X_ASSUM(fun th ->
-      GEN_REWRITE_TAC (LAND_CONV o LAND_CONV) [SYM th]) THEN
-    REWRITE_TAC[INT_REM_EQ_0] THEN INTEGER_TAC;
-    ALL_TAC] THEN
-
-  (*** Deploy non-triviality ***)
-
-  SUBGOAL_THEN `coprime(p_521,n)` ASSUME_TAC THENL
-   [ASM_SIMP_TAC[PRIME_COPRIME_EQ; PRIME_P521]; ALL_TAC] THEN
-  SUBGOAL_THEN `gcd(&p_521,&n rem &p_521) = &1` SUBST_ALL_TAC THENL
-   [REWRITE_TAC[GSYM INT_COPRIME_GCD; INT_COPRIME_RREM] THEN
-    ASM_SIMP_TAC[GSYM num_coprime];
-    ALL_TAC] THEN
-
-  SUBGOAL_THEN
-   `(&(val(word(val(word(val(f_0:int64) * val(iword m00:int64)):int64) +
-                val(g_0:int64) * val(iword m01:int64)):int64)) ==
-     &2 pow 59 * divstep_f 1239 t) (mod (&2 pow 64))`
-  MP_TAC THENL
-   [REWRITE_TAC[GSYM DIMINDEX_64; GSYM IWORD_EQ] THEN
-    CONV_TAC WORD_VAL_CONG_CONV THEN REWRITE_TAC[DIMINDEX_64] THEN
-    GEN_REWRITE_TAC (RATOR_CONV o LAND_CONV o ONCE_DEPTH_CONV)
-     [INT_MUL_SYM] THEN
-    FIRST_X_ASSUM(fun th -> GEN_REWRITE_TAC LAND_CONV [SYM th]) THEN
-    MATCH_MP_TAC INT_CONG_ADD THEN CONJ_TAC THEN
-    MATCH_MP_TAC INT_CONG_LMUL THEN FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP
-     (INTEGER_RULE
-       `(f:int == df) (mod q)
-        ==> p divides q /\ (f == f0) (mod p) ==> (f0 == df) (mod p)`)) THEN
-    SIMP_TAC[INT_DIVIDES_POW_LE_IMP; ARITH_LE; ARITH_LT] THEN
-    MAP_EVERY EXPAND_TAC ["f"; "g"] THEN
-    REWRITE_TAC[GSYM num_congruent; INT_OF_NUM_CLAUSES] THEN
-    ONCE_REWRITE_TAC[bignum_of_wordlist] THEN CONV_TAC NUMBER_RULE;
-    DISCH_THEN(MP_TAC o MATCH_MP (ONCE_REWRITE_RULE[IMP_CONJ]
-        TWOS_COMPLEMENT))] THEN
-  ANTS_TAC THENL
-   [REWRITE_TAC[VAL_BOUND_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-    UNDISCH_TAC `abs (divstep_f 1239 t) = &1` THEN INT_ARITH_TAC;
-    DISCH_THEN(MP_TAC o CONJUNCT1)] THEN
-  REWRITE_TAC[GSYM DIMINDEX_64; GSYM MSB_VAL] THEN
-  ASM_REWRITE_TAC[DIMINDEX_64; NUM_SUB_CONV `64 - 1`] THEN
-  REWRITE_TAC[INT_ARITH `&2 pow 59 * x < &0 <=> x:int < &0`] THEN
-  DISCH_THEN SUBST_ALL_TAC THEN
-
-  CONV_TAC SYM_CONV THEN REWRITE_TAC[GSYM INT_OF_NUM_REM] THEN
-  FIRST_X_ASSUM(fun th ->
-    GEN_REWRITE_TAC (RAND_CONV o LAND_CONV) [SYM th]) THEN
-  MATCH_MP_TAC INT_CONG_IMP_EQ THEN EXISTS_TAC `&p_521:int` THEN
-  CONJ_TAC THENL
-   [MATCH_MP_TAC(INT_ARITH
-     `(&0 <= x /\ x < p) /\ (&0 <= y /\ y < p)
-      ==> abs(x - y:int) < p`) THEN
-    REWRITE_TAC[INT_LT_REM_EQ; INT_REM_POS_EQ; INT_POS] THEN
-    REWRITE_TAC[INT_OF_NUM_LT; INVERSE_MOD_BOUND] THEN
-    REWRITE_TAC[p_521] THEN CONV_TAC NUM_REDUCE_CONV THEN
-    CONV_TAC INT_REDUCE_CONV;
-    REWRITE_TAC[GSYM INT_REM_EQ] THEN CONV_TAC INT_REM_DOWN_CONV THEN
-    REWRITE_TAC[INT_REM_EQ]] THEN
-  REWRITE_TAC[INTEGER_RULE
-   `(x:int == y - q * p) (mod p) <=> (x == y) (mod p)`] THEN
-  MATCH_MP_TAC INT_CONG_MUL_RCANCEL THEN EXISTS_TAC `&n:int` THEN
-  REWRITE_TAC[GSYM num_coprime; INT_OF_NUM_CLAUSES; GSYM num_congruent] THEN
-  ONCE_REWRITE_TAC[COPRIME_SYM] THEN ASM_REWRITE_TAC[] THEN
-  MATCH_MP_TAC INT_CONG_TRANS THEN EXISTS_TAC `&1:int` THEN
-  ASM_REWRITE_TAC[GSYM num_congruent; INVERSE_MOD_LMUL_EQ] THEN
-
-  SUBGOAL_THEN
-   `(m00 * divstep_f 1180 t + m01 * divstep_g 1180 t ==
-     m00 * &n * &2 pow (59 * 1) * &u +
-     m01 * &n * &2 pow (59 * 1) * &v) (mod &p_521)`
-  MP_TAC THENL
-   [MATCH_MP_TAC INT_CONG_ADD THEN CONJ_TAC THEN
-    MATCH_MP_TAC INT_CONG_LMUL THEN ASM_REWRITE_TAC[];
-    ASM_REWRITE_TAC[]] THEN
-  REWRITE_TAC[MULT_CLAUSES] THEN DISCH_THEN(MP_TAC o MATCH_MP (INTEGER_RULE
-   `(e * d:int == m0 * n * e * u + m1 * n * e * v) (mod p)
-    ==> coprime(e,p) ==> (d == (m0 * u + m1 * v) * n) (mod p)`)) THEN
-  REWRITE_TAC[INT_COPRIME_LPOW; GSYM num_coprime; ARITH_EQ] THEN
-  ANTS_TAC THENL
-   [REWRITE_TAC[p_521] THEN CONV_TAC COPRIME_CONV; ALL_TAC] THEN
-  FIRST_X_ASSUM(SUBST1_TAC o MATCH_MP (INT_ARITH
-   `abs(x:int) = &1 ==> x = if x < &0 then -- &1 else &1`)) THEN
-  EXPAND_TAC "fsgn" THEN POP_ASSUM_LIST(K ALL_TAC) THEN
-  COND_CASES_TAC THEN ASM_REWRITE_TAC[BITVAL_CLAUSES] THEN
-  INTEGER_TAC);;
+    ENSURES_FINAL_STATE_TAC THEN
+    REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN ASM_REWRITE_TAC[]]);;
 
 let BIGNUM_INV_P521_CORRECT = time prove
  (`!z x n pc stackpointer.
         aligned 16 stackpointer /\
-        ALL (nonoverlapping (stackpointer,288))
-            [(word pc,0x15ac); (z,8 * 9); (x,8 * 9)] /\
-        nonoverlapping (word pc,0x15ac) (z,8 * 9)
+        ALL (nonoverlapping (stackpointer,144))
+            [(word pc,0xdc4); (z,8 * 9); (x,8 * 9)] /\
+        nonoverlapping (word pc,0xdc4) (z,8 * 9)
         ==> ensures arm
              (\s. aligned_bytes_loaded s (word pc) bignum_inv_p521_mc /\
                   read PC s = word(pc + 0xc) /\
                   read SP s = stackpointer /\
                   C_ARGUMENTS [z; x] s /\
                   bignum_from_memory (x,9) s = n)
-             (\s. read PC s = word (pc + 0x159c) /\
+             (\s. read PC s = word (pc + 0xdb4) /\
                   bignum_from_memory(z,9) s =
                   (if p_521 divides n then 0 else inverse_mod p_521 n))
           (MAYCHANGE [PC; X0; X1; X2; X3; X4; X5; X6; X7; X8; X9;
                       X10; X11; X12; X13; X14; X15; X16; X17;
                       X19; X20; X21; X22] ,,
            MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+           MAYCHANGE [Q0; Q1; Q2; Q3; Q4; Q5; Q6; Q7; Q16; Q17; Q18; Q19;
+                      Q20; Q21; Q22; Q23; Q24; Q25; Q26; Q27; Q28; Q29] ,,
            MAYCHANGE [memory :> bytes(z,8 * 9);
-                      memory :> bytes(stackpointer,288)])`,
+                      memory :> bytes(stackpointer,144)])`,
   MAP_EVERY X_GEN_TAC
    [`z:int64`; `x:int64`; `n:num`; `pc:num`; `stackpointer:int64`] THEN
   REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN
@@ -3769,9 +2765,9 @@ let BIGNUM_INV_P521_CORRECT = time prove
 let BIGNUM_INV_P521_SUBROUTINE_CORRECT = time prove
  (`!z x n pc stackpointer returnaddress.
         aligned 16 stackpointer /\
-        ALL (nonoverlapping (word_sub stackpointer (word 320),320))
-            [word pc,0x15ac; z,8 * 9; x,8 * 9] /\
-        nonoverlapping (word pc,0x15ac) (z,8 * 9)
+        ALL (nonoverlapping (word_sub stackpointer (word 176),176))
+            [word pc,0xdc4; z,8 * 9; x,8 * 9] /\
+        nonoverlapping (word pc,0xdc4) (z,8 * 9)
         ==> ensures arm
              (\s. aligned_bytes_loaded s (word pc) bignum_inv_p521_mc /\
                   read PC s = word pc /\
@@ -3784,11 +2780,10 @@ let BIGNUM_INV_P521_SUBROUTINE_CORRECT = time prove
                   (if p_521 divides n then 0 else inverse_mod p_521 n))
              (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
               MAYCHANGE [memory :> bytes(z,8 * 9);
-                    memory :> bytes(word_sub stackpointer (word 320),320)])`,
+                    memory :> bytes(word_sub stackpointer (word 176),176)])`,
   ARM_ADD_RETURN_STACK_TAC
    BIGNUM_INV_P521_EXEC BIGNUM_INV_P521_CORRECT
-   `[X19;X20;X21;X22]` 320);;
-
+   `[X19;X20;X21;X22]` 176);;
 
 (* ------------------------------------------------------------------------- *)
 (* Constant-time and memory safety proof.                                    *)
@@ -3797,32 +2792,24 @@ let BIGNUM_INV_P521_SUBROUTINE_CORRECT = time prove
 needs "arm/proofs/consttime.ml";;
 needs "arm/proofs/subroutine_signatures.ml";;
 
-let LOCAL_WORD_DIVSTEP59_SAFE = prove
- (`exists f_events. forall e pc.
-       ensures arm
-        (\s. aligned_bytes_loaded s (word pc)
-                 (TRIM_LIST (12,16) bignum_inv_p521_mc) /\
-             read PC s = word(pc + 0x92c) /\
-             read events s = e)
-        (\s. read PC s = word(pc + 0x12a0) /\
-             (exists e2.
-                read events s = APPEND e2 e /\
-                // e2 is actually [], but let's keep it to make tactics happy
-                e2 = f_events pc /\
-                memaccess_inbounds e2 [] []))
-        (MAYCHANGE [PC; X0; X1; X2; X3; X4; X5; X6; X7; X7; X8; X9;
-                    X10; X11; X12; X13; X14; X15; X16; X17] ,,
-          MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events])`,
-
-  PROVE_SAFETY_SPEC_TAC CORE_INV_P521_EXEC);;
+(* The core is split at the loop as in the correctness proof: the            *)
+(* initialization and the first batch of divsteps up to the loop head        *)
+(* pc + 0x248, then 40 iterations of the loop body, which ends with the bne  *)
+(* (whose fall-through is pc + 0xa2c), then the final phase. All the code is *)
+(* simulated directly. The invariant knows only SP, X20 (the result pointer) *)
+(* and X21 (the loop counter), so the values of the other registers, which   *)
+(* depend on the input, are dropped by the simulator as soon as they are     *)
+(* computed; only the addresses of the memory accesses and the branches are  *)
+(* tracked, and they depend only on x, z, pc, stackpointer and the loop      *)
+(* counter.                                                                  *)
 
 let CORE_INV_P521_SAFE = time prove
  (`exists f_events.
        forall e z x pc stackpointer.
           aligned 16 stackpointer /\
-          ALL (nonoverlapping (stackpointer,288))
-              [(word pc,0x1590); (z,8 * 9); (x,8 * 9)] /\
-          nonoverlapping (word pc,0x1590) (z,8 * 9)
+          ALL (nonoverlapping (stackpointer,144))
+              [(word pc,0xda8); (z,8 * 9); (x,8 * 9)] /\
+          nonoverlapping (word pc,0xda8) (z,8 * 9)
           ==> ensures arm
                (\s.
                     aligned_bytes_loaded s (word pc)
@@ -3832,110 +2819,83 @@ let CORE_INV_P521_SAFE = time prove
                     C_ARGUMENTS [z; x] s /\
                     read events s = e)
                (\s.
-                    read PC s = word (pc + 0x1590) /\
+                    read PC s = word (pc + 0xda8) /\
                     (exists e2.
                          read events s = APPEND e2 e /\
                          e2 = f_events x z pc stackpointer /\
                          memaccess_inbounds e2
-                          [x,72; z,72; stackpointer,288]
-                          [z,72; stackpointer,288]))
+                          [x,72; z,72; stackpointer,144]
+                          [z,72; stackpointer,144]))
                (MAYCHANGE [PC; X0; X1; X2; X3; X4; X5; X6; X7; X8; X9;
-                            X10; X11; X12; X13; X14; X15; X16; X17;
-                            X19; X20; X21; X22] ,,
+                           X10; X11; X12; X13; X14; X15; X16; X17;
+                           X19; X20; X21; X22] ,,
                 MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+                MAYCHANGE [Q0; Q1; Q2; Q3; Q4; Q5; Q6; Q7; Q16; Q17; Q18; Q19;
+                           Q20; Q21; Q22; Q23; Q24; Q25; Q26; Q27; Q28; Q29] ,,
                 MAYCHANGE [memory :> bytes(z,8 * 9);
-                            memory :> bytes(stackpointer,288)])`,
-
-  (* Prepare the safety theorem of subroutine to be used! This is necessary to
-     keep introduction of metavariable in the right order. *)
-  ASSUME_CALLEE_SAFETY_TAILED_TAC LOCAL_WORD_DIVSTEP59_SAFE
-      "H_DIVSTEP59_SAFE" THEN
+                           memory :> bytes(stackpointer,144)])`,
 
   CONCRETIZE_F_EVENTS_TAC
-    `\(z:int64) (x:int64) (pc:num) (stackpointer:int64).
+    `\(x:int64) (z:int64) (pc:num) (stackpointer:int64).
       APPEND
-        (f_ev_loop_post z x pc stackpointer)
+        (f_ev_loop_post x z pc stackpointer)
         (APPEND
-          (ENUMERATEL 20 (f_ev_loop z x pc stackpointer))
-            (f_ev_loop_pre z x pc stackpointer))
+          (ENUMERATEL 40 (f_ev_loop x z pc stackpointer))
+            (f_ev_loop_pre x z pc stackpointer))
       :(uarch_event) list` THEN
 
   REPEAT META_EXISTS_TAC THEN
   STRIP_TAC (* event e *) THEN
 
-  (* functional correctness *)
   MAP_EVERY X_GEN_TAC
    [`z:int64`; `x:int64`; `pc:num`; `stackpointer:int64`] THEN
   REWRITE_TAC[ALLPAIRS; ALL] THEN
   REWRITE_TAC[C_ARGUMENTS; C_RETURN; SOME_FLAGS] THEN
   DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
 
-  (*** Set up the main loop invariant ***)
+  (*** The loop, with the bne at its end ***)
 
-  ENSURES_EVENTS_WHILE_UP2_TAC `20` `pc + 0x920` `pc + 0x920`
+  ENSURES_EVENTS_WHILE_UP2_TAC `40` `pc + 0x248` `pc + 0xa2c`
    `\i s.
       read SP s = stackpointer /\
       read X20 s = z /\
-      read X21 s = word(21 - i)`
+      read X21 s = word(40 - i)`
   THEN REPEAT CONJ_TAC THENL [
     ARITH_TAC;
 
-    (*** Initial holding of the invariant ***)
+    (*** The initialization and the first batch of divsteps ***)
 
     ARM_SIM_TAC ~preprocess_tac:(TRY STRIP_EXISTS_ASSUM_TAC)
-        ~canonicalize_pc_diff:false CORE_INV_P521_EXEC (1--54) THEN
-    CONJ_TAC THENL [WORD_ARITH_TAC; ALL_TAC] THEN
+        ~canonicalize_pc_diff:false CORE_INV_P521_EXEC (1--146) THEN
+    REWRITE_TAC[SUB_0] THEN
     DISCHARGE_SAFETY_PROPERTY_TAC;
 
-    (*** Main invariant proof ***)
+    (*** The loop body. Before the bne, the counter and the zero flag set
+         by the subs are put in terms of i, so that the next PC and the
+         event of the branch are functions of i only ***)
 
-    REWRITE_TAC[] THEN
     X_GEN_TAC `i:num` THEN STRIP_TAC THEN
     ENSURES_INIT_TAC "s0" THEN
     STRIP_EXISTS_ASSUM_TAC THEN
-    ARM_STEPS_TAC CORE_INV_P521_EXEC (1--3) THEN
-    (* bigstep *)
-    (* safety *)
-    USE_THEN "H_DIVSTEP59_SAFE"
-      (MP_TAC o SPECL [`e:(uarch_event)list`;`pc:num`]) THEN
-    (* Finally turn '(forall e_stack_spill. ..) ==> ...' to
-         'exists e_stack_spill. .. ==> ...' *)
-    ONCE_REWRITE_TAC[GSYM LEFT_EXISTS_IMP_THM] THEN
-    META_EXISTS_TAC THEN
-    REWRITE_TAC[SOME_FLAGS] THEN
-    ARM_BIGSTEP_TAC CORE_INV_P521_EXEC "s4" THENL [
-      CONV_TAC (LAND_CONV CONS_TO_APPEND_CONV) THEN
-      REWRITE_TAC[APPEND_ASSOC] THEN
-      BINOP_TAC THENL [ UNIFY_REFL_TAC; REFL_TAC ] THEN
-      NO_TAC;
-      ALL_TAC
-    ] THEN
-
-    (*** The trivial fact that we loop back ***)
-
-    ARM_STEPS_TAC CORE_INV_P521_EXEC (5--7) THEN
+    ARM_STEPS_TAC CORE_INV_P521_EXEC (1--504) THEN
     SUBGOAL_THEN
-     `word_sub (word (21 - i)) (word 1):int64 = word(21 - (i + 1))`
+     `word_sub (word (40 - i)) (word 1):int64 = word(40 - (i + 1))`
     SUBST_ALL_TAC THENL
-     [REWRITE_TAC[ARITH_RULE `21 - (i + 1) = (21 - i) - 1`] THEN
+     [REWRITE_TAC[ARITH_RULE `40 - (i + 1) = (40 - i) - 1`] THEN
       GEN_REWRITE_TAC RAND_CONV [WORD_SUB] THEN
-      ASM_SIMP_TAC[ARITH_RULE `i < 20 ==> 1 <= 21 - i`];
+      ASM_SIMP_TAC[ARITH_RULE `i < 40 ==> 1 <= 40 - i`];
       ALL_TAC] THEN
-    SUBGOAL_THEN `~(val(word(21 - (i + 1)):int64) = 0)`
-     (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]))
-    THENL
-     [VAL_INT64_TAC `21 - (i + 1)` THEN ASM_REWRITE_TAC[] THEN
-      UNDISCH_TAC `i < 20` THEN ARITH_TAC;
+    SUBGOAL_THEN `val(word(40 - (i + 1)):int64) = 40 - (i + 1)`
+     (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th])) THENL
+     [MATCH_MP_TAC VAL_WORD_EQ THEN REWRITE_TAC[DIMINDEX_64] THEN
+      UNDISCH_TAC `i < 40` THEN ARITH_TAC;
       ALL_TAC] THEN
-
-    ARM_STEPS_TAC CORE_INV_P521_EXEC (8--537) THEN
-
-    (*** Finish the simulation before proceeding ***)
-
+    RULE_ASSUM_TAC(REWRITE_RULE
+     [ARITH_RULE `40 - (i + 1) = 0 <=> ~(i + 1 < 40)`]) THEN
+    ARM_STEPS_TAC CORE_INV_P521_EXEC [505] THEN
     ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-    CONJ_TAC THENL [REWRITE_TAC[COND_ID]; ALL_TAC] THEN
-    (* since automation of DISCHARGE_SAFETY_PROPERTY_TAC is insufficient,
-       manually write the proof here *)
+    CONJ_TAC THENL
+     [COND_CASES_TAC THEN REWRITE_TAC[]; ALL_TAC] THEN
     SAFE_META_EXISTS_TAC allowed_vars_e THEN
     CONJ_TAC THENL [ EXISTS_E2_TAC allowed_vars_e; ALL_TAC ] THEN
     CONJ_TAC THENL [
@@ -3948,72 +2908,48 @@ let CORE_INV_P521_SAFE = time prove
     ] THEN
     DISCHARGE_MEMACCESS_INBOUNDS_TAC;
 
-    ALL_TAC
-  ] THEN
+    (*** The final phase: the last update of u and the reduction ***)
 
-  (*** Start on the tail computation, with similar divstep reasoning ***)
-
-  REWRITE_TAC[] THEN
-  ENSURES_INIT_TAC "s0" THEN
-  STRIP_EXISTS_ASSUM_TAC THEN
-  ARM_STEPS_TAC CORE_INV_P521_EXEC (1--3) THEN
-
-  USE_THEN "H_DIVSTEP59_SAFE"
-      (MP_TAC o SPECL [`e:(uarch_event)list`;`pc:num`]) THEN
-  (* Finally turn '(forall e_stack_spill. ..) ==> ...' to
-        'exists e_stack_spill. .. ==> ...' *)
-  ONCE_REWRITE_TAC[GSYM LEFT_EXISTS_IMP_THM] THEN
-  META_EXISTS_TAC THEN
-  REWRITE_TAC[SOME_FLAGS] THEN
-  ARM_BIGSTEP_TAC CORE_INV_P521_EXEC "s4" THENL [
-    CONV_TAC (LAND_CONV CONS_TO_APPEND_CONV) THEN
-    REWRITE_TAC[APPEND_ASSOC] THEN
-    BINOP_TAC THENL [ UNIFY_REFL_TAC; REFL_TAC ] THEN
-    NO_TAC;
-    ALL_TAC
-  ] THEN
-
-  (*** Complete all the simulation first ***)
-
-  ARM_STEPS_TAC CORE_INV_P521_EXEC
-   (5--192) THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-  (* since automation of DISCHARGE_SAFETY_PROPERTY_TAC is insufficient,
-      manually write the proof here *)
-  SAFE_META_EXISTS_TAC allowed_vars_e THEN
-  CONJ_TAC THENL [ EXISTS_E2_TAC allowed_vars_e; ALL_TAC ] THEN
-  CONJ_TAC THENL [
-    PURE_REWRITE_TAC[APPEND_NIL;CONJUNCT1 APPEND] THEN
-    REWRITE_TAC[APPEND_ASSOC] THEN
-    AP_THM_TAC THEN AP_TERM_TAC THEN
-    AP_THM_TAC THEN AP_TERM_TAC THEN UNIFY_F_EVENTS_TAC; ALL_TAC
-  ] THEN
-  DISCHARGE_MEMACCESS_INBOUNDS_TAC);;
+    ENSURES_INIT_TAC "s0" THEN
+    STRIP_EXISTS_ASSUM_TAC THEN
+    ARM_STEPS_TAC CORE_INV_P521_EXEC (1--223) THEN
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+    SAFE_META_EXISTS_TAC allowed_vars_e THEN
+    CONJ_TAC THENL [ EXISTS_E2_TAC allowed_vars_e; ALL_TAC ] THEN
+    CONJ_TAC THENL [
+      PURE_REWRITE_TAC[APPEND_NIL;CONJUNCT1 APPEND] THEN
+      REWRITE_TAC[APPEND_ASSOC] THEN
+      AP_THM_TAC THEN AP_TERM_TAC THEN
+      AP_THM_TAC THEN AP_TERM_TAC THEN UNIFY_F_EVENTS_TAC; ALL_TAC
+    ] THEN
+    DISCHARGE_MEMACCESS_INBOUNDS_TAC]);;
 
 let BIGNUM_INV_P521_SAFE = time prove
  (`exists f_events. forall e z x pc stackpointer.
         aligned 16 stackpointer /\
-        ALL (nonoverlapping (stackpointer,288))
-            [(word pc,0x15ac); (z,8 * 9); (x,8 * 9)] /\
-        nonoverlapping (word pc,0x15ac) (z,8 * 9)
+        ALL (nonoverlapping (stackpointer,144))
+            [(word pc,0xdc4); (z,8 * 9); (x,8 * 9)] /\
+        nonoverlapping (word pc,0xdc4) (z,8 * 9)
         ==> ensures arm
              (\s. aligned_bytes_loaded s (word pc) bignum_inv_p521_mc /\
                   read PC s = word(pc + 0xc) /\
                   read SP s = stackpointer /\
                   C_ARGUMENTS [z; x] s /\
                   read events s = e)
-             (\s. read PC s = word (pc + 0x159c) /\
+             (\s. read PC s = word (pc + 0xdb4) /\
                   (exists e2.
                       read events s = APPEND e2 e /\
                       e2 = f_events x z pc stackpointer /\
-                      memaccess_inbounds e2 [x,72; z,72; stackpointer,288]
-                                            [z,72; stackpointer,288]))
+                      memaccess_inbounds e2 [x,72; z,72; stackpointer,144]
+                                            [z,72; stackpointer,144]))
           (MAYCHANGE [PC; X0; X1; X2; X3; X4; X5; X6; X7; X8; X9;
                       X10; X11; X12; X13; X14; X15; X16; X17;
                       X19; X20; X21; X22] ,,
            MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+           MAYCHANGE [Q0; Q1; Q2; Q3; Q4; Q5; Q6; Q7; Q16; Q17; Q18; Q19; Q20;
+                      Q21; Q22; Q23; Q24; Q25; Q26; Q27; Q28; Q29] ,,
            MAYCHANGE [memory :> bytes(z,8 * 9);
-                      memory :> bytes(stackpointer,288)])`,
+                      memory :> bytes(stackpointer,144)])`,
   ASSUME_CALLEE_SAFETY_TAC CORE_INV_P521_SAFE "H_CORE_SAFE" THEN
   META_EXISTS_TAC THEN
   MAP_EVERY X_GEN_TAC
@@ -4044,9 +2980,9 @@ let BIGNUM_INV_P521_SUBROUTINE_SAFE = time prove
  (`exists f_events.
        forall e z x pc stackpointer returnaddress.
            aligned 16 stackpointer /\
-           ALL (nonoverlapping (word_sub stackpointer (word 320),320))
-           [word pc,5548; z,8 * 9; x,8 * 9] /\
-           nonoverlapping (word pc,5548) (z,8 * 9)
+           ALL (nonoverlapping (word_sub stackpointer (word 176),176))
+           [word pc,0xdc4; z,8 * 9; x,8 * 9] /\
+           nonoverlapping (word pc,0xdc4) (z,8 * 9)
            ==> ensures arm
                (\s.
                     aligned_bytes_loaded s (word pc) bignum_inv_p521_mc /\
@@ -4060,19 +2996,23 @@ let BIGNUM_INV_P521_SUBROUTINE_SAFE = time prove
                     (exists e2.
                          read events s = APPEND e2 e /\
                          e2 =
-                         f_events x z pc (word_sub stackpointer (word 320))
+                         f_events x z pc (word_sub stackpointer (word 176))
                          returnaddress /\
                          memaccess_inbounds e2
                          [x,72; z,72;
-                          word_sub stackpointer (word 320),320]
+                          word_sub stackpointer (word 176),176]
                          [z,72;
-                          word_sub stackpointer (word 320),320]))
+                          word_sub stackpointer (word 176),176]))
                (MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
                 MAYCHANGE
                 [memory :> bytes (z,8 * 9);
-                 memory :> bytes (word_sub stackpointer (word 320),320)])`,
+                 memory :> bytes (word_sub stackpointer (word 176),176)])`,
   ASSERT_CONCL_TAC full_spec THEN
   ARM_ADD_RETURN_STACK_TAC
    BIGNUM_INV_P521_EXEC BIGNUM_INV_P521_SAFE
-   `[X19;X20;X21;X22]` 320 THEN
+   `[X19;X20;X21;X22]` 176 THEN
   DISCHARGE_SAFETY_PROPERTY_TAC);;
+
+(* Restore the early rewrite rules saved by hinv_early_rewrites_begin().    *)
+
+hinv_early_rewrites_end();;

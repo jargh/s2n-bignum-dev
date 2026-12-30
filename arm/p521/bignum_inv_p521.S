@@ -26,1672 +26,682 @@
         .text
         .balign 4
 
-// Size in bytes of a 64-bit word
-
-#define N 8
-
-// Used for the return pointer
-
 #define res x20
-
-// Loop counter and d = 2 * delta value for divstep
-
 #define i x21
-#define d x22
 
-// Registers used for matrix element magnitudes and signs
+#define NSPACE 144
 
-#define m00 x10
-#define m01 x11
-#define m10 x12
-#define m11 x13
-#define s00 x14
-#define s01 x15
-#define s10 x16
-#define s11 x17
-
-// Initial carries for combinations
-
-#define car0 x9
-#define car1 x19
-
-// Input and output, plain registers treated according to pattern
-
-#define reg0 x0, #0
-#define reg1 x1, #0
-#define reg2 x2, #0
-#define reg3 x3, #0
-#define reg4 x4, #0
-
-#define x x1, #0
-#define z x0, #0
-
-// Pointer-offset pairs for temporaries on stack
-
-#define f sp, #0
-#define g sp, #(9*N)
-#define u sp, #(18*N)
-#define v sp, #(27*N)
-
-// Total size to reserve on the stack
-
-#define NSPACE 36*N
-
-// Very similar to a subroutine call to the s2n-bignum word_divstep59.
-// But different in register usage and returning the final matrix in
-// registers as follows
-//
-// [ m00  m01]
-// [ m10  m11]
-
-#define divstep59()                                                     \
-        asr     x1, x1, #1 __LF                                            \
-        mov     x17, #0x80000 __LF                                         \
-        add     x17, x17, x17, lsl #21 __LF                                \
-        ubfx    x4, x2, #1, #19 __LF                                       \
-        orr     x4, x4, #0xffffff0000000000 __LF                           \
-        and     x5, x3, #0xfffff __LF                                      \
-        orr     x5, x5, #0xc000000000000000 __LF                           \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        add     x8, x4, #0x80, lsl #12 __LF                                \
-        sbfx    x8, x8, #20, #21 __LF                                      \
-        add     x9, x4, x17 __LF                                           \
-        asr     x9, x9, #41 __LF                                           \
-        add     x10, x5, #0x100, lsl #12 __LF                              \
-        sbfx    x10, x10, #21, #21 __LF                                    \
-        add     x11, x5, x17, lsl #1 __LF                                  \
-        asr     x11, x11, #42 __LF                                         \
-        mul     x6, x8, x2 __LF                                            \
-        mul     x7, x9, x3 __LF                                            \
-        mul     x2, x10, x2 __LF                                           \
-        mul     x3, x11, x3 __LF                                           \
-        add     x4, x6, x7 __LF                                            \
-        add     x5, x2, x3 __LF                                            \
-        asr     x2, x4, #20 __LF                                           \
-        asr     x3, x5, #20 __LF                                           \
-        ubfx    x4, x2, #1, #19 __LF                                       \
-        orr     x4, x4, #0xffffff0000000000 __LF                           \
-        and     x5, x3, #0xfffff __LF                                      \
-        orr     x5, x5, #0xc000000000000000 __LF                           \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        add     x12, x4, #0x80, lsl #12 __LF                               \
-        sbfx    x12, x12, #20, #21 __LF                                    \
-        add     x13, x4, x17 __LF                                          \
-        asr     x13, x13, #41 __LF                                         \
-        add     x14, x5, #0x100, lsl #12 __LF                              \
-        sbfx    x14, x14, #21, #21 __LF                                    \
-        add     x15, x5, x17, lsl #1 __LF                                  \
-        asr     x15, x15, #42 __LF                                         \
-        mul     x6, x12, x2 __LF                                           \
-        mul     x7, x13, x3 __LF                                           \
-        mul     x2, x14, x2 __LF                                           \
-        mul     x3, x15, x3 __LF                                           \
-        add     x4, x6, x7 __LF                                            \
-        add     x5, x2, x3 __LF                                            \
-        asr     x2, x4, #20 __LF                                           \
-        asr     x3, x5, #20 __LF                                           \
-        ubfx    x4, x2, #1, #19 __LF                                       \
-        orr     x4, x4, #0xffffff0000000000 __LF                           \
-        and     x5, x3, #0xfffff __LF                                      \
-        orr     x5, x5, #0xc000000000000000 __LF                           \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        mul     x2, x12, x8 __LF                                           \
-        mul     x3, x12, x9 __LF                                           \
-        mul     x6, x14, x8 __LF                                           \
-        mul     x7, x14, x9 __LF                                           \
-        madd    x8, x13, x10, x2 __LF                                      \
-        madd    x9, x13, x11, x3 __LF                                      \
-        madd    x16, x15, x10, x6 __LF                                     \
-        madd    x17, x15, x11, x7 __LF                                     \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        tst     x5, #0x1 __LF                                              \
-        eor     x6, x4, x1, asr #63 __LF                                   \
-        asr     x0, x5, #1 __LF                                            \
-        csel    x6, x6, xzr, ne __LF                                       \
-        add     x7, x1, #0x1 __LF                                          \
-        ccmp    x1, xzr, #0xa, ne __LF                                     \
-        sub     x5, x0, x6 __LF                                            \
-        csneg   x1, x7, x1, lt __LF                                        \
-        csel    x4, x4, x0, lt __LF                                        \
-        add     x12, x4, #0x80, lsl #12 __LF                               \
-        sbfx    x12, x12, #21, #21 __LF                                    \
-        mov     x15, #0x80000 __LF                                         \
-        add     x15, x15, x15, lsl #21 __LF                                \
-        add     x13, x4, x15 __LF                                          \
-        asr     x13, x13, #42 __LF                                         \
-        add     x14, x5, #0x100, lsl #12 __LF                              \
-        sbfx    x14, x14, #22, #21 __LF                                    \
-        add     x15, x5, x15, lsl #1 __LF                                  \
-        asr     x15, x15, #43 __LF                                         \
-        mneg    x2, x12, x8 __LF                                           \
-        mneg    x3, x12, x9 __LF                                           \
-        mneg    x4, x14, x8 __LF                                           \
-        mneg    x5, x14, x9 __LF                                           \
-        msub    m00, x13, x16, x2 __LF                                     \
-        msub    m01, x13, x17, x3 __LF                                     \
-        msub    m10, x15, x16, x4 __LF                                     \
-        msub    m11, x15, x17, x5 __LF                                     \
-        adc     x1, x1, x1
-
-// Loading large constants
-
-#define movbig(nn,n3,n2,n1,n0)                                      \
-        movz    nn, n0 __LF                                            \
-        movk    nn, n1, lsl #16 __LF                                   \
-        movk    nn, n2, lsl #32 __LF                                   \
-        movk    nn, n3, lsl #48
+#define divstep() \
+        tst x5, #0x1 __LF \
+        eor x6, x4, x1, asr #63 __LF \
+        asr x0, x5, #1 __LF \
+        csel x6, x6, xzr, ne __LF \
+        add x7, x1, #0x1 __LF \
+        ccmp x1, xzr, #0xa, ne __LF \
+        sub x5, x0, x6 __LF \
+        csneg x1, x7, x1, lt __LF \
+        csel x4, x4, x0, lt
 
 S2N_BN_SYMBOL(bignum_inv_p521):
 S2N_BN_SYMBOL(bignum_inv_p521_alt):
         CFI_START
 
-// Save registers and make room for temporaries
-
         CFI_PUSH2(x19,x20)
         CFI_PUSH2(x21,x22)
         CFI_DEC_SP(NSPACE)
 
-// Save the return pointer for the end so we can overwrite x0 later
-
+// Save the return pointer
         mov     res, x0
 
-// Copy the prime p_521 = 2^521 - 1 into the f variable
-
-        mov     x10, #0xFFFFFFFFFFFFFFFF
-        stp     x10, x10, [f]
-        stp     x10, x10, [f+16]
-        stp     x10, x10, [f+32]
-        stp     x10, x10, [f+48]
-        mov     x11, #0x1FF
-        str     x11, [f+64]
-
-// Copy the input into the g variable, but reduce it strictly mod p_521
-// so that g <= f as assumed in the bound proof. This code fragment is
-// very similar to bignum_mod_p521_9 complete with carry condensation.
-
-        ldr     x8, [x1, #64]
-        lsr     x9, x8, #9
-
-        subs    xzr, xzr, xzr
-        ldp     x10, x11, [x1]
-        adcs    xzr, x10, x9
-        adcs    xzr, x11, xzr
-        ldp     x12, x13, [x1, #16]
-        and     x7, x12, x13
-        adcs    xzr, x7, xzr
-        ldp     x14, x15, [x1, #32]
-        and     x7, x14, x15
-        adcs    xzr, x7, xzr
-        ldp     x16, x17, [x1, #48]
-        and     x7, x16, x17
-        adcs    xzr, x7, xzr
-        orr     x7, x8, #~0x1FF
+// Load the input x and reduce it modulo p, as g
+        ldp     x2, x3, [x1, #0]
+        ldp     x4, x5, [x1, #16]
+        ldp     x6, x7, [x1, #32]
+        ldp     x8, x9, [x1, #48]
+        ldr     x10, [x1, #64]
+        lsr     x11, x10, #9
+        and     x10, x10, #0x1ff
+        mov     x12, x11
+        mov     x13, xzr
+        adds    x2, x2, x12
+        adcs    x3, x3, x13
+        adcs    x4, x4, xzr
+        adcs    x5, x5, xzr
+        adcs    x6, x6, xzr
         adcs    x7, x7, xzr
+        adcs    x8, x8, xzr
+        adcs    x9, x9, xzr
+        adc     x10, x10, xzr
+        mov     x11, #0xffffffffffffffff
+        subs    x11, x2, x11
+        mov     x12, #0xffffffffffffffff
+        sbcs    x12, x3, x12
+        mov     x13, #0xffffffffffffffff
+        sbcs    x13, x4, x13
+        mov     x14, #0xffffffffffffffff
+        sbcs    x14, x5, x14
+        mov     x15, #0xffffffffffffffff
+        sbcs    x15, x6, x15
+        mov     x16, #0xffffffffffffffff
+        sbcs    x16, x7, x16
+        mov     x17, #0xffffffffffffffff
+        sbcs    x17, x8, x17
+        mov     x0, #0xffffffffffffffff
+        sbcs    x0, x9, x0
+        mov     x1, #0x1ff
+        sbcs    x1, x10, x1
+        csel    x2, x11, x2, cs
+        csel    x3, x12, x3, cs
+        csel    x4, x13, x4, cs
+        csel    x5, x14, x5, cs
+        csel    x6, x15, x6, cs
+        csel    x7, x16, x7, cs
+        csel    x8, x17, x8, cs
+        csel    x9, x0, x9, cs
+        csel    x10, x1, x10, cs
 
-        adcs    x10, x10, x9
-        adcs    x11, x11, xzr
-        adcs    x12, x12, xzr
-        adcs    x13, x13, xzr
-        adcs    x14, x14, xzr
-        adcs    x15, x15, xzr
-        adcs    x16, x16, xzr
-        adcs    x17, x17, xzr
-        adc     x8, x8, xzr
-        and     x8, x8, #0x1FF
+// The radix-2^30 limbs of f and g, paired as (f_i | g_i << 32)
+        mov     x13, #0x3fffffff
+        ubfx    x0, x2, #0, #30
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #0]
+        ubfx    x0, x2, #30, #30
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #8]
+        extr    x0, x3, x2, #60
+        and     x0, x0, #0x3fffffff
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #16]
+        ubfx    x0, x3, #26, #30
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #24]
+        extr    x0, x4, x3, #56
+        and     x0, x0, #0x3fffffff
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #32]
+        ubfx    x0, x4, #22, #30
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #40]
+        extr    x0, x5, x4, #52
+        and     x0, x0, #0x3fffffff
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #48]
+        ubfx    x0, x5, #18, #30
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #56]
+        extr    x0, x6, x5, #48
+        and     x0, x0, #0x3fffffff
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #64]
+        ubfx    x0, x6, #14, #30
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #72]
+        extr    x0, x7, x6, #44
+        and     x0, x0, #0x3fffffff
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #80]
+        ubfx    x0, x7, #10, #30
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #88]
+        extr    x0, x8, x7, #40
+        and     x0, x0, #0x3fffffff
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #96]
+        ubfx    x0, x8, #6, #30
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #104]
+        extr    x0, x9, x8, #36
+        and     x0, x0, #0x3fffffff
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #112]
+        ubfx    x0, x9, #2, #30
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #120]
+        ubfx    x0, x9, #32, #30
+        orr     x0, x13, x0, lsl #32
+        str     x0, [sp, #128]
+        mov     x12, #0x7ff
+        extr    x0, x10, x9, #62
+        and     x0, x0, #0x3fffffff
+        orr     x0, x12, x0, lsl #32
+        str     x0, [sp, #136]
+        ldp     q0, q1, [sp, #0]
+        ldp     q2, q3, [sp, #32]
+        ldp     q4, q5, [sp, #64]
+        ldp     q6, q7, [sp, #96]
+        ldr     q16, [sp, #128]
 
-        stp     x10, x11, [g]
-        stp     x12, x13, [g+16]
-        stp     x14, x15, [g+32]
-        stp     x16, x17, [g+48]
-        str     x8, [g+64]
+// The limbs of u = 0 and v = 1
+        mov     x0, #0x100000000
+        fmov    d17, x0
+        movi    v18.2d, #0
+        movi    v19.2d, #0
+        movi    v20.2d, #0
+        movi    v21.2d, #0
+        movi    v22.2d, #0
+        movi    v23.2d, #0
+        movi    v24.2d, #0
+        movi    v25.2d, #0
 
-// Also maintain weakly reduced < 2*p_521 vector [u,v] such that
-// [f,g] == x * 2^{1239-59*i} * [u,v] (mod p_521)
-// starting with [p_521,x] == x * 2^{1239-59*0} * [0,2^-1239] (mod p_521)
-// Note that because (2^{a+521} == 2^a) (mod p_521) we simply have
-// (2^-1239 == 2^324) (mod p_521) so the constant initializer is simple.
-//
-// Based on the standard divstep bound, for inputs <= 2^b we need at least
-// n >= (9437 * b + 1) / 4096. Since b is 521, that means 1201 iterations.
-// Since we package divstep in multiples of 59 bits, we do 21 blocks of 59
-// making *1239* total. (With a bit more effort we could avoid the full 59
-// divsteps and use a shorter tail computation, but we keep it simple.)
-// Hence, after the 21st iteration we have [f,g] == x * [u,v] and since
-// |f| = 1 we get the modular inverse from u by flipping its sign with f.
+// The first batch: f = p, g = x, c = 0 (d = 1), the constants for
+// the hand-over and side work: 2^30, 1/f0 mod 2^32 and g0
+        and     x3, x2, #0x3fffffff
+        lsr     x8, x2, #30
+        mov     x19, #0x40000000
+        movz    x2, #0xffff, lsl #0
+        movk    x2, #0xbfff, lsl #16
+        mov     x1, xzr
+        mov     x4, #0x1fffffff
+        orr     x5, x3, #0x4000000000000000
 
-        stp     xzr, xzr, [u]
-        stp     xzr, xzr, [u+16]
-        stp     xzr, xzr, [u+32]
-        stp     xzr, xzr, [u+48]
-        str     xzr, [u+64]
+// Batch 1 (1 steps)
+        mov     x9, #0x1
+        mul     w9, w3, w9
+        sub     w22, w8, w9
+        divstep()
+        mov     i, #40
 
-        mov     x10, #16
-        stp     xzr, xzr, [v]
-        stp     xzr, xzr, [v+16]
-        stp     xzr, x10, [v+32]
-        stp     xzr, xzr, [v+48]
-        str     xzr, [v+64]
-
-// Start of main loop. We jump into the middle so that the divstep
-// portion is common to the special 21st iteration after a uniform
-// first 20.
-
-        mov     i, #21
-        mov     d, #1
-        b       Lbignum_inv_p521_midloop
+// Main loop: hand-over, then the next batch with the side work and
+// the NEON update by the previous matrix
 
 Lbignum_inv_p521_loop:
-
-// Separate the matrix elements into sign-magnitude pairs
-
-        cmp     m00, xzr
-        csetm   s00, mi
-        cneg    m00, m00, mi
-
-        cmp     m01, xzr
-        csetm   s01, mi
-        cneg    m01, m01, mi
-
-        cmp     m10, xzr
-        csetm   s10, mi
-        cneg    m10, m10, mi
-
-        cmp     m11, xzr
-        csetm   s11, mi
-        cneg    m11, m11, mi
-
-// Adjust the initial values to allow for complement instead of negation
-// This initial offset is the same for [f,g] and [u,v] compositions.
-// Save it in stable registers for the [u,v] part and do [f,g] first.
-
-        and     x0, m00, s00
-        and     x1, m01, s01
-        add     car0, x0, x1
-
-        and     x0, m10, s10
-        and     x1, m11, s11
-        add     car1, x0, x1
-
-// Now the computation of the updated f and g values. This maintains a
-// 2-word carry between stages so we can conveniently insert the shift
-// right by 59 before storing back, and not overwrite digits we need
-// again of the old f and g values.
-//
-// Digit 0 of [f,g]
-
-        ldr     x7, [f]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x4, car0, x0
-        adc     x2, xzr, x1
-        ldr     x8, [g]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x4, x4, x0
-        adc     x2, x2, x1
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x5, car1, x0
-        adc     x3, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x5, x5, x0
-        adc     x3, x3, x1
-
-// Digit 1 of [f,g]
-
-        ldr     x7, [f+N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x2, x2, x0
-        adc     x6, xzr, x1
-        ldr     x8, [g+N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x2, x2, x0
-        adc     x6, x6, x1
-        extr    x4, x2, x4, #59
-        str     x4, [f]
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x3, x3, x0
-        adc     x4, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x3, x3, x0
-        adc     x4, x4, x1
-        extr    x5, x3, x5, #59
-        str     x5, [g]
-
-// Digit 2 of [f,g]
-
-        ldr     x7, [f+2*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x6, x6, x0
-        adc     x5, xzr, x1
-        ldr     x8, [g+2*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x6, x6, x0
-        adc     x5, x5, x1
-        extr    x2, x6, x2, #59
-        str     x2, [f+N]
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x4, x4, x0
-        adc     x2, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x4, x4, x0
-        adc     x2, x2, x1
-        extr    x3, x4, x3, #59
-        str     x3, [g+N]
-
-// Digit 3 of [f,g]
-
-        ldr     x7, [f+3*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x5, x5, x0
-        adc     x3, xzr, x1
-        ldr     x8, [g+3*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x5, x5, x0
-        adc     x3, x3, x1
-        extr    x6, x5, x6, #59
-        str     x6, [f+2*N]
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x2, x2, x0
-        adc     x6, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x2, x2, x0
-        adc     x6, x6, x1
-        extr    x4, x2, x4, #59
-        str     x4, [g+2*N]
-
-// Digit 4 of [f,g]
-
-        ldr     x7, [f+4*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x3, x3, x0
-        adc     x4, xzr, x1
-        ldr     x8, [g+4*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x3, x3, x0
-        adc     x4, x4, x1
-        extr    x5, x3, x5, #59
-        str     x5, [f+3*N]
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x6, x6, x0
-        adc     x5, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x6, x6, x0
-        adc     x5, x5, x1
-        extr    x2, x6, x2, #59
-        str     x2, [g+3*N]
-
-// Digit 5 of [f,g]
-
-        ldr     x7, [f+5*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x4, x4, x0
-        adc     x2, xzr, x1
-        ldr     x8, [g+5*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x4, x4, x0
-        adc     x2, x2, x1
-        extr    x3, x4, x3, #59
-        str     x3, [f+4*N]
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x5, x5, x0
-        adc     x3, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x5, x5, x0
-        adc     x3, x3, x1
-        extr    x6, x5, x6, #59
-        str     x6, [g+4*N]
-
-// Digit 6 of [f,g]
-
-        ldr     x7, [f+6*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x2, x2, x0
-        adc     x6, xzr, x1
-        ldr     x8, [g+6*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x2, x2, x0
-        adc     x6, x6, x1
-        extr    x4, x2, x4, #59
-        str     x4, [f+5*N]
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x3, x3, x0
-        adc     x4, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x3, x3, x0
-        adc     x4, x4, x1
-        extr    x5, x3, x5, #59
-        str     x5, [g+5*N]
-
-// Digit 7 of [f,g]
-
-        ldr     x7, [f+7*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x6, x6, x0
-        adc     x5, xzr, x1
-        ldr     x8, [g+7*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x6, x6, x0
-        adc     x5, x5, x1
-        extr    x2, x6, x2, #59
-        str     x2, [f+6*N]
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x4, x4, x0
-        adc     x2, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x4, x4, x0
-        adc     x2, x2, x1
-        extr    x3, x4, x3, #59
-        str     x3, [g+6*N]
-
-// Digits 8 and 9 of [f,g]
-
-        ldr     x7, [f+8*N]
-        eor     x1, x7, s00
-        asr     x3, x1, #63
-        and     x3, x3, m00
-        neg     x3, x3
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x5, x5, x0
-        adc     x3, x3, x1
-        ldr     x8, [g+8*N]
-        eor     x1, x8, s01
-        asr     x0, x1, #63
-        and     x0, x0, m01
-        sub     x3, x3, x0
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x5, x5, x0
-        adc     x3, x3, x1
-        extr    x6, x5, x6, #59
-        str     x6, [f+7*N]
-        extr    x5, x3, x5, #59
-        str     x5, [f+8*N]
-
-        eor     x1, x7, s10
-        asr     x5, x1, #63
-        and     x5, x5, m10
-        neg     x5, x5
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x2, x2, x0
-        adc     x5, x5, x1
-        eor     x1, x8, s11
-        asr     x0, x1, #63
-        and     x0, x0, m11
-        sub     x5, x5, x0
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x2, x2, x0
-        adc     x5, x5, x1
-        extr    x4, x2, x4, #59
-        str     x4, [g+7*N]
-        extr    x2, x5, x2, #59
-        str     x2, [g+8*N]
-
-// Now the computation of the updated u and v values and their
-// modular reductions. A very similar accumulation except that
-// the top words of u and v are unsigned and we don't shift.
-//
-// Digit 0 of [u,v]
-
-        ldr     x7, [u]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x4, car0, x0
-        adc     x2, xzr, x1
-        ldr     x8, [v]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x4, x4, x0
-        str     x4, [u]
-        adc     x2, x2, x1
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x5, car1, x0
-        adc     x3, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x5, x5, x0
-        str     x5, [v]
-        adc     x3, x3, x1
-
-// Digit 1 of [u,v]
-
-        ldr     x7, [u+N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x2, x2, x0
-        adc     x6, xzr, x1
-        ldr     x8, [v+N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x2, x2, x0
-        str     x2, [u+N]
-        adc     x6, x6, x1
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x3, x3, x0
-        adc     x4, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x3, x3, x0
-        str     x3, [v+N]
-        adc     x4, x4, x1
-
-// Digit 2 of [u,v]
-
-        ldr     x7, [u+2*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x6, x6, x0
-        adc     x5, xzr, x1
-        ldr     x8, [v+2*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x6, x6, x0
-        str     x6, [u+2*N]
-        adc     x5, x5, x1
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x4, x4, x0
-        adc     x2, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x4, x4, x0
-        str     x4, [v+2*N]
-        adc     x2, x2, x1
-
-// Digit 3 of [u,v]
-
-        ldr     x7, [u+3*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x5, x5, x0
-        adc     x3, xzr, x1
-        ldr     x8, [v+3*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x5, x5, x0
-        str     x5, [u+3*N]
-        adc     x3, x3, x1
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x2, x2, x0
-        adc     x6, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x2, x2, x0
-        str     x2, [v+3*N]
-        adc     x6, x6, x1
-
-// Digit 4 of [u,v]
-
-        ldr     x7, [u+4*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x3, x3, x0
-        adc     x4, xzr, x1
-        ldr     x8, [v+4*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x3, x3, x0
-        str     x3, [u+4*N]
-        adc     x4, x4, x1
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x6, x6, x0
-        adc     x5, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x6, x6, x0
-        str     x6, [v+4*N]
-        adc     x5, x5, x1
-
-// Digit 5 of [u,v]
-
-        ldr     x7, [u+5*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x4, x4, x0
-        adc     x2, xzr, x1
-        ldr     x8, [v+5*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x4, x4, x0
-        str     x4, [u+5*N]
-        adc     x2, x2, x1
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x5, x5, x0
-        adc     x3, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x5, x5, x0
-        str     x5, [v+5*N]
-        adc     x3, x3, x1
-
-// Digit 6 of [u,v]
-
-        ldr     x7, [u+6*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x2, x2, x0
-        adc     x6, xzr, x1
-        ldr     x8, [v+6*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x2, x2, x0
-        str     x2, [u+6*N]
-        adc     x6, x6, x1
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x3, x3, x0
-        adc     x4, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x3, x3, x0
-        str     x3, [v+6*N]
-        adc     x4, x4, x1
-
-// Digit 7 of [u,v]
-
-        ldr     x7, [u+7*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x6, x6, x0
-        adc     x5, xzr, x1
-        ldr     x8, [v+7*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x6, x6, x0
-        str     x6, [u+7*N]
-        adc     x5, x5, x1
-
-        eor     x1, x7, s10
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x4, x4, x0
-        adc     x2, xzr, x1
-        eor     x1, x8, s11
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x4, x4, x0
-        str     x4, [v+7*N]
-        adc     x2, x2, x1
-
-// Digits 8 and 9 of u (top is unsigned)
-
-        ldr     x7, [u+8*N]
-        eor     x1, x7, s00
-        and     x3, s00, m00
-        neg     x3, x3
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x5, x5, x0
-        adc     x3, x3, x1
-        ldr     x8, [v+8*N]
-        eor     x1, x8, s01
-        and     x0, s01, m01
-        sub     x3, x3, x0
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x5, x5, x0
-        adc     x3, x3, x1
-
-// Modular reduction of u, reloading as needed from u[0],...,u[7],x5,x3
-
-        extr    x6, x3, x5, #9
-        ldp     x0, x1, [u]
-        add     x6, x6, x3, asr #63
-        sub     x5, x5, x6, lsl #9
-        adds    x0, x0, x6
-        asr     x6, x6, #63
-        adcs    x1, x1, x6
-        stp     x0, x1, [u]
-        ldp     x0, x1, [u+16]
-        adcs    x0, x0, x6
-        adcs    x1, x1, x6
-        stp     x0, x1, [u+16]
-        ldp     x0, x1, [u+32]
-        adcs    x0, x0, x6
-        adcs    x1, x1, x6
-        stp     x0, x1, [u+32]
-        ldp     x0, x1, [u+48]
-        adcs    x0, x0, x6
-        adcs    x1, x1, x6
-        stp     x0, x1, [u+48]
-        adc     x5, x5, x6
-        str     x5, [u+64]
-
-// Digits 8 and 9 of v (top is unsigned)
-
-        eor     x1, x7, s10
-        and     x5, s10, m10
-        neg     x5, x5
-        mul     x0, x1, m10
-        umulh   x1, x1, m10
-        adds    x2, x2, x0
-        adc     x5, x5, x1
-        eor     x1, x8, s11
-        and     x0, s11, m11
-        sub     x5, x5, x0
-        mul     x0, x1, m11
-        umulh   x1, x1, m11
-        adds    x2, x2, x0
-        adc     x5, x5, x1
-
-// Modular reduction of v, reloading as needed from v[0],...,v[7],x2,x5
-
-        extr    x6, x5, x2, #9
-        ldp     x0, x1, [v]
-        add     x6, x6, x5, asr #63
-        sub     x2, x2, x6, lsl #9
-        adds    x0, x0, x6
-        asr     x6, x6, #63
-        adcs    x1, x1, x6
-        stp     x0, x1, [v]
-        ldp     x0, x1, [v+16]
-        adcs    x0, x0, x6
-        adcs    x1, x1, x6
-        stp     x0, x1, [v+16]
-        ldp     x0, x1, [v+32]
-        adcs    x0, x0, x6
-        adcs    x1, x1, x6
-        stp     x0, x1, [v+32]
-        ldp     x0, x1, [v+48]
-        adcs    x0, x0, x6
-        adcs    x1, x1, x6
-        stp     x0, x1, [v+48]
-        adc     x2, x2, x6
-        str     x2, [v+64]
-
-Lbignum_inv_p521_midloop:
-
-        mov     x1, d
-        ldr     x2, [f]
-        ldr     x3, [g]
-        divstep59()
-        mov     d, x1
-
-// Next iteration
-
+        add     x8, x4, x19
+        add     x9, x5, x19, lsl #1
+        asr     x8, x8, #31
+        asr     x9, x9, #32
+        lsl     x10, x4, #1
+        mov     x11, x5
+        madd    x12, x8, x22, x10
+        madd    x13, x9, x22, x11
+        ubfx    x4, x12, #1, #29
+        and     x14, x13, #0x3fffffff
+        orr     x5, x14, #0x4000000000000000
+        add     x10, x10, #1
+        sub     x10, x10, x8, lsl #32
+        sub     x11, x11, x9, lsl #32
+        divstep()
+        and     w12, w12, #0x3fffffff
+        orr     w12, w12, #1
+        and     w13, w13, #0x3fffffff
+        divstep()
+        mov     w14, #1
+        msub    w15, w12, w12, w14
+        madd    w15, w12, w15, w12
+        divstep()
+        msub    w16, w12, w15, w14
+        madd    w15, w15, w16, w15
+        msub    w16, w12, w15, w14
+        divstep()
+        madd    w15, w15, w16, w15
+        msub    w12, w12, w15, w14
+        madd    w12, w15, w12, w15
+        divstep()
+        lsl     w14, w10, #30
+        msub    w14, w8, w3, w14
+        mul     w14, w14, w2
+        divstep()
+        lsl     w15, w11, #30
+        msub    w15, w9, w3, w15
+        mul     w15, w15, w2
+        divstep()
+        orr     x16, x14, x15, lsl #32
+        mov     w17, w8
+        orr     x17, x17, x9, lsl #32
+        divstep()
+        fmov    d26, x16
+        mov     v26.d[1], x17
+        sxtw    x14, w14
+        divstep()
+        ldr     w16, [sp, #8]
+        madd    x10, x14, x16, x10
+        ldr     w16, [sp, #12]
+        smull   v27.2d, v26.2s, v0.s[0]
+        smlal2  v27.2d, v26.4s, v0.s[1]
+        smull   v28.2d, v26.2s, v0.s[2]
+        smlal2  v28.2d, v26.4s, v0.s[3]
+        ssra    v28.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v1.s[0]
+        smlal2  v27.2d, v26.4s, v1.s[1]
+        ssra    v27.2d, v28.2d, #30
+        divstep()
+        madd    x10, x8, x16, x10
+        ldr     w16, [sp, #16]
+        mul     x14, x14, x16
+        uzp1    v0.4s, v28.4s, v27.4s
+        shl     v0.4s, v0.4s, #2
+        ushr    v0.4s, v0.4s, #2
+        smull   v28.2d, v26.2s, v1.s[2]
+        smlal2  v28.2d, v26.4s, v1.s[3]
+        ssra    v28.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v2.s[0]
+        smlal2  v27.2d, v26.4s, v2.s[1]
+        divstep()
+        ldr     w16, [sp, #20]
+        madd    x8, x8, x16, x14
+        add     x8, x10, x8, lsl #30
+        ssra    v27.2d, v28.2d, #30
+        uzp1    v1.4s, v28.4s, v27.4s
+        shl     v1.4s, v1.4s, #2
+        ushr    v1.4s, v1.4s, #2
+        smull   v28.2d, v26.2s, v2.s[2]
+        smlal2  v28.2d, v26.4s, v2.s[3]
+        ssra    v28.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v3.s[0]
+        divstep()
+        lsr     x8, x8, #30
+        sxtw    x10, w15
+        ldr     w14, [sp, #8]
+        smlal2  v27.2d, v26.4s, v3.s[1]
+        ssra    v27.2d, v28.2d, #30
+        uzp1    v2.4s, v28.4s, v27.4s
+        shl     v2.4s, v2.4s, #2
+        ushr    v2.4s, v2.4s, #2
+        smull   v28.2d, v26.2s, v3.s[2]
+        smlal2  v28.2d, v26.4s, v3.s[3]
+        ssra    v28.2d, v27.2d, #30
+        divstep()
+        madd    x11, x10, x14, x11
+        ldr     w14, [sp, #12]
+        madd    x11, x9, x14, x11
+        smull   v27.2d, v26.2s, v4.s[0]
+        smlal2  v27.2d, v26.4s, v4.s[1]
+        ssra    v27.2d, v28.2d, #30
+        uzp1    v3.4s, v28.4s, v27.4s
+        shl     v3.4s, v3.4s, #2
+        ushr    v3.4s, v3.4s, #2
+        smull   v28.2d, v26.2s, v4.s[2]
+        smlal2  v28.2d, v26.4s, v4.s[3]
+        divstep()
+        ldr     w14, [sp, #16]
+        mul     x10, x10, x14
+        ldr     w14, [sp, #20]
+        ssra    v28.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v5.s[0]
+        smlal2  v27.2d, v26.4s, v5.s[1]
+        ssra    v27.2d, v28.2d, #30
+        uzp1    v4.4s, v28.4s, v27.4s
+        shl     v4.4s, v4.4s, #2
+        ushr    v4.4s, v4.4s, #2
+        smull   v28.2d, v26.2s, v5.s[2]
+        divstep()
+        madd    x9, x9, x14, x10
+        add     x9, x11, x9, lsl #30
+        lsr     x9, x9, #30
+        smlal2  v28.2d, v26.4s, v5.s[3]
+        ssra    v28.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v6.s[0]
+        smlal2  v27.2d, v26.4s, v6.s[1]
+        ssra    v27.2d, v28.2d, #30
+        uzp1    v5.4s, v28.4s, v27.4s
+        shl     v5.4s, v5.4s, #2
+        ushr    v5.4s, v5.4s, #2
+        divstep()
+        mul     w10, w13, w12
+        mul     w10, w10, w8
+        sub     w22, w9, w10
+        smull   v28.2d, v26.2s, v6.s[2]
+        smlal2  v28.2d, v26.4s, v6.s[3]
+        ssra    v28.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v7.s[0]
+        smlal2  v27.2d, v26.4s, v7.s[1]
+        ssra    v27.2d, v28.2d, #30
+        uzp1    v6.4s, v28.4s, v27.4s
+        shl     v6.4s, v6.4s, #2
+        divstep()
+        mov     w2, w12
+        mov     w3, w13
+        ushr    v6.4s, v6.4s, #2
+        smull   v28.2d, v26.2s, v7.s[2]
+        smlal2  v28.2d, v26.4s, v7.s[3]
+        ssra    v28.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v16.s[0]
+        smlal2  v27.2d, v26.4s, v16.s[1]
+        ssra    v27.2d, v28.2d, #30
+        uzp1    v7.4s, v28.4s, v27.4s
+        divstep()
+        shl     v7.4s, v7.4s, #2
+        ushr    v7.4s, v7.4s, #2
+        smull   v28.2d, v26.2s, v16.s[2]
+        smlal2  v28.2d, v26.4s, v16.s[3]
+        ssra    v28.2d, v27.2d, #30
+        sshr    v27.2d, v28.2d, #30
+        shl     v29.2d, v27.2d, #30
+        sub     v28.2d, v28.2d, v29.2d
+        divstep()
+        uzp1    v16.4s, v28.4s, v27.4s
+        smull   v27.2d, v26.2s, v17.s[0]
+        smlal2  v27.2d, v26.4s, v17.s[1]
+        shl     v28.2d, v27.2d, #34
+        ushr    v28.2d, v28.2d, #34
+        sub     v27.2d, v27.2d, v28.2d
+        smull   v29.2d, v26.2s, v17.s[2]
+        smlal2  v29.2d, v26.4s, v17.s[3]
+        ssra    v29.2d, v27.2d, #30
+        divstep()
+        smull   v27.2d, v26.2s, v18.s[0]
+        smlal2  v27.2d, v26.4s, v18.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v17.4s, v29.4s, v27.4s
+        shl     v17.4s, v17.4s, #2
+        ushr    v17.4s, v17.4s, #2
+        smull   v29.2d, v26.2s, v18.s[2]
+        smlal2  v29.2d, v26.4s, v18.s[3]
+        divstep()
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v19.s[0]
+        smlal2  v27.2d, v26.4s, v19.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v18.4s, v29.4s, v27.4s
+        shl     v18.4s, v18.4s, #2
+        ushr    v18.4s, v18.4s, #2
+        smull   v29.2d, v26.2s, v19.s[2]
+        divstep()
+        smlal2  v29.2d, v26.4s, v19.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v20.s[0]
+        smlal2  v27.2d, v26.4s, v20.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v19.4s, v29.4s, v27.4s
+        shl     v19.4s, v19.4s, #2
+        ushr    v19.4s, v19.4s, #2
+        divstep()
+        smull   v29.2d, v26.2s, v20.s[2]
+        smlal2  v29.2d, v26.4s, v20.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v21.s[0]
+        smlal2  v27.2d, v26.4s, v21.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v20.4s, v29.4s, v27.4s
+        shl     v20.4s, v20.4s, #2
+        divstep()
+        ushr    v20.4s, v20.4s, #2
+        smull   v29.2d, v26.2s, v21.s[2]
+        smlal2  v29.2d, v26.4s, v21.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v22.s[0]
+        smlal2  v27.2d, v26.4s, v22.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v21.4s, v29.4s, v27.4s
+        divstep()
+        shl     v21.4s, v21.4s, #2
+        ushr    v21.4s, v21.4s, #2
+        smull   v29.2d, v26.2s, v22.s[2]
+        smlal2  v29.2d, v26.4s, v22.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v23.s[0]
+        smlal2  v27.2d, v26.4s, v23.s[1]
+        ssra    v27.2d, v29.2d, #30
+        divstep()
+        uzp1    v22.4s, v29.4s, v27.4s
+        shl     v22.4s, v22.4s, #2
+        ushr    v22.4s, v22.4s, #2
+        smull   v29.2d, v26.2s, v23.s[2]
+        smlal2  v29.2d, v26.4s, v23.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v24.s[0]
+        smlal2  v27.2d, v26.4s, v24.s[1]
+        divstep()
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v23.4s, v29.4s, v27.4s
+        shl     v23.4s, v23.4s, #2
+        ushr    v23.4s, v23.4s, #2
+        smull   v29.2d, v26.2s, v24.s[2]
+        smlal2  v29.2d, v26.4s, v24.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v25.s[0]
+        divstep()
+        smlal2  v27.2d, v26.4s, v25.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v24.4s, v29.4s, v27.4s
+        shl     v24.4s, v24.4s, #2
+        ushr    v24.4s, v24.4s, #2
+        smull   v29.2d, v26.2s, v25.s[2]
+        smlal2  v29.2d, v26.4s, v25.s[3]
+        shl     v28.2d, v28.2d, #11
+        divstep()
+        add     v29.2d, v29.2d, v28.2d
+        ssra    v29.2d, v27.2d, #30
+        sshr    v27.2d, v29.2d, #30
+        shl     v28.2d, v27.2d, #30
+        sub     v28.2d, v29.2d, v28.2d
+        uzp1    v25.4s, v28.4s, v27.4s
+        str     q0, [sp, #0]
+        str     q1, [sp, #16]
+        divstep()
         subs    i, i, #1
         bne     Lbignum_inv_p521_loop
 
-// The 21st and last iteration does not need anything except the
-// u value and the sign of f; the latter can be obtained from the
-// lowest word of f. So it's done differently from the main loop.
-// Find the sign of the new f. For this we just need one digit
-// since we know (for in-scope cases) that f is either +1 or -1.
-// We don't explicitly shift right by 59 either, but looking at
-// bit 63 (or any bit >= 60) of the unshifted result is enough
-// to distinguish -1 from +1; this is then made into a mask.
+// The last matrix row, negated if the final f is -1, then the last
+// update of u
+        add     x8, x4, x19
+        asr     x8, x8, #31
+        lsl     x9, x4, #1
+        madd    x10, x8, x22, x9
+        sbfx    x10, x10, #29, #1
+        add     x9, x9, #1
+        sub     x9, x9, x8, lsl #32
+        lsl     w9, w9, #30
+        msub    w9, w8, w3, w9
+        mul     w9, w9, w2
+        eor     w9, w9, w10
+        sub     w9, w9, w10
+        eor     x8, x8, x10
+        sub     x8, x8, x10
+        mov     w8, w8
+        fmov    d26, x9
+        mov     v26.d[1], x8
+        smull   v27.2d, v26.2s, v17.s[0]
+        smlal2  v27.2d, v26.4s, v17.s[1]
+        shl     v28.2d, v27.2d, #34
+        ushr    v28.2d, v28.2d, #34
+        sub     v27.2d, v27.2d, v28.2d
+        smull   v29.2d, v26.2s, v17.s[2]
+        smlal2  v29.2d, v26.4s, v17.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v18.s[0]
+        smlal2  v27.2d, v26.4s, v18.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v17.4s, v29.4s, v27.4s
+        shl     v17.4s, v17.4s, #2
+        ushr    v17.4s, v17.4s, #2
+        smull   v29.2d, v26.2s, v18.s[2]
+        smlal2  v29.2d, v26.4s, v18.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v19.s[0]
+        smlal2  v27.2d, v26.4s, v19.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v18.4s, v29.4s, v27.4s
+        shl     v18.4s, v18.4s, #2
+        ushr    v18.4s, v18.4s, #2
+        smull   v29.2d, v26.2s, v19.s[2]
+        smlal2  v29.2d, v26.4s, v19.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v20.s[0]
+        smlal2  v27.2d, v26.4s, v20.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v19.4s, v29.4s, v27.4s
+        shl     v19.4s, v19.4s, #2
+        ushr    v19.4s, v19.4s, #2
+        smull   v29.2d, v26.2s, v20.s[2]
+        smlal2  v29.2d, v26.4s, v20.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v21.s[0]
+        smlal2  v27.2d, v26.4s, v21.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v20.4s, v29.4s, v27.4s
+        shl     v20.4s, v20.4s, #2
+        ushr    v20.4s, v20.4s, #2
+        smull   v29.2d, v26.2s, v21.s[2]
+        smlal2  v29.2d, v26.4s, v21.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v22.s[0]
+        smlal2  v27.2d, v26.4s, v22.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v21.4s, v29.4s, v27.4s
+        shl     v21.4s, v21.4s, #2
+        ushr    v21.4s, v21.4s, #2
+        smull   v29.2d, v26.2s, v22.s[2]
+        smlal2  v29.2d, v26.4s, v22.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v23.s[0]
+        smlal2  v27.2d, v26.4s, v23.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v22.4s, v29.4s, v27.4s
+        shl     v22.4s, v22.4s, #2
+        ushr    v22.4s, v22.4s, #2
+        smull   v29.2d, v26.2s, v23.s[2]
+        smlal2  v29.2d, v26.4s, v23.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v24.s[0]
+        smlal2  v27.2d, v26.4s, v24.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v23.4s, v29.4s, v27.4s
+        shl     v23.4s, v23.4s, #2
+        ushr    v23.4s, v23.4s, #2
+        smull   v29.2d, v26.2s, v24.s[2]
+        smlal2  v29.2d, v26.4s, v24.s[3]
+        ssra    v29.2d, v27.2d, #30
+        smull   v27.2d, v26.2s, v25.s[0]
+        smlal2  v27.2d, v26.4s, v25.s[1]
+        ssra    v27.2d, v29.2d, #30
+        uzp1    v24.4s, v29.4s, v27.4s
+        shl     v24.4s, v24.4s, #2
+        ushr    v24.4s, v24.4s, #2
+        smull   v29.2d, v26.2s, v25.s[2]
+        smlal2  v29.2d, v26.4s, v25.s[3]
+        shl     v28.2d, v28.2d, #11
+        add     v29.2d, v29.2d, v28.2d
+        ssra    v29.2d, v27.2d, #30
+        sshr    v27.2d, v29.2d, #30
+        shl     v28.2d, v27.2d, #30
+        sub     v28.2d, v29.2d, v28.2d
+        uzp1    v25.4s, v28.4s, v27.4s
+        stp     q17, q18, [sp, #0]
+        stp     q19, q20, [sp, #32]
+        stp     q21, q22, [sp, #64]
+        stp     q23, q24, [sp, #96]
+        str     q25, [sp, #128]
 
-        ldr     x0, [f]
-        ldr     x1, [g]
-        mul     x0, x0, m00
-        madd    x1, x1, m01, x0
-        asr     x0, x1, #63
+// u as 9 words from its limbs (the top one signed)
+        ldr     w0, [sp, #0]
+        lsl     x2, x0, #0
+        ldr     w0, [sp, #8]
+        orr     x2, x2, x0, lsl #30
+        ldr     w0, [sp, #16]
+        orr     x2, x2, x0, lsl #60
+        ldr     w0, [sp, #16]
+        lsr     x3, x0, #4
+        ldr     w0, [sp, #24]
+        orr     x3, x3, x0, lsl #26
+        ldr     w0, [sp, #32]
+        orr     x3, x3, x0, lsl #56
+        ldr     w0, [sp, #32]
+        lsr     x4, x0, #8
+        ldr     w0, [sp, #40]
+        orr     x4, x4, x0, lsl #22
+        ldr     w0, [sp, #48]
+        orr     x4, x4, x0, lsl #52
+        ldr     w0, [sp, #48]
+        lsr     x5, x0, #12
+        ldr     w0, [sp, #56]
+        orr     x5, x5, x0, lsl #18
+        ldr     w0, [sp, #64]
+        orr     x5, x5, x0, lsl #48
+        ldr     w0, [sp, #64]
+        lsr     x6, x0, #16
+        ldr     w0, [sp, #72]
+        orr     x6, x6, x0, lsl #14
+        ldr     w0, [sp, #80]
+        orr     x6, x6, x0, lsl #44
+        ldr     w0, [sp, #80]
+        lsr     x7, x0, #20
+        ldr     w0, [sp, #88]
+        orr     x7, x7, x0, lsl #10
+        ldr     w0, [sp, #96]
+        orr     x7, x7, x0, lsl #40
+        ldr     w0, [sp, #96]
+        lsr     x8, x0, #24
+        ldr     w0, [sp, #104]
+        orr     x8, x8, x0, lsl #6
+        ldr     w0, [sp, #112]
+        orr     x8, x8, x0, lsl #36
+        ldr     w0, [sp, #112]
+        lsr     x9, x0, #28
+        ldr     w0, [sp, #120]
+        orr     x9, x9, x0, lsl #2
+        ldr     w0, [sp, #128]
+        orr     x9, x9, x0, lsl #32
+        ldr     w0, [sp, #136]
+        sxtw    x0, w0
+        orr     x9, x9, x0, lsl #62
+        asr     x10, x0, #2
 
-// Now separate out the matrix into sign-magnitude pairs
-// and adjust each one based on the sign of f.
-//
-// Note that at this point we expect |f|=1 and we got its
-// sign above, so then since [f,0] == x * [u,v] (mod p_521)
-// we want to flip the sign of u according to that of f.
+// Add 2^6 p to make it positive, then reduce modulo p
+        mov     x12, #0xffffffffffffffc0
+        adds    x2, x2, x12
+        mov     x12, #0xffffffffffffffff
+        adcs    x3, x3, x12
+        mov     x12, #0xffffffffffffffff
+        adcs    x4, x4, x12
+        mov     x12, #0xffffffffffffffff
+        adcs    x5, x5, x12
+        mov     x12, #0xffffffffffffffff
+        adcs    x6, x6, x12
+        mov     x12, #0xffffffffffffffff
+        adcs    x7, x7, x12
+        mov     x12, #0xffffffffffffffff
+        adcs    x8, x8, x12
+        mov     x12, #0xffffffffffffffff
+        adcs    x9, x9, x12
+        mov     x12, #0x7fff
+        adc     x10, x10, x12
+        lsr     x12, x10, #9
+        and     x10, x10, #0x1ff
+        mov     x13, x12
+        mov     x14, xzr
+        adds    x2, x2, x13
+        adcs    x3, x3, x14
+        adcs    x4, x4, xzr
+        adcs    x5, x5, xzr
+        adcs    x6, x6, xzr
+        adcs    x7, x7, xzr
+        adcs    x8, x8, xzr
+        adcs    x9, x9, xzr
+        adc     x10, x10, xzr
+        mov     x12, #0xffffffffffffffff
+        subs    x12, x2, x12
+        mov     x13, #0xffffffffffffffff
+        sbcs    x13, x3, x13
+        mov     x14, #0xffffffffffffffff
+        sbcs    x14, x4, x14
+        mov     x15, #0xffffffffffffffff
+        sbcs    x15, x5, x15
+        mov     x16, #0xffffffffffffffff
+        sbcs    x16, x6, x16
+        mov     x17, #0xffffffffffffffff
+        sbcs    x17, x7, x17
+        mov     x0, #0xffffffffffffffff
+        sbcs    x0, x8, x0
+        mov     x1, #0xffffffffffffffff
+        sbcs    x1, x9, x1
+        mov     x11, #0x1ff
+        sbcs    x11, x10, x11
+        csel    x2, x12, x2, cs
+        csel    x3, x13, x3, cs
+        csel    x4, x14, x4, cs
+        csel    x5, x15, x5, cs
+        csel    x6, x16, x6, cs
+        csel    x7, x17, x7, cs
+        csel    x8, x0, x8, cs
+        csel    x9, x1, x9, cs
+        csel    x10, x11, x10, cs
 
-        cmp     m00, xzr
-        csetm   s00, mi
-        cneg    m00, m00, mi
-        eor     s00, s00, x0
-
-        cmp     m01, xzr
-        csetm   s01, mi
-        cneg    m01, m01, mi
-        eor     s01, s01, x0
-
-        cmp     m10, xzr
-        csetm   s10, mi
-        cneg    m10, m10, mi
-        eor     s10, s10, x0
-
-        cmp     m11, xzr
-        csetm   s11, mi
-        cneg    m11, m11, mi
-        eor     s11, s11, x0
-
-// Adjust the initial value to allow for complement instead of negation
-
-        and     x0, m00, s00
-        and     x1, m01, s01
-        add     car0, x0, x1
-
-// Digit 0 of [u]
-
-        ldr     x7, [u]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x4, car0, x0
-        adc     x2, xzr, x1
-        ldr     x8, [v]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x4, x4, x0
-        str     x4, [u]
-        adc     x2, x2, x1
-
-// Digit 1 of [u]
-
-        ldr     x7, [u+N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x2, x2, x0
-        adc     x6, xzr, x1
-        ldr     x8, [v+N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x2, x2, x0
-        str     x2, [u+N]
-        adc     x6, x6, x1
-
-// Digit 2 of [u]
-
-        ldr     x7, [u+2*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x6, x6, x0
-        adc     x5, xzr, x1
-        ldr     x8, [v+2*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x6, x6, x0
-        str     x6, [u+2*N]
-        adc     x5, x5, x1
-
-// Digit 3 of [u]
-
-        ldr     x7, [u+3*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x5, x5, x0
-        adc     x3, xzr, x1
-        ldr     x8, [v+3*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x5, x5, x0
-        str     x5, [u+3*N]
-        adc     x3, x3, x1
-
-// Digit 4 of [u]
-
-        ldr     x7, [u+4*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x3, x3, x0
-        adc     x4, xzr, x1
-        ldr     x8, [v+4*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x3, x3, x0
-        str     x3, [u+4*N]
-        adc     x4, x4, x1
-
-// Digit 5 of [u]
-
-        ldr     x7, [u+5*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x4, x4, x0
-        adc     x2, xzr, x1
-        ldr     x8, [v+5*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x4, x4, x0
-        str     x4, [u+5*N]
-        adc     x2, x2, x1
-
-// Digit 6 of [u]
-
-        ldr     x7, [u+6*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x2, x2, x0
-        adc     x6, xzr, x1
-        ldr     x8, [v+6*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x2, x2, x0
-        str     x2, [u+6*N]
-        adc     x6, x6, x1
-
-// Digit 7 of [u]
-
-        ldr     x7, [u+7*N]
-        eor     x1, x7, s00
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x6, x6, x0
-        adc     x5, xzr, x1
-        ldr     x8, [v+7*N]
-        eor     x1, x8, s01
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x6, x6, x0
-        str     x6, [u+7*N]
-        adc     x5, x5, x1
-
-// Digits 8 and 9 of u (top is unsigned)
-
-        ldr     x7, [u+8*N]
-        eor     x1, x7, s00
-        and     x3, s00, m00
-        neg     x3, x3
-        mul     x0, x1, m00
-        umulh   x1, x1, m00
-        adds    x5, x5, x0
-        adc     x3, x3, x1
-        ldr     x8, [v+8*N]
-        eor     x1, x8, s01
-        and     x0, s01, m01
-        sub     x3, x3, x0
-        mul     x0, x1, m01
-        umulh   x1, x1, m01
-        adds    x5, x5, x0
-        adc     x3, x3, x1
-
-// Modular reduction of u, reloading as needed from u[0],...,u[7],x5,x3
-
-        extr    x6, x3, x5, #9
-        ldp     x10, x11, [u]
-        add     x6, x6, x3, asr #63
-        sub     x5, x5, x6, lsl #9
-        adds    x10, x10, x6
-        asr     x6, x6, #63
-        adcs    x11, x11, x6
-        ldp     x12, x13, [u+16]
-        adcs    x12, x12, x6
-        adcs    x13, x13, x6
-        ldp     x14, x15, [u+32]
-        adcs    x14, x14, x6
-        adcs    x15, x15, x6
-        ldp     x16, x17, [u+48]
-        adcs    x16, x16, x6
-        adcs    x17, x17, x6
-        adc     x19, x5, x6
-
-// Further strict reduction ready for the output, which just means
-// a conditional subtraction of p_521
-
-        subs    x0, x10, #-1
-        adcs    x1, x11, xzr
-        adcs    x2, x12, xzr
-        adcs    x3, x13, xzr
-        adcs    x4, x14, xzr
-        adcs    x5, x15, xzr
-        adcs    x6, x16, xzr
-        adcs    x7, x17, xzr
-        mov     x8, #0x1FF
-        sbcs    x8, x19, x8
-
-        csel    x0, x0, x10, cs
-        csel    x1, x1, x11, cs
-        csel    x2, x2, x12, cs
-        csel    x3, x3, x13, cs
-        csel    x4, x4, x14, cs
-        csel    x5, x5, x15, cs
-        csel    x6, x6, x16, cs
-        csel    x7, x7, x17, cs
-        csel    x8, x8, x19, cs
-
-// Store it back to the final output
-
-        stp     x0, x1, [res]
-        stp     x2, x3, [res, #16]
-        stp     x4, x5, [res, #32]
-        stp     x6, x7, [res, #48]
-        str     x8, [res, #64]
-
-// Restore stack and registers
+// Store the result
+        stp     x2, x3, [res, #0]
+        stp     x4, x5, [res, #16]
+        stp     x6, x7, [res, #32]
+        stp     x8, x9, [res, #48]
+        str     x10, [res, #64]
 
         CFI_INC_SP(NSPACE)
         CFI_POP2(x21,x22)
