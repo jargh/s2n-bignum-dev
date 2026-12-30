@@ -605,6 +605,14 @@ P384_JSCALARMULDOUBLE_PROOF_UTILS = \
     proofs/utils/p384_jscalarmuldouble_chain.ml \
     $(P384_JSCALARMUL_PROOF_UTILS)
 
+# The double scalar multiplication p521_jscalarmuldouble_VARIABLE_TIME also
+# runs a copy of the routines of p521_jscalarmul, whose proof (with its
+# mathematics) it loads, and uses the chain mathematics in
+# x86/proofs/utils/p521_jscalarmuldouble_chain.ml.
+P521_JSCALARMULDOUBLE_PROOF_UTILS = \
+    proofs/utils/p521_jscalarmuldouble_chain.ml \
+    $(P521_JSCALARMUL_PROOF_UTILS)
+
 curve25519/curve25519_x25519.native: curve25519/bignum_inv_p25519.native
 curve25519/curve25519_x25519_alt.native: curve25519/bignum_inv_p25519_alt.native
 curve25519/curve25519_x25519_byte.native: curve25519/bignum_inv_p25519.native
@@ -691,7 +699,8 @@ p521/p521_jscalarmulbase_alt.native: $(P521_SCALARMULBASE_PROOF_UTILS) \
     p521/bignum_mod_n521_9_alt.native \
     p521/bignum_mul_p521_alt.native p521/bignum_sqr_p521_alt.native
 p521/p521_jscalarmuldouble_VARIABLE_TIME.native: \
-    $(P521_SCALARMULDOUBLE_PROOF_UTILS) p521/p521_jdouble.native \
+    $(P521_SCALARMULDOUBLE_PROOF_UTILS) $(P521_JSCALARMULDOUBLE_PROOF_UTILS) \
+    p521/p521_jscalarmul.native p521/p521_jdouble.native \
     p521/bignum_inv_p521.native p521/bignum_mod_n521_9.native \
     p521/bignum_mul_p521.native p521/bignum_sqr_p521.native
 p521/p521_jscalarmuldouble_VARIABLE_TIME_alt.native: \

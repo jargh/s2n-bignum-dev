@@ -6,10 +6,17 @@
 (* ========================================================================= *)
 (* Double scalar multiplication for NIST P-521 in plain Jacobian             *)
 (* coordinates, not constant-time: given a point P and scalars n and m,      *)
-(* compute n * P + m * G for the standard generator G, using width-5 wNAF    *)
-(* for n with a table of odd multiples of P built at runtime and width-7     *)
-(* wNAF for m with a static table of G, after reducing both scalars modulo   *)
-(* n_521.                                                                    *)
+(* compute n * P + m * G for the standard generator G. One doubling chain    *)
+(* over the 522 wNAF positions in the radix-2^58 slope coordinates of        *)
+(* p521_jscalarmul (through a byte-identical copy of its routines blob,      *)
+(* whose theorems are used), with width-7 digits of n and the table of odd   *)
+(* multiples of P at a common scale F, and width-10 digits of m with a       *)
+(* static table of the 256 odd multiples G, 3 * G, ..., 511 * G in affine    *)
+(* coordinates, each entry brought to F by two multiplications. The cases    *)
+(* outside the chain (P at infinity, the top position 0, an exceptional      *)
+(* addition, whose result z = 0 is tested once after the chain) are handed   *)
+(* to a copy of the previous version of this function, by a tail jump with   *)
+(* the original arguments; it uses the first 32 table entries.               *)
 (* ========================================================================= *)
 
 needs "x86/proofs/base.ml";;
@@ -30,17 +37,1951 @@ needs "x86/proofs/bignum_sqr_p521.ml";;
 needs "x86/proofs/consttime.ml";;
 needs "common/p521_scalarmuldouble.ml";;
 needs "x86/proofs/utils/p521_scalarmuldouble_common.ml";;
+needs "x86/proofs/p521_jscalarmul.ml";;
+needs "x86/proofs/utils/p521_jscalarmuldouble_chain.ml";;
 
 (* ------------------------------------------------------------------------- *)
-(* Code. The standard and Windows versions share the code after the entry:   *)
-(* the Windows entry just calls the standard ABI code, so the body is a      *)
-(* function of the bytes before it (the endbr64, plus the Windows wrapper).  *)
+(* Code. The standard and Windows versions share the code after the entry    *)
+(* (the Windows entry calls the standard ABI code): the main code, a         *)
+(* byte-identical copy of the routines blob of p521_jscalarmul, the local    *)
+(* routines of this function (entp, entg, j2s, recode) and a copy of the     *)
+(* previous version of this function, whose table address is this function's *)
+(* table. Offsets are those of the trimmed code.                             *)
 (* ------------------------------------------------------------------------- *)
 
-(* *** print_literal_relocs_from_elf
-   "x86/p521/p521_jscalarmuldouble_VARIABLE_TIME.o";; *** *)
+let p521_jscalarmuldouble_VARIABLE_TIME_main_body :
+  'a. int list -> (int list -> 'a) -> (string * int -> 'a) -> 'a list =
+  fun prefix b ADDR -> [b(prefix @ [
+  0x53;                    (* PUSH (% rbx) *)
+  0x55;                    (* PUSH (% rbp) *)
+  0x41; 0x54;              (* PUSH (% r12) *)
+  0x41; 0x55;              (* PUSH (% r13) *)
+  0x41; 0x56;              (* PUSH (% r14) *)
+  0x41; 0x57;              (* PUSH (% r15) *)
+  0x48; 0x81; 0xec; 0x00; 0x2b; 0x00; 0x00;
+                           (* SUB (% rsp) (Imm32 (word 11008)) *)
+  0x48; 0x89; 0xe5;        (* MOV (% rbp) (% rsp) *)
+  0x49; 0xc7; 0xc6; 0x3a; 0x00; 0x00; 0x00;
+                           (* MOV (% r14) (Imm32 (word 58)) *)
+  0x4c; 0x8d; 0xbd; 0xf0; 0x07; 0x00; 0x00;
+                           (* LEA (% r15) (%% (rbp,2032)) *)
+  0x48; 0xb8; 0xfb; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x13;
+                           (* MOV (% rax) (Imm64 (word 1441151880758558715)) *)
+  0x48; 0x89; 0x85; 0x70; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1904))) (% rax) *)
+  0x48; 0xb8; 0xfb; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x11;
+                           (* MOV (% rax) (Imm64 (word 1297036692682702843)) *)
+  0x48; 0x89; 0x85; 0x78; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1912))) (% rax) *)
+  0x48; 0xb8; 0x04; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x24;
+                           (* MOV (% rax) (Imm64 (word 2594073385365405700)) *)
+  0x48; 0x89; 0x85; 0x80; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1920))) (% rax) *)
+  0x48; 0xb8; 0xf7; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x27;
+                           (* MOV (% rax) (Imm64 (word 2882303761517117431)) *)
+  0x48; 0x89; 0x85; 0x88; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1928))) (% rax) *)
+  0x48; 0xb8; 0xf6; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x25;
+                           (* MOV (% rax) (Imm64 (word 2738188573441261558)) *)
+  0x48; 0x89; 0x85; 0x90; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1936))) (% rax) *)
+  0x48; 0xb8; 0xfb; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x03;
+                           (* MOV (% rax) (Imm64 (word 288230376151711739)) *)
+  0x48; 0x89; 0x85; 0x98; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1944))) (% rax) *)
+  0x48; 0xb8; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x03;
+                           (* MOV (% rax) (Imm64 (word 288230376151711743)) *)
+  0x48; 0x89; 0x85; 0xa0; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1952))) (% rax) *)
+  0x48; 0xb8; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x01;
+                           (* MOV (% rax) (Imm64 (word 144115188075855871)) *)
+  0x48; 0x89; 0x85; 0xa8; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1960))) (% rax) *)
+  0x48; 0xb8; 0x09; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x10;
+                           (* MOV (% rax) (Imm64 (word 1152921504606846985)) *)
+  0x48; 0x89; 0x85; 0xb0; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1968))) (% rax) *)
+  0x48; 0xb8; 0xfc; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x13;
+                           (* MOV (% rax) (Imm64 (word 1441151880758558716)) *)
+  0x48; 0x89; 0x85; 0xb8; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1976))) (% rax) *)
+  0x48; 0xb8; 0xf6; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x17;
+                           (* MOV (% rax) (Imm64 (word 1729382256910270454)) *)
+  0x48; 0x89; 0x85; 0xc0; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1984))) (% rax) *)
+  0x48; 0xb8; 0xfa; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x17;
+                           (* MOV (% rax) (Imm64 (word 1729382256910270458)) *)
+  0x48; 0x89; 0x85; 0xc8; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1992))) (% rax) *)
+  0x48; 0xb8; 0xfa; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x13;
+                           (* MOV (% rax) (Imm64 (word 1441151880758558714)) *)
+  0x48; 0x89; 0x85; 0xd0; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2000))) (% rax) *)
+  0x48; 0xb8; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x27;
+                           (* MOV (% rax) (Imm64 (word 2882303761517117439)) *)
+  0x48; 0x89; 0x85; 0xd8; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2008))) (% rax) *)
+  0x48; 0xb8; 0xf6; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x2b;
+                           (* MOV (% rax) (Imm64 (word 3170534137668829174)) *)
+  0x48; 0x89; 0x85; 0xe0; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2016))) (% rax) *)
+  0x48; 0xb8; 0xf5; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x27;
+                           (* MOV (% rax) (Imm64 (word 2882303761517117429)) *)
+  0x48; 0x89; 0x85; 0xe8; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2024))) (% rax) *)
+  0x48; 0xb8; 0xf7; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x23;
+                           (* MOV (% rax) (Imm64 (word 2594073385365405687)) *)
+  0x48; 0x89; 0x85; 0xf0; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2032))) (% rax) *)
+  0x48; 0xb8; 0xf7; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x11;
+                           (* MOV (% rax) (Imm64 (word 1297036692682702839)) *)
+  0x48; 0x89; 0x85; 0xf8; 0x07; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2040))) (% rax) *)
+  0x48; 0xb8; 0xfe; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x07;
+                           (* MOV (% rax) (Imm64 (word 576460752303423486)) *)
+  0x48; 0x89; 0x85; 0x00; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2048))) (% rax) *)
+  0x48; 0xb8; 0xfe; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x05;
+                           (* MOV (% rax) (Imm64 (word 432345564227567614)) *)
+  0x48; 0x89; 0x85; 0x08; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2056))) (% rax) *)
+  0x48; 0xb8; 0x01; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x10;
+                           (* MOV (% rax) (Imm64 (word 1152921504606846977)) *)
+  0x48; 0x89; 0x85; 0x10; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2064))) (% rax) *)
+  0x48; 0xb8; 0xfc; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x0f;
+                           (* MOV (% rax) (Imm64 (word 1152921504606846972)) *)
+  0x48; 0x89; 0x85; 0x18; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2072))) (% rax) *)
+  0x48; 0xb8; 0xfc; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x0d;
+                           (* MOV (% rax) (Imm64 (word 1008806316530991100)) *)
+  0x48; 0x89; 0x85; 0x20; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2080))) (% rax) *)
+  0x48; 0xb8; 0xfe; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x03;
+                           (* MOV (% rax) (Imm64 (word 288230376151711742)) *)
+  0x48; 0x89; 0x85; 0x28; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2088))) (% rax) *)
+  0x48; 0xb8; 0x03; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x08;
+                           (* MOV (% rax) (Imm64 (word 576460752303423491)) *)
+  0x48; 0x89; 0x85; 0x30; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2096))) (% rax) *)
+  0x48; 0xb8; 0xfc; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x0b;
+                           (* MOV (% rax) (Imm64 (word 864691128455135228)) *)
+  0x48; 0x89; 0x85; 0x38; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2104))) (% rax) *)
+  0x48; 0xb8; 0xfd; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x0b;
+                           (* MOV (% rax) (Imm64 (word 864691128455135229)) *)
+  0x48; 0x89; 0x85; 0x40; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2112))) (% rax) *)
+  0x48; 0xb8; 0xfd; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x07;
+                           (* MOV (% rax) (Imm64 (word 576460752303423485)) *)
+  0x48; 0x89; 0x85; 0x48; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2120))) (% rax) *)
+  0x48; 0xb8; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x13;
+                           (* MOV (% rax) (Imm64 (word 1441151880758558719)) *)
+  0x48; 0x89; 0x85; 0x50; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2128))) (% rax) *)
+  0x48; 0xb8; 0xfb; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x0f;
+                           (* MOV (% rax) (Imm64 (word 1152921504606846971)) *)
+  0x48; 0x89; 0x85; 0x58; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2136))) (% rax) *)
+  0x48; 0xb8; 0xfe; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x2f;
+                           (* MOV (% rax) (Imm64 (word 3458764513820540926)) *)
+  0x48; 0x89; 0x85; 0x60; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2144))) (% rax) *)
+  0x48; 0xb8; 0xf4; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x2f;
+                           (* MOV (% rax) (Imm64 (word 3458764513820540916)) *)
+  0x48; 0x89; 0x85; 0x68; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2152))) (% rax) *)
+  0x48; 0xb8; 0xf4; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x23;
+                           (* MOV (% rax) (Imm64 (word 2594073385365405684)) *)
+  0x48; 0x89; 0x85; 0x70; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2160))) (% rax) *)
+  0x48; 0xb8; 0xf7; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x1b;
+                           (* MOV (% rax) (Imm64 (word 2017612633061982199)) *)
+  0x48; 0x89; 0x85; 0x78; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2168))) (% rax) *)
+  0x48; 0xb8; 0xf9; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x1b;
+                           (* MOV (% rax) (Imm64 (word 2017612633061982201)) *)
+  0x48; 0x89; 0x85; 0x80; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2176))) (% rax) *)
+  0x48; 0xb8; 0xf9; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x0f;
+                           (* MOV (% rax) (Imm64 (word 1152921504606846969)) *)
+  0x48; 0x89; 0x85; 0x88; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2184))) (% rax) *)
+  0x48; 0xb8; 0xfc; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x07;
+                           (* MOV (% rax) (Imm64 (word 576460752303423484)) *)
+  0x48; 0x89; 0x85; 0x90; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2192))) (% rax) *)
+  0x48; 0xb8; 0xfe; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x1f;
+                           (* MOV (% rax) (Imm64 (word 2305843009213693950)) *)
+  0x48; 0x89; 0x85; 0x98; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2200))) (% rax) *)
+  0x48; 0xb8; 0xf8; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x1f;
+                           (* MOV (% rax) (Imm64 (word 2305843009213693944)) *)
+  0x48; 0x89; 0x85; 0xa0; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2208))) (% rax) *)
+  0x48; 0xb8; 0xf8; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x17;
+                           (* MOV (% rax) (Imm64 (word 1729382256910270456)) *)
+  0x48; 0x89; 0x85; 0xa8; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2216))) (% rax) *)
+  0x48; 0xb8; 0xfb; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x0b;
+                           (* MOV (% rax) (Imm64 (word 864691128455135227)) *)
+  0x48; 0x89; 0x85; 0xb0; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2224))) (% rax) *)
+  0x48; 0xb8; 0xf8; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x0f;
+                           (* MOV (% rax) (Imm64 (word 1152921504606846968)) *)
+  0x48; 0x89; 0x85; 0xb8; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2232))) (% rax) *)
+  0x48; 0xb8; 0xf3; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x33;
+                           (* MOV (% rax) (Imm64 (word 3746994889972252659)) *)
+  0x48; 0x89; 0x85; 0xc0; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2240))) (% rax) *)
+  0x48; 0xb8; 0xf3; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x19;
+                           (* MOV (% rax) (Imm64 (word 1873497444986126323)) *)
+  0x48; 0x89; 0x85; 0xc8; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2248))) (% rax) *)
+  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x08;
+                           (* MOV (% rax) (Imm64 (word 576460752303423488)) *)
+  0x48; 0x89; 0x85; 0xd0; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2256))) (% rax) *)
+  0x48; 0xb8; 0x01; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x04;
+                           (* MOV (% rax) (Imm64 (word 288230376151711745)) *)
+  0x48; 0x89; 0x85; 0xd8; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2264))) (% rax) *)
+  0x48; 0xb8; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x0b;
+                           (* MOV (% rax) (Imm64 (word 864691128455135231)) *)
+  0x48; 0x89; 0x85; 0xe0; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2272))) (% rax) *)
+  0x48; 0xb8; 0xce; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0xc7;
+                           (* MOV (% rax) (Imm64 (word 14411518807585587150)) *)
+  0x48; 0x89; 0x85; 0xe8; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2280))) (% rax) *)
+  0x48; 0xb8; 0xce; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x63;
+                           (* MOV (% rax) (Imm64 (word 7205759403792793550)) *)
+  0x48; 0x89; 0x85; 0xf0; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2288))) (% rax) *)
+  0x48; 0xb8; 0xc8; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0xdf;
+                           (* MOV (% rax) (Imm64 (word 16140901064495857608)) *)
+  0x48; 0x89; 0x85; 0xf8; 0x08; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2296))) (% rax) *)
+  0x48; 0xb8; 0xc8; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x6f;
+                           (* MOV (% rax) (Imm64 (word 8070450532247928776)) *)
+  0x48; 0x89; 0x85; 0x00; 0x09; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2304))) (% rax) *)
+  0x48; 0xb8; 0xfa; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x0b;
+                           (* MOV (% rax) (Imm64 (word 864691128455135226)) *)
+  0x48; 0x89; 0x85; 0x08; 0x09; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2312))) (% rax) *)
+  0x48; 0xb8; 0xf4; 0xff; 0xff; 0xff; 0xff; 0xff; 0xff; 0x17;
+                           (* MOV (% rax) (Imm64 (word 1729382256910270452)) *)
+  0x48; 0x89; 0x85; 0x10; 0x09; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,2320))) (% rax) *)
+  0x48; 0x89; 0xbd; 0x80; 0x21; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8576))) (% rdi) *)
+  0x48; 0x89; 0xb5; 0x88; 0x21; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8584))) (% rsi) *)
+  0x48; 0x89; 0x95; 0x90; 0x21; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8592))) (% rdx) *)
+  0x48; 0x89; 0x8d; 0x98; 0x21; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8600))) (% rcx) *)
+  0x48; 0x8d; 0xbd; 0x40; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,576)) *)
+  0xe8; 0x2d; 0xcb; 0x00; 0x00;
+                           (* CALL (Imm32 (word 52013)) *)
+  0x48; 0x8d; 0xbd; 0x38; 0x04; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,1080)) *)
+  0x48; 0x8b; 0xb5; 0x98; 0x21; 0x00; 0x00;
+                           (* MOV (% rsi) (Memop Quadword (%% (rbp,8600))) *)
+  0xe8; 0x1a; 0xcb; 0x00; 0x00;
+                           (* CALL (Imm32 (word 51994)) *)
+  0x48; 0xb8; 0x09; 0x64; 0x38; 0x91; 0x1e; 0xb7; 0x6f; 0xbb;
+                           (* MOV (% rax) (Imm64 (word 13506215149420700681)) *)
+  0x48; 0x2b; 0x85; 0x40; 0x02; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,576))) *)
+  0x48; 0x89; 0x85; 0x88; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,648))) (% rax) *)
+  0x48; 0xb8; 0xae; 0x47; 0x9c; 0x89; 0xb8; 0xc9; 0xb5; 0x3b;
+                           (* MOV (% rax) (Imm64 (word 4302566813442262958)) *)
+  0x48; 0x1b; 0x85; 0x48; 0x02; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,584))) *)
+  0x48; 0x89; 0x85; 0x90; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,656))) (% rax) *)
+  0x48; 0xb8; 0xd0; 0xa5; 0x09; 0xf7; 0x48; 0x01; 0xcc; 0x7f;
+                           (* MOV (% rax) (Imm64 (word 9208736750959699408)) *)
+  0x48; 0x1b; 0x85; 0x50; 0x02; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,592))) *)
+  0x48; 0x89; 0x85; 0x98; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,664))) (% rax) *)
+  0x48; 0xb8; 0x6b; 0x96; 0x2f; 0xbf; 0x83; 0x87; 0x86; 0x51;
+                           (* MOV (% rax) (Imm64 (word 5874531763869423211)) *)
+  0x48; 0x1b; 0x85; 0x58; 0x02; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,600))) *)
+  0x48; 0x89; 0x85; 0xa0; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,672))) (% rax) *)
+  0x48; 0xc7; 0xc0; 0xfa; 0xff; 0xff; 0xff;
+                           (* MOV (% rax) (Imm32 (word 4294967290)) *)
+  0x48; 0x1b; 0x85; 0x60; 0x02; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,608))) *)
+  0x48; 0x89; 0x85; 0xa8; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,680))) (% rax) *)
+  0x48; 0xc7; 0xc0; 0xff; 0xff; 0xff; 0xff;
+                           (* MOV (% rax) (Imm32 (word 4294967295)) *)
+  0x48; 0x1b; 0x85; 0x68; 0x02; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,616))) *)
+  0x48; 0x89; 0x85; 0xb0; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,688))) (% rax) *)
+  0x48; 0xc7; 0xc0; 0xff; 0xff; 0xff; 0xff;
+                           (* MOV (% rax) (Imm32 (word 4294967295)) *)
+  0x48; 0x1b; 0x85; 0x70; 0x02; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,624))) *)
+  0x48; 0x89; 0x85; 0xb8; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,696))) (% rax) *)
+  0x48; 0xc7; 0xc0; 0xff; 0xff; 0xff; 0xff;
+                           (* MOV (% rax) (Imm32 (word 4294967295)) *)
+  0x48; 0x1b; 0x85; 0x78; 0x02; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,632))) *)
+  0x48; 0x89; 0x85; 0xc0; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,704))) (% rax) *)
+  0x48; 0xc7; 0xc0; 0xff; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Imm32 (word 511)) *)
+  0x48; 0x1b; 0x85; 0x80; 0x02; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,640))) *)
+  0x48; 0x89; 0x85; 0xc8; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,712))) (% rax) *)
+  0x48; 0x8b; 0x8d; 0x40; 0x02; 0x00; 0x00;
+                           (* MOV (% rcx) (Memop Quadword (%% (rbp,576))) *)
+  0x48; 0x83; 0xe1; 0x01;  (* AND (% rcx) (Imm8 (word 1)) *)
+  0x48; 0x83; 0xe9; 0x01;  (* SUB (% rcx) (Imm8 (word 1)) *)
+  0x48; 0x8b; 0x85; 0x40; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,576))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0x88; 0x02; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,648))) *)
+  0x48; 0x89; 0x85; 0xd0; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,720))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x48; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,584))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0x90; 0x02; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,656))) *)
+  0x48; 0x89; 0x85; 0xd8; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,728))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x50; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,592))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0x98; 0x02; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,664))) *)
+  0x48; 0x89; 0x85; 0xe0; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,736))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x58; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,600))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0xa0; 0x02; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,672))) *)
+  0x48; 0x89; 0x85; 0xe8; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,744))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x60; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,608))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0xa8; 0x02; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,680))) *)
+  0x48; 0x89; 0x85; 0xf0; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,752))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x68; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,616))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0xb0; 0x02; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,688))) *)
+  0x48; 0x89; 0x85; 0xf8; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,760))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x70; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,624))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0xb8; 0x02; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,696))) *)
+  0x48; 0x89; 0x85; 0x00; 0x03; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,768))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x78; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,632))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0xc0; 0x02; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,704))) *)
+  0x48; 0x89; 0x85; 0x08; 0x03; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,776))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x80; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,640))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0xc8; 0x02; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,712))) *)
+  0x48; 0x89; 0x85; 0x10; 0x03; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,784))) (% rax) *)
+  0x49; 0x89; 0xc8;        (* MOV (% r8) (% rcx) *)
+  0x48; 0xb8; 0x09; 0x64; 0x38; 0x91; 0x1e; 0xb7; 0x6f; 0xbb;
+                           (* MOV (% rax) (Imm64 (word 13506215149420700681)) *)
+  0x48; 0x2b; 0x85; 0x38; 0x04; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,1080))) *)
+  0x48; 0x89; 0x85; 0x80; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1152))) (% rax) *)
+  0x48; 0xb8; 0xae; 0x47; 0x9c; 0x89; 0xb8; 0xc9; 0xb5; 0x3b;
+                           (* MOV (% rax) (Imm64 (word 4302566813442262958)) *)
+  0x48; 0x1b; 0x85; 0x40; 0x04; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,1088))) *)
+  0x48; 0x89; 0x85; 0x88; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1160))) (% rax) *)
+  0x48; 0xb8; 0xd0; 0xa5; 0x09; 0xf7; 0x48; 0x01; 0xcc; 0x7f;
+                           (* MOV (% rax) (Imm64 (word 9208736750959699408)) *)
+  0x48; 0x1b; 0x85; 0x48; 0x04; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,1096))) *)
+  0x48; 0x89; 0x85; 0x90; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1168))) (% rax) *)
+  0x48; 0xb8; 0x6b; 0x96; 0x2f; 0xbf; 0x83; 0x87; 0x86; 0x51;
+                           (* MOV (% rax) (Imm64 (word 5874531763869423211)) *)
+  0x48; 0x1b; 0x85; 0x50; 0x04; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,1104))) *)
+  0x48; 0x89; 0x85; 0x98; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1176))) (% rax) *)
+  0x48; 0xc7; 0xc0; 0xfa; 0xff; 0xff; 0xff;
+                           (* MOV (% rax) (Imm32 (word 4294967290)) *)
+  0x48; 0x1b; 0x85; 0x58; 0x04; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,1112))) *)
+  0x48; 0x89; 0x85; 0xa0; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1184))) (% rax) *)
+  0x48; 0xc7; 0xc0; 0xff; 0xff; 0xff; 0xff;
+                           (* MOV (% rax) (Imm32 (word 4294967295)) *)
+  0x48; 0x1b; 0x85; 0x60; 0x04; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,1120))) *)
+  0x48; 0x89; 0x85; 0xa8; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1192))) (% rax) *)
+  0x48; 0xc7; 0xc0; 0xff; 0xff; 0xff; 0xff;
+                           (* MOV (% rax) (Imm32 (word 4294967295)) *)
+  0x48; 0x1b; 0x85; 0x68; 0x04; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,1128))) *)
+  0x48; 0x89; 0x85; 0xb0; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1200))) (% rax) *)
+  0x48; 0xc7; 0xc0; 0xff; 0xff; 0xff; 0xff;
+                           (* MOV (% rax) (Imm32 (word 4294967295)) *)
+  0x48; 0x1b; 0x85; 0x70; 0x04; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,1136))) *)
+  0x48; 0x89; 0x85; 0xb8; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1208))) (% rax) *)
+  0x48; 0xc7; 0xc0; 0xff; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Imm32 (word 511)) *)
+  0x48; 0x1b; 0x85; 0x78; 0x04; 0x00; 0x00;
+                           (* SBB (% rax) (Memop Quadword (%% (rbp,1144))) *)
+  0x48; 0x89; 0x85; 0xc0; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1216))) (% rax) *)
+  0x48; 0x8b; 0x8d; 0x38; 0x04; 0x00; 0x00;
+                           (* MOV (% rcx) (Memop Quadword (%% (rbp,1080))) *)
+  0x48; 0x83; 0xe1; 0x01;  (* AND (% rcx) (Imm8 (word 1)) *)
+  0x48; 0xf7; 0xd9;        (* NEG (% rcx) *)
+  0x48; 0x8b; 0x85; 0x38; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1080))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0x80; 0x04; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,1152))) *)
+  0x48; 0x89; 0x85; 0xc8; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1224))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x40; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1088))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0x88; 0x04; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,1160))) *)
+  0x48; 0x89; 0x85; 0xd0; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1232))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x48; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1096))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0x90; 0x04; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,1168))) *)
+  0x48; 0x89; 0x85; 0xd8; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1240))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x50; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1104))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0x98; 0x04; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,1176))) *)
+  0x48; 0x89; 0x85; 0xe0; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1248))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x58; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1112))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0xa0; 0x04; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,1184))) *)
+  0x48; 0x89; 0x85; 0xe8; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1256))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x60; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1120))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0xa8; 0x04; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,1192))) *)
+  0x48; 0x89; 0x85; 0xf0; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1264))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x68; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1128))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0xb0; 0x04; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,1200))) *)
+  0x48; 0x89; 0x85; 0xf8; 0x04; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1272))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x70; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1136))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0xb8; 0x04; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,1208))) *)
+  0x48; 0x89; 0x85; 0x00; 0x05; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1280))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x78; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1144))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x48; 0x0f; 0x45; 0x85; 0xc0; 0x04; 0x00; 0x00;
+                           (* CMOVNE (% rax) (Memop Quadword (%% (rbp,1216))) *)
+  0x48; 0x89; 0x85; 0x08; 0x05; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1288))) (% rax) *)
+  0x49; 0x89; 0xc9;        (* MOV (% r9) (% rcx) *)
+  0x48; 0x8d; 0xbd; 0xc0; 0x22; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,8896)) *)
+  0x48; 0x8d; 0xb5; 0xd0; 0x02; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,720)) *)
+  0x48; 0x8d; 0x95; 0xc8; 0x04; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rbp,1224)) *)
+  0xe8; 0x09; 0xd6; 0x00; 0x00;
+                           (* CALL (Imm32 (word 54793)) *)
+  0x48; 0x8d; 0xbd; 0x60; 0x03; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,864)) *)
+  0x48; 0x8b; 0xb5; 0x90; 0x21; 0x00; 0x00;
+                           (* MOV (% rsi) (Memop Quadword (%% (rbp,8592))) *)
+  0xe8; 0xb6; 0xc8; 0x00; 0x00;
+                           (* CALL (Imm32 (word 51382)) *)
+  0x48; 0x8d; 0xbd; 0xa8; 0x03; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,936)) *)
+  0x48; 0x8b; 0xb5; 0x90; 0x21; 0x00; 0x00;
+                           (* MOV (% rsi) (Memop Quadword (%% (rbp,8592))) *)
+  0x48; 0x83; 0xc6; 0x48;  (* ADD (% rsi) (Imm8 (word 72)) *)
+  0xe8; 0x9f; 0xc8; 0x00; 0x00;
+                           (* CALL (Imm32 (word 51359)) *)
+  0x48; 0x8d; 0xbd; 0xf0; 0x03; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,1008)) *)
+  0x48; 0x8b; 0xb5; 0x90; 0x21; 0x00; 0x00;
+                           (* MOV (% rsi) (Memop Quadword (%% (rbp,8592))) *)
+  0x48; 0x81; 0xc6; 0x90; 0x00; 0x00; 0x00;
+                           (* ADD (% rsi) (Imm32 (word 144)) *)
+  0xe8; 0x85; 0xc8; 0x00; 0x00;
+                           (* CALL (Imm32 (word 51333)) *)
+  0x48; 0x8b; 0x85; 0xf0; 0x03; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1008))) *)
+  0x48; 0x0b; 0x85; 0xf8; 0x03; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,1016))) *)
+  0x48; 0x0b; 0x85; 0x00; 0x04; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,1024))) *)
+  0x48; 0x0b; 0x85; 0x08; 0x04; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,1032))) *)
+  0x48; 0x0b; 0x85; 0x10; 0x04; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,1040))) *)
+  0x48; 0x0b; 0x85; 0x18; 0x04; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,1048))) *)
+  0x48; 0x0b; 0x85; 0x20; 0x04; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,1056))) *)
+  0x48; 0x0b; 0x85; 0x28; 0x04; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,1064))) *)
+  0x48; 0x0b; 0x85; 0x30; 0x04; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,1072))) *)
+  0x0f; 0x84; 0xca; 0x04; 0x00; 0x00;
+                           (* JE (Imm32 (word 1226)) *)
+  0x48; 0x8d; 0xbd; 0xd0; 0x1e; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,7888)) *)
+  0x48; 0x8d; 0xb5; 0x60; 0x03; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,864)) *)
+  0xe8; 0xad; 0xc4; 0x00; 0x00;
+                           (* CALL (Imm32 (word 50349)) *)
+  0x48; 0x8d; 0xbd; 0x18; 0x1f; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,7960)) *)
+  0x48; 0x8d; 0xb5; 0xa8; 0x03; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,936)) *)
+  0xe8; 0x9a; 0xc4; 0x00; 0x00;
+                           (* CALL (Imm32 (word 50330)) *)
+  0x48; 0x8d; 0xbd; 0x70; 0x1b; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,7024)) *)
+  0x48; 0x8d; 0xb5; 0xf0; 0x03; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,1008)) *)
+  0xe8; 0x87; 0xc4; 0x00; 0x00;
+                           (* CALL (Imm32 (word 50311)) *)
+  0xe8; 0x02; 0xb0; 0x00; 0x00;
+                           (* CALL (Imm32 (word 45058)) *)
+  0x48; 0x8d; 0xbd; 0xd8; 0x21; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,8664)) *)
+  0x48; 0x8d; 0xb5; 0xb8; 0x09; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,2488)) *)
+  0x48; 0x8d; 0x8d; 0x70; 0x09; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,2416)) *)
+  0xe8; 0x68; 0x62; 0x00; 0x00;
+                           (* CALL (Imm32 (word 25192)) *)
+  0x49; 0x8b; 0x47; 0x10;  (* MOV (% rax) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x2b; 0x85; 0xd8; 0x21; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,8664))) *)
+  0x48; 0x89; 0x85; 0x20; 0x22; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8736))) (% rax) *)
+  0x49; 0x8b; 0x47; 0x10;  (* MOV (% rax) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x2b; 0x85; 0xe0; 0x21; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,8672))) *)
+  0x48; 0x89; 0x85; 0x28; 0x22; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8744))) (% rax) *)
+  0x49; 0x8b; 0x47; 0x10;  (* MOV (% rax) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x2b; 0x85; 0xe8; 0x21; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,8680))) *)
+  0x48; 0x89; 0x85; 0x30; 0x22; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8752))) (% rax) *)
+  0x49; 0x8b; 0x47; 0x10;  (* MOV (% rax) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x2b; 0x85; 0xf0; 0x21; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,8688))) *)
+  0x48; 0x89; 0x85; 0x38; 0x22; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8760))) (% rax) *)
+  0x49; 0x8b; 0x47; 0x10;  (* MOV (% rax) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x2b; 0x85; 0xf8; 0x21; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,8696))) *)
+  0x48; 0x89; 0x85; 0x40; 0x22; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8768))) (% rax) *)
+  0x49; 0x8b; 0x47; 0x10;  (* MOV (% rax) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x2b; 0x85; 0x00; 0x22; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,8704))) *)
+  0x48; 0x89; 0x85; 0x48; 0x22; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8776))) (% rax) *)
+  0x49; 0x8b; 0x47; 0x10;  (* MOV (% rax) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x2b; 0x85; 0x08; 0x22; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,8712))) *)
+  0x48; 0x89; 0x85; 0x50; 0x22; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8784))) (% rax) *)
+  0x49; 0x8b; 0x47; 0x10;  (* MOV (% rax) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x2b; 0x85; 0x10; 0x22; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,8720))) *)
+  0x48; 0x89; 0x85; 0x58; 0x22; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8792))) (% rax) *)
+  0x49; 0x8b; 0x47; 0x38;  (* MOV (% rax) (Memop Quadword (%% (r15,56))) *)
+  0x48; 0x2b; 0x85; 0x18; 0x22; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,8728))) *)
+  0x48; 0x89; 0x85; 0x60; 0x22; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8800))) (% rax) *)
+  0xb9; 0x09; 0x02; 0x00; 0x00;
+                           (* MOV (% ecx) (Imm32 (word 521)) *)
+  0x8b; 0x84; 0x8d; 0xc0; 0x22; 0x00; 0x00;
+                           (* MOV (% eax) (Memop Doubleword (%%%% (rbp,2,rcx,&8896))) *)
+  0x85; 0xc0;              (* TEST (% eax) (% eax) *)
+  0x75; 0x05;              (* JNE (Imm8 (word 5)) *)
+  0x83; 0xe9; 0x01;        (* SUB (% ecx) (Imm8 (word 1)) *)
+  0xeb; 0xf0;              (* JMP (Imm8 (word 240)) *)
+  0x85; 0xc9;              (* TEST (% ecx) (% ecx) *)
+  0x0f; 0x84; 0xb3; 0x03; 0x00; 0x00;
+                           (* JE (Imm32 (word 947)) *)
+  0x48; 0x89; 0x8d; 0xa0; 0x21; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8608))) (% rcx) *)
+  0x8b; 0x84; 0x8d; 0xc0; 0x22; 0x00; 0x00;
+                           (* MOV (% eax) (Memop Doubleword (%%%% (rbp,2,rcx,&8896))) *)
+  0x89; 0xc2;              (* MOV (% edx) (% eax) *)
+  0xc1; 0xfa; 0x10;        (* SAR (% edx) (Imm8 (word 16)) *)
+  0x75; 0x0a;              (* JNE (Imm8 (word 10)) *)
+  0x0f; 0xbf; 0xc0;        (* MOVSX (% eax) (% ax) *)
+  0xe8; 0x8c; 0xc8; 0x00; 0x00;
+                           (* CALL (Imm32 (word 51340)) *)
+  0xeb; 0x0e;              (* JMP (Imm8 (word 14)) *)
+  0xa9; 0xff; 0xff; 0x00; 0x00;
+                           (* TEST (% eax) (Imm32 (word 65535)) *)
+  0x75; 0x11;              (* JNE (Imm8 (word 17)) *)
+  0x89; 0xd0;              (* MOV (% eax) (% edx) *)
+  0xe8; 0xfc; 0xc9; 0x00; 0x00;
+                           (* CALL (Imm32 (word 51708)) *)
+  0xe8; 0x77; 0x6e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 28279)) *)
+  0xe9; 0xb2; 0x01; 0x00; 0x00;
+                           (* JMP (Imm32 (word 434)) *)
+  0x48; 0x89; 0x95; 0xb0; 0x21; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8624))) (% rdx) *)
+  0x0f; 0xbf; 0xc0;        (* MOVSX (% eax) (% ax) *)
+  0xe8; 0x63; 0xc8; 0x00; 0x00;
+                           (* CALL (Imm32 (word 51299)) *)
+  0x48; 0x8b; 0x85; 0xb0; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,432))) *)
+  0x48; 0x89; 0x85; 0xe8; 0x05; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1512))) (% rax) *)
+  0x48; 0x8b; 0x85; 0xb8; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,440))) *)
+  0x48; 0x89; 0x85; 0xf0; 0x05; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1520))) (% rax) *)
+  0x48; 0x8b; 0x85; 0xc0; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,448))) *)
+  0x48; 0x89; 0x85; 0xf8; 0x05; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1528))) (% rax) *)
+  0x48; 0x8b; 0x85; 0xc8; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,456))) *)
+  0x48; 0x89; 0x85; 0x00; 0x06; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1536))) (% rax) *)
+  0x48; 0x8b; 0x85; 0xd0; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,464))) *)
+  0x48; 0x89; 0x85; 0x08; 0x06; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1544))) (% rax) *)
+  0x48; 0x8b; 0x85; 0xd8; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,472))) *)
+  0x48; 0x89; 0x85; 0x10; 0x06; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1552))) (% rax) *)
+  0x48; 0x8b; 0x85; 0xe0; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,480))) *)
+  0x48; 0x89; 0x85; 0x18; 0x06; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1560))) (% rax) *)
+  0x48; 0x8b; 0x85; 0xe8; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,488))) *)
+  0x48; 0x89; 0x85; 0x20; 0x06; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1568))) (% rax) *)
+  0x48; 0x8b; 0x85; 0xf0; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,496))) *)
+  0x48; 0x89; 0x85; 0x28; 0x06; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,1576))) (% rax) *)
+  0x48; 0x8b; 0x85; 0xf8; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,504))) *)
+  0x48; 0x89; 0x85; 0x20; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,288))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x00; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,512))) *)
+  0x48; 0x89; 0x85; 0x28; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,296))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x08; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,520))) *)
+  0x48; 0x89; 0x85; 0x30; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,304))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x10; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,528))) *)
+  0x48; 0x89; 0x85; 0x38; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,312))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x18; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,536))) *)
+  0x48; 0x89; 0x85; 0x40; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,320))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x20; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,544))) *)
+  0x48; 0x89; 0x85; 0x48; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,328))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x28; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,552))) *)
+  0x48; 0x89; 0x85; 0x50; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,336))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x30; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,560))) *)
+  0x48; 0x89; 0x85; 0x58; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,344))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x38; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,568))) *)
+  0x48; 0x89; 0x85; 0x60; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,352))) (% rax) *)
+  0x48; 0xc7; 0x85; 0x68; 0x01; 0x00; 0x00; 0x01; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,360))) (Imm32 (word 1)) *)
+  0x48; 0xc7; 0x85; 0x70; 0x01; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,368))) (Imm32 (word 0)) *)
+  0x48; 0xc7; 0x85; 0x78; 0x01; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,376))) (Imm32 (word 0)) *)
+  0x48; 0xc7; 0x85; 0x80; 0x01; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,384))) (Imm32 (word 0)) *)
+  0x48; 0xc7; 0x85; 0x88; 0x01; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,392))) (Imm32 (word 0)) *)
+  0x48; 0xc7; 0x85; 0x90; 0x01; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,400))) (Imm32 (word 0)) *)
+  0x48; 0xc7; 0x85; 0x98; 0x01; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,408))) (Imm32 (word 0)) *)
+  0x48; 0xc7; 0x85; 0xa0; 0x01; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,416))) (Imm32 (word 0)) *)
+  0x48; 0xc7; 0x85; 0xa8; 0x01; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,424))) (Imm32 (word 0)) *)
+  0x48; 0x8b; 0x85; 0xb0; 0x21; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,8624))) *)
+  0xe8; 0x78; 0xc8; 0x00; 0x00;
+                           (* CALL (Imm32 (word 51320)) *)
+  0xe8; 0xf3; 0xc8; 0x00; 0x00;
+                           (* CALL (Imm32 (word 51443)) *)
+  0xeb; 0x31;              (* JMP (Imm8 (word 49)) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x0f; 0x1f; 0x44; 0x00; 0x00;
+                           (* NOP_N (Memop Doubleword (%%% (rax,0,rax))) *)
+  0x48; 0x8b; 0x8d; 0xa0; 0x21; 0x00; 0x00;
+                           (* MOV (% rcx) (Memop Quadword (%% (rbp,8608))) *)
+  0x48; 0x85; 0xc9;        (* TEST (% rcx) (% rcx) *)
+  0x74; 0x6f;              (* JE (Imm8 (word 111)) *)
+  0x48; 0x83; 0xe9; 0x01;  (* SUB (% rcx) (Imm8 (word 1)) *)
+  0x48; 0x89; 0x8d; 0xa0; 0x21; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8608))) (% rcx) *)
+  0x8b; 0x84; 0x8d; 0xc0; 0x22; 0x00; 0x00;
+                           (* MOV (% eax) (Memop Doubleword (%%%% (rbp,2,rcx,&8896))) *)
+  0x85; 0xc0;              (* TEST (% eax) (% eax) *)
+  0x75; 0x07;              (* JNE (Imm8 (word 7)) *)
+  0xe8; 0x99; 0x13; 0x00; 0x00;
+                           (* CALL (Imm32 (word 5017)) *)
+  0xeb; 0xd7;              (* JMP (Imm8 (word 215)) *)
+  0x89; 0xc2;              (* MOV (% edx) (% eax) *)
+  0xc1; 0xfa; 0x10;        (* SAR (% edx) (Imm8 (word 16)) *)
+  0x75; 0x0f;              (* JNE (Imm8 (word 15)) *)
+  0x0f; 0xbf; 0xc0;        (* MOVSX (% eax) (% ax) *)
+  0xe8; 0x88; 0xc6; 0x00; 0x00;
+                           (* CALL (Imm32 (word 50824)) *)
+  0xe8; 0x03; 0x40; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16387)) *)
+  0xeb; 0xc1;              (* JMP (Imm8 (word 193)) *)
+  0xa9; 0xff; 0xff; 0x00; 0x00;
+                           (* TEST (% eax) (Imm32 (word 65535)) *)
+  0x75; 0x0e;              (* JNE (Imm8 (word 14)) *)
+  0x89; 0xd0;              (* MOV (% eax) (% edx) *)
+  0xe8; 0xf3; 0xc7; 0x00; 0x00;
+                           (* CALL (Imm32 (word 51187)) *)
+  0xe8; 0xee; 0x3f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16366)) *)
+  0xeb; 0xac;              (* JMP (Imm8 (word 172)) *)
+  0x48; 0x89; 0x95; 0xb0; 0x21; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8624))) (% rdx) *)
+  0x0f; 0xbf; 0xc0;        (* MOVSX (% eax) (% ax) *)
+  0xe8; 0x5d; 0xc6; 0x00; 0x00;
+                           (* CALL (Imm32 (word 50781)) *)
+  0xe8; 0xd8; 0x3f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16344)) *)
+  0x48; 0x8b; 0x85; 0xb0; 0x21; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,8624))) *)
+  0xe8; 0xcc; 0xc7; 0x00; 0x00;
+                           (* CALL (Imm32 (word 51148)) *)
+  0xe8; 0x47; 0xc8; 0x00; 0x00;
+                           (* CALL (Imm32 (word 51271)) *)
+  0xeb; 0x85;              (* JMP (Imm8 (word 133)) *)
+  0xe8; 0x00; 0x6c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 27648)) *)
+  0x48; 0x8d; 0xbd; 0x68; 0x22; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,8808)) *)
+  0x48; 0x8d; 0xb5; 0x48; 0x0a; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,2632)) *)
+  0xe8; 0xed; 0xc1; 0x00; 0x00;
+                           (* CALL (Imm32 (word 49645)) *)
+  0x48; 0x8d; 0xbd; 0x68; 0x22; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,8808)) *)
+  0x48; 0x89; 0xfe;        (* MOV (% rsi) (% rdi) *)
+  0xe8; 0x9e; 0xc4; 0x00; 0x00;
+                           (* CALL (Imm32 (word 50334)) *)
+  0x48; 0x8b; 0x85; 0x68; 0x22; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,8808))) *)
+  0x48; 0x0b; 0x85; 0x70; 0x22; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,8816))) *)
+  0x48; 0x0b; 0x85; 0x78; 0x22; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,8824))) *)
+  0x48; 0x0b; 0x85; 0x80; 0x22; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,8832))) *)
+  0x48; 0x0b; 0x85; 0x88; 0x22; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,8840))) *)
+  0x48; 0x0b; 0x85; 0x90; 0x22; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,8848))) *)
+  0x48; 0x0b; 0x85; 0x98; 0x22; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,8856))) *)
+  0x48; 0x0b; 0x85; 0xa0; 0x22; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,8864))) *)
+  0x48; 0x0b; 0x85; 0xa8; 0x22; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rbp,8872))) *)
+  0x0f; 0x84; 0xe3; 0x00; 0x00; 0x00;
+                           (* JE (Imm32 (word 227)) *)
+  0x48; 0x8b; 0xbd; 0x80; 0x21; 0x00; 0x00;
+                           (* MOV (% rdi) (Memop Quadword (%% (rbp,8576))) *)
+  0x48; 0x8d; 0xb5; 0xe8; 0x05; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,1512)) *)
+  0xe8; 0x86; 0xc1; 0x00; 0x00;
+                           (* CALL (Imm32 (word 49542)) *)
+  0x48; 0x8b; 0xbd; 0x80; 0x21; 0x00; 0x00;
+                           (* MOV (% rdi) (Memop Quadword (%% (rbp,8576))) *)
+  0x48; 0x89; 0xfe;        (* MOV (% rsi) (% rdi) *)
+  0xe8; 0x37; 0xc4; 0x00; 0x00;
+                           (* CALL (Imm32 (word 50231)) *)
+  0x48; 0x8b; 0xbd; 0x80; 0x21; 0x00; 0x00;
+                           (* MOV (% rdi) (Memop Quadword (%% (rbp,8576))) *)
+  0x48; 0x83; 0xc7; 0x48;  (* ADD (% rdi) (Imm8 (word 72)) *)
+  0x48; 0x8d; 0xb5; 0x20; 0x01; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,288)) *)
+  0xe8; 0x60; 0xc1; 0x00; 0x00;
+                           (* CALL (Imm32 (word 49504)) *)
+  0x48; 0x8b; 0xbd; 0x80; 0x21; 0x00; 0x00;
+                           (* MOV (% rdi) (Memop Quadword (%% (rbp,8576))) *)
+  0x48; 0x83; 0xc7; 0x48;  (* ADD (% rdi) (Imm8 (word 72)) *)
+  0x48; 0x89; 0xfe;        (* MOV (% rsi) (% rdi) *)
+  0xe8; 0x0d; 0xc4; 0x00; 0x00;
+                           (* CALL (Imm32 (word 50189)) *)
+  0x48; 0x8b; 0xbd; 0x80; 0x21; 0x00; 0x00;
+                           (* MOV (% rdi) (Memop Quadword (%% (rbp,8576))) *)
+  0x48; 0x8b; 0x85; 0x68; 0x22; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,8808))) *)
+  0x48; 0x89; 0x87; 0x90; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rdi,144))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x70; 0x22; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,8816))) *)
+  0x48; 0x89; 0x87; 0x98; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rdi,152))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x78; 0x22; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,8824))) *)
+  0x48; 0x89; 0x87; 0xa0; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rdi,160))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x80; 0x22; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,8832))) *)
+  0x48; 0x89; 0x87; 0xa8; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rdi,168))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x88; 0x22; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,8840))) *)
+  0x48; 0x89; 0x87; 0xb0; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rdi,176))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x90; 0x22; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,8848))) *)
+  0x48; 0x89; 0x87; 0xb8; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rdi,184))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x98; 0x22; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,8856))) *)
+  0x48; 0x89; 0x87; 0xc0; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rdi,192))) (% rax) *)
+  0x48; 0x8b; 0x85; 0xa0; 0x22; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,8864))) *)
+  0x48; 0x89; 0x87; 0xc8; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rdi,200))) (% rax) *)
+  0x48; 0x8b; 0x85; 0xa8; 0x22; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,8872))) *)
+  0x48; 0x89; 0x87; 0xd0; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rdi,208))) (% rax) *)
+  0x48; 0x81; 0xc4; 0x00; 0x2b; 0x00; 0x00;
+                           (* ADD (% rsp) (Imm32 (word 11008)) *)
+  0x41; 0x5f;              (* POP (% r15) *)
+  0x41; 0x5e;              (* POP (% r14) *)
+  0x41; 0x5d;              (* POP (% r13) *)
+  0x41; 0x5c;              (* POP (% r12) *)
+  0x5d;                    (* POP (% rbp) *)
+  0x5b;                    (* POP (% rbx) *)
+  0xc3;                    (* RET *)
+  0x48; 0x8b; 0xbd; 0x80; 0x21; 0x00; 0x00;
+                           (* MOV (% rdi) (Memop Quadword (%% (rbp,8576))) *)
+  0x48; 0x8b; 0xb5; 0x88; 0x21; 0x00; 0x00;
+                           (* MOV (% rsi) (Memop Quadword (%% (rbp,8584))) *)
+  0x48; 0x8b; 0x95; 0x90; 0x21; 0x00; 0x00;
+                           (* MOV (% rdx) (Memop Quadword (%% (rbp,8592))) *)
+  0x48; 0x8b; 0x8d; 0x98; 0x21; 0x00; 0x00;
+                           (* MOV (% rcx) (Memop Quadword (%% (rbp,8600))) *)
+  0x48; 0x81; 0xc4; 0x00; 0x2b; 0x00; 0x00;
+                           (* ADD (% rsp) (Imm32 (word 11008)) *)
+  0x41; 0x5f;              (* POP (% r15) *)
+  0x41; 0x5e;              (* POP (% r14) *)
+  0x41; 0x5d;              (* POP (% r13) *)
+  0x41; 0x5c;              (* POP (% r12) *)
+  0x5d;                    (* POP (% rbp) *)
+  0x5b;                    (* POP (% rbx) *)
+  0xe9; 0x88; 0xd1; 0x00; 0x00;
+                           (* JMP (Imm32 (word 53640)) *)
+  0x0f; 0x1f; 0x40; 0x00   (* NOP_N (Memop Doubleword (%% (rax,0))) *)
+])];;
 
-let p521_jscalarmuldouble_VARIABLE_TIME_body :
+let p521_jscalarmuldouble_VARIABLE_TIME_newr_body :
+  'a. (int list -> 'a) -> (string * int -> 'a) -> 'a list =
+  fun b ADDR -> [b[
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x89; 0xc2;              (* MOV (% edx) (% eax) *)
+  0xc1; 0xfa; 0x1f;        (* SAR (% edx) (Imm8 (word 31)) *)
+  0x31; 0xd0;              (* XOR (% eax) (% edx) *)
+  0x29; 0xd0;              (* SUB (% eax) (% edx) *)
+  0xd1; 0xe8;              (* SHR (% eax) (Imm8 (word 1)) *)
+  0x69; 0xc0; 0x90; 0x00; 0x00; 0x00;
+                           (* IMUL3 (% eax) (% eax,Imm32 (word 144)) *)
+  0x48; 0x8d; 0xb4; 0x05; 0x80; 0x0e; 0x00; 0x00;
+                           (* LEA (% rsi) (%%%% (rbp,0,rax,&3712)) *)
+  0x48; 0x8b; 0x06;        (* MOV (% rax) (Memop Quadword (%% (rsi,0))) *)
+  0x48; 0x89; 0x85; 0xb0; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,432))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x08;  (* MOV (% rax) (Memop Quadword (%% (rsi,8))) *)
+  0x48; 0x89; 0x85; 0xb8; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,440))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x10;  (* MOV (% rax) (Memop Quadword (%% (rsi,16))) *)
+  0x48; 0x89; 0x85; 0xc0; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,448))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x18;  (* MOV (% rax) (Memop Quadword (%% (rsi,24))) *)
+  0x48; 0x89; 0x85; 0xc8; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,456))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x20;  (* MOV (% rax) (Memop Quadword (%% (rsi,32))) *)
+  0x48; 0x89; 0x85; 0xd0; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,464))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x28;  (* MOV (% rax) (Memop Quadword (%% (rsi,40))) *)
+  0x48; 0x89; 0x85; 0xd8; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,472))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x30;  (* MOV (% rax) (Memop Quadword (%% (rsi,48))) *)
+  0x48; 0x89; 0x85; 0xe0; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,480))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x38;  (* MOV (% rax) (Memop Quadword (%% (rsi,56))) *)
+  0x48; 0x89; 0x85; 0xe8; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,488))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x40;  (* MOV (% rax) (Memop Quadword (%% (rsi,64))) *)
+  0x48; 0x89; 0x85; 0xf0; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,496))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x48;  (* MOV (% rax) (Memop Quadword (%% (rsi,72))) *)
+  0x49; 0x8b; 0x4f; 0x10;  (* MOV (% rcx) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x29; 0xc1;        (* SUB (% rcx) (% rax) *)
+  0x85; 0xd2;              (* TEST (% edx) (% edx) *)
+  0x48; 0x0f; 0x45; 0xc1;  (* CMOVNE (% rax) (% rcx) *)
+  0x48; 0x89; 0x85; 0xf8; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,504))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x50;  (* MOV (% rax) (Memop Quadword (%% (rsi,80))) *)
+  0x49; 0x8b; 0x4f; 0x10;  (* MOV (% rcx) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x29; 0xc1;        (* SUB (% rcx) (% rax) *)
+  0x85; 0xd2;              (* TEST (% edx) (% edx) *)
+  0x48; 0x0f; 0x45; 0xc1;  (* CMOVNE (% rax) (% rcx) *)
+  0x48; 0x89; 0x85; 0x00; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,512))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x58;  (* MOV (% rax) (Memop Quadword (%% (rsi,88))) *)
+  0x49; 0x8b; 0x4f; 0x10;  (* MOV (% rcx) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x29; 0xc1;        (* SUB (% rcx) (% rax) *)
+  0x85; 0xd2;              (* TEST (% edx) (% edx) *)
+  0x48; 0x0f; 0x45; 0xc1;  (* CMOVNE (% rax) (% rcx) *)
+  0x48; 0x89; 0x85; 0x08; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,520))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x60;  (* MOV (% rax) (Memop Quadword (%% (rsi,96))) *)
+  0x49; 0x8b; 0x4f; 0x10;  (* MOV (% rcx) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x29; 0xc1;        (* SUB (% rcx) (% rax) *)
+  0x85; 0xd2;              (* TEST (% edx) (% edx) *)
+  0x48; 0x0f; 0x45; 0xc1;  (* CMOVNE (% rax) (% rcx) *)
+  0x48; 0x89; 0x85; 0x10; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,528))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x68;  (* MOV (% rax) (Memop Quadword (%% (rsi,104))) *)
+  0x49; 0x8b; 0x4f; 0x10;  (* MOV (% rcx) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x29; 0xc1;        (* SUB (% rcx) (% rax) *)
+  0x85; 0xd2;              (* TEST (% edx) (% edx) *)
+  0x48; 0x0f; 0x45; 0xc1;  (* CMOVNE (% rax) (% rcx) *)
+  0x48; 0x89; 0x85; 0x18; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,536))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x70;  (* MOV (% rax) (Memop Quadword (%% (rsi,112))) *)
+  0x49; 0x8b; 0x4f; 0x10;  (* MOV (% rcx) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x29; 0xc1;        (* SUB (% rcx) (% rax) *)
+  0x85; 0xd2;              (* TEST (% edx) (% edx) *)
+  0x48; 0x0f; 0x45; 0xc1;  (* CMOVNE (% rax) (% rcx) *)
+  0x48; 0x89; 0x85; 0x20; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,544))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x78;  (* MOV (% rax) (Memop Quadword (%% (rsi,120))) *)
+  0x49; 0x8b; 0x4f; 0x10;  (* MOV (% rcx) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x29; 0xc1;        (* SUB (% rcx) (% rax) *)
+  0x85; 0xd2;              (* TEST (% edx) (% edx) *)
+  0x48; 0x0f; 0x45; 0xc1;  (* CMOVNE (% rax) (% rcx) *)
+  0x48; 0x89; 0x85; 0x28; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,552))) (% rax) *)
+  0x48; 0x8b; 0x86; 0x80; 0x00; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rsi,128))) *)
+  0x49; 0x8b; 0x4f; 0x10;  (* MOV (% rcx) (Memop Quadword (%% (r15,16))) *)
+  0x48; 0x29; 0xc1;        (* SUB (% rcx) (% rax) *)
+  0x85; 0xd2;              (* TEST (% edx) (% edx) *)
+  0x48; 0x0f; 0x45; 0xc1;  (* CMOVNE (% rax) (% rcx) *)
+  0x48; 0x89; 0x85; 0x30; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,560))) (% rax) *)
+  0x48; 0x8b; 0x86; 0x88; 0x00; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rsi,136))) *)
+  0x49; 0x8b; 0x4f; 0x38;  (* MOV (% rcx) (Memop Quadword (%% (r15,56))) *)
+  0x48; 0x29; 0xc1;        (* SUB (% rcx) (% rax) *)
+  0x85; 0xd2;              (* TEST (% edx) (% edx) *)
+  0x48; 0x0f; 0x45; 0xc1;  (* CMOVNE (% rax) (% rcx) *)
+  0x48; 0x89; 0x85; 0x38; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,568))) (% rax) *)
+  0xc3;                    (* RET *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x0f; 0x1f; 0x44; 0x00; 0x00;
+                           (* NOP_N (Memop Doubleword (%%% (rax,0,rax))) *)
+  0x89; 0xc2;              (* MOV (% edx) (% eax) *)
+  0xc1; 0xfa; 0x1f;        (* SAR (% edx) (Imm8 (word 31)) *)
+  0x31; 0xd0;              (* XOR (% eax) (% edx) *)
+  0x29; 0xd0;              (* SUB (% eax) (% edx) *)
+  0xd1; 0xe8;              (* SHR (% eax) (Imm8 (word 1)) *)
+  0x69; 0xc0; 0x90; 0x00; 0x00; 0x00;
+                           (* IMUL3 (% eax) (% eax,Imm32 (word 144)) *)
+  0x48; 0x8d; 0x35]; ADDR ("WHOLE_READONLY_data",(-4)); b[
+                           (* LEA (% rsi)
+(Riprel (word_sx (iword (&WHOLE_READONLY_data - (&pc + &54104))))) *)
+  0x48; 0x8d; 0xb4; 0x06; 0x00; 0x12; 0x00; 0x00;
+                           (* LEA (% rsi) (%%%% (rsi,0,rax,&4608)) *)
+  0x48; 0x8d; 0x8d; 0xd8; 0x21; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,8664)) *)
+  0x48; 0x8d; 0x85; 0x20; 0x22; 0x00; 0x00;
+                           (* LEA (% rax) (%% (rbp,8736)) *)
+  0x85; 0xd2;              (* TEST (% edx) (% edx) *)
+  0x48; 0x0f; 0x45; 0xc8;  (* CMOVNE (% rcx) (% rax) *)
+  0x48; 0x89; 0xb5; 0xb8; 0x21; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8632))) (% rsi) *)
+  0x48; 0x89; 0x8d; 0xc0; 0x21; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,8640))) (% rcx) *)
+  0x48; 0x8d; 0xbd; 0xb0; 0x01; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,432)) *)
+  0x48; 0x8d; 0x8d; 0xb8; 0x09; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,2488)) *)
+  0xe8; 0x2b; 0x97; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294940459)) *)
+  0x48; 0x8b; 0xb5; 0xb8; 0x21; 0x00; 0x00;
+                           (* MOV (% rsi) (Memop Quadword (%% (rbp,8632))) *)
+  0x48; 0x83; 0xc6; 0x48;  (* ADD (% rsi) (Imm8 (word 72)) *)
+  0x48; 0x8b; 0x8d; 0xc0; 0x21; 0x00; 0x00;
+                           (* MOV (% rcx) (Memop Quadword (%% (rbp,8640))) *)
+  0x48; 0x8d; 0xbd; 0xf8; 0x01; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,504)) *)
+  0xe8; 0x0d; 0x97; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294940429)) *)
+  0xc3;                    (* RET *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x90;                    (* NOP *)
+  0x48; 0x8d; 0xbd; 0x40; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,576)) *)
+  0x48; 0x8d; 0xb5; 0x68; 0x01; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,360)) *)
+  0xe8; 0x6d; 0x9d; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294942061)) *)
+  0x48; 0x8d; 0xbd; 0x88; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,648)) *)
+  0x48; 0x8d; 0xb5; 0xb0; 0x01; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,432)) *)
+  0x48; 0x8d; 0x8d; 0x40; 0x02; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,576)) *)
+  0xe8; 0xd3; 0x96; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294940371)) *)
+  0x48; 0x8d; 0xbd; 0x88; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,648)) *)
+  0x48; 0x8d; 0xb5; 0x88; 0x02; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,648)) *)
+  0x48; 0x8d; 0x95; 0xe8; 0x05; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rbp,1512)) *)
+  0xe8; 0xb9; 0xa1; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294943161)) *)
+  0x48; 0x8d; 0xbd; 0xd0; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,720)) *)
+  0x48; 0x8d; 0xb5; 0xf8; 0x01; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,504)) *)
+  0x48; 0x8d; 0x8d; 0x68; 0x01; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,360)) *)
+  0xe8; 0x9f; 0x96; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294940319)) *)
+  0x48; 0x8d; 0xbd; 0x18; 0x03; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,792)) *)
+  0x48; 0x8d; 0xb5; 0xd0; 0x02; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,720)) *)
+  0x48; 0x8d; 0x8d; 0x40; 0x02; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,576)) *)
+  0xe8; 0x85; 0x96; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294940293)) *)
+  0x48; 0x8d; 0xbd; 0x18; 0x03; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,792)) *)
+  0x48; 0x8d; 0xb5; 0x18; 0x03; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,792)) *)
+  0x48; 0x8d; 0x95; 0x20; 0x01; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rbp,288)) *)
+  0xe8; 0x6b; 0xa1; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294943083)) *)
+  0x48; 0x8d; 0xbd; 0x40; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,576)) *)
+  0x48; 0x8d; 0xb5; 0x88; 0x02; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,648)) *)
+  0xe8; 0xd8; 0x9c; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294941912)) *)
+  0x48; 0x8d; 0xbd; 0xd0; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,720)) *)
+  0x48; 0x8d; 0xb5; 0x88; 0x02; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,648)) *)
+  0x48; 0x8d; 0x8d; 0x40; 0x02; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,576)) *)
+  0xe8; 0x3e; 0x96; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294940222)) *)
+  0x48; 0x8d; 0xbd; 0x60; 0x03; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,864)) *)
+  0x48; 0x8d; 0xb5; 0xe8; 0x05; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,1512)) *)
+  0x48; 0x8d; 0x8d; 0x40; 0x02; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,576)) *)
+  0xe8; 0x24; 0x96; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294940196)) *)
+  0x48; 0x8d; 0xbd; 0x40; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,576)) *)
+  0x48; 0x8d; 0xb5; 0x18; 0x03; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,792)) *)
+  0xe8; 0x91; 0x9c; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294941841)) *)
+  0x4c; 0x8b; 0x85; 0x40; 0x02; 0x00; 0x00;
+                           (* MOV (% r8) (Memop Quadword (%% (rbp,576))) *)
+  0x4d; 0x03; 0x47; 0xd8;  (* ADD (% r8) (Memop Quadword (%% (r15,18446744073709551576))) *)
+  0x4c; 0x2b; 0x85; 0xd0; 0x02; 0x00; 0x00;
+                           (* SUB (% r8) (Memop Quadword (%% (rbp,720))) *)
+  0x4c; 0x2b; 0x85; 0x60; 0x03; 0x00; 0x00;
+                           (* SUB (% r8) (Memop Quadword (%% (rbp,864))) *)
+  0x4c; 0x2b; 0x85; 0x60; 0x03; 0x00; 0x00;
+                           (* SUB (% r8) (Memop Quadword (%% (rbp,864))) *)
+  0x4c; 0x8b; 0x8d; 0x48; 0x02; 0x00; 0x00;
+                           (* MOV (% r9) (Memop Quadword (%% (rbp,584))) *)
+  0x4d; 0x03; 0x4f; 0xd8;  (* ADD (% r9) (Memop Quadword (%% (r15,18446744073709551576))) *)
+  0x4c; 0x2b; 0x8d; 0xd8; 0x02; 0x00; 0x00;
+                           (* SUB (% r9) (Memop Quadword (%% (rbp,728))) *)
+  0x4c; 0x2b; 0x8d; 0x68; 0x03; 0x00; 0x00;
+                           (* SUB (% r9) (Memop Quadword (%% (rbp,872))) *)
+  0x4c; 0x2b; 0x8d; 0x68; 0x03; 0x00; 0x00;
+                           (* SUB (% r9) (Memop Quadword (%% (rbp,872))) *)
+  0x4c; 0x8b; 0x95; 0x50; 0x02; 0x00; 0x00;
+                           (* MOV (% r10) (Memop Quadword (%% (rbp,592))) *)
+  0x4d; 0x03; 0x57; 0xd8;  (* ADD (% r10) (Memop Quadword (%% (r15,18446744073709551576))) *)
+  0x4c; 0x2b; 0x95; 0xe0; 0x02; 0x00; 0x00;
+                           (* SUB (% r10) (Memop Quadword (%% (rbp,736))) *)
+  0x4c; 0x2b; 0x95; 0x70; 0x03; 0x00; 0x00;
+                           (* SUB (% r10) (Memop Quadword (%% (rbp,880))) *)
+  0x4c; 0x2b; 0x95; 0x70; 0x03; 0x00; 0x00;
+                           (* SUB (% r10) (Memop Quadword (%% (rbp,880))) *)
+  0x4c; 0x8b; 0x9d; 0x58; 0x02; 0x00; 0x00;
+                           (* MOV (% r11) (Memop Quadword (%% (rbp,600))) *)
+  0x4d; 0x03; 0x5f; 0xd8;  (* ADD (% r11) (Memop Quadword (%% (r15,18446744073709551576))) *)
+  0x4c; 0x2b; 0x9d; 0xe8; 0x02; 0x00; 0x00;
+                           (* SUB (% r11) (Memop Quadword (%% (rbp,744))) *)
+  0x4c; 0x2b; 0x9d; 0x78; 0x03; 0x00; 0x00;
+                           (* SUB (% r11) (Memop Quadword (%% (rbp,888))) *)
+  0x4c; 0x2b; 0x9d; 0x78; 0x03; 0x00; 0x00;
+                           (* SUB (% r11) (Memop Quadword (%% (rbp,888))) *)
+  0x4c; 0x8b; 0xa5; 0x60; 0x02; 0x00; 0x00;
+                           (* MOV (% r12) (Memop Quadword (%% (rbp,608))) *)
+  0x4d; 0x03; 0x67; 0xd8;  (* ADD (% r12) (Memop Quadword (%% (r15,18446744073709551576))) *)
+  0x4c; 0x2b; 0xa5; 0xf0; 0x02; 0x00; 0x00;
+                           (* SUB (% r12) (Memop Quadword (%% (rbp,752))) *)
+  0x4c; 0x2b; 0xa5; 0x80; 0x03; 0x00; 0x00;
+                           (* SUB (% r12) (Memop Quadword (%% (rbp,896))) *)
+  0x4c; 0x2b; 0xa5; 0x80; 0x03; 0x00; 0x00;
+                           (* SUB (% r12) (Memop Quadword (%% (rbp,896))) *)
+  0x4c; 0x8b; 0xad; 0x68; 0x02; 0x00; 0x00;
+                           (* MOV (% r13) (Memop Quadword (%% (rbp,616))) *)
+  0x4d; 0x03; 0x6f; 0xd8;  (* ADD (% r13) (Memop Quadword (%% (r15,18446744073709551576))) *)
+  0x4c; 0x2b; 0xad; 0xf8; 0x02; 0x00; 0x00;
+                           (* SUB (% r13) (Memop Quadword (%% (rbp,760))) *)
+  0x4c; 0x2b; 0xad; 0x88; 0x03; 0x00; 0x00;
+                           (* SUB (% r13) (Memop Quadword (%% (rbp,904))) *)
+  0x4c; 0x2b; 0xad; 0x88; 0x03; 0x00; 0x00;
+                           (* SUB (% r13) (Memop Quadword (%% (rbp,904))) *)
+  0x48; 0x8b; 0x85; 0x70; 0x02; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,624))) *)
+  0x49; 0x03; 0x47; 0xd8;  (* ADD (% rax) (Memop Quadword (%% (r15,18446744073709551576))) *)
+  0x48; 0x2b; 0x85; 0x00; 0x03; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,768))) *)
+  0x48; 0x2b; 0x85; 0x90; 0x03; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,912))) *)
+  0x48; 0x2b; 0x85; 0x90; 0x03; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,912))) *)
+  0x48; 0x8b; 0x8d; 0x78; 0x02; 0x00; 0x00;
+                           (* MOV (% rcx) (Memop Quadword (%% (rbp,632))) *)
+  0x49; 0x03; 0x4f; 0xd8;  (* ADD (% rcx) (Memop Quadword (%% (r15,18446744073709551576))) *)
+  0x48; 0x2b; 0x8d; 0x08; 0x03; 0x00; 0x00;
+                           (* SUB (% rcx) (Memop Quadword (%% (rbp,776))) *)
+  0x48; 0x2b; 0x8d; 0x98; 0x03; 0x00; 0x00;
+                           (* SUB (% rcx) (Memop Quadword (%% (rbp,920))) *)
+  0x48; 0x2b; 0x8d; 0x98; 0x03; 0x00; 0x00;
+                           (* SUB (% rcx) (Memop Quadword (%% (rbp,920))) *)
+  0x48; 0x8b; 0xbd; 0x80; 0x02; 0x00; 0x00;
+                           (* MOV (% rdi) (Memop Quadword (%% (rbp,640))) *)
+  0x49; 0x03; 0xbf; 0x18; 0x01; 0x00; 0x00;
+                           (* ADD (% rdi) (Memop Quadword (%% (r15,280))) *)
+  0x48; 0x2b; 0xbd; 0x10; 0x03; 0x00; 0x00;
+                           (* SUB (% rdi) (Memop Quadword (%% (rbp,784))) *)
+  0x48; 0x2b; 0xbd; 0xa0; 0x03; 0x00; 0x00;
+                           (* SUB (% rdi) (Memop Quadword (%% (rbp,928))) *)
+  0x48; 0x2b; 0xbd; 0xa0; 0x03; 0x00; 0x00;
+                           (* SUB (% rdi) (Memop Quadword (%% (rbp,928))) *)
+  0x48; 0x89; 0xfa;        (* MOV (% rdx) (% rdi) *)
+  0x48; 0xc1; 0xea; 0x39;  (* SHR (% rdx) (Imm8 (word 57)) *)
+  0x48; 0xc1; 0xe7; 0x07;  (* SHL (% rdi) (Imm8 (word 7)) *)
+  0x48; 0xc1; 0xef; 0x07;  (* SHR (% rdi) (Imm8 (word 7)) *)
+  0x48; 0x89; 0xce;        (* MOV (% rsi) (% rcx) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0xe2; 0x88; 0xf5; 0xc9;
+                           (* BZHI (% rcx) (% rcx) (% r14) *)
+  0x48; 0x01; 0xf7;        (* ADD (% rdi) (% rsi) *)
+  0x48; 0x89; 0xc6;        (* MOV (% rsi) (% rax) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0xe2; 0x88; 0xf5; 0xc0;
+                           (* BZHI (% rax) (% rax) (% r14) *)
+  0x48; 0x01; 0xf1;        (* ADD (% rcx) (% rsi) *)
+  0x4c; 0x89; 0xee;        (* MOV (% rsi) (% r13) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xed;
+                           (* BZHI (% r13) (% r13) (% r14) *)
+  0x48; 0x01; 0xf0;        (* ADD (% rax) (% rsi) *)
+  0x4c; 0x89; 0xe6;        (* MOV (% rsi) (% r12) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xe4;
+                           (* BZHI (% r12) (% r12) (% r14) *)
+  0x49; 0x01; 0xf5;        (* ADD (% r13) (% rsi) *)
+  0x4c; 0x89; 0xde;        (* MOV (% rsi) (% r11) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xdb;
+                           (* BZHI (% r11) (% r11) (% r14) *)
+  0x49; 0x01; 0xf4;        (* ADD (% r12) (% rsi) *)
+  0x4c; 0x89; 0xd6;        (* MOV (% rsi) (% r10) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xd2;
+                           (* BZHI (% r10) (% r10) (% r14) *)
+  0x49; 0x01; 0xf3;        (* ADD (% r11) (% rsi) *)
+  0x4c; 0x89; 0xce;        (* MOV (% rsi) (% r9) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xc9;
+                           (* BZHI (% r9) (% r9) (% r14) *)
+  0x49; 0x01; 0xf2;        (* ADD (% r10) (% rsi) *)
+  0x4c; 0x89; 0xc6;        (* MOV (% rsi) (% r8) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xc0;
+                           (* BZHI (% r8) (% r8) (% r14) *)
+  0x49; 0x01; 0xf1;        (* ADD (% r9) (% rsi) *)
+  0x49; 0x01; 0xd0;        (* ADD (% r8) (% rdx) *)
+  0x4c; 0x89; 0x85; 0x40; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,576))) (% r8) *)
+  0x4c; 0x89; 0x8d; 0x48; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,584))) (% r9) *)
+  0x4c; 0x89; 0x95; 0x50; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,592))) (% r10) *)
+  0x4c; 0x89; 0x9d; 0x58; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,600))) (% r11) *)
+  0x4c; 0x89; 0xa5; 0x60; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,608))) (% r12) *)
+  0x4c; 0x89; 0xad; 0x68; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,616))) (% r13) *)
+  0x48; 0x89; 0x85; 0x70; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,624))) (% rax) *)
+  0x48; 0x89; 0x8d; 0x78; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,632))) (% rcx) *)
+  0x48; 0x89; 0xbd; 0x80; 0x02; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,640))) (% rdi) *)
+  0x48; 0x8d; 0xbd; 0xa8; 0x03; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,936)) *)
+  0x48; 0x8d; 0xb5; 0x60; 0x03; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,864)) *)
+  0x48; 0x8d; 0x95; 0x40; 0x02; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rbp,576)) *)
+  0xe8; 0x0b; 0x9f; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294942475)) *)
+  0x48; 0x8d; 0xbd; 0xf0; 0x03; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,1008)) *)
+  0x48; 0x8d; 0xb5; 0x20; 0x01; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,288)) *)
+  0x48; 0x8d; 0x8d; 0xd0; 0x02; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,720)) *)
+  0xe8; 0xf1; 0x93; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294939633)) *)
+  0x48; 0x8d; 0xbd; 0x20; 0x01; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,288)) *)
+  0x48; 0x8d; 0xb5; 0x18; 0x03; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,792)) *)
+  0x48; 0x8d; 0x8d; 0xa8; 0x03; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,936)) *)
+  0xe8; 0xd7; 0x93; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294939607)) *)
+  0x48; 0x8d; 0xbd; 0x20; 0x01; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,288)) *)
+  0x48; 0x8d; 0xb5; 0x20; 0x01; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,288)) *)
+  0x48; 0x8d; 0x95; 0xf0; 0x03; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rbp,1008)) *)
+  0xe8; 0xbd; 0x9e; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294942397)) *)
+  0x48; 0x8d; 0xbd; 0xf0; 0x03; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,1008)) *)
+  0x48; 0x8d; 0xb5; 0x88; 0x02; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,648)) *)
+  0x48; 0x8d; 0x8d; 0x68; 0x01; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,360)) *)
+  0xe8; 0xa3; 0x93; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294939555)) *)
+  0x48; 0x8d; 0xbd; 0x88; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,648)) *)
+  0x48; 0x8d; 0xb5; 0xa8; 0x03; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,936)) *)
+  0x48; 0x8d; 0x95; 0xd0; 0x02; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rbp,720)) *)
+  0xe8; 0x89; 0x9d; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294942089)) *)
+  0x48; 0x8d; 0xbd; 0x38; 0x04; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,1080)) *)
+  0x48; 0x8d; 0xb5; 0xa8; 0x03; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,936)) *)
+  0x48; 0x8d; 0x8d; 0x88; 0x02; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,648)) *)
+  0xe8; 0x6f; 0x93; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294939503)) *)
+  0x48; 0x8d; 0xbd; 0x88; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,648)) *)
+  0x48; 0x8d; 0xb5; 0x18; 0x03; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,792)) *)
+  0x48; 0x8d; 0x95; 0x20; 0x01; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rbp,288)) *)
+  0xe8; 0x55; 0x9d; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294942037)) *)
+  0x48; 0x8d; 0xbd; 0xd8; 0x00; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,216)) *)
+  0x48; 0x8d; 0xb5; 0x20; 0x01; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,288)) *)
+  0xe8; 0xc2; 0x99; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294941122)) *)
+  0x48; 0x8d; 0xbd; 0x18; 0x03; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,792)) *)
+  0x48; 0x8d; 0xb5; 0x88; 0x02; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,648)) *)
+  0xe8; 0xaf; 0x99; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294941103)) *)
+  0x4c; 0x8b; 0x85; 0x18; 0x03; 0x00; 0x00;
+                           (* MOV (% r8) (Memop Quadword (%% (rbp,792))) *)
+  0x4d; 0x03; 0x47; 0x78;  (* ADD (% r8) (Memop Quadword (%% (r15,120))) *)
+  0x4c; 0x2b; 0x85; 0x40; 0x02; 0x00; 0x00;
+                           (* SUB (% r8) (Memop Quadword (%% (rbp,576))) *)
+  0x4c; 0x2b; 0x85; 0xd0; 0x02; 0x00; 0x00;
+                           (* SUB (% r8) (Memop Quadword (%% (rbp,720))) *)
+  0x4c; 0x2b; 0x85; 0x60; 0x03; 0x00; 0x00;
+                           (* SUB (% r8) (Memop Quadword (%% (rbp,864))) *)
+  0x4c; 0x2b; 0x85; 0x60; 0x03; 0x00; 0x00;
+                           (* SUB (% r8) (Memop Quadword (%% (rbp,864))) *)
+  0x4c; 0x2b; 0x85; 0xd8; 0x00; 0x00; 0x00;
+                           (* SUB (% r8) (Memop Quadword (%% (rbp,216))) *)
+  0x4c; 0x2b; 0x85; 0x38; 0x04; 0x00; 0x00;
+                           (* SUB (% r8) (Memop Quadword (%% (rbp,1080))) *)
+  0x4c; 0x8b; 0x8d; 0x20; 0x03; 0x00; 0x00;
+                           (* MOV (% r9) (Memop Quadword (%% (rbp,800))) *)
+  0x4d; 0x03; 0x4f; 0x78;  (* ADD (% r9) (Memop Quadword (%% (r15,120))) *)
+  0x4c; 0x2b; 0x8d; 0x48; 0x02; 0x00; 0x00;
+                           (* SUB (% r9) (Memop Quadword (%% (rbp,584))) *)
+  0x4c; 0x2b; 0x8d; 0xd8; 0x02; 0x00; 0x00;
+                           (* SUB (% r9) (Memop Quadword (%% (rbp,728))) *)
+  0x4c; 0x2b; 0x8d; 0x68; 0x03; 0x00; 0x00;
+                           (* SUB (% r9) (Memop Quadword (%% (rbp,872))) *)
+  0x4c; 0x2b; 0x8d; 0x68; 0x03; 0x00; 0x00;
+                           (* SUB (% r9) (Memop Quadword (%% (rbp,872))) *)
+  0x4c; 0x2b; 0x8d; 0xe0; 0x00; 0x00; 0x00;
+                           (* SUB (% r9) (Memop Quadword (%% (rbp,224))) *)
+  0x4c; 0x2b; 0x8d; 0x40; 0x04; 0x00; 0x00;
+                           (* SUB (% r9) (Memop Quadword (%% (rbp,1088))) *)
+  0x4c; 0x8b; 0x95; 0x28; 0x03; 0x00; 0x00;
+                           (* MOV (% r10) (Memop Quadword (%% (rbp,808))) *)
+  0x4d; 0x03; 0x57; 0x78;  (* ADD (% r10) (Memop Quadword (%% (r15,120))) *)
+  0x4c; 0x2b; 0x95; 0x50; 0x02; 0x00; 0x00;
+                           (* SUB (% r10) (Memop Quadword (%% (rbp,592))) *)
+  0x4c; 0x2b; 0x95; 0xe0; 0x02; 0x00; 0x00;
+                           (* SUB (% r10) (Memop Quadword (%% (rbp,736))) *)
+  0x4c; 0x2b; 0x95; 0x70; 0x03; 0x00; 0x00;
+                           (* SUB (% r10) (Memop Quadword (%% (rbp,880))) *)
+  0x4c; 0x2b; 0x95; 0x70; 0x03; 0x00; 0x00;
+                           (* SUB (% r10) (Memop Quadword (%% (rbp,880))) *)
+  0x4c; 0x2b; 0x95; 0xe8; 0x00; 0x00; 0x00;
+                           (* SUB (% r10) (Memop Quadword (%% (rbp,232))) *)
+  0x4c; 0x2b; 0x95; 0x48; 0x04; 0x00; 0x00;
+                           (* SUB (% r10) (Memop Quadword (%% (rbp,1096))) *)
+  0x4c; 0x8b; 0x9d; 0x30; 0x03; 0x00; 0x00;
+                           (* MOV (% r11) (Memop Quadword (%% (rbp,816))) *)
+  0x4d; 0x03; 0x5f; 0x78;  (* ADD (% r11) (Memop Quadword (%% (r15,120))) *)
+  0x4c; 0x2b; 0x9d; 0x58; 0x02; 0x00; 0x00;
+                           (* SUB (% r11) (Memop Quadword (%% (rbp,600))) *)
+  0x4c; 0x2b; 0x9d; 0xe8; 0x02; 0x00; 0x00;
+                           (* SUB (% r11) (Memop Quadword (%% (rbp,744))) *)
+  0x4c; 0x2b; 0x9d; 0x78; 0x03; 0x00; 0x00;
+                           (* SUB (% r11) (Memop Quadword (%% (rbp,888))) *)
+  0x4c; 0x2b; 0x9d; 0x78; 0x03; 0x00; 0x00;
+                           (* SUB (% r11) (Memop Quadword (%% (rbp,888))) *)
+  0x4c; 0x2b; 0x9d; 0xf0; 0x00; 0x00; 0x00;
+                           (* SUB (% r11) (Memop Quadword (%% (rbp,240))) *)
+  0x4c; 0x2b; 0x9d; 0x50; 0x04; 0x00; 0x00;
+                           (* SUB (% r11) (Memop Quadword (%% (rbp,1104))) *)
+  0x4c; 0x8b; 0xa5; 0x38; 0x03; 0x00; 0x00;
+                           (* MOV (% r12) (Memop Quadword (%% (rbp,824))) *)
+  0x4d; 0x03; 0x67; 0x78;  (* ADD (% r12) (Memop Quadword (%% (r15,120))) *)
+  0x4c; 0x2b; 0xa5; 0x60; 0x02; 0x00; 0x00;
+                           (* SUB (% r12) (Memop Quadword (%% (rbp,608))) *)
+  0x4c; 0x2b; 0xa5; 0xf0; 0x02; 0x00; 0x00;
+                           (* SUB (% r12) (Memop Quadword (%% (rbp,752))) *)
+  0x4c; 0x2b; 0xa5; 0x80; 0x03; 0x00; 0x00;
+                           (* SUB (% r12) (Memop Quadword (%% (rbp,896))) *)
+  0x4c; 0x2b; 0xa5; 0x80; 0x03; 0x00; 0x00;
+                           (* SUB (% r12) (Memop Quadword (%% (rbp,896))) *)
+  0x4c; 0x2b; 0xa5; 0xf8; 0x00; 0x00; 0x00;
+                           (* SUB (% r12) (Memop Quadword (%% (rbp,248))) *)
+  0x4c; 0x2b; 0xa5; 0x58; 0x04; 0x00; 0x00;
+                           (* SUB (% r12) (Memop Quadword (%% (rbp,1112))) *)
+  0x4c; 0x8b; 0xad; 0x40; 0x03; 0x00; 0x00;
+                           (* MOV (% r13) (Memop Quadword (%% (rbp,832))) *)
+  0x4d; 0x03; 0x6f; 0x78;  (* ADD (% r13) (Memop Quadword (%% (r15,120))) *)
+  0x4c; 0x2b; 0xad; 0x68; 0x02; 0x00; 0x00;
+                           (* SUB (% r13) (Memop Quadword (%% (rbp,616))) *)
+  0x4c; 0x2b; 0xad; 0xf8; 0x02; 0x00; 0x00;
+                           (* SUB (% r13) (Memop Quadword (%% (rbp,760))) *)
+  0x4c; 0x2b; 0xad; 0x88; 0x03; 0x00; 0x00;
+                           (* SUB (% r13) (Memop Quadword (%% (rbp,904))) *)
+  0x4c; 0x2b; 0xad; 0x88; 0x03; 0x00; 0x00;
+                           (* SUB (% r13) (Memop Quadword (%% (rbp,904))) *)
+  0x4c; 0x2b; 0xad; 0x00; 0x01; 0x00; 0x00;
+                           (* SUB (% r13) (Memop Quadword (%% (rbp,256))) *)
+  0x4c; 0x2b; 0xad; 0x60; 0x04; 0x00; 0x00;
+                           (* SUB (% r13) (Memop Quadword (%% (rbp,1120))) *)
+  0x48; 0x8b; 0x85; 0x48; 0x03; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,840))) *)
+  0x49; 0x03; 0x47; 0x78;  (* ADD (% rax) (Memop Quadword (%% (r15,120))) *)
+  0x48; 0x2b; 0x85; 0x70; 0x02; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,624))) *)
+  0x48; 0x2b; 0x85; 0x00; 0x03; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,768))) *)
+  0x48; 0x2b; 0x85; 0x90; 0x03; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,912))) *)
+  0x48; 0x2b; 0x85; 0x90; 0x03; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,912))) *)
+  0x48; 0x2b; 0x85; 0x08; 0x01; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,264))) *)
+  0x48; 0x2b; 0x85; 0x68; 0x04; 0x00; 0x00;
+                           (* SUB (% rax) (Memop Quadword (%% (rbp,1128))) *)
+  0x48; 0x8b; 0x8d; 0x50; 0x03; 0x00; 0x00;
+                           (* MOV (% rcx) (Memop Quadword (%% (rbp,848))) *)
+  0x49; 0x03; 0x4f; 0x78;  (* ADD (% rcx) (Memop Quadword (%% (r15,120))) *)
+  0x48; 0x2b; 0x8d; 0x78; 0x02; 0x00; 0x00;
+                           (* SUB (% rcx) (Memop Quadword (%% (rbp,632))) *)
+  0x48; 0x2b; 0x8d; 0x08; 0x03; 0x00; 0x00;
+                           (* SUB (% rcx) (Memop Quadword (%% (rbp,776))) *)
+  0x48; 0x2b; 0x8d; 0x98; 0x03; 0x00; 0x00;
+                           (* SUB (% rcx) (Memop Quadword (%% (rbp,920))) *)
+  0x48; 0x2b; 0x8d; 0x98; 0x03; 0x00; 0x00;
+                           (* SUB (% rcx) (Memop Quadword (%% (rbp,920))) *)
+  0x48; 0x2b; 0x8d; 0x10; 0x01; 0x00; 0x00;
+                           (* SUB (% rcx) (Memop Quadword (%% (rbp,272))) *)
+  0x48; 0x2b; 0x8d; 0x70; 0x04; 0x00; 0x00;
+                           (* SUB (% rcx) (Memop Quadword (%% (rbp,1136))) *)
+  0x48; 0x8b; 0xbd; 0x58; 0x03; 0x00; 0x00;
+                           (* MOV (% rdi) (Memop Quadword (%% (rbp,856))) *)
+  0x49; 0x03; 0xbf; 0x20; 0x01; 0x00; 0x00;
+                           (* ADD (% rdi) (Memop Quadword (%% (r15,288))) *)
+  0x48; 0x2b; 0xbd; 0x80; 0x02; 0x00; 0x00;
+                           (* SUB (% rdi) (Memop Quadword (%% (rbp,640))) *)
+  0x48; 0x2b; 0xbd; 0x10; 0x03; 0x00; 0x00;
+                           (* SUB (% rdi) (Memop Quadword (%% (rbp,784))) *)
+  0x48; 0x2b; 0xbd; 0xa0; 0x03; 0x00; 0x00;
+                           (* SUB (% rdi) (Memop Quadword (%% (rbp,928))) *)
+  0x48; 0x2b; 0xbd; 0xa0; 0x03; 0x00; 0x00;
+                           (* SUB (% rdi) (Memop Quadword (%% (rbp,928))) *)
+  0x48; 0x2b; 0xbd; 0x18; 0x01; 0x00; 0x00;
+                           (* SUB (% rdi) (Memop Quadword (%% (rbp,280))) *)
+  0x48; 0x2b; 0xbd; 0x78; 0x04; 0x00; 0x00;
+                           (* SUB (% rdi) (Memop Quadword (%% (rbp,1144))) *)
+  0x48; 0x89; 0xfa;        (* MOV (% rdx) (% rdi) *)
+  0x48; 0xc1; 0xea; 0x39;  (* SHR (% rdx) (Imm8 (word 57)) *)
+  0x48; 0xc1; 0xe7; 0x07;  (* SHL (% rdi) (Imm8 (word 7)) *)
+  0x48; 0xc1; 0xef; 0x07;  (* SHR (% rdi) (Imm8 (word 7)) *)
+  0x48; 0x89; 0xce;        (* MOV (% rsi) (% rcx) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0xe2; 0x88; 0xf5; 0xc9;
+                           (* BZHI (% rcx) (% rcx) (% r14) *)
+  0x48; 0x01; 0xf7;        (* ADD (% rdi) (% rsi) *)
+  0x48; 0x89; 0xc6;        (* MOV (% rsi) (% rax) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0xe2; 0x88; 0xf5; 0xc0;
+                           (* BZHI (% rax) (% rax) (% r14) *)
+  0x48; 0x01; 0xf1;        (* ADD (% rcx) (% rsi) *)
+  0x4c; 0x89; 0xee;        (* MOV (% rsi) (% r13) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xed;
+                           (* BZHI (% r13) (% r13) (% r14) *)
+  0x48; 0x01; 0xf0;        (* ADD (% rax) (% rsi) *)
+  0x4c; 0x89; 0xe6;        (* MOV (% rsi) (% r12) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xe4;
+                           (* BZHI (% r12) (% r12) (% r14) *)
+  0x49; 0x01; 0xf5;        (* ADD (% r13) (% rsi) *)
+  0x4c; 0x89; 0xde;        (* MOV (% rsi) (% r11) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xdb;
+                           (* BZHI (% r11) (% r11) (% r14) *)
+  0x49; 0x01; 0xf4;        (* ADD (% r12) (% rsi) *)
+  0x4c; 0x89; 0xd6;        (* MOV (% rsi) (% r10) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xd2;
+                           (* BZHI (% r10) (% r10) (% r14) *)
+  0x49; 0x01; 0xf3;        (* ADD (% r11) (% rsi) *)
+  0x4c; 0x89; 0xce;        (* MOV (% rsi) (% r9) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xc9;
+                           (* BZHI (% r9) (% r9) (% r14) *)
+  0x49; 0x01; 0xf2;        (* ADD (% r10) (% rsi) *)
+  0x4c; 0x89; 0xc6;        (* MOV (% rsi) (% r8) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xc0;
+                           (* BZHI (% r8) (% r8) (% r14) *)
+  0x49; 0x01; 0xf1;        (* ADD (% r9) (% rsi) *)
+  0x49; 0x01; 0xd0;        (* ADD (% r8) (% rdx) *)
+  0x4c; 0x89; 0x85; 0x18; 0x03; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,792))) (% r8) *)
+  0x4c; 0x89; 0x8d; 0x20; 0x03; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,800))) (% r9) *)
+  0x4c; 0x89; 0x95; 0x28; 0x03; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,808))) (% r10) *)
+  0x4c; 0x89; 0x9d; 0x30; 0x03; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,816))) (% r11) *)
+  0x4c; 0x89; 0xa5; 0x38; 0x03; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,824))) (% r12) *)
+  0x4c; 0x89; 0xad; 0x40; 0x03; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,832))) (% r13) *)
+  0x48; 0x89; 0x85; 0x48; 0x03; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,840))) (% rax) *)
+  0x48; 0x89; 0x8d; 0x50; 0x03; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,848))) (% rcx) *)
+  0x48; 0x89; 0xbd; 0x58; 0x03; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,856))) (% rdi) *)
+  0x4c; 0x8b; 0x85; 0x18; 0x03; 0x00; 0x00;
+                           (* MOV (% r8) (Memop Quadword (%% (rbp,792))) *)
+  0x4c; 0x8b; 0x8d; 0x20; 0x03; 0x00; 0x00;
+                           (* MOV (% r9) (Memop Quadword (%% (rbp,800))) *)
+  0x4c; 0x8b; 0x95; 0x28; 0x03; 0x00; 0x00;
+                           (* MOV (% r10) (Memop Quadword (%% (rbp,808))) *)
+  0x4c; 0x8b; 0x9d; 0x30; 0x03; 0x00; 0x00;
+                           (* MOV (% r11) (Memop Quadword (%% (rbp,816))) *)
+  0x4c; 0x8b; 0xa5; 0x38; 0x03; 0x00; 0x00;
+                           (* MOV (% r12) (Memop Quadword (%% (rbp,824))) *)
+  0x4c; 0x8b; 0xad; 0x40; 0x03; 0x00; 0x00;
+                           (* MOV (% r13) (Memop Quadword (%% (rbp,832))) *)
+  0x48; 0x8b; 0x85; 0x48; 0x03; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,840))) *)
+  0x48; 0x8b; 0x9d; 0x50; 0x03; 0x00; 0x00;
+                           (* MOV (% rbx) (Memop Quadword (%% (rbp,848))) *)
+  0x48; 0x8b; 0x95; 0x58; 0x03; 0x00; 0x00;
+                           (* MOV (% rdx) (Memop Quadword (%% (rbp,856))) *)
+  0x4c; 0x89; 0xc1;        (* MOV (% rcx) (% r8) *)
+  0x48; 0x83; 0xe1; 0x01;  (* AND (% rcx) (Imm8 (word 1)) *)
+  0x48; 0xc1; 0xe1; 0x38;  (* SHL (% rcx) (Imm8 (word 56)) *)
+  0x49; 0xd1; 0xe8;        (* SHR (% r8) (Imm8 (word 1)) *)
+  0x4c; 0x89; 0xce;        (* MOV (% rsi) (% r9) *)
+  0x48; 0x83; 0xe6; 0x01;  (* AND (% rsi) (Imm8 (word 1)) *)
+  0x48; 0xc1; 0xe6; 0x39;  (* SHL (% rsi) (Imm8 (word 57)) *)
+  0x49; 0x01; 0xf0;        (* ADD (% r8) (% rsi) *)
+  0x49; 0xd1; 0xe9;        (* SHR (% r9) (Imm8 (word 1)) *)
+  0x4c; 0x89; 0xd6;        (* MOV (% rsi) (% r10) *)
+  0x48; 0x83; 0xe6; 0x01;  (* AND (% rsi) (Imm8 (word 1)) *)
+  0x48; 0xc1; 0xe6; 0x39;  (* SHL (% rsi) (Imm8 (word 57)) *)
+  0x49; 0x01; 0xf1;        (* ADD (% r9) (% rsi) *)
+  0x49; 0xd1; 0xea;        (* SHR (% r10) (Imm8 (word 1)) *)
+  0x4c; 0x89; 0xde;        (* MOV (% rsi) (% r11) *)
+  0x48; 0x83; 0xe6; 0x01;  (* AND (% rsi) (Imm8 (word 1)) *)
+  0x48; 0xc1; 0xe6; 0x39;  (* SHL (% rsi) (Imm8 (word 57)) *)
+  0x49; 0x01; 0xf2;        (* ADD (% r10) (% rsi) *)
+  0x49; 0xd1; 0xeb;        (* SHR (% r11) (Imm8 (word 1)) *)
+  0x4c; 0x89; 0xe6;        (* MOV (% rsi) (% r12) *)
+  0x48; 0x83; 0xe6; 0x01;  (* AND (% rsi) (Imm8 (word 1)) *)
+  0x48; 0xc1; 0xe6; 0x39;  (* SHL (% rsi) (Imm8 (word 57)) *)
+  0x49; 0x01; 0xf3;        (* ADD (% r11) (% rsi) *)
+  0x49; 0xd1; 0xec;        (* SHR (% r12) (Imm8 (word 1)) *)
+  0x4c; 0x89; 0xee;        (* MOV (% rsi) (% r13) *)
+  0x48; 0x83; 0xe6; 0x01;  (* AND (% rsi) (Imm8 (word 1)) *)
+  0x48; 0xc1; 0xe6; 0x39;  (* SHL (% rsi) (Imm8 (word 57)) *)
+  0x49; 0x01; 0xf4;        (* ADD (% r12) (% rsi) *)
+  0x49; 0xd1; 0xed;        (* SHR (% r13) (Imm8 (word 1)) *)
+  0x48; 0x89; 0xc6;        (* MOV (% rsi) (% rax) *)
+  0x48; 0x83; 0xe6; 0x01;  (* AND (% rsi) (Imm8 (word 1)) *)
+  0x48; 0xc1; 0xe6; 0x39;  (* SHL (% rsi) (Imm8 (word 57)) *)
+  0x49; 0x01; 0xf5;        (* ADD (% r13) (% rsi) *)
+  0x48; 0xd1; 0xe8;        (* SHR (% rax) (Imm8 (word 1)) *)
+  0x48; 0x89; 0xde;        (* MOV (% rsi) (% rbx) *)
+  0x48; 0x83; 0xe6; 0x01;  (* AND (% rsi) (Imm8 (word 1)) *)
+  0x48; 0xc1; 0xe6; 0x39;  (* SHL (% rsi) (Imm8 (word 57)) *)
+  0x48; 0x01; 0xf0;        (* ADD (% rax) (% rsi) *)
+  0x48; 0xd1; 0xeb;        (* SHR (% rbx) (Imm8 (word 1)) *)
+  0x48; 0x89; 0xd6;        (* MOV (% rsi) (% rdx) *)
+  0x48; 0x83; 0xe6; 0x01;  (* AND (% rsi) (Imm8 (word 1)) *)
+  0x48; 0xc1; 0xe6; 0x39;  (* SHL (% rsi) (Imm8 (word 57)) *)
+  0x48; 0x01; 0xf3;        (* ADD (% rbx) (% rsi) *)
+  0x48; 0xd1; 0xea;        (* SHR (% rdx) (Imm8 (word 1)) *)
+  0x48; 0x01; 0xca;        (* ADD (% rdx) (% rcx) *)
+  0x4c; 0x89; 0x45; 0x00;  (* MOV (Memop Quadword (%% (rbp,0))) (% r8) *)
+  0x4c; 0x89; 0x4d; 0x08;  (* MOV (Memop Quadword (%% (rbp,8))) (% r9) *)
+  0x4c; 0x89; 0x55; 0x10;  (* MOV (Memop Quadword (%% (rbp,16))) (% r10) *)
+  0x4c; 0x89; 0x5d; 0x18;  (* MOV (Memop Quadword (%% (rbp,24))) (% r11) *)
+  0x4c; 0x89; 0x65; 0x20;  (* MOV (Memop Quadword (%% (rbp,32))) (% r12) *)
+  0x4c; 0x89; 0x6d; 0x28;  (* MOV (Memop Quadword (%% (rbp,40))) (% r13) *)
+  0x48; 0x89; 0x45; 0x30;  (* MOV (Memop Quadword (%% (rbp,48))) (% rax) *)
+  0x48; 0x89; 0x5d; 0x38;  (* MOV (Memop Quadword (%% (rbp,56))) (% rbx) *)
+  0x48; 0x89; 0x55; 0x40;  (* MOV (Memop Quadword (%% (rbp,64))) (% rdx) *)
+  0x48; 0x8d; 0x7d; 0x48;  (* LEA (% rdi) (%% (rbp,72)) *)
+  0x48; 0x8d; 0x75; 0x00;  (* LEA (% rsi) (%% (rbp,0)) *)
+  0xe8; 0xfd; 0x95; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294940157)) *)
+  0x48; 0x8d; 0xbd; 0x90; 0x00; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rbp,144)) *)
+  0x48; 0x8d; 0xb5; 0x40; 0x02; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rbp,576)) *)
+  0x48; 0x8d; 0x8d; 0xd8; 0x00; 0x00; 0x00;
+                           (* LEA (% rcx) (%% (rbp,216)) *)
+  0xe8; 0x63; 0x8f; 0xff; 0xff;
+                           (* CALL (Imm32 (word 4294938467)) *)
+  0x4c; 0x6b; 0x85; 0x90; 0x00; 0x00; 0x00; 0x06;
+                           (* IMUL3 (% r8) (Memop Quadword (%% (rbp,144)),Imm8 (word 6)) *)
+  0x4d; 0x03; 0x47; 0x28;  (* ADD (% r8) (Memop Quadword (%% (r15,40))) *)
+  0x4c; 0x2b; 0x45; 0x48;  (* SUB (% r8) (Memop Quadword (%% (rbp,72))) *)
+  0x4c; 0x2b; 0x45; 0x48;  (* SUB (% r8) (Memop Quadword (%% (rbp,72))) *)
+  0x4c; 0x6b; 0x8d; 0x98; 0x00; 0x00; 0x00; 0x06;
+                           (* IMUL3 (% r9) (Memop Quadword (%% (rbp,152)),Imm8 (word 6)) *)
+  0x4d; 0x03; 0x4f; 0x28;  (* ADD (% r9) (Memop Quadword (%% (r15,40))) *)
+  0x4c; 0x2b; 0x4d; 0x50;  (* SUB (% r9) (Memop Quadword (%% (rbp,80))) *)
+  0x4c; 0x2b; 0x4d; 0x50;  (* SUB (% r9) (Memop Quadword (%% (rbp,80))) *)
+  0x4c; 0x6b; 0x95; 0xa0; 0x00; 0x00; 0x00; 0x06;
+                           (* IMUL3 (% r10) (Memop Quadword (%% (rbp,160)),Imm8 (word 6)) *)
+  0x4d; 0x03; 0x57; 0x28;  (* ADD (% r10) (Memop Quadword (%% (r15,40))) *)
+  0x4c; 0x2b; 0x55; 0x58;  (* SUB (% r10) (Memop Quadword (%% (rbp,88))) *)
+  0x4c; 0x2b; 0x55; 0x58;  (* SUB (% r10) (Memop Quadword (%% (rbp,88))) *)
+  0x4c; 0x6b; 0x9d; 0xa8; 0x00; 0x00; 0x00; 0x06;
+                           (* IMUL3 (% r11) (Memop Quadword (%% (rbp,168)),Imm8 (word 6)) *)
+  0x4d; 0x03; 0x5f; 0x28;  (* ADD (% r11) (Memop Quadword (%% (r15,40))) *)
+  0x4c; 0x2b; 0x5d; 0x60;  (* SUB (% r11) (Memop Quadword (%% (rbp,96))) *)
+  0x4c; 0x2b; 0x5d; 0x60;  (* SUB (% r11) (Memop Quadword (%% (rbp,96))) *)
+  0x4c; 0x6b; 0xa5; 0xb0; 0x00; 0x00; 0x00; 0x06;
+                           (* IMUL3 (% r12) (Memop Quadword (%% (rbp,176)),Imm8 (word 6)) *)
+  0x4d; 0x03; 0x67; 0x28;  (* ADD (% r12) (Memop Quadword (%% (r15,40))) *)
+  0x4c; 0x2b; 0x65; 0x68;  (* SUB (% r12) (Memop Quadword (%% (rbp,104))) *)
+  0x4c; 0x2b; 0x65; 0x68;  (* SUB (% r12) (Memop Quadword (%% (rbp,104))) *)
+  0x4c; 0x6b; 0xad; 0xb8; 0x00; 0x00; 0x00; 0x06;
+                           (* IMUL3 (% r13) (Memop Quadword (%% (rbp,184)),Imm8 (word 6)) *)
+  0x4d; 0x03; 0x6f; 0x28;  (* ADD (% r13) (Memop Quadword (%% (r15,40))) *)
+  0x4c; 0x2b; 0x6d; 0x70;  (* SUB (% r13) (Memop Quadword (%% (rbp,112))) *)
+  0x4c; 0x2b; 0x6d; 0x70;  (* SUB (% r13) (Memop Quadword (%% (rbp,112))) *)
+  0x48; 0x6b; 0x85; 0xc0; 0x00; 0x00; 0x00; 0x06;
+                           (* IMUL3 (% rax) (Memop Quadword (%% (rbp,192)),Imm8 (word 6)) *)
+  0x49; 0x03; 0x47; 0x28;  (* ADD (% rax) (Memop Quadword (%% (r15,40))) *)
+  0x48; 0x2b; 0x45; 0x78;  (* SUB (% rax) (Memop Quadword (%% (rbp,120))) *)
+  0x48; 0x2b; 0x45; 0x78;  (* SUB (% rax) (Memop Quadword (%% (rbp,120))) *)
+  0x48; 0x6b; 0x8d; 0xc8; 0x00; 0x00; 0x00; 0x06;
+                           (* IMUL3 (% rcx) (Memop Quadword (%% (rbp,200)),Imm8 (word 6)) *)
+  0x49; 0x03; 0x4f; 0x28;  (* ADD (% rcx) (Memop Quadword (%% (r15,40))) *)
+  0x48; 0x2b; 0x8d; 0x80; 0x00; 0x00; 0x00;
+                           (* SUB (% rcx) (Memop Quadword (%% (rbp,128))) *)
+  0x48; 0x2b; 0x8d; 0x80; 0x00; 0x00; 0x00;
+                           (* SUB (% rcx) (Memop Quadword (%% (rbp,128))) *)
+  0x48; 0x6b; 0xbd; 0xd0; 0x00; 0x00; 0x00; 0x06;
+                           (* IMUL3 (% rdi) (Memop Quadword (%% (rbp,208)),Imm8 (word 6)) *)
+  0x49; 0x03; 0xbf; 0xa0; 0x00; 0x00; 0x00;
+                           (* ADD (% rdi) (Memop Quadword (%% (r15,160))) *)
+  0x48; 0x2b; 0xbd; 0x88; 0x00; 0x00; 0x00;
+                           (* SUB (% rdi) (Memop Quadword (%% (rbp,136))) *)
+  0x48; 0x2b; 0xbd; 0x88; 0x00; 0x00; 0x00;
+                           (* SUB (% rdi) (Memop Quadword (%% (rbp,136))) *)
+  0x48; 0x89; 0xfa;        (* MOV (% rdx) (% rdi) *)
+  0x48; 0xc1; 0xea; 0x39;  (* SHR (% rdx) (Imm8 (word 57)) *)
+  0x48; 0xc1; 0xe7; 0x07;  (* SHL (% rdi) (Imm8 (word 7)) *)
+  0x48; 0xc1; 0xef; 0x07;  (* SHR (% rdi) (Imm8 (word 7)) *)
+  0x48; 0x89; 0xce;        (* MOV (% rsi) (% rcx) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0xe2; 0x88; 0xf5; 0xc9;
+                           (* BZHI (% rcx) (% rcx) (% r14) *)
+  0x48; 0x01; 0xf7;        (* ADD (% rdi) (% rsi) *)
+  0x48; 0x89; 0xc6;        (* MOV (% rsi) (% rax) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0xe2; 0x88; 0xf5; 0xc0;
+                           (* BZHI (% rax) (% rax) (% r14) *)
+  0x48; 0x01; 0xf1;        (* ADD (% rcx) (% rsi) *)
+  0x4c; 0x89; 0xee;        (* MOV (% rsi) (% r13) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xed;
+                           (* BZHI (% r13) (% r13) (% r14) *)
+  0x48; 0x01; 0xf0;        (* ADD (% rax) (% rsi) *)
+  0x4c; 0x89; 0xe6;        (* MOV (% rsi) (% r12) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xe4;
+                           (* BZHI (% r12) (% r12) (% r14) *)
+  0x49; 0x01; 0xf5;        (* ADD (% r13) (% rsi) *)
+  0x4c; 0x89; 0xde;        (* MOV (% rsi) (% r11) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xdb;
+                           (* BZHI (% r11) (% r11) (% r14) *)
+  0x49; 0x01; 0xf4;        (* ADD (% r12) (% rsi) *)
+  0x4c; 0x89; 0xd6;        (* MOV (% rsi) (% r10) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xd2;
+                           (* BZHI (% r10) (% r10) (% r14) *)
+  0x49; 0x01; 0xf3;        (* ADD (% r11) (% rsi) *)
+  0x4c; 0x89; 0xce;        (* MOV (% rsi) (% r9) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xc9;
+                           (* BZHI (% r9) (% r9) (% r14) *)
+  0x49; 0x01; 0xf2;        (* ADD (% r10) (% rsi) *)
+  0x4c; 0x89; 0xc6;        (* MOV (% rsi) (% r8) *)
+  0x48; 0xc1; 0xee; 0x3a;  (* SHR (% rsi) (Imm8 (word 58)) *)
+  0xc4; 0x42; 0x88; 0xf5; 0xc0;
+                           (* BZHI (% r8) (% r8) (% r14) *)
+  0x49; 0x01; 0xf1;        (* ADD (% r9) (% rsi) *)
+  0x49; 0x01; 0xd0;        (* ADD (% r8) (% rdx) *)
+  0x4c; 0x89; 0x85; 0x90; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,144))) (% r8) *)
+  0x4c; 0x89; 0x8d; 0x98; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,152))) (% r9) *)
+  0x4c; 0x89; 0x95; 0xa0; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,160))) (% r10) *)
+  0x4c; 0x89; 0x9d; 0xa8; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,168))) (% r11) *)
+  0x4c; 0x89; 0xa5; 0xb0; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,176))) (% r12) *)
+  0x4c; 0x89; 0xad; 0xb8; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,184))) (% r13) *)
+  0x48; 0x89; 0x85; 0xc0; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,192))) (% rax) *)
+  0x48; 0x89; 0x8d; 0xc8; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,200))) (% rcx) *)
+  0x48; 0x89; 0xbd; 0xd0; 0x00; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,208))) (% rdi) *)
+  0x48; 0x8b; 0x85; 0xf0; 0x03; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1008))) *)
+  0x48; 0x89; 0x85; 0x68; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,360))) (% rax) *)
+  0x48; 0x8b; 0x85; 0xf8; 0x03; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1016))) *)
+  0x48; 0x89; 0x85; 0x70; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,368))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x00; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1024))) *)
+  0x48; 0x89; 0x85; 0x78; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,376))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x08; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1032))) *)
+  0x48; 0x89; 0x85; 0x80; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,384))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x10; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1040))) *)
+  0x48; 0x89; 0x85; 0x88; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,392))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x18; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1048))) *)
+  0x48; 0x89; 0x85; 0x90; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,400))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x20; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1056))) *)
+  0x48; 0x89; 0x85; 0x98; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,408))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x28; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1064))) *)
+  0x48; 0x89; 0x85; 0xa0; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,416))) (% rax) *)
+  0x48; 0x8b; 0x85; 0x30; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rbp,1072))) *)
+  0x48; 0x89; 0x85; 0xa8; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rbp,424))) (% rax) *)
+  0xc3;                    (* RET *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x90;              (* NOP *)
+  0x4d; 0x89; 0xc4;        (* MOV (% r12) (% r8) *)
+  0x4d; 0x89; 0xcd;        (* MOV (% r13) (% r9) *)
+  0x49; 0x89; 0xd1;        (* MOV (% r9) (% rdx) *)
+  0x45; 0x31; 0xc0;        (* XOR (% r8d) (% r8d) *)
+  0x48; 0x8b; 0x06;        (* MOV (% rax) (Memop Quadword (%% (rsi,0))) *)
+  0x48; 0x83; 0xe0; 0x7f;  (* AND (% rax) (Imm8 (word 127)) *)
+  0x49; 0x8b; 0x19;        (* MOV (% rbx) (Memop Quadword (%% (r9,0))) *)
+  0x48; 0x81; 0xe3; 0xff; 0x03; 0x00; 0x00;
+                           (* AND (% rbx) (Imm32 (word 1023)) *)
+  0x45; 0x31; 0xdb;        (* XOR (% r11d) (% r11d) *)
+  0x48; 0x89; 0xc1;        (* MOV (% rcx) (% rax) *)
+  0x48; 0x83; 0xe1; 0x40;  (* AND (% rcx) (Imm8 (word 64)) *)
+  0x48; 0x8d; 0x14; 0x09;  (* LEA (% rdx) (%%% (rcx,0,rcx)) *)
+  0x48; 0xf7; 0xda;        (* NEG (% rdx) *)
+  0x48; 0x01; 0xc2;        (* ADD (% rdx) (% rax) *)
+  0x48; 0xd1; 0xe8;        (* SHR (% rax) (Imm8 (word 1)) *)
+  0x48; 0x0f; 0x42; 0xc1;  (* CMOVB (% rax) (% rcx) *)
+  0x49; 0x0f; 0x43; 0xd0;  (* CMOVAE (% rdx) (% r8) *)
+  0x4d; 0x89; 0xda;        (* MOV (% r10) (% r11) *)
+  0x49; 0x83; 0xe2; 0x01;  (* AND (% r10) (Imm8 (word 1)) *)
+  0x49; 0xf7; 0xda;        (* NEG (% r10) *)
+  0x4d; 0x31; 0xe2;        (* XOR (% r10) (% r12) *)
+  0x4c; 0x31; 0xd2;        (* XOR (% rdx) (% r10) *)
+  0x4c; 0x29; 0xd2;        (* SUB (% rdx) (% r10) *)
+  0x44; 0x0f; 0xb7; 0xd2;  (* MOVZX (% r10d) (% dx) *)
+  0x48; 0x89; 0xd9;        (* MOV (% rcx) (% rbx) *)
+  0x48; 0x81; 0xe1; 0x00; 0x02; 0x00; 0x00;
+                           (* AND (% rcx) (Imm32 (word 512)) *)
+  0x48; 0x8d; 0x14; 0x09;  (* LEA (% rdx) (%%% (rcx,0,rcx)) *)
+  0x48; 0xf7; 0xda;        (* NEG (% rdx) *)
+  0x48; 0x01; 0xda;        (* ADD (% rdx) (% rbx) *)
+  0x48; 0xd1; 0xeb;        (* SHR (% rbx) (Imm8 (word 1)) *)
+  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
+  0x49; 0x0f; 0x43; 0xd0;  (* CMOVAE (% rdx) (% r8) *)
+  0x4c; 0x89; 0xd9;        (* MOV (% rcx) (% r11) *)
+  0x48; 0x83; 0xe1; 0x01;  (* AND (% rcx) (Imm8 (word 1)) *)
+  0x48; 0xf7; 0xd9;        (* NEG (% rcx) *)
+  0x4c; 0x31; 0xe9;        (* XOR (% rcx) (% r13) *)
+  0x48; 0x31; 0xca;        (* XOR (% rdx) (% rcx) *)
+  0x48; 0x29; 0xca;        (* SUB (% rdx) (% rcx) *)
+  0xc1; 0xe2; 0x10;        (* SHL (% edx) (Imm8 (word 16)) *)
+  0x44; 0x09; 0xd2;        (* OR (% edx) (% r10d) *)
+  0x42; 0x89; 0x14; 0x9f;  (* MOV (Memop Doubleword (%%% (rdi,2,r11))) (% edx) *)
+  0x49; 0x8d; 0x4b; 0x07;  (* LEA (% rcx) (%% (r11,7)) *)
+  0x48; 0x89; 0xca;        (* MOV (% rdx) (% rcx) *)
+  0x48; 0xc1; 0xea; 0x06;  (* SHR (% rdx) (Imm8 (word 6)) *)
+  0x48; 0x8b; 0x14; 0xd6;  (* MOV (% rdx) (Memop Quadword (%%% (rsi,3,rdx))) *)
+  0x48; 0xd3; 0xea;        (* SHR (% rdx) (% cl) *)
+  0x83; 0xe2; 0x01;        (* AND (% edx) (Imm8 (word 1)) *)
+  0x48; 0xf7; 0xda;        (* NEG (% rdx) *)
+  0x48; 0x83; 0xe2; 0x40;  (* AND (% rdx) (Imm8 (word 64)) *)
+  0x48; 0x01; 0xd0;        (* ADD (% rax) (% rdx) *)
+  0x49; 0x8d; 0x4b; 0x0a;  (* LEA (% rcx) (%% (r11,10)) *)
+  0x48; 0x89; 0xca;        (* MOV (% rdx) (% rcx) *)
+  0x48; 0xc1; 0xea; 0x06;  (* SHR (% rdx) (Imm8 (word 6)) *)
+  0x49; 0x8b; 0x14; 0xd1;  (* MOV (% rdx) (Memop Quadword (%%% (r9,3,rdx))) *)
+  0x48; 0xd3; 0xea;        (* SHR (% rdx) (% cl) *)
+  0x83; 0xe2; 0x01;        (* AND (% edx) (Imm8 (word 1)) *)
+  0x48; 0xf7; 0xda;        (* NEG (% rdx) *)
+  0x48; 0x81; 0xe2; 0x00; 0x02; 0x00; 0x00;
+                           (* AND (% rdx) (Imm32 (word 512)) *)
+  0x48; 0x01; 0xd3;        (* ADD (% rbx) (% rdx) *)
+  0x49; 0xff; 0xc3;        (* INC (% r11) *)
+  0x49; 0x81; 0xfb; 0x0a; 0x02; 0x00; 0x00;
+                           (* CMP (% r11) (Imm32 (word 522)) *)
+  0x0f; 0x85; 0x40; 0xff; 0xff; 0xff;
+                           (* JNE (Imm32 (word 4294967104)) *)
+  0xc3;                    (* RET *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x90;                    (* NOP *)
+  0x90;                    (* NOP *)
+  0x90;                    (* NOP *)
+  0x90                     (* NOP *)
+]];;
+
+(* The ENDBR64, the Windows ABI entry and its padding (NOPs) up to 4 mod 64,
+   before the standard ABI code in the Windows version (68 bytes). *)
+
+let v5d_windows_prefix = [
+  0xf3; 0x0f; 0x1e; 0xfa;  (* ENDBR64 *)
+  0x57;                    (* PUSH (% rdi) *)
+  0x56;                    (* PUSH (% rsi) *)
+  0x48; 0x89; 0xcf;        (* MOV (% rdi) (% rcx) *)
+  0x48; 0x89; 0xd6;        (* MOV (% rsi) (% rdx) *)
+  0x4c; 0x89; 0xc2;        (* MOV (% rdx) (% r8) *)
+  0x4c; 0x89; 0xc9;        (* MOV (% rcx) (% r9) *)
+  0xe8; 0x2d; 0x00; 0x00; 0x00;
+                           (* CALL (Imm32 (word 45)) *)
+  0x5e;                    (* POP (% rsi) *)
+  0x5f;                    (* POP (% rdi) *)
+  0xc3;                    (* RET *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x0f; 0x1f; 0x44; 0x00; 0x00;
+                           (* NOP_N (Memop Doubleword (%%% (rax,0,rax))) *)
+  0x90;                    (* NOP *)
+  0x90;                    (* NOP *)
+  0x90;                    (* NOP *)
+  0x90                     (* NOP *)
+];;
+
+let p521_jscalarmuldouble_VARIABLE_TIME_fb_body :
   'a. int list -> (int list -> 'a) -> (string * int -> 'a) -> 'a list =
   fun prefix b ADDR -> [b(prefix @ [
   0x41; 0x57;              (* PUSH (% r15) *)
@@ -11095,6 +13036,100 @@ let p521_jscalarmuldouble_VARIABLE_TIME_body :
   0xc3                     (* RET *)
 ]];;
 
+(* The offsets of the labels and routines in the trimmed code. *)let v5d_toff_top = 2299;;
+let v5d_toff_found = 2315;;
+let v5d_toff_startg = 2354;;
+let v5d_toff_starts = 2368;;
+let v5d_toff_startb = 2378;;
+let v5d_toff_loop = 2812;;
+let v5d_toff_pos = 2853;;
+let v5d_toff_gpos = 2875;;
+let v5d_toff_both = 2896;;
+let v5d_toff_done = 2935;;
+let v5d_toff_fallback = 3270;;
+let v5d_toff_window = 3324;;
+let v5d_toff_windows = 3388;;
+let v5d_toff_windows_loop = 3388;;
+let v5d_toff_pick = 3452;;
+let v5d_toff_sel = 3836;;
+let v5d_toff_dbl = 7868;;
+let v5d_toff_add = 19260;;
+let v5d_toff_kmul = 27324;;
+let v5d_toff_ksqr = 28988;;
+let v5d_toff_ladd = 29884;;
+let v5d_toff_lsub = 30140;;
+let v5d_toff_copy9 = 30460;;
+let v5d_toff_end = 30588;;
+let v5d_toff_start = 30652;;
+let v5d_toff_tmain = 33788;;
+let v5d_toff_level = 46780;;
+let v5d_toff_table = 47164;;
+let v5d_toff_planes = 49916;;
+let v5d_toff_planeg = 49980;;
+let v5d_toff_digits = 52156;;
+let v5d_toff_digits_loop = 52268;;
+let v5d_toff_fromsat = 52412;;
+let v5d_toff_tosat = 52604;;
+let v5d_toff_mod_n521_9 = 52988;;
+let v5d_toff_mod_p521_9 = 53308;;
+let v5d_toff_optneg = 53500;;
+let v5d_toff_entp = 53692;;
+let v5d_toff_entg = 54076;;
+let v5d_toff_j2s = 54204;;
+let v5d_toff_recode = 56700;;
+let v5d_toff_recode_loop = 56732;;
+let v5d_toff_fb = 56960;;
+let v5d_textsize = 94092;;
+let v5d_len_mod_n521_9 = 299;;
+let v5d_len_recode = 225;;
+let v5d_len_mod_p521_9 = 168;;
+let v5d_len_fromsat = 154;;
+let v5d_len_table = 2736;;
+let v5d_len_kmul = 1615;;
+let v5d_len_entp = 346;;
+let v5d_len_entg = 116;;
+let v5d_len_start = 3084;;
+let v5d_len_j2s = 2472;;
+let v5d_len_dbl = 11345;;
+let v5d_len_add = 8052;;
+let v5d_len_end = 27;;
+let v5d_len_tosat = 353;;
+let v5d_len_fb = 3261;;
+let v5d_len_window = 36;;
+let v5d_len_pick = 367;;
+let v5d_len_windows = 32;;
+let v5d_len_sel = 3990;;
+let v5d_len_lsub = 272;;
+let v5d_len_ksqr = 884;;
+let v5d_len_ladd = 244;;
+let v5d_len_copy9 = 71;;
+let v5d_len_tmain = 12957;;
+let v5d_len_level = 377;;
+let v5d_len_planes = 49;;
+let v5d_len_planeg = 2162;;
+let v5d_len_digits = 223;;
+let v5d_len_optneg = 148;;
+
+(* ------------------------------------------------------------------------- *)
+(* The code: the main code (main_body above), the copy of the routines blob  *)
+(* of p521_jscalarmul (the bytes of p521_jscalarmul_routines_mc), the local  *)
+(* routines of this function (newr_body above) and the copy of the previous  *)
+(* version of this function (fb_body above, whose table address is this      *)
+(* function's table).                                                        *)
+(* ------------------------------------------------------------------------- *)
+
+let v5d_blob_bytes =
+  map (fun t -> Num.int_of_num(dest_numeral(rand t)))
+      (dest_list(rhs(concl p521_jscalarmul_routines_mc)));;
+
+let p521_jscalarmuldouble_VARIABLE_TIME_body :
+  'a. int list -> (int list -> 'a) -> (string * int -> 'a) -> 'a list =
+  fun prefix b ADDR ->
+    p521_jscalarmuldouble_VARIABLE_TIME_main_body prefix b ADDR @
+    [b v5d_blob_bytes] @
+    p521_jscalarmuldouble_VARIABLE_TIME_newr_body b ADDR @
+    p521_jscalarmuldouble_VARIABLE_TIME_fb_body [] b ADDR;;
+
 let p521_jscalarmuldouble_VARIABLE_TIME_mc,
     (p521_jscalarmuldouble_VARIABLE_TIME_table_data::_) =
   define_assert_relocs_from_elf "p521_jscalarmuldouble_VARIABLE_TIME_mc"
@@ -11110,6 +13145,36 @@ let p521_jscalarmuldouble_VARIABLE_TIME_tmc =
 let P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC =
   X86_MK_EXEC_RULE p521_jscalarmuldouble_VARIABLE_TIME_tmc;;
 
+(* ------------------------------------------------------------------------- *)
+(* The copy of the previous version as its own relocatable code, at offset   *)
+(* v5d_toff_fb of the trimmed code, and the first 4608 bytes of the table,   *)
+(* which it uses (its definitions and proofs below are those of the previous *)
+(* version for this code).                                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let dmul_text,dmul_constants,dmul_rel =
+  load_elf_x86 (load_file "x86/p521/p521_jscalarmuldouble_VARIABLE_TIME.o");;
+
+let dmul_fb_off = v5d_toff_fb + 4;;
+
+let p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc,_ =
+  let msn str = str ^ "_data" in
+  let constants = map (fun (name,y) -> (msn name,y)) dmul_constants in
+  let rel = filter (fun (_,(a,_,_)) ->
+                     dmul_fb_off <= a && a < dmul_fb_off + 0x9108)
+                   dmul_rel in
+  let rel = map (fun (t,(a,name,c)) -> (t,(a - dmul_fb_off,msn name,c))) rel in
+  define_assert_relocs "p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc"
+    (term_of_relocs_x86 (Bytes.sub dmul_text dmul_fb_off 0x9108,constants,rel))
+    (fun b ADDR -> p521_jscalarmuldouble_VARIABLE_TIME_fb_body [] b ADDR) [];;
+
+let p521_jscalarmuldouble_VARIABLE_TIME_fb_table_data =
+  define_word_list "p521_jscalarmuldouble_VARIABLE_TIME_fb_table_data"
+   (term_of_bytes (Bytes.sub (snd(hd dmul_constants)) 0 4608));;
+
+let P521_DMUL_FB_EXEC =
+  X86_MK_EXEC_RULE p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc;;
+
 (* ========================================================================= *)
 (* The local point additions of p521_jscalarmuldouble_VARIABLE_TIME with     *)
 (* their field multiplications and squarings as calls of the local copies:   *)
@@ -11118,15 +13183,12 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC =
 (* theorems of the local routines.                                           *)
 (* ========================================================================= *)
 
-let p521_jscalarmuldouble_VARIABLE_TIME_routines_mc =
-  let text,_,_ =
-    load_elf_x86
-     (load_file "x86/p521/p521_jscalarmuldouble_VARIABLE_TIME.o") in
-  define_word_list "p521_jscalarmuldouble_VARIABLE_TIME_routines_mc"
-   (term_of_bytes (Bytes.sub text 0x1178 (0x910c - 0x1178)));;
+let p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc =
+  define_word_list "p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc"
+   (term_of_bytes (Bytes.sub dmul_text (dmul_fb_off + 0x1174) (0x910c - 0x1178)));;
 
 let p521_dmcj_r =
-  mk_p521_dmc_routines p521_jscalarmuldouble_VARIABLE_TIME_routines_mc;;
+  mk_p521_dmc_routines p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc;;
 
 (* Definitions and lemmas copied verbatim from the library proofs; those of
    p521_jdouble.ml that the proofs use (unilemma0, unilemma1 and
@@ -11671,14 +13733,14 @@ let P521_DMCJ_MIXADD_TAC =
 let P521_DMUL_LOCAL_JADD_CORRECT = time prove
  (`!p3 p1 t1 p2 t2 pc stackpointer returnaddress.
         ALL (nonoverlapping (word_sub stackpointer (word 752),752))
-            [(word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_routines_mc);
+            [(word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc);
              (p1,216); (p2,216)] /\
         ALL (nonoverlapping (p3,216))
-            [(word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_routines_mc);
+            [(word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc);
              (word_sub stackpointer (word 752),760)]
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    p521_jscalarmuldouble_VARIABLE_TIME_routines_mc /\
+                    p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc /\
                   read RIP s = word pc /\
                   read RSP s = stackpointer /\
                   read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -11702,14 +13764,14 @@ let P521_DMUL_LOCAL_JADD_CORRECT = time prove
 let P521_DMUL_LOCAL_JMIXADD_STRONG_CORRECT = time prove
  (`!p3 p1 t1 p2 t2 pc stackpointer returnaddress.
         ALL (nonoverlapping (word_sub stackpointer (word 664),664))
-            [(word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_routines_mc);
+            [(word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc);
              (p1,216); (p2,144)] /\
         ALL (nonoverlapping (p3,216))
-            [(word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_routines_mc);
+            [(word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc);
              (word_sub stackpointer (word 664),672)]
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    p521_jscalarmuldouble_VARIABLE_TIME_routines_mc /\
+                    p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc /\
                   read RIP s = word(pc + 0x4af0) /\
                   read RSP s = stackpointer /\
                   read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -11755,7 +13817,7 @@ let P521_DMUL_LOCAL_RECODE_MEMSAFE = prove
         nonoverlapping (out,522) (stackpointer,8)
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                    (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                   read RIP s = word(pc + 0xcbd) /\
                   read RSP s = stackpointer /\
                   read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -11773,7 +13835,7 @@ let P521_DMUL_LOCAL_RECODE_MEMSAFE = prove
              (MAYCHANGE [RIP; RSP; RAX; RCX; RDX; R8; R9; R10; R11] ,,
               MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
               MAYCHANGE [memory :> bytes(out,522)])`,
-  P521_DMC_RECODE_MEMSAFE_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC 0xcbd);;
+  P521_DMC_RECODE_MEMSAFE_TAC P521_DMUL_FB_EXEC 0xcbd);;
 
 let P521_DMUL_LOCAL_RECODE_CORRECT = prove
  (`!out sc w k pc tables stackpointer returnaddress.
@@ -11783,7 +13845,7 @@ let P521_DMUL_LOCAL_RECODE_CORRECT = prove
         nonoverlapping (out,522) (stackpointer,8)
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                    (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                   read RIP s = word(pc + 0xcbd) /\
                   read RSP s = stackpointer /\
                   read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -11807,7 +13869,7 @@ let P521_DMUL_LOCAL_RECODE_CORRECT = prove
 (* ------------------------------------------------------------------------- *)
 
 let dm_tmc' =
-  SPECL [`pc:num`; `tables:num`] p521_jscalarmuldouble_VARIABLE_TIME_tmc;;
+  SPECL [`pc:num`; `tables:num`] p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc;;
 
 let LOCAL_JADD_TAC =
   let th =
@@ -11815,7 +13877,7 @@ let LOCAL_JADD_TAC =
       (REWRITE_RULE[bignum_triple_from_memory; bignum_pair_from_memory]
        P521_DMUL_LOCAL_JADD_CORRECT) in
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P521_DMUL_FB_EXEC,
     0x1174,p521_dmcj_r.p521_dmc_mc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 9)) s,
@@ -11836,7 +13898,7 @@ let LOCAL_JDOUBLE_TAC =
       (REWRITE_RULE[bignum_triple_from_memory; bignum_pair_from_memory]
        baseth) in
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P521_DMUL_FB_EXEC,
     0x1f7d,p521_jdouble_tmc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 9)) s,
@@ -11850,7 +13912,7 @@ let LOCAL_JMIXADD_STRONG_TAC =
       (REWRITE_RULE[bignum_triple_from_memory; bignum_pair_from_memory]
        P521_DMUL_LOCAL_JMIXADD_STRONG_CORRECT) in
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P521_DMUL_FB_EXEC,
     0x1174,p521_dmcj_r.p521_dmc_mc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 9)) s,
@@ -11867,7 +13929,7 @@ let LOCAL_INV_TAC =
     (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p521_tmc
       BIGNUM_INV_P521_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 408) in
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P521_DMUL_FB_EXEC,
     0x67f4,bignum_inv_p521_tmc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 9)) s`;
@@ -11879,7 +13941,7 @@ let LOCAL_MOD_N521_TAC =
     (X86_PROMOTE_RETURN_NOSTACK_TAC bignum_mod_n521_9_tmc
       BIGNUM_MOD_N521_9_CORRECT) in
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P521_DMUL_FB_EXEC,
     0x845e,bignum_mod_n521_9_tmc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 9)) s`;
@@ -11887,7 +13949,7 @@ let LOCAL_MOD_N521_TAC =
 
 let LOCAL_MUL_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P521_DMUL_FB_EXEC,
     0x8582,bignum_mul_p521_tmc,P521_DMUL_MUL_SHARP)
   [`read RDI s`; `read RSI s`; `read RDX s`;
    `read(memory :> bytes(read RSI s,8 * 9)) s`;
@@ -11904,7 +13966,7 @@ let P521_DMUL_LOCAL_SIM_TAC (execth,subth) ilist0 =
 let LOCAL_RECODE_TAC wtm ktm =
   let th =
     REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] P521_DMUL_LOCAL_RECODE_CORRECT in
-  P521_DMUL_LOCAL_SIM_TAC (P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,th)
+  P521_DMUL_LOCAL_SIM_TAC (P521_DMUL_FB_EXEC,th)
    [`read RDI s`; `read RSI s`; wtm; ktm; `pc:num`; `tables:num`;
     `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
@@ -11924,7 +13986,7 @@ let P521_DMUL_LOCAL_ADDCHK_CORRECT = prove
                        (word_add tab (word(144 * idx)),144)
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                    (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                   read RIP s = word(pc + 0xd2f) /\
                   read RSP s = word_add stackpointer (word 752) /\
                   read (memory :>
@@ -11953,7 +14015,7 @@ let P521_DMUL_LOCAL_ADDCHK_CORRECT = prove
                          R8; R9; R10; R11] ,,
               MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
               MAYCHANGE [memory :> bytes(stackpointer,1480)])`,
-  P521_DMC_ADDCHK_CORRECT_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC 752
+  P521_DMC_ADDCHK_CORRECT_TAC P521_DMUL_FB_EXEC 752
    p521_dmul_plain_representation
    (LOCAL_JMIXADD_STRONG_TAC,LOCAL_MUL_TAC,LOCAL_JDOUBLE_TAC));;
 
@@ -11963,7 +14025,7 @@ let LOCAL_ADDCHK_TAC dtm idxtm txtm tytm =
      (CONV_RULE(ONCE_DEPTH_CONV NUM_MULT_CONV)
        (REWRITE_RULE[bignum_triple_from_memory; PAIR_EQ]
          P521_DMUL_LOCAL_ADDCHK_CORRECT)) in
-  P521_DMUL_LOCAL_SIM_TAC (P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,th)
+  P521_DMUL_LOCAL_SIM_TAC (P521_DMUL_FB_EXEC,th)
    [`read RDI s`; dtm; idxtm; txtm; tytm;
     `read(memory :> bytes(word_add (read RSP s) (word 8),8 * 9)) s`;
     `read(memory :> bytes(word_add (read RSP s) (word 80),8 * 9)) s`;
@@ -12047,12 +14109,12 @@ let P521_DMUL_DIGIT_LOAD_TAC w k a n =
   ASM_REWRITE_TAC[] THEN
   DISCH_THEN(ASSUME_TAC o CONV_RULE(ONCE_DEPTH_CONV
     NORMALIZE_RELATIVE_ADDRESS_CONV)) THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+1;n+2] THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC [n+1;n+2] THEN
   FIRST_X_ASSUM(ASSUME_TAC o
     REWRITE_RULE[CONJUNCT1(MATCH_MP P521_DMUL_DIGIT_LOAD bth)] o
     check (can (term_match [] (vsubst [s(n+2),`s:x86state`]
                                  `read ZF s <=> a`)) o concl)) THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+3];;
+  X86_STEPS_TAC P521_DMUL_FB_EXEC [n+3];;
 
 (* For a nonzero digit, the sign extension in the next two instructions. *)
 
@@ -12062,7 +14124,7 @@ let P521_DMUL_DIGIT_EXTEND_TAC w k n =
                     `abs(p521_wnaf_digit w k i) < &128`,
                   MATCH_MP_TAC P521_DMUL_DIGIT_SMALL THEN
                   CONV_TAC NUM_REDUCE_CONV) in
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+1;n+2] THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC [n+1;n+2] THEN
   FIRST_X_ASSUM(ASSUME_TAC o
     REWRITE_RULE[CONJUNCT2(MATCH_MP P521_DMUL_DIGIT_LOAD bth)] o
     check (can (term_match [] (vsubst [s,`s:x86state`] `read RSI s = a`)) o
@@ -12090,14 +14152,14 @@ let P521_DMUL_GPART_TAC n =
     `word_add stackpointer (word 5818):int64` n THEN
   ASM_CASES_TAC `p521_wnaf_digit 7 m i = &0` THENL
    [P521_RIP_REWRITE_TAC (n+3) [ASSUME `p521_wnaf_digit 7 m i = &0`] THEN
-    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+4] THEN
+    X86_STEPS_TAC P521_DMUL_FB_EXEC [n+4] THEN
     P521_DMUL_LOOP_FINAL_TAC THEN P521_DMUL_BODY_MATH_TAC;
     P521_RIP_REWRITE_TAC (n+3) [ASSUME `~(p521_wnaf_digit 7 m i = &0)`] THEN
     MP_TAC(SPECL [`7`; `m:num`; `i:num`] P521_DMUL_DIGIT_ODD_CASES) THEN
     ASM_REWRITE_TAC[ARITH] THEN
     DISCH_THEN(X_CHOOSE_THEN `idx2:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
     P521_DMUL_DIGIT_EXTEND_TAC `7` `m:num` (n+3) THEN
-    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+6;n+7] THEN
+    X86_STEPS_TAC P521_DMUL_FB_EXEC [n+6;n+7] THEN
     MP_TAC(SPECL [`word tables:int64`; `4608`; `gtv:num`; `idx2:num`;
                   s(n+7)] P521_DMUL_READ_TABLE_ENTRY) THEN
     ASM_REWRITE_TAC[] THEN
@@ -12114,7 +14176,7 @@ let P521_DMUL_GPART_TAC n =
       ASSUME `p521_wnaf_digit 7 m i = &(2 * idx2 + 1) \/
               p521_wnaf_digit 7 m i = --(&(2 * idx2 + 1))`;
       ASSUME `p521_dmul_plain_tabok G_521 32 gtv`] THEN
-    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+9] THEN
+    X86_STEPS_TAC P521_DMUL_FB_EXEC [n+9] THEN
     P521_DMUL_LOOP_FINAL_TAC THEN P521_DMUL_BODY_MATH_TAC];;
 
 let P521_DMUL_QPART_NONZERO_TAC =
@@ -12125,7 +14187,7 @@ let P521_DMUL_QPART_NONZERO_TAC =
   SUBGOAL_THEN `idx1 < 32` ASSUME_TAC THENL
    [UNDISCH_TAC `idx1 < 8` THEN ARITH_TAC; ALL_TAC] THEN
   P521_DMUL_DIGIT_EXTEND_TAC `5` `nq:num` 7 THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (10--11) THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC (10--11) THEN
   MP_TAC(SPECL [`word_add stackpointer (word 3208):int64`; `1152`; `atv:num`;
                 `idx1:num`; `s11:x86state`] P521_DMUL_READ_TABLE_ENTRY) THEN
   ASM_REWRITE_TAC[] THEN
@@ -12179,7 +14241,7 @@ let P521_DMUL_MAINLOOP_CORRECT = prove
      nq < 2 EXP 521 /\ m < 2 EXP 521 /\ p521_dmul_plain_tabok G_521 32 gtv
      ==> ensures x86
           (\s. bytes_loaded s (word pc)
-                 (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                 (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                read RIP s = word(pc + 0xb08) /\
                read RSP s = word_add stackpointer (word 760) /\
                read RBX s = word tables /\
@@ -12231,7 +14293,7 @@ let P521_DMUL_MAINLOOP_CORRECT = prove
      `word_sub (word (i + 1)) (word 1):int64 = word i`] THEN
     VAL_INT64_TAC `i:num` THEN
     P521_DMUL_LOOP_GHOST_TAC THEN
-    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
+    X86_STEPS_TAC P521_DMUL_FB_EXEC (1--3) THEN
     LOCAL_JDOUBLE_TAC 4 THEN
     P521_DMUL_ABBREV_ACC_TAC 4 ["X2a";"Y2a";"Z2a"] THEN
     P521_DMUL_FOLD_DOUBLE_TAC P521_DMUL_PLAIN_INV_DOUBLE THEN
@@ -12245,13 +14307,13 @@ let P521_DMUL_MAINLOOP_CORRECT = prove
     (*** Back edge ***)
 
     X_GEN_TAC `i:num` THEN STRIP_TAC THEN P521_DMUL_LOOP_GHOST_TAC THEN
-    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
+    X86_STEPS_TAC P521_DMUL_FB_EXEC [1] THEN
     P521_DMUL_LOOP_FINAL_TAC;
 
     (*** Exit ***)
 
     P521_DMUL_LOOP_GHOST_TAC THEN
-    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
+    X86_STEPS_TAC P521_DMUL_FB_EXEC [1] THEN
     P521_DMUL_LOOP_FINAL_TAC THEN
     X_GEN_TAC `Q:(int#int)option` THEN DISCH_TAC THEN
     FIRST_X_ASSUM(MP_TAC o SPEC `Q:(int#int)option`) THEN
@@ -12284,7 +14346,7 @@ let p521_dmul_ptable_muls =
   [("iza0",5008); ("izb0",5080); ("ax0",3208); ("ay0",3280)];;
 
 let P521_DMUL_PTABLE_SIM_TAC =
-  let EXEC = P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
+  let EXEC = P521_DMUL_FB_EXEC in
   X86_STEPS_TAC EXEC (1--3) THEN LOCAL_JDOUBLE_TAC 4 THEN
   P521_DMUL_ABBREV_READS_TAC 4 ["dqx";"dqy";"dqz"] [976;1048;1120] THEN
   EVERY (map (fun k ->
@@ -12332,7 +14394,7 @@ let P521_DMUL_PTABLE_CORRECT = time prove
      nonoverlapping (stackpointer,6344) (word pc,0x9108)
      ==> ensures x86
           (\s. bytes_loaded s (word pc)
-                 (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                 (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                read RIP s = word(pc + 0x354) /\
                read RSP s = word_add stackpointer (word 760) /\
                bignum_triple_from_memory
@@ -12366,11 +14428,11 @@ let P521_DMUL_PTABLE_CORRECT = time prove
 (* ------------------------------------------------------------------------- *)
 
 let P521_DMUL_BYTES_LOADED_DATA =
-  P521_DMUL_BYTES_LOADED_RULE p521_jscalarmuldouble_VARIABLE_TIME_table_data;;
+  P521_DMUL_BYTES_LOADED_RULE p521_jscalarmuldouble_VARIABLE_TIME_fb_table_data;;
 
 let P521_DMUL_GTABLE_THM =
   P521_DMUL_GTABLE_RULE p521_dmul_plain_representation
-    p521_jscalarmuldouble_VARIABLE_TIME_table_data;;
+    p521_jscalarmuldouble_VARIABLE_TIME_fb_table_data;;
 
 let P521_DMUL_GTABLE_TABOK =
   P521_DMUL_GTABLE_TABOK_RULE p521_dmul_plain_representation
@@ -12438,7 +14500,7 @@ let P521_DMUL_OUTPUT_TAC n =
     `read (memory :> bytes(word_add stackpointer (word 832),8 * 9)) s`) THEN
   BIGNUM_LDIGITIZE_TAC "rz_" (vsubst [s,`s:x86state`]
     `read (memory :> bytes(word_add stackpointer (word 904),8 * 9)) s`) THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC
+  X86_STEPS_TAC P521_DMUL_FB_EXEC
    ((n+1)--(n+54)) THEN
   ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
   CONV_TAC(ONCE_DEPTH_CONV BIGNUM_LEXPAND_CONV) THEN ASM_REWRITE_TAC[];;
@@ -12450,7 +14512,7 @@ let P521_DMUL_OUTPUT_TAC n =
    (or 0) and mq = m MOD n_521, digitized after the reductions. *)
 
 let P521_DMUL_MAIN_BRANCH_TAC zcase =
-  let EXEC = P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
+  let EXEC = P521_DMUL_FB_EXEC in
   let nq = if zcase then `0` else `n MOD n_521` in
   let jx,jy,jz =
     if zcase then `gx:num`,`gy:num`,`1`
@@ -12515,7 +14577,7 @@ let P521_DMUL_MAIN_BRANCH_TAC zcase =
     check (fun th -> is_forall(concl th) && free_in `atv:num` (concl th))) THEN
   P521_DMUL_LOCAL_SIM_TAC (EXEC,P521_DMUL_MAINLOOP_CORRECT)
    [rtm; nq; `m MOD n_521`;
-    `num_of_bytelist p521_jscalarmuldouble_VARIABLE_TIME_table_data`;
+    `num_of_bytelist p521_jscalarmuldouble_VARIABLE_TIME_fb_table_data`;
     `tables:num`; `pc:num`; `stackpointer:int64`] 172 THEN
   P521_DMUL_OUTPUT_TAC 172 THEN
   (if zcase then
@@ -12532,7 +14594,7 @@ let P521_DMUL_MAIN_BRANCH_TAC zcase =
 (* The main correctness theorem.                                             *)
 (* ------------------------------------------------------------------------- *)
 
-let P521_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT = time prove
+let P521_DMUL_FB_CORRECT = time prove
  (`!res scalar point bscalar n xyz m tables pc stackpointer.
      riprel32_within_bounds tables (pc + 0x21) /\
      ALL (nonoverlapping (stackpointer,6344))
@@ -12541,10 +14603,10 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT = time prove
      nonoverlapping (res,216) (word pc,0x9108)
      ==> ensures x86
           (\s. bytes_loaded s (word pc)
-                 (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                 (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                read RIP s = word(pc + 0x11) /\
                bytes_loaded s (word tables)
-                 p521_jscalarmuldouble_VARIABLE_TIME_table_data /\
+                 p521_jscalarmuldouble_VARIABLE_TIME_fb_table_data /\
                read RSP s = word_add stackpointer (word 760) /\
                C_ARGUMENTS [res; scalar; point; bscalar] s /\
                bignum_from_memory (scalar,9) s = n /\
@@ -12598,13 +14660,13 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT = time prove
 
   (*** The reduction of the scalars modulo n_521 ***)
 
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--4) THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC (1--4) THEN
   FIRST_X_ASSUM(MP_TAC o
     check (can (term_match [] `read RBX s4 = a`) o concl)) THEN
   IMP_REWRITE_TAC[RIP_REL_ADDR_FOLD] THEN ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (5--6) THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC (5--6) THEN
   LOCAL_MOD_N521_TAC 7 THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (8--10) THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC (8--10) THEN
   LOCAL_MOD_N521_TAC 11 THEN
   RULE_ASSUM_TAC(REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES]) THEN
   BIGNUM_LDIGITIZE_TAC "nq_"
@@ -12614,7 +14676,7 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT = time prove
 
   (*** The test of the z coordinate ***)
 
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (12--20) THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC (12--20) THEN
   FIRST_X_ASSUM(MP_TAC o
     check (can (term_match [] `read ZF s20 <=> a`) o concl)) THEN
   REWRITE_TAC[P521_DMUL_OR9_EQ_0; ASSUME
@@ -12630,24 +14692,24 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT = time prove
 (* Correctness of the standard ABI version.                                  *)
 (* ------------------------------------------------------------------------- *)
 
-let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT =
+let P521_DMUL_FB_STANDARD_CORRECT =
  time prove
  (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
     riprel32_within_bounds tables (pc + 0x21) /\
     ALL (nonoverlapping (word_sub stackpointer (word 6392),6392))
         [(word pc,
-          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables));
          (word tables,4608); (scalar,72); (point,216); (bscalar,72)] /\
     ALL (nonoverlapping (res,216))
         [(word pc,
-          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables));
          (word_sub stackpointer (word 6392),6400)]
     ==> ensures x86
          (\s. bytes_loaded s (word pc)
-                (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
               read RIP s = word pc /\
               bytes_loaded s (word tables)
-                p521_jscalarmuldouble_VARIABLE_TIME_table_data /\
+                p521_jscalarmuldouble_VARIABLE_TIME_fb_table_data /\
               read RSP s = stackpointer /\
               read (memory :> bytes64 stackpointer) s = returnaddress /\
               C_ARGUMENTS [res; scalar; point; bscalar] s /\
@@ -12666,257 +14728,12 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT =
                      memory :>
                      bytes(word_sub stackpointer (word 6392),6392)])`,
   REWRITE_TAC[P521_DMUL_BYTES_LOADED_DATA;
-              fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
-  X86_ADD_RETURN_STACK_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC
+              fst P521_DMUL_FB_EXEC] THEN
+  X86_ADD_RETURN_STACK_TAC P521_DMUL_FB_EXEC
    (REWRITE_RULE[P521_DMUL_BYTES_LOADED_DATA;
-                 fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
-    P521_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT)
+                 fst P521_DMUL_FB_EXEC]
+    P521_DMUL_FB_CORRECT)
    `[RBX; RBP; R12; R13; R14; R15]` 6392);;
-
-(* Bridge equation relating the IBT mc to the trimmed mc, for ADD_IBT_RULE
-   on these relocatable (pc- and table-parametrized) mcs. *)
-
-let P521_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE = prove
- (`!pc tables.
-     p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables =
-     APPEND [word 0xf3:byte; word 0x0f; word 0x1e; word 0xfa]
-            (p521_jscalarmuldouble_VARIABLE_TIME_tmc (pc + 4) tables)`,
-  REPEAT GEN_TAC THEN
-  REWRITE_TAC[p521_jscalarmuldouble_VARIABLE_TIME_mc;
-              p521_jscalarmuldouble_VARIABLE_TIME_tmc; APPEND] THEN
-  REWRITE_TAC[GSYM INT_OF_NUM_ADD] THEN
-  REWRITE_TAC[INT_ARITH `(&pc + &4) + &33:int = &pc + &37`]);;
-
-let LENGTH_P521_JSCALARMULDOUBLE_VARIABLE_TIME_MC = prove
- (`!pc tables.
-     LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables) = 0x910c`,
-  REWRITE_TAC[P521_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE;
-              LENGTH_APPEND; LENGTH;
-              fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
-  ARITH_TAC);;
-
-let P521_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_CORRECT = time prove
- (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
-    riprel32_within_bounds tables (pc + 0x25) /\
-    ALL (nonoverlapping (word_sub stackpointer (word 6392),6392))
-        [(word pc,
-          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables));
-         (word tables,4608); (scalar,72); (point,216); (bscalar,72)] /\
-    ALL (nonoverlapping (res,216))
-        [(word pc,
-          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables));
-         (word_sub stackpointer (word 6392),6400)]
-    ==> ensures x86
-         (\s. bytes_loaded s (word pc)
-                (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables) /\
-              read RIP s = word pc /\
-              bytes_loaded s (word tables)
-                p521_jscalarmuldouble_VARIABLE_TIME_table_data /\
-              read RSP s = stackpointer /\
-              read (memory :> bytes64 stackpointer) s = returnaddress /\
-              C_ARGUMENTS [res; scalar; point; bscalar] s /\
-              bignum_from_memory (scalar,9) s = n /\
-              bignum_triple_from_memory (point,9) s = xyz /\
-              bignum_from_memory (bscalar,9) s = m)
-         (\s. read RIP s = returnaddress /\
-              read RSP s = word_add stackpointer (word 8) /\
-              !P. P IN group_carrier p521_group /\ represents_p521 P xyz
-                  ==> represents_p521
-                       (group_mul p521_group (group_pow p521_group P n)
-                                             (group_pow p521_group G_521 m))
-                       (bignum_triple_from_memory(res,9) s))
-         (MAYCHANGE [RSP] ,, MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
-          MAYCHANGE [memory :> bytes(res,216);
-                     memory :>
-                     bytes(word_sub stackpointer (word 6392),6392)])`,
-  REWRITE_TAC[LENGTH_P521_JSCALARMULDOUBLE_VARIABLE_TIME_MC] THEN
-  MATCH_ACCEPT_TAC(ADD_IBT_RULE
-    ~bridge:(Some P521_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE)
-    (REWRITE_RULE[fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
-      P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT)));;
-
-(* ------------------------------------------------------------------------- *)
-(* Correctness of Windows ABI version.                                       *)
-(* ------------------------------------------------------------------------- *)
-
-(* The Windows entry prepends an ABI dispatcher to the standard ABI body:
-   it saves rdi and rsi, moves the arguments and calls the standard code
-   (which uses no SIMD registers). *)
-
-let p521_jscalarmuldouble_VARIABLE_TIME_windows_mc,_ =
-  define_assert_relocs_from_elf
-    "p521_jscalarmuldouble_VARIABLE_TIME_windows_mc"
-    "x86/p521/p521_jscalarmuldouble_VARIABLE_TIME.obj"
-    (fun b ADDR -> p521_jscalarmuldouble_VARIABLE_TIME_body
-       [0xf3; 0x0f; 0x1e; 0xfa;  (* ENDBR64 *)
-        0x57;                    (* PUSH (% rdi) *)
-        0x56;                    (* PUSH (% rsi) *)
-        0x48; 0x89; 0xcf;        (* MOV (% rdi) (% rcx) *)
-        0x48; 0x89; 0xd6;        (* MOV (% rsi) (% rdx) *)
-        0x4c; 0x89; 0xc2;        (* MOV (% rdx) (% r8) *)
-        0x4c; 0x89; 0xc9;        (* MOV (% rcx) (% r9) *)
-        0xe8; 0x03; 0x00; 0x00; 0x00;
-                                 (* CALL (Imm32 (word 3)) *)
-        0x5e;                    (* POP (% rsi) *)
-        0x5f;                    (* POP (% rdi) *)
-        0xc3]                    (* RET *)
-       b ADDR);;
-
-let p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc =
-  define_trimmed "p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc"
-                 p521_jscalarmuldouble_VARIABLE_TIME_windows_mc;;
-
-let WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC =
-  X86_MK_EXEC_RULE p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc;;
-
-let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_CORRECT =
- time prove
- (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
-    riprel32_within_bounds tables (pc + 0x37) /\
-    ALL (nonoverlapping (word_sub stackpointer (word 6416),6416))
-        [(word pc,
-          LENGTH
-           (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc pc tables));
-         (word tables,4608); (scalar,72); (point,216); (bscalar,72)] /\
-    ALL (nonoverlapping (res,216))
-        [(word pc,
-          LENGTH
-           (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc pc tables));
-         (word_sub stackpointer (word 6416),6424)]
-    ==> ensures x86
-         (\s. bytes_loaded s (word pc)
-                (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc
-                   pc tables) /\
-              read RIP s = word pc /\
-              bytes_loaded s (word tables)
-                p521_jscalarmuldouble_VARIABLE_TIME_table_data /\
-              read RSP s = stackpointer /\
-              read (memory :> bytes64 stackpointer) s = returnaddress /\
-              WINDOWS_C_ARGUMENTS [res; scalar; point; bscalar] s /\
-              bignum_from_memory (scalar,9) s = n /\
-              bignum_triple_from_memory (point,9) s = xyz /\
-              bignum_from_memory (bscalar,9) s = m)
-         (\s. read RIP s = returnaddress /\
-              read RSP s = word_add stackpointer (word 8) /\
-              !P. P IN group_carrier p521_group /\ represents_p521 P xyz
-                  ==> represents_p521
-                       (group_mul p521_group (group_pow p521_group P n)
-                                             (group_pow p521_group G_521 m))
-                       (bignum_triple_from_memory(res,9) s))
-         (MAYCHANGE [RSP] ,,
-          WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
-          MAYCHANGE [memory :> bytes(res,216);
-                     memory :>
-                     bytes(word_sub stackpointer (word 6416),6416)])`,
-  let baseth =
-    X86_SIMD_SHARPEN_RULE
-     (REWRITE_RULE[P521_DMUL_BYTES_LOADED_DATA]
-       P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT)
-     (REWRITE_TAC[fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
-      X86_ADD_RETURN_STACK_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC
-       (REWRITE_RULE[P521_DMUL_BYTES_LOADED_DATA;
-                     fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
-        P521_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT)
-       `[RBX; RBP; R12; R13; R14; R15]` 6392) in
-  let subth =
-    CONV_RULE(ONCE_DEPTH_CONV NUM_MULT_CONV)
-     (REWRITE_RULE[bignum_triple_from_memory] baseth) in
-  REWRITE_TAC[P521_DMUL_BYTES_LOADED_DATA;
-              fst WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
-  REPLICATE_TAC 9 GEN_TAC THEN WORD_FORALL_OFFSET_TAC 6416 THEN
-  REWRITE_TAC[ALL; WINDOWS_C_ARGUMENTS; SOME_FLAGS;
-              WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
-  REWRITE_TAC[NONOVERLAPPING_CLAUSES] THEN REPEAT STRIP_TAC THEN
-  ENSURES_PRESERVED_TAC "rsi_init" `RSI` THEN
-  ENSURES_PRESERVED_TAC "rdi_init" `RDI` THEN
-  REWRITE_TAC[bignum_triple_from_memory; WORD_RULE
-    `word(8 * 9) = word 72 /\ word(16 * 9) = word 144`] THEN
-  REWRITE_TAC(!simulation_precanon_thms) THEN ENSURES_INIT_TAC "s0" THEN
-  UNDISCH_THEN `read RSP s0 = word_add stackpointer (word 6416)`
-   (fun th -> SUBST_ALL_TAC th THEN ASSUME_TAC th) THEN
-  RULE_ASSUM_TAC
-   (CONV_RULE(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)) THEN
-  X86_STEPS_TAC WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--7) THEN
-  X86_SUBROUTINE_SIM_TAC
-   (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc,
-    WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
-    0x16,p521_jscalarmuldouble_VARIABLE_TIME_tmc,subth)
-   [`read RDI s`; `read RSI s`; `read RDX s`; `read RCX s`;
-    `read(memory :> bytes(read RSI s,8 * 9)) s`;
-    `read(memory :> bytes(read RDX s,8 * 9)) s,
-     read(memory :> bytes(word_add (read RDX s) (word 72),8 * 9)) s,
-     read(memory :> bytes(word_add (read RDX s) (word 144),8 * 9)) s`;
-    `read(memory :> bytes(read RCX s,8 * 9)) s`;
-    `tables:num`; `pc + 0x16`; `read RSP s`;
-    `read (memory :> bytes64 (read RSP s)) s`] 8 THEN
-  X86_STEPS_TAC WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (9--11) THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[]);;
-
-let P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE = prove
- (`!pc tables.
-     p521_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables =
-     APPEND [word 0xf3:byte; word 0x0f; word 0x1e; word 0xfa]
-            (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc (pc + 4)
-               tables)`,
-  REPEAT GEN_TAC THEN
-  REWRITE_TAC[p521_jscalarmuldouble_VARIABLE_TIME_windows_mc;
-              p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc; APPEND] THEN
-  REWRITE_TAC[GSYM INT_OF_NUM_ADD] THEN
-  REWRITE_TAC[INT_ARITH `(&pc + &4) + &55:int = &pc + &59`]);;
-
-let LENGTH_P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC = prove
- (`!pc tables.
-     LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables) =
-     0x9122`,
-  REWRITE_TAC[P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE;
-              LENGTH_APPEND; LENGTH;
-              fst WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
-  ARITH_TAC);;
-
-let P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_SUBROUTINE_CORRECT =
- time prove
- (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
-    riprel32_within_bounds tables (pc + 0x3b) /\
-    ALL (nonoverlapping (word_sub stackpointer (word 6416),6416))
-        [(word pc,
-          LENGTH
-           (p521_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables));
-         (word tables,4608); (scalar,72); (point,216); (bscalar,72)] /\
-    ALL (nonoverlapping (res,216))
-        [(word pc,
-          LENGTH
-           (p521_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables));
-         (word_sub stackpointer (word 6416),6424)]
-    ==> ensures x86
-         (\s. bytes_loaded s (word pc)
-                (p521_jscalarmuldouble_VARIABLE_TIME_windows_mc
-                   pc tables) /\
-              read RIP s = word pc /\
-              bytes_loaded s (word tables)
-                p521_jscalarmuldouble_VARIABLE_TIME_table_data /\
-              read RSP s = stackpointer /\
-              read (memory :> bytes64 stackpointer) s = returnaddress /\
-              WINDOWS_C_ARGUMENTS [res; scalar; point; bscalar] s /\
-              bignum_from_memory (scalar,9) s = n /\
-              bignum_triple_from_memory (point,9) s = xyz /\
-              bignum_from_memory (bscalar,9) s = m)
-         (\s. read RIP s = returnaddress /\
-              read RSP s = word_add stackpointer (word 8) /\
-              !P. P IN group_carrier p521_group /\ represents_p521 P xyz
-                  ==> represents_p521
-                       (group_mul p521_group (group_pow p521_group P n)
-                                             (group_pow p521_group G_521 m))
-                       (bignum_triple_from_memory(res,9) s))
-         (MAYCHANGE [RSP] ,,
-          WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
-          MAYCHANGE [memory :> bytes(res,216);
-                     memory :>
-                     bytes(word_sub stackpointer (word 6416),6416)])`,
-  REWRITE_TAC[LENGTH_P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC] THEN
-  MATCH_ACCEPT_TAC(ADD_IBT_RULE
-    ~bridge:(Some P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE)
-    (REWRITE_RULE[fst WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
-      P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_CORRECT)));;
 
 (* ========================================================================= *)
 (* Memory safety. The function is not constant-time, so as for the           *)
@@ -12968,15 +14785,15 @@ let P521_DMCJ_MS_CALLS =
 let P521_DMUL_LOCAL_JADD_MEMSAFE = time prove
  (`!e p3 p1 p2 pc stackpointer returnaddress.
         ALL (nonoverlapping (word_sub stackpointer (word 752),752))
-        [word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_routines_mc;
+        [word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc;
          p1,216; p2,216] /\
         ALL (nonoverlapping (p3,216))
-        [word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_routines_mc;
+        [word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc;
          word_sub stackpointer (word 752),760]
         ==> ensures x86
             (\s.
                  bytes_loaded s (word pc)
-                   p521_jscalarmuldouble_VARIABLE_TIME_routines_mc /\
+                   p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc /\
                  read RIP s = word pc /\
                  read RSP s = stackpointer /\
                  read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -13003,15 +14820,15 @@ let P521_DMUL_LOCAL_JADD_MEMSAFE = time prove
 let P521_DMUL_LOCAL_JMIXADD_MEMSAFE = time prove
  (`!e p3 p1 p2 pc stackpointer returnaddress.
         ALL (nonoverlapping (word_sub stackpointer (word 664),664))
-        [word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_routines_mc;
+        [word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc;
          p1,216; p2,144] /\
         ALL (nonoverlapping (p3,216))
-        [word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_routines_mc;
+        [word pc,LENGTH p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc;
          word_sub stackpointer (word 664),672]
         ==> ensures x86
             (\s.
                  bytes_loaded s (word pc)
-                   p521_jscalarmuldouble_VARIABLE_TIME_routines_mc /\
+                   p521_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc /\
                  read RIP s = word(pc + 0x4af0) /\
                  read RSP s = stackpointer /\
                  read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -13042,42 +14859,42 @@ let P521_DMUL_LOCAL_JMIXADD_MEMSAFE = time prove
 
 let LOCAL_JADD_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P521_DMUL_FB_EXEC,
     0x1174,p521_dmcj_r.p521_dmc_mc,P521_DMUL_LOCAL_JADD_MEMSAFE)
   [`read events s`; `read RDI s`; `read RSI s`; `read RDX s`;
    `pc + 0x1174`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 let LOCAL_JDOUBLE_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P521_DMUL_FB_EXEC,
     0x1f7d,p521_jdouble_tmc,P521_DMUL_JDOUBLE_MS)
   [`read events s`; `read RDI s`; `read RSI s`;
    `pc + 0x1f7d`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 let LOCAL_JMIXADD_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P521_DMUL_FB_EXEC,
     0x1174,p521_dmcj_r.p521_dmc_mc,P521_DMUL_LOCAL_JMIXADD_MEMSAFE)
   [`read events s`; `read RDI s`; `read RSI s`; `read RDX s`;
    `pc + 0x1174`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 let LOCAL_INV_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P521_DMUL_FB_EXEC,
     0x67f4,bignum_inv_p521_tmc,P521_DMUL_INV_MS)
   [`read events s`; `read RDI s`; `read RSI s`;
    `pc + 0x67f4`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 let LOCAL_MOD_N521_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P521_DMUL_FB_EXEC,
     0x845e,bignum_mod_n521_9_tmc,P521_DMUL_MOD_N521_MS)
   [`read events s`; `read RDI s`; `read RSI s`;
    `pc + 0x845e`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 let LOCAL_MUL_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P521_DMUL_FB_EXEC,
     0x8582,bignum_mul_p521_tmc,P521_DMUL_MUL_MS)
   [`read events s`; `read RDI s`; `read RSI s`; `read RDX s`;
    `pc + 0x8582`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
@@ -13112,7 +14929,7 @@ let P521_DMUL_LOCAL_ADDCHK_MEMSAFE = prove
                        (word_add tab (word(144 * idx)),144)
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                    (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                   read RIP s = word(pc + 0xd2f) /\
                   read RSP s = word_add stackpointer (word 752) /\
                   read (memory :>
@@ -13131,12 +14948,12 @@ let P521_DMUL_LOCAL_ADDCHK_MEMSAFE = prove
                          R8; R9; R10; R11] ,,
               MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
               MAYCHANGE [memory :> bytes(stackpointer,1480)])`,
-  P521_DMC_ADDCHK_MEMSAFE_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC 752
+  P521_DMC_ADDCHK_MEMSAFE_TAC P521_DMUL_FB_EXEC 752
    (LOCAL_JMIXADD_MS_TAC,LOCAL_MUL_MS_TAC,LOCAL_JDOUBLE_MS_TAC));;
 
 let LOCAL_ADDCHK_MS_TAC dtm idxtm =
   P521_DMUL_LOCAL_MS_SIM_TAC
-   (P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,P521_DMUL_LOCAL_ADDCHK_MEMSAFE)
+   (P521_DMUL_FB_EXEC,P521_DMUL_LOCAL_ADDCHK_MEMSAFE)
    [`read RDI s`; dtm; idxtm; `pc:num`; `tables:num`; `stackpointer:int64`;
     `read (memory :> bytes64(read RSP s)) s`; `read events s`];;
 
@@ -13145,7 +14962,7 @@ let LOCAL_ADDCHK_MS_TAC dtm idxtm =
 (* ------------------------------------------------------------------------- *)
 
 let P521_DMUL_PTABLE_MS_SIM_TAC =
-  let EXEC = P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
+  let EXEC = P521_DMUL_FB_EXEC in
   X86_STEPS_TAC EXEC (1--3) THEN LOCAL_JDOUBLE_MS_TAC 4 THEN
   EVERY (map (fun k ->
     X86_STEPS_TAC EXEC ((5*k)--(5*k+3)) THEN LOCAL_JADD_MS_TAC (5*k+4))
@@ -13163,7 +14980,7 @@ let P521_DMUL_PTABLE_MEMSAFE = time prove
      nonoverlapping (stackpointer,6344) (word pc,0x9108)
      ==> ensures x86
           (\s. bytes_loaded s (word pc)
-                 (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                 (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                read RIP s = word(pc + 0x354) /\
                read RSP s = word_add stackpointer (word 760) /\
                read events s = e)
@@ -13185,7 +15002,7 @@ let P521_DMUL_PTABLE_MEMSAFE = time prove
 (* ------------------------------------------------------------------------- *)
 
 let P521_DMUL_MS_GPART_TAC n =
-  let EXEC = P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
+  let EXEC = P521_DMUL_FB_EXEC in
   P521_DMUL_DIGIT_LOAD_TAC `7` `m:num`
     `word_add stackpointer (word 5818):int64` n THEN
   ASM_CASES_TAC `p521_wnaf_digit 7 m i = &0` THENL
@@ -13208,7 +15025,7 @@ let P521_DMUL_MS_QPART_TAC =
   SUBGOAL_THEN `idx1 < 32` ASSUME_TAC THENL
    [UNDISCH_TAC `idx1 < 8` THEN ARITH_TAC; ALL_TAC] THEN
   P521_DMUL_DIGIT_EXTEND_TAC `5` `nq:num` 7 THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (10--11) THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC (10--11) THEN
   LOCAL_ADDCHK_MS_TAC `p521_wnaf_digit 5 nq i` `idx1:num` 12;;
 
 let p521_dmul_ms_loopinv = `\i s.
@@ -13232,7 +15049,7 @@ let P521_DMUL_MAINLOOP_MEMSAFE = time prove
      nonoverlapping (stackpointer,6344) (word tables,4608)
      ==> ensures x86
           (\s. bytes_loaded s (word pc)
-                 (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                 (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                read RIP s = word(pc + 0xb08) /\
                read RSP s = word_add stackpointer (word 760) /\
                read RBX s = word tables /\
@@ -13272,7 +15089,7 @@ let P521_DMUL_MAINLOOP_MEMSAFE = time prove
      `word_sub (word (i + 1)) (word 1):int64 = word i`] THEN
     VAL_INT64_TAC `i:num` THEN
     ENSURES_INIT_TAC "s0" THEN P521_DMUL_STRIP_EVENTS_TAC THEN
-    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
+    X86_STEPS_TAC P521_DMUL_FB_EXEC (1--3) THEN
     LOCAL_JDOUBLE_MS_TAC 4 THEN
     P521_DMUL_DIGIT_LOAD_TAC `5` `nq:num`
       `word_add stackpointer (word 5296):int64` 4 THEN
@@ -13285,14 +15102,14 @@ let P521_DMUL_MAINLOOP_MEMSAFE = time prove
 
     X_GEN_TAC `i:num` THEN STRIP_TAC THEN
     ENSURES_INIT_TAC "s0" THEN P521_DMUL_STRIP_EVENTS_TAC THEN
-    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
+    X86_STEPS_TAC P521_DMUL_FB_EXEC [1] THEN
     ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
     P521_DMUL_MEMSAFE_CONJ_TAC;
 
     (*** Exit ***)
 
     ENSURES_INIT_TAC "s0" THEN P521_DMUL_STRIP_EVENTS_TAC THEN
-    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
+    X86_STEPS_TAC P521_DMUL_FB_EXEC [1] THEN
     ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
     P521_DMUL_MEMSAFE_CONJ_TAC]);;
 
@@ -13306,7 +15123,7 @@ let LOCAL_MOD_N521_MS_SIM_TAC n =
 let LOCAL_RECODE_MS_TAC wtm ktm =
   let th =
     REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] P521_DMUL_LOCAL_RECODE_MEMSAFE in
-  P521_DMUL_LOCAL_MS_SIM_TAC (P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,th)
+  P521_DMUL_LOCAL_MS_SIM_TAC (P521_DMUL_FB_EXEC,th)
    [`read RDI s`; `read RSI s`; wtm; ktm; `pc:num`; `tables:num`;
     `read RSP s`; `read (memory :> bytes64(read RSP s)) s`;
     `read events s`];;
@@ -13315,7 +15132,7 @@ let LOCAL_RECODE_MS_TAC wtm ktm =
    are abbreviated as kq and kg when they are recoded. *)
 
 let P521_DMUL_MS_MAIN_BRANCH_TAC zcase =
-  let EXEC = P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
+  let EXEC = P521_DMUL_FB_EXEC in
   (if zcase then
      FIRST_X_ASSUM(ASSUME_TAC o
        REWRITE_RULE[MATCH_MP P521_DMUL_OR9_ZERO
@@ -13343,7 +15160,7 @@ let P521_DMUL_MS_MAIN_BRANCH_TAC zcase =
   X86_STEPS_TAC EXEC (173--226) THEN
   P521_DMUL_MS_FINAL_TAC;;
 
-let P521_JSCALARMULDOUBLE_VARIABLE_TIME_MEMSAFE = time prove
+let P521_DMUL_FB_MEMSAFE = time prove
  (`!e res scalar point bscalar tables pc stackpointer.
      riprel32_within_bounds tables (pc + 0x21) /\
      ALL (nonoverlapping (stackpointer,6344))
@@ -13352,10 +15169,10 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_MEMSAFE = time prove
      nonoverlapping (res,216) (word pc,0x9108)
      ==> ensures x86
           (\s. bytes_loaded s (word pc)
-                 (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                 (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                read RIP s = word(pc + 0x11) /\
                bytes_loaded s (word tables)
-                 p521_jscalarmuldouble_VARIABLE_TIME_table_data /\
+                 p521_jscalarmuldouble_VARIABLE_TIME_fb_table_data /\
                read RSP s = word_add stackpointer (word 760) /\
                C_ARGUMENTS [res; scalar; point; bscalar] s /\
                read events s = e)
@@ -13384,15 +15201,15 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_MEMSAFE = time prove
   ENSURES_INIT_TAC "s0" THEN
   BIGNUM_LDIGITIZE_TAC "z_"
    `read (memory :> bytes(word_add point (word 144),8 * 9)) s0` THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--4) THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC (1--4) THEN
   FIRST_X_ASSUM(MP_TAC o
     check (can (term_match [] `read RBX s4 = a`) o concl)) THEN
   IMP_REWRITE_TAC[RIP_REL_ADDR_FOLD] THEN ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (5--6) THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC (5--6) THEN
   LOCAL_MOD_N521_MS_SIM_TAC 7 THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (8--10) THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC (8--10) THEN
   LOCAL_MOD_N521_MS_SIM_TAC 11 THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (12--20) THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC (12--20) THEN
   FIRST_X_ASSUM(MP_TAC o
     check (can (term_match [] `read ZF s20 <=> a`) o concl)) THEN
   REWRITE_TAC[P521_DMUL_OR9_EQ_0; ASSUME
@@ -13424,7 +15241,7 @@ let P521_DMUL_CALLEE_SAVED_TAC =
 
 let P521_DMUL_NOIBT_SAFE_TAC =
   REWRITE_TAC[P521_DMUL_BYTES_LOADED_DATA;
-              fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
+              fst P521_DMUL_FB_EXEC] THEN
   REWRITE_TAC[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
   MAP_EVERY X_GEN_TAC
    [`e:(uarch_event)list`; `res:int64`; `scalar:int64`; `point:int64`;
@@ -13436,10 +15253,10 @@ let P521_DMUL_NOIBT_SAFE_TAC =
   DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
   P521_DMUL_CALLEE_SAVED_TAC THEN
   REWRITE_TAC(!simulation_precanon_thms) THEN ENSURES_INIT_TAC "s0" THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--7) THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC (1--7) THEN
   P521_DMUL_SPEC_EVENTS_TAC 7
    (REWRITE_RULE[P521_DMUL_BYTES_LOADED_DATA]
-      P521_JSCALARMULDOUBLE_VARIABLE_TIME_MEMSAFE)
+      P521_DMUL_FB_MEMSAFE)
    [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`;
     `tables:num`; `pc:num`; `stackpointer:int64`] THEN
   REWRITE_TAC[NONOVERLAPPING_CLAUSES; ALLPAIRS; ALL; C_ARGUMENTS] THEN
@@ -13450,29 +15267,29 @@ let P521_DMUL_NOIBT_SAFE_TAC =
     ALL_TAC]) THEN
   CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)) THEN
   ASM_REWRITE_TAC[] THEN
-  X86_BIGSTEP_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC "s8" THEN
+  X86_BIGSTEP_TAC P521_DMUL_FB_EXEC "s8" THEN
   REWRITE_TAC(!simulation_precanon_thms) THEN
-  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (9--16) THEN
+  X86_STEPS_TAC P521_DMUL_FB_EXEC (9--16) THEN
   ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
   P521_DMUL_DISCHARGE_MEMSAFE_TAC;;
 
-let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_SAFE = time prove
+let P521_DMUL_FB_STANDARD_SAFE = time prove
  (`forall e res scalar point bscalar tables pc stackpointer returnaddress.
     riprel32_within_bounds tables (pc + 0x21) /\
     ALL (nonoverlapping (word_sub stackpointer (word 6392),6392))
         [(word pc,
-          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables));
          (word tables,4608); (scalar,72); (point,216); (bscalar,72)] /\
     ALL (nonoverlapping (res,216))
         [(word pc,
-          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables));
          (word_sub stackpointer (word 6392),6400)]
     ==> ensures x86
          (\s. bytes_loaded s (word pc)
-                (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                (p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
               read RIP s = word pc /\
               bytes_loaded s (word tables)
-                p521_jscalarmuldouble_VARIABLE_TIME_table_data /\
+                p521_jscalarmuldouble_VARIABLE_TIME_fb_table_data /\
               read RSP s = stackpointer /\
               read (memory :> bytes64 stackpointer) s = returnaddress /\
               C_ARGUMENTS [res; scalar; point; bscalar] s /\
@@ -13491,17 +15308,3947 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_SAFE = time prove
                      bytes(word_sub stackpointer (word 6392),6392)])`,
   P521_DMUL_NOIBT_SAFE_TAC);;
 
-let P521_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_SAFE = time prove
- (`forall e res scalar point bscalar tables pc stackpointer returnaddress.
-    riprel32_within_bounds tables (pc + 0x25) /\
-    ALL (nonoverlapping (word_sub stackpointer (word 6392),6392))
+(* ------------------------------------------------------------------------- *)
+(* The data of the local routines from the generator of the code: the frame  *)
+(* offsets of this code and, for j2s, the hints of the method of             *)
+(* x86/proofs/utils/p521_radix58.ml (its let-chain v5d_chain_j2s is in       *)
+(* x86/proofs/utils/p521_jscalarmuldouble_chain.ml).                         *)
+(* ------------------------------------------------------------------------- *)
+
+let v5d_off_args = 8576;;
+let v5d_off_pos = 8608;;
+let v5d_off_gsave = 8624;;
+let v5d_off_gptr = 8632;;
+let v5d_off_fptr = 8640;;
+let v5d_off_f3 = 8664;;
+let v5d_off_f3n = 8736;;
+let v5d_off_satz = 8808;;
+let v5d_off_dg = 8896;;
+let v5d_off_frame = 11008;;
+let v5d_off_kr = 576;;
+let v5d_off_nkr = 648;;
+let v5d_off_npr = 720;;
+let v5d_off_mr = 1080;;
+let v5d_off_nmr = 1152;;
+let v5d_off_mpr = 1224;;
+let v5d_off_satp = 864;;
+
+let v5d_hints_j2s = [
+  "CALL", 2, [], [], "ksqr s_1_0 Zst_0";
+  "CALL", 7, [], [], "kmul m_2_k_0 x2_0 s_1_0";
+  "CALL", 12, [], [], "lsub m_2_0 m_2_k_0 JX_0";
+  "CALL", 17, [], [], "kmul m_3_0 y2_0 Zst_0";
+  "CALL", 22, [], [], "kmul m_4_k_0 m_3_0 s_1_0";
+  "CALL", 27, [], [], "lsub m_4_0 m_4_k_0 Yst_0";
+  "CALL", 31, [], [], "ksqr s_5_0 m_2_0";
+  "CALL", 36, [], [], "kmul m_6_0 m_2_0 s_5_0";
+  "CALL", 41, [], [], "kmul m_7_0 JX_0 s_5_0";
+  "CALL", 45, [], [], "ksqr s_8_k_0 m_4_0";
+  "LINN0", 92, [`R8`; `R9`; `R10`; `R11`; `R12`; `R13`; `RAX`; `RCX`; `RDI`], [], "s_8_0";
+  "LINN", 138, [`RBP`], [576], "s_8_0";
+  "CALL", 141, [], [], "lsub l_9_0 m_7_0 s_8_0";
+  "CALL", 146, [], [], "kmul m_10_0 Yst_0 m_6_0";
+  "CALL", 151, [], [], "kmul Y_k_0 m_4_0 l_9_0";
+  "CALL", 156, [], [], "lsub Y_0 Y_k_0 m_10_0";
+  "CALL", 161, [], [], "kmul Z_0 m_2_0 Zst_0";
+  "CALL", 166, [], [], "ladd l_11_0 l_9_0 m_6_0";
+  "CALL", 171, [], [], "kmul m_12_0 l_9_0 l_11_0";
+  "CALL", 176, [], [], "ladd l_13_0 m_4_0 Y_0";
+  "CALL", 180, [], [], "ksqr k_0 Y_0";
+  "CALL", 184, [], [], "ksqr s_14_k_0 l_13_0";
+  "LINN0", 258, [`R8`; `R9`; `R10`; `R11`; `R12`; `R13`; `RAX`; `RCX`; `RDI`], [], "s_14_0";
+  "LINN", 304, [`RBP`], [792], "s_14_0";
+  "HALF", 367, [`RBP`; `RBP`], [0; 792], "nu_0";
+  "CALL", 369, [], [], "ksqr m_0 nu_0";
+  "CALL", 374, [], [], "kmul Un_k_0 s_8_0 k_0";
+  "LINN0", 412, [`R8`; `R9`; `R10`; `R11`; `R12`; `R13`; `RAX`; `RCX`; `RDI`], [], "Un_0";
+  "LINN", 458, [`RBP`], [144], "Un_0";
+  "COPY", 476, [`RBP`], [360], "Z_1"
+];;
+let v5d_nsteps_j2s = 477;;
+
+let v5d_kernels_j2s = [
+];;
+
+let v5d_insts_j2s = [
+  "ksqr", "s_1_0", `(v_Zst_0 pow 2):int`, "w_s_1_0";
+  "kmul", "m_2_k_0", `(v_x2_0 * v_s_1_0):int`, "";
+  "lsub", "m_2_0", `(v_m_2_k_0 - v_JX_0):int`, "w_m_2_0";
+  "kmul", "m_3_0", `(v_y2_0 * v_Zst_0):int`, "w_m_3_0";
+  "kmul", "m_4_k_0", `(v_m_3_0 * v_s_1_0):int`, "";
+  "lsub", "m_4_0", `(v_m_4_k_0 - v_Yst_0):int`, "w_m_4_0";
+  "ksqr", "s_5_0", `(v_m_2_0 pow 2):int`, "w_s_5_0";
+  "kmul", "m_6_0", `(v_m_2_0 * v_s_5_0):int`, "w_m_6_0";
+  "kmul", "m_7_0", `(v_JX_0 * v_s_5_0):int`, "w_m_7_0";
+  "ksqr", "s_8_k_0", `(v_m_4_0 pow 2):int`, "";
+  "linn", "s_8_0", `(v_s_8_k_0 - v_m_6_0 - &2 * v_m_7_0):int`, "w_s_8_0";
+  "lsub", "l_9_0", `(v_m_7_0 - v_s_8_0):int`, "w_l_9_0";
+  "kmul", "m_10_0", `(v_Yst_0 * v_m_6_0):int`, "w_m_10_0";
+  "kmul", "Y_k_0", `(v_m_4_0 * v_l_9_0):int`, "";
+  "lsub", "Y_0", `(v_Y_k_0 - v_m_10_0):int`, "w_Y_0";
+  "kmul", "Z_0", `(v_m_2_0 * v_Zst_0):int`, "w_Z_0";
+  "ladd", "l_11_0", `(v_l_9_0 + v_m_6_0):int`, "w_l_11_0";
+  "kmul", "m_12_0", `(v_l_9_0 * v_l_11_0):int`, "w_m_12_0";
+  "ladd", "l_13_0", `(v_m_4_0 + v_Y_0):int`, "w_l_13_0";
+  "ksqr", "k_0", `(v_Y_0 pow 2):int`, "w_k_0";
+  "ksqr", "s_14_k_0", `(v_l_13_0 pow 2):int`, "";
+  "linn", "s_14_0", `(v_s_14_k_0 - v_s_8_0 - v_m_6_0 - &2 * v_m_7_0 - v_k_0 - v_m_12_0):int`, "w_s_14_0";
+  "half", "nu_0", `(v_s_14_0):int`, "w_nu_0";
+  "ksqr", "m_0", `(v_nu_0 pow 2):int`, "w_m_0";
+  "kmul", "Un_k_0", `(v_s_8_0 * v_k_0):int`, "";
+  "linn", "Un_0", `(&6 * v_Un_k_0 - &2 * v_m_0):int`, "w_Un_0";
+  "copy", "Z_1", `(v_Z_0):int`, ""
+];;
+
+let v5d_intags_j2s = ["JX_0"; "Yst_0"; "Zst_0"; "x2_0"; "y2_0"];;
+let v5d_outtags_j2s = ["nu_0"; "m_0"; "Un_0"; "k_0"; "Y_0"; "Z_1"];;
+let v5d_outvars_j2s = ["w_nu_0"; "w_m_0"; "w_Un_0"; "w_k_0"; "w_Y_0"; "w_Z_0"];;
+
+let v5d_j2s_inslots = [1512; 288; 360; 432; 504];;
+let v5d_j2s_outslots = [0; 72; 144; 216; 288; 360];;
+let v5d_j2s_incls = ["JX", [`576460752303423486`; `288230376151712435`; `288230376151711794`; `288230376151711793`; `288230376151711793`; `288230376151711793`; `288230376151711793`; `288230376151711793`; `144115188075855921`]; "Yst", [`1152921504606846972`; `576460752303425026`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `288230376151711742`]; "Zst", [`1152921504606846972`; `576460752303423810`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `288230376151711742`]; "x2", [`576460752303423486`; `288230376151712435`; `288230376151711755`; `288230376151711755`; `288230376151711755`; `288230376151711755`; `288230376151711755`; `288230376151711755`; `144115188075855883`]; "y2", [`576460752303423486`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `576460752303423486`; `288230376151711742`]];;
+
+(* ------------------------------------------------------------------------- *)
+(* The local routines of this function (entp, entg, j2s, recode), stated for *)
+(* the whole trimmed code at pc (they are entered by a call and left by      *)
+(* their ret), with the frame conventions of p521_jscalarmul's routines:     *)
+(* rbp = frame, r14 = 58, r15 = frame + 2032, the constants at frame + 1904. *)
+(* The kernel calls of j2s and entg use the theorems of the copy of the      *)
+(* routines blob at its offsets in this code.                                *)
+(* ------------------------------------------------------------------------- *)
+
+let v5d_tmc' =
+  SPECL [`pc:num`; `tables:num`] p521_jscalarmuldouble_VARIABLE_TIME_tmc;;
+
+let v5d_tmclen = v5d_textsize - 4;;
+
+let v5d_blob = v5d_toff_window;;
+
+(* the blob of the kernel calls: the whole code, with the kernels of the copy
+   of the routines blob at their offsets *)
+let V5D_SET_BLOB () =
+  r58_blob := (v5d_tmc', P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC);
+  r58_ctab := v5j_slot v5j_off_ct;
+  r58_callees :=
+   ["kmul", (v5d_toff_kmul, p521_jscalarmul_kmul_mc, P521_JSCALARMUL_KMUL_CALL, [`RSI`; `RCX`]);
+    "ksqr", (v5d_toff_ksqr, p521_jscalarmul_ksqr_mc, P521_JSCALARMUL_KSQR_CALL, [`RSI`]);
+    "ladd", (v5d_toff_ladd, p521_jscalarmul_ladd_mc, P521_JSCALARMUL_LADD_CALL, [`RSI`; `RDX`]);
+    "lsub", (v5d_toff_lsub, p521_jscalarmul_lsub_mc, P521_JSCALARMUL_LSUB_CALL, [`RSI`; `RDX`])];;
+
+V5D_SET_BLOB ();;
+
+(* The goal of a routine of this code at offset off (entered by a call, so
+   RSP = frame - depth, the return address at RSP, left by its ret), as
+   v5j_rgoal (inputs (name, offset, class) whose values rem p the chain is
+   applied to, outputs (offset, class), the written regions and registers),
+   for the code p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables. *)
+
+let v5d_rgoal ?(stack=0) ?(depth=8) ?(post=[]) ?(pre=[])
+               ?(xvars=[]) ?(xhyps=[])
+               off chainname inputs outputs regions regs =
+  let mc = `p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables` in
+  let vars = map (fun (n, _, _) -> mk_var(n ^ "v", `:num`)) inputs in
+  let pcrel k = if k = 0 then `word pc:int64` else
+    mk_comb(`word:num->int64`, mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral k)) in
+  let bl = subst [mc, `mc:byte list`] `bytes_loaded s (word pc) mc` in
+  let ctab = v5j_slot v5j_off_ct in
+  let pre0 = [bl; mk_eq(`read RIP s`, pcrel off);
+              mk_eq(`read RSP s`, v5j_wsub depth);
+              subst [v5j_wsub depth, `a:int64`]
+                `read (memory :> bytes64 a) s = returnaddress`;
+              `read RBP s = frame`; `read R14 s = word 58`;
+              mk_eq(`read R15 s`, v5j_slot (v5j_off_ct + 128));
+              mk_comb(mk_comb(`v5j_ctab_ok`, ctab), `s:x86state`)] @
+            map2 (fun (n, off, _) v -> mk_eq(v5j_bfm (v5j_slot off), v)) inputs vars @
+            map2 (fun (_, _, cls) v -> mk_comb(mk_comb(`r58_bounded`, hl cls), v)) inputs vars @
+            pre in
+  let outbnds = map (fun (off, cls) -> mk_comb(mk_comb(`r58_bounded`, hl cls), v5j_bfm (v5j_slot off))) outputs in
+  let remp t = mk_binop `(rem):int->int->int` t `&p_521:int` in
+  let rv t = mk_comb(`(&):num->int`, mk_comb(`r58_value`, t)) in
+  let chainpost =
+    if chainname = "" then [] else
+    let chainapp = list_mk_comb(mk_const(chainname, []), map (fun v -> remp (rv v)) vars) in
+    let outtup = end_itlist (fun a b -> mk_pair(a, b))
+        (map (fun (off, _) -> remp (rv (v5j_bfm (v5j_slot off)))) outputs) in
+    [mk_eq(chainapp, outtup)] in
+  let post = [`read RIP s = returnaddress`; mk_eq(`read RSP s`, v5j_wsub (depth - 8))] @
+             outbnds @ chainpost @ post in
+  let memreg (off, l) = subst [v5j_slot off, `a:int64`; mk_small_numeral l, `n:num`]
+                          `memory :> bytes(a,n)` in
+  let mems = map memreg regions @
+             map (fun i -> subst [v5j_wsub (depth + 8 * i), `a:int64`]
+                             `memory :> bytes(a,8)`) (1--(stack / 8)) in
+  let frm = list_mk_binop `(,,):(x86state->x86state->bool)->(x86state->x86state->bool)->(x86state->x86state->bool)`
+     [mk_comb(`MAYCHANGE:((x86state,int64)component)list->x86state->x86state->bool`,
+              mk_list(`RIP` :: `RSP` :: regs, `:(x86state,int64)component`));
+      `MAYCHANGE [CF; PF; AF; ZF; SF; OF]`; `MAYCHANGE [events]`;
+      mk_icomb(`MAYCHANGE:((x86state,num)component)list->x86state->x86state->bool`,
+               mk_list(mems, type_of (hd mems)))] in
+  let code = mk_pair(`word pc:int64`, mk_small_numeral v5d_tmclen) in
+  let nonov a b = mk_comb(mk_comb(`nonoverlapping:int64#num->int64#num->bool`, a), b) in
+  let regs_ = map (fun (off, l) -> mk_pair(v5j_slot off, mk_small_numeral l)) regions in
+  let stk = mk_pair(v5j_wsub (depth + stack), mk_small_numeral (stack + 8)) in
+  let hyp = list_mk_conj (map (nonov code) regs_ @ [nonov code stk] @ xhyps) in
+  let gl = list_mk_forall(vars @ xvars @ [`frame:int64`; `pc:num`; `tables:num`;
+                                          `returnaddress:int64`],
+    mk_imp(hyp, v5j_ensures pre0 post frm)) in
+  if type_vars_in_term gl <> [] then failwith "v5d_rgoal: type variables" else
+  if frees gl <> [] then failwith "v5d_rgoal: free variables" else gl;;
+
+(* a routine of this code (entered by a call, left by its ret) *)
+let V5D_ROUTINE_START_TAC vars inputs : tactic =
+  MAP_EVERY X_GEN_TAC (vars @ [`frame:int64`; `pc:num`; `tables:num`;
+                               `returnaddress:int64`]) THEN
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN STRIP_TAC THEN
+  REWRITE_TAC[v5j_ctab_ok] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  ENSURES_INIT_TAC "s0" THEN
+  V5J_INPUTS_TAC inputs;;
+
+(* ------------------------------------------------------------------------- *)
+(* The routine j2s: the Jacobian (X, Y, Z) at OX, ST[4], ST[5] plus the      *)
+(* entry (x, y) at EN: the chain state of the sum (kernels called).          *)
+(* ------------------------------------------------------------------------- *)
+
+let v5d_j2s_ins =
+  map2 (fun (n, cls) off -> (n, off, cls)) v5d_j2s_incls v5d_j2s_inslots;;
+
+let v5d_j2s_goal =
+  v5d_rgoal ~stack:8 ~depth:8 v5d_toff_j2s "v5d_chain_j2s"
+   v5d_j2s_ins
+   (map2 (fun off n -> (off, assoc n v5j_stcls)) v5d_j2s_outslots v5j_stn)
+   [(0, 432); (576, 864); (v5j_off_kscr, 320)]
+   [`RAX`; `RBX`; `RCX`; `RDX`; `RSI`; `RDI`; `R8`; `R9`; `R10`; `R11`; `R12`; `R13`];;
+
+let V5D_J2S_ROUTINE_TAC =
+  V5D_ROUTINE_START_TAC (map (fun (n, _, _) -> mk_var(n ^ "v", `:num`)) v5d_j2s_ins)
+    (v5j_inputs_of (map (fun (n, _, _) -> n) v5d_j2s_ins) v5d_j2s_inslots) THEN
+  V5J_RESET_FE_TAC (map (fun (n, _, _) -> n) v5d_j2s_ins) THEN
+  (fun g -> r58_set_kernels v5d_kernels_j2s; ALL_TAC g) THEN
+  R58X_HINTS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC 0 v5d_hints_j2s THEN
+  V5J_TAIL_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC v5d_hints_j2s v5d_nsteps_j2s THEN
+  R58_ROUTINE_FINAL_TAC v5d_chain_j2s v5d_insts_j2s v5d_intags_j2s v5d_outtags_j2s
+    v5d_outvars_j2s;;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_J2S = time prove(v5d_j2s_goal, V5D_J2S_ROUTINE_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* The routine entp (leaf): the entry of the digit d = +/-(2e+1) of the      *)
+(* scalar (eax): entry e of the table of P (TAB, 144 bytes an entry) copied  *)
+(* to EN, its y negated as 2p - y (limbwise) if d < 0. As pick in            *)
+(* p521_jscalarmul: CORE form on its own code, then the CALL form.           *)
+(* ------------------------------------------------------------------------- *)
+
+let v5d_sub name off len =
+  define_word_list name (term_of_bytes (Bytes.sub dmul_text (off + 4) len));;
+let p521_jscalarmuldouble_VARIABLE_TIME_entp_mc =
+  v5d_sub "p521_jscalarmuldouble_VARIABLE_TIME_entp_mc" v5d_toff_entp v5d_len_entp;;
+let V5D_ENTP_EXEC =
+  X86_MK_CORE_EXEC_RULE p521_jscalarmuldouble_VARIABLE_TIME_entp_mc;;
+let v5d_entp_goal = subst
+ [mk_small_numeral v5d_len_entp, `len:num`;
+  mk_small_numeral (v5d_len_entp - 1), `len1:num`;
+  hl v5j_ent, `ent:num list`; hl v5j_yent, `yent:num list`]
+ `!frame d e tab pc.
+     nonoverlapping (word pc,len) (word_add frame (word 432),144) /\
+     (d = &(2 * e + 1) \/ d = --(&(2 * e + 1))) /\ e < 32
+     ==> ensures x86
+          (\s. bytes_loaded s (word pc)
+                 (BUTLAST p521_jscalarmuldouble_VARIABLE_TIME_entp_mc) /\
+               read RIP s = word pc /\ read RBP s = frame /\
+               read R15 s = word_add frame (word 2032) /\
+               v5j_ctab_ok (word_add frame (word 1904)) s /\
+               read RAX s = word_zx (iword d:int32) /\
+               read (memory :> bytes(word_add frame (word 3712),4608)) s = tab /\
+               r58_bounded ent (v5j_ty tab e))
+          (\s. read RIP s = word (pc + len1) /\
+               bignum_from_memory (word_add frame (word 432),9) s = v5j_tx tab e /\
+               r58_bounded yent (bignum_from_memory (word_add frame (word 504),9) s) /\
+               (&(r58_value (bignum_from_memory (word_add frame (word 504),9) s)):int ==
+                (if d < &0 then --(&(r58_value (v5j_ty tab e)))
+                 else &(r58_value (v5j_ty tab e)))) (mod &p_521))
+          (MAYCHANGE [RIP; RAX; RCX; RDX; RSI] ,,
+           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+           MAYCHANGE [memory :> bytes(word_add frame (word 432),144)])`;;
+(* A word equation t = r in the bounded variable e (e < n), proved by cases;
+   used for the sign mask and the entry offset of a digit. *)
+let V5D_ECASES_RULE n t r =
+  let e = `e:num` in
+  let gl = mk_forall(e, mk_imp(mk_binop `(<):num->num->bool` e (mk_small_numeral n), mk_eq(t, r))) in
+  prove(gl, CONV_TAC EXPAND_CASES_CONV THEN
+            REWRITE_TAC[GSYM WORD_IWORD; IWORD_INT_NEG] THEN
+            CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN REWRITE_TAC[]);;
+
+let V5D_TAB_READ = prove
+ (`!frame tab s e.
+     read (memory :> bytes(word_add frame (word 3712),4608)) s = tab /\ e < 32
+     ==> read (memory :> bytes(word_add frame (word (144 * e + 3712)),8 * 9)) s =
+         v5j_tx tab e /\
+         read (memory :> bytes(word_add frame (word ((144 * e + 3712) + 72)),8 * 9)) s =
+         v5j_ty tab e`,
+  REPEAT GEN_TAC THEN DISCH_THEN(MP_TAC o MATCH_MP V5J_TAB_READ) THEN
+  REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THEN
+  REWRITE_TAC[ARITH_RULE `3712 + 144 * e = 144 * e + 3712 /\
+                          3712 + 144 * e + 72 = (144 * e + 3712) + 72`]);;
+
+let V5D_ENTP_YADDR =
+  map (fun k -> ARITH_RULE (subst [mk_small_numeral k, `k:num`; mk_small_numeral (72 + k), `k':num`]
+                  `((144 * e + 3712) + 72) + k = (144 * e + 3712) + k'`)) [8;16;24;32;40;48;56;64];;
+let V5D_ENTP_CASE_TAC rdxval : tactic =
+  REWRITE_TAC[v5j_ctab_ok] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  ENSURES_INIT_TAC "s0" THEN
+  X86_STEPS_TAC V5D_ENTP_EXEC (1--7) THEN
+  (fun (asl,w as gl) ->
+     let rd l = rand(concl(snd(find (fun (_,th) -> is_eq(concl th) && lhs(concl th) = l) asl))) in
+     let th1 = V5D_ECASES_RULE 32 (rd `read RSI s7`) `word_add frame (word (144 * e + 3712)):int64`
+     and th2 = V5D_ECASES_RULE 32 (rd `read RDX s7`) rdxval in
+     let eth = ASSUME `e < 32` in
+     RULE_ASSUM_TAC(REWRITE_RULE[MP (SPEC `e:num` th1) eth; MP (SPEC `e:num` th2) eth]) gl) THEN
+  MP_TAC(SPECL [`frame:int64`; `tab:num`; `s7:x86state`; `e:num`] V5D_TAB_READ) THEN
+  ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
+  BIGNUM_LDIGITIZE_TAC "x_" `read (memory :> bytes(word_add frame (word (144 * e + 3712)),8 * 9)) s7` THEN
+  BIGNUM_LDIGITIZE_TAC "y_" `read (memory :> bytes(word_add frame (word ((144 * e + 3712) + 72)),8 * 9)) s7` THEN
+  RULE_ASSUM_TAC(REWRITE_RULE V5D_ENTP_YADDR) THEN
+  X86_STEPS_TAC V5D_ENTP_EXEC (8--79);;
+
+let V5D_ENTP_NEG_FINAL_TAC : tactic =
+  FIRST_ASSUM(fun th -> if is_eq(concl th) && rhs(concl th) = `v5j_ty tab e`
+                        then REWRITE_TAC[GSYM th] THEN ASSUME_TAC th else NO_TAC) THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th -> can (term_match [] `r58_bounded l (v5j_ty tab e)`) (concl th))) THEN
+  FIRST_ASSUM(fun th -> if is_eq(concl th) && rhs(concl th) = `v5j_ty tab e`
+                        then REWRITE_TAC[GSYM th] else NO_TAC) THEN
+  REWRITE_TAC[r58_bounded] THEN CONV_TAC(DEPTH_CONV BIGDIGIT_WORDLIST_CONV) THEN STRIP_TAC THEN
+  V5J_NEG_LIMB_FACTS_TAC THEN
+  REWRITE_TAC[INT_NEG_LT0; INT_OF_NUM_LT; ARITH_RULE `0 < 2 * e + 1`] THEN
+  CONJ_TAC THENL
+   [REWRITE_TAC[r58_bounded] THEN CONV_TAC(DEPTH_CONV BIGDIGIT_WORDLIST_CONV) THEN
+    REPEAT CONJ_TAC THEN
+    FIRST [R58X_UBOUND_TAC;
+           FIRST_ASSUM(fun th -> MP_TAC th THEN
+             MATCH_MP_TAC(ARITH_RULE `!a b c:num. b <= c ==> a <= b ==> a <= c`) THEN
+             CONV_TAC NUM_REDUCE_CONV THEN NO_TAC)];
+    REWRITE_TAC[r58_value] THEN CONV_TAC(DEPTH_CONV BIGDIGIT_WORDLIST_CONV) THEN
+    REWRITE_TAC[GSYM INT_OF_NUM_CLAUSES] THEN ASM_REWRITE_TAC[] THEN
+    MATCH_MP_TAC(INTEGER_RULE `!x y p:int. x = &2 * p - y ==> (x == --y) (mod p)`) THEN
+    REWRITE_TAC[p_521] THEN INT_ARITH_TAC];;
+
+let V5D_ENTP_POS_FINAL_TAC : tactic =
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+  CONV_TAC(ONCE_DEPTH_CONV BIGNUM_LEXPAND_CONV) THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN ASM_REWRITE_TAC[] THEN
+  CONJ_TAC THENL
+   [FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      can (term_match [] `r58_bounded l (v5j_ty tab e)`) (concl th))) THEN
+    REWRITE_TAC[r58_bounded] THEN ARITH_TAC;
+    REWRITE_TAC[INT_OF_NUM_LT; ARITH_RULE `~(2 * e + 1 < 0)`; INT_CONG_REFL]];;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_ENTP_CORE = time prove
+ (v5d_entp_goal,
+  MAP_EVERY X_GEN_TAC [`frame:int64`; `d:int`; `e:num`; `tab:num`; `pc:num`] THEN
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN
+  DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  FIRST_X_ASSUM(DISJ_CASES_THEN SUBST1_TAC o check (is_disj o concl)) THENL
+   [V5D_ENTP_CASE_TAC `word 0:int64` THEN V5D_ENTP_POS_FINAL_TAC;
+    V5D_ENTP_CASE_TAC `word 4294967295:int64` THEN
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+    CONV_TAC(ONCE_DEPTH_CONV BIGNUM_LEXPAND_CONV) THEN
+    CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN ASM_REWRITE_TAC[] THEN
+    V5D_ENTP_NEG_FINAL_TAC]);;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_ENTP_CALL = time prove
+ (v5j_call_goal v5d_entp_goal,
+  R58_PROMOTE_RETURN_NOSTACK_TAC p521_jscalarmuldouble_VARIABLE_TIME_entp_mc
+    P521_JSCALARMULDOUBLE_VARIABLE_TIME_ENTP_CORE);;
+
+(* ------------------------------------------------------------------------- *)
+(* The routine entg: the entry of the digit d = +/-(2e+1) of bscalar (eax):  *)
+(* the G entry e (x at tables + 4608 + 144 e, y 72 bytes on, the values gxv, *)
+(* gyv) at the scale F: x * F^2 and y * F^3 or y * (2p - F^3), by two calls  *)
+(* of kmul. Stated for the whole code (its lea of the table is relocated).   *)
+(* ------------------------------------------------------------------------- *)
+
+let v5d_entg_goal = subst
+ [hl v5j_kin, `kin:num list`; hl v5j_kmul_out, `kout:num list`]
+ `!frame d e gxv gyv ccv f3v f3nv pc tables returnaddress.
+     nonoverlapping (word pc,94088) (word_add frame (word 432),144) /\
+     nonoverlapping (word pc,94088) (word_add frame (word 1584),320) /\
+     nonoverlapping (word pc,94088) (word_add frame (word 8632),16) /\
+     nonoverlapping (word pc,94088) (word_sub frame (word 16),16) /\
+     nonoverlapping (word_add (word tables) (word (144 * e + 4608)),144)
+                    (word_add frame (word 432),144) /\
+     nonoverlapping (word_add (word tables) (word (144 * e + 4608)),144)
+                    (word_add frame (word 1584),320) /\
+     nonoverlapping (word_add (word tables) (word (144 * e + 4608)),144)
+                    (word_add frame (word 8632),16) /\
+     nonoverlapping (word_add (word tables) (word (144 * e + 4608)),144)
+                    (word_sub frame (word 16),16) /\
+     riprel32_within_bounds tables (pc + 54100) /\
+     (d = &(2 * e + 1) \/ d = --(&(2 * e + 1))) /\ e < 256
+     ==> ensures x86
+          (\s. bytes_loaded s (word pc)
+                 (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+               read RIP s = word(pc + 54076) /\
+               read RSP s = word_sub frame (word 8) /\
+               read (memory :> bytes64 (word_sub frame (word 8))) s = returnaddress /\
+               read RBP s = frame /\ read R14 s = word 58 /\
+               read R15 s = word_add frame (word 2032) /\
+               v5j_ctab_ok (word_add frame (word 1904)) s /\
+               read RAX s = word_zx (iword d:int32) /\
+               bignum_from_memory (word_add (word tables) (word (144 * e + 4608)),9) s = gxv /\
+               bignum_from_memory (word_add (word tables) (word ((144 * e + 4608) + 72)),9) s = gyv /\
+               bignum_from_memory (word_add frame (word 2488),9) s = ccv /\
+               bignum_from_memory (word_add frame (word 8664),9) s = f3v /\
+               bignum_from_memory (word_add frame (word 8736),9) s = f3nv /\
+               r58_bounded kin gxv /\ r58_bounded kin gyv /\
+               r58_bounded kin ccv /\ r58_bounded kin f3v /\ r58_bounded kin f3nv)
+          (\s. read RIP s = returnaddress /\ read RSP s = frame /\
+               r58_bounded kout (bignum_from_memory (word_add frame (word 432),9) s) /\
+               r58_bounded kout (bignum_from_memory (word_add frame (word 504),9) s) /\
+               (&(r58_value (bignum_from_memory (word_add frame (word 432),9) s)):int ==
+                &(r58_value gxv) * &(r58_value ccv)) (mod &p_521) /\
+               (&(r58_value (bignum_from_memory (word_add frame (word 504),9) s)):int ==
+                &(r58_value gyv) * &(r58_value (if d < &0 then f3nv else f3v))) (mod &p_521))
+          (MAYCHANGE [RIP; RSP; RAX; RBX; RCX; RDX; RSI; RDI; R8; R9; R10; R11; R12; R13] ,,
+           MAYCHANGE [CF; PF; AF; ZF; SF; OF] ,, MAYCHANGE [events] ,,
+           MAYCHANGE [memory :> bytes(word_add frame (word 432),144);
+                      memory :> bytes(word_add frame (word 1584),320);
+                      memory :> bytes(word_add frame (word 8632),16);
+                      memory :> bytes(word_sub frame (word 16),8)])`;;
+
+let V5D_WORD_ADD_ADD = prove
+ (`!(a:int64) k m. word_add (word_add a (word k)) (word m) = word_add a (word (k + m))`,
+  REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD]);;
+
+let v5d_kmul_ilist a b =
+  [`read RDI s`; `read RSI s`; `read RCX s`; a; b; `read RBP s`;
+   `word_add frame (word 1904):int64`;
+   mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral v5d_toff_kmul);
+   `read RSP s`; `read (memory :> bytes64 (read RSP s)) s`];;
+(* a kernel call kmul at state n (after its call instruction): the constant
+   table fact, then the kernel's theorem *)
+let V5D_KMUL_SIM_TAC a b n : tactic = fun (asl,w as gl) ->
+  let sv = mk_var("s" ^ string_of_int n, `:x86state`) in
+  let cth = TAC_PROOF((asl, mk_comb(mk_comb(`v5j_ctab_ok`, `word_add frame (word 1904):int64`), sv)),
+                REWRITE_TAC[v5j_ctab_ok] THEN
+                CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+                ASM_REWRITE_TAC[]) in
+  (ASSUME_TAC cth THEN
+   X86_SUBROUTINE_SIM_TAC
+    (v5d_tmc', P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC, v5d_toff_kmul,
+     p521_jscalarmul_kmul_mc, P521_JSCALARMUL_KMUL_CALL)
+    (v5d_kmul_ilist a b) (n + 1)) gl;;
+
+let V5D_ENTG_START_TAC rdxval : tactic =
+  REWRITE_TAC[v5j_ctab_ok; BIGNUM_FROM_MEMORY_BYTES] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  ENSURES_INIT_TAC "s0" THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--8) THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RSI s8 = a`) o concl)) THEN
+  IMP_REWRITE_TAC[RIP_REL_ADDR_FOLD] THEN ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  (fun (asl,w as gl) ->
+     let rd l = rand(concl(snd(find (fun (_,th) -> is_eq(concl th) && lhs(concl th) = l) asl))) in
+     let th1 = V5D_ECASES_RULE 256 (rd `read RAX s8`) `word (144 * e):int64`
+     and th2 = V5D_ECASES_RULE 256 (rd `read RDX s8`) rdxval in
+     let eth = ASSUME `e < 256` in
+     RULE_ASSUM_TAC(REWRITE_RULE[MP (SPEC `e:num` th1) eth; MP (SPEC `e:num` th2) eth]) gl) THEN
+  SUBGOAL_THEN `val(word (144 * e):int64) = 144 * e`
+   (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th; MULT_CLAUSES])) THENL
+   [REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN MATCH_MP_TAC MOD_LT THEN
+    UNDISCH_TAC `e < 256` THEN ARITH_TAC; ALL_TAC] THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (9--17);;
+
+let V5D_ENTG_REST_TAC fv : tactic =
+  R58_NESTED_ADDR_TAC THEN
+  V5D_KMUL_SIM_TAC `gxv:num` `ccv:num` 17 THEN R58_NESTED_ADDR_TAC THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (19--20) THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RSI s20 = a`) o concl)) THEN
+  REWRITE_TAC[V5D_WORD_ADD_ADD] THEN DISCH_TAC THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (21--23) THEN
+  R58_NESTED_ADDR_TAC THEN
+  V5D_KMUL_SIM_TAC `gyv:num` fv 23 THEN R58_NESTED_ADDR_TAC THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [25] THEN
+  R58_NESTED_ADDR_TAC THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES]) THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[INT_OF_NUM_LT; INT_NEG_LT0; ARITH_RULE `~(2 * e + 1 < 0) /\ 0 < 2 * e + 1`] THEN
+  ASM_REWRITE_TAC[];;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_ENTG = time prove
+ (v5d_entg_goal,
+  MAP_EVERY X_GEN_TAC [`frame:int64`; `d:int`; `e:num`; `gxv:num`; `gyv:num`;
+                       `ccv:num`; `f3v:num`; `f3nv:num`;
+                       `pc:num`; `tables:num`; `returnaddress:int64`] THEN
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN
+  DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  FIRST_X_ASSUM(DISJ_CASES_THEN SUBST1_TAC o check (is_disj o concl)) THENL
+   [V5D_ENTG_START_TAC `word 0:int64` THEN V5D_ENTG_REST_TAC `f3v:num`;
+    V5D_ENTG_START_TAC `word 4294967295:int64` THEN V5D_ENTG_REST_TAC `f3nv:num`]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The routine add of the copy of the routines blob, called from the main    *)
+(* code here at call depth 8 (in p521_jscalarmul it is called from window,   *)
+(* at depth 24, and its theorems there are for that depth): the same goal    *)
+(* and proof as in p521_jscalarmul with the depth 8.                         *)
+(* ------------------------------------------------------------------------- *)
+
+let v5d_add8_goal =
+  v5j_rgoal ~core:false ~stack:8 ~depth:8 ~codelen:v5j_bloblen
+   "p521_jscalarmul_routines_mc" (v5j_brel v5j_off_r_add) v5j_len_r_add "v5j_chain_add"
+   (map (fun (i,n) -> (n, 72 * i, assoc n v5j_stcls)) (zip (0--5) v5j_stn) @
+    ["x", 432, v5j_ent; "y", 504, v5j_yent])
+   (map (fun (i,n) -> (72 * i, assoc n v5j_stcls)) (zip (0--5) v5j_stn) @
+    [v5j_off_ox, v5j_x3cls])
+   [(0, 432); (576, 864); (v5j_off_ox, 72); (v5j_off_kscr, 320)]
+   [`RAX`; `RBX`; `RCX`; `RDX`; `RSI`; `RDI`; `R8`; `R9`; `R10`; `R11`; `R12`; `R13`];;
+
+(* the blob settings of p521_jscalarmul's routine proofs *)
+let V5D_SET_V5J_BLOB () =
+  r58_blob := (p521_jscalarmul_routines_mc, P521_JSCALARMUL_ROUTINES_EXEC);
+  r58_ctab := v5j_slot v5j_off_ct;
+  r58_callees :=
+   ["kmul", (v5j_brel v5j_off_r_kmul, p521_jscalarmul_kmul_mc, P521_JSCALARMUL_KMUL_CALL, [`RSI`; `RCX`]);
+    "ksqr", (v5j_brel v5j_off_r_ksqr, p521_jscalarmul_ksqr_mc, P521_JSCALARMUL_KSQR_CALL, [`RSI`]);
+    "ladd", (v5j_brel v5j_off_r_ladd, p521_jscalarmul_ladd_mc, P521_JSCALARMUL_LADD_CALL, [`RSI`; `RDX`]);
+    "lsub", (v5j_brel v5j_off_r_lsub, p521_jscalarmul_lsub_mc, P521_JSCALARMUL_LSUB_CALL, [`RSI`; `RDX`])];;
+
+V5D_SET_V5J_BLOB ();;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_ADD8 = time prove(v5d_add8_goal, V5J_ADD_TAC);;
+
+V5D_SET_BLOB ();;
+
+(* ------------------------------------------------------------------------- *)
+(* The safety of the routines of the blob that this code calls at its main   *)
+(* level (end, start, add at depth 8, table with tmain and level), for the   *)
+(* region of the 8600 bytes from frame - 24 (the routines' own theorems are  *)
+(* for frame - 32, the depth of their calls in p521_jscalarmul; here the     *)
+(* deepest call is at frame - 24, the bottom of the stack region). The       *)
+(* tactic is that of p521_jscalarmul with the offset 24.                     *)
+(* ------------------------------------------------------------------------- *)
+
+let v5d_fr24 = `(word_sub frame (word 24),8600):int64#num`;;
+let v5d_frl24 = mk_list([v5d_fr24],`:int64#num`);;
+let v5d_blob_safe24 goal argv = v5j_safe_of_goal goal argv v5d_frl24 v5d_frl24;;
+
+let v5d_f24 = `word_add frame (word 24):int64`
+and v5d_c24 = subst [mk_small_numeral (v5j_off_ct + 24),`k:num`]
+                `word_add frame (word k):int64`;;
+
+let v5d_kernel_callees24 =
+  [v5j_rel_kmul,false,p521_jscalarmul_kmul_mc,P521_JSCALARMUL_KMUL_CALL_SAFE,"H_KMUL",
+     map v5j_srd [`RDI`; `RSI`; `RCX`] @ [v5d_f24; v5d_c24];
+   v5j_rel_ksqr,false,p521_jscalarmul_ksqr_mc,P521_JSCALARMUL_KSQR_CALL_SAFE,"H_KSQR",
+     map v5j_srd [`RDI`; `RSI`] @ [v5d_f24; v5d_c24];
+   v5j_rel_ladd,false,p521_jscalarmul_ladd_mc,P521_JSCALARMUL_LADD_CALL_SAFE,"H_LADD",
+     map v5j_srd [`RDI`; `RSI`; `RDX`] @ [v5d_c24];
+   v5j_rel_lsub,false,p521_jscalarmul_lsub_mc,P521_JSCALARMUL_LSUB_CALL_SAFE,"H_LSUB",
+     map v5j_srd [`RDI`; `RSI`; `RDX`] @ [v5d_c24]];;
+
+let V5D_SAFE_ROUTINE24_TAC ?(xpubs=[]) ?(pres=[]) argv callees =
+  let mc = p521_jscalarmul_routines_mc
+  and exec = P521_JSCALARMUL_ROUTINES_EXEC in
+  let entry off =
+    mk_comb(`word:num->int64`,
+            mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral off)) in
+  let allowed = argv @ [`pc:num`; `returnaddress:int64`] in
+  let pubs = `e:(uarch_event)list` :: allowed @ xpubs in
+  let calls = map (fun (off,blob,tmc,_,nm,args) ->
+      entry off, V5J_SAFE_CALL_TAC (off,blob,tmc) args allowed nm) callees in
+  let fbody = list_mk_comb(mk_var("f_ev_body",
+                  itlist (fun v t -> mk_fun_ty (type_of v) t) allowed
+                    `:(uarch_event)list`),
+                map (fun v -> if v = `frame:int64` then `word_sub frame (word 24):int64`
+                              else v) allowed) in
+  MAP_EVERY (fun (_,_,_,th,nm,_) -> ASSUME_CALLEE_SAFETY_TAILED_TAC th nm)
+    callees THEN
+  CONCRETIZE_F_EVENTS_TAC (list_mk_abs(allowed,fbody)) THEN
+  META_EXISTS_TAC THEN
+  REPEAT(W(fun (asl,w) ->
+    if name_of(fst(dest_forall w)) = "frame" then NO_TAC
+    else GEN_TAC)) THEN
+  WORD_FORALL_OFFSET_TAC 24 THEN REPEAT GEN_TAC THEN
+  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN
+  REWRITE_TAC[fst exec] THEN
+  TRY(DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC)) THEN
+  REWRITE_TAC[SOME_FLAGS] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  MAP_EVERY (fun c -> ENSURES_PRESERVED_TAC ("init_"^fst(dest_const c)) c) pres THEN
+  ENSURES_INIT_TAC "s0" THEN
+  V5J_SAFE_DISCARD_TAC pubs THEN
+  (fun g ->
+     let stored = ref [] in
+     (V5J_SAFE_RUN_TAC
+        ~abbrev:(Some("f_ev_body",stored,
+                      V5J_MEMACCESS_FAST_TAC ORELSE DISCHARGE_MEMACCESS_INBOUNDS_TAC))
+        exec pubs calls `returnaddress:int64` THEN
+      V5J_SAFE_FINISH_TAC stored) g);;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_END_SAFE24 = time prove
+ (v5d_blob_safe24 v5j_end_goal [`frame:int64`],
+  V5D_SAFE_ROUTINE24_TAC [`frame:int64`] v5d_kernel_callees24);;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_START_SAFE24 = time prove
+ (v5d_blob_safe24 v5j_start_goal [`frame:int64`],
+  V5D_SAFE_ROUTINE24_TAC [`frame:int64`] v5d_kernel_callees24);;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_ADD8_SAFE24 = time prove
+ (v5d_blob_safe24 v5d_add8_goal [`frame:int64`],
+  V5D_SAFE_ROUTINE24_TAC [`frame:int64`] v5d_kernel_callees24);;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_LEVEL_SAFE24 = time prove
+ (v5d_blob_safe24 v5j_level_goal [`frame:int64`],
+  V5D_SAFE_ROUTINE24_TAC [`frame:int64`] v5d_kernel_callees24);;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_TMAIN_SAFE24 = time prove
+ (v5d_blob_safe24 v5j_tmain_goal [`frame:int64`],
+  V5D_SAFE_ROUTINE24_TAC [`frame:int64`] v5d_kernel_callees24);;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_TABLE_SAFE24 = time prove
+ (v5d_blob_safe24 v5j_table_goal [`frame:int64`],
+  V5D_SAFE_ROUTINE24_TAC [`frame:int64`]
+   ([v5j_brel v5j_off_r_tmain,true,p521_jscalarmul_routines_mc,
+     P521_JSCALARMULDOUBLE_VARIABLE_TIME_TMAIN_SAFE24,"H_TMAIN",[v5d_f24];
+     v5j_brel v5j_off_r_level,true,p521_jscalarmul_routines_mc,
+     P521_JSCALARMULDOUBLE_VARIABLE_TIME_LEVEL_SAFE24,"H_LEVEL",[v5d_f24]] @
+    v5j_copy9_callee));;
+
+(* ------------------------------------------------------------------------- *)
+(* The local routine recode: both scalars in one loop, the dword of position *)
+(* i the 16-bit digit of n' (width 7) plus 2^16 times that of m' (width 10), *)
+(* each digit multiplied by (-1)^i and negated if its flip is set. Its       *)
+(* correctness and memory safety are proved together (as for the recoding of *)
+(* the previous version).                                                    *)
+(* ------------------------------------------------------------------------- *)
+
+(* The window and digit steps of the recoding body for widths up to 10. *)
+
+let V5D_RECODE_WIN = prove
+ (`!w k i.
+        2 <= w /\ w <= 10 /\ i < 522
+        ==> word_add
+             (if bit 0 (word_ushr (word (p521_wnaf_win w k i):int64) 0)
+              then word_and (word (p521_wnaf_win w k i)) (word (2 EXP (w - 1)))
+              else word_ushr (word (p521_wnaf_win w k i)) 1)
+             (word_and
+               (word_neg
+                (word_zx (word_and
+                  (word_zx (word_ushr
+                             (word (bigdigit k ((i + w) DIV 64)):int64)
+                             (val (word ((i + w) MOD 256):byte) MOD 64)):int32)
+                  (word 1)):int64))
+               (word (2 EXP (w - 1)))) =
+            word (p521_wnaf_win w k (i + 1)):int64`,
+  REPEAT STRIP_TAC THEN
+  REWRITE_TAC[P521_DMUL_RECODE_BIT; WORD_AND_MASK; WORD_USHR_ZERO;
+              BIT_LSB_WORD] THEN
+  REWRITE_TAC[GSYM ADD1; p521_wnaf_win; GSYM BITVAL_ODD] THEN
+  MP_TAC(SPECL [`w:num`; `k:num`; `i:num`] P521_WNAF_WIN_BOUND) THEN
+  MP_TAC(SPECL [`w:num`; `k:num`; `i:num`] P521_WNAF_WIN_ODD_LT) THEN
+  ASM_REWRITE_TAC[] THEN
+  ASM_CASES_TAC `ODD(p521_wnaf_win w k i)` THEN ASM_REWRITE_TAC[] THEN
+  REPEAT DISCH_TAC THENL
+   [ASM_SIMP_TAC[P521_DMUL_WORD_AND_POW2_WIN; ARITH_RULE `2 <= w ==> 1 <= w`;
+                 ARITH_RULE `w <= 10 ==> w <= 64`];
+    SUBGOAL_THEN `p521_wnaf_win w k i < 2 EXP 64` ASSUME_TAC THENL
+     [TRANS_TAC LET_TRANS `2 EXP w` THEN ASM_REWRITE_TAC[LT_EXP] THEN
+      ASM_ARITH_TAC;
+      ASM_SIMP_TAC[P521_DMUL_WORD_USHR_WORD_SMALL; EXP_1]]] THEN
+  ASM_CASES_TAC `ODD(k DIV 2 EXP (i + w))` THEN
+  ASM_REWRITE_TAC[BITVAL_CLAUSES; MULT_CLAUSES; ADD_CLAUSES; WORD_ADD_0] THEN
+  REWRITE_TAC[WORD_ADD]);;
+
+let V5D_RECODE_DIGIT = prove
+ (`!w k i.
+        2 <= w /\ w <= 10
+        ==> (if ~bit 0 (word_ushr (word (p521_wnaf_win w k i):int64) 0)
+             then word 0
+             else word_add
+                   (word_neg
+                     (word_add
+                       (word_and (word (p521_wnaf_win w k i))
+                                 (word (2 EXP (w - 1))))
+                       (word (val (word_and (word (p521_wnaf_win w k i))
+                                            (word (2 EXP (w - 1))):int64)))))
+                   (word (p521_wnaf_win w k i))) =
+            iword(p521_wnaf_digit w k i):int64`,
+  REPEAT STRIP_TAC THEN
+  REWRITE_TAC[WORD_USHR_ZERO; BIT_LSB_WORD; p521_wnaf_digit] THEN
+  ASM_CASES_TAC `ODD(p521_wnaf_win w k i)` THEN
+  ASM_REWRITE_TAC[GSYM WORD_IWORD] THEN
+  MP_TAC(SPECL [`w:num`; `k:num`; `i:num`] P521_WNAF_WIN_ODD_LT) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  ASM_SIMP_TAC[P521_DMUL_WORD_AND_POW2_WIN; ARITH_RULE `2 <= w ==> 1 <= w`;
+               ARITH_RULE `w <= 10 ==> w <= 64`] THEN
+  REWRITE_TAC[WORD_VAL] THEN
+  COND_CASES_TAC THEN ASM_REWRITE_TAC[] THENL
+   [REWRITE_TAC[GSYM WORD_ADD; GSYM MULT_2; GSYM(CONJUNCT2 EXP)] THEN
+    ASM_SIMP_TAC[ARITH_RULE `2 <= w ==> SUC(w - 1) = w`] THEN
+    REWRITE_TAC[WORD_RULE `word_add (word_neg x) y = word_sub y x`] THEN
+    REWRITE_TAC[INT_OF_NUM_POW; IWORD_INT_SUB; GSYM WORD_IWORD];
+    REWRITE_TAC[WORD_ADD_0; WORD_NEG_0; GSYM WORD_IWORD]]);;
+
+(* The sign fold: negation iff (i odd) xor the flip. *)
+
+let V5D_RECODE_SGN = prove
+ (`!d i f.
+     word_sub
+      (word_xor (iword d)
+        (word_xor (word_neg (word_and (word i) (word 1)))
+                  (if f then word 18446744073709551615 else word 0)))
+      (word_xor (word_neg (word_and (word i) (word 1)))
+                (if f then word 18446744073709551615 else word 0)):int64 =
+     iword(v5d_sgn f i * d)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[v5d_sgn; WORD_AND_1; BIT_WORD; DIMINDEX_64] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[DIV_1] THEN
+  ASM_CASES_TAC `ODD i` THEN BOOL_CASES_TAC `f:bool` THEN
+  ASM_REWRITE_TAC[INT_MUL_LID; INT_MUL_LNEG; IWORD_INT_NEG] THEN
+  SPEC_TAC(`iword d:int64`,`x:int64`) THEN CONV_TAC WORD_BLAST);;
+
+(* The stored dword: the low 16 bits of the P digit word joined with the low
+   16 bits of the G digit word. *)
+
+let V5D_DWORD_JOIN = prove
+ (`!(p:int64) (g:int64).
+     word_zx (word_zx (word_or (word_zx (word_zx (word_shl (word_zx g:int32) 16):int64):int32)
+                               (word_zx (word_zx (word_zx (word (val p MOD 65536):int16):int32):int64):int32)):int64):int32 =
+     word_join (word_zx g:int16) (word_zx p:int16)`,
+  REPEAT GEN_TAC THEN
+  SUBGOAL_THEN `word (val (p:int64) MOD 65536):int16 = word_zx p` SUBST1_TAC THENL
+   [REWRITE_TAC[GSYM VAL_EQ; VAL_WORD; VAL_WORD_ZX_GEN; DIMINDEX_16; DIMINDEX_64] THEN
+    CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[MOD_MOD_REFL];
+    CONV_TAC WORD_BLAST]);;
+
+let V5D_DWORD_VAL = prove
+ (`!(p:int64) (g:int64).
+     val(word_zx (word_zx (word_or (word_zx (word_zx (word_shl (word_zx g:int32) 16):int64):int32)
+                               (word_zx (word_zx (word_zx (word (val p MOD 65536):int16):int32):int64):int32)):int64):int32) =
+     val(word_zx p:int16) + 65536 * val(word_zx g:int16)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[V5D_DWORD_JOIN] THEN
+  SIMP_TAC[VAL_WORD_JOIN_SIMPLE; DIMINDEX_16; DIMINDEX_32; ARITH] THEN ARITH_TAC);;
+
+let V5D_READ_BYTES_STEP4 = prove
+ (`!a i s. read (memory :> bytes(a,4 * (i + 1))) s =
+           read (memory :> bytes(a,4 * i)) s +
+           2 EXP (32 * i) *
+           val(read (memory :> bytes32 (word_add a (word(4 * i)))) s)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[ARITH_RULE `4 * (i + 1) = 4 * i + 4`;
+              ARITH_RULE `32 * i = 8 * (4 * i)`] THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; READ_BYTES_COMBINE] THEN
+  REWRITE_TAC[GSYM READ_COMPONENT_COMPOSE] THEN
+  REWRITE_TAC[bytes32; READ_COMPONENT_COMPOSE; asword; through; read] THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_32] THEN AP_TERM_TAC THEN AP_TERM_TAC THEN
+  CONV_TAC SYM_CONV THEN MATCH_MP_TAC MOD_LT THEN
+  MP_TAC(ISPECL [`word_add a (word (4 * i)):int64`; `4`; `read memory s`]
+                READ_BYTES_BOUND) THEN
+  CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[]);;
+
+let V5D_ZX16_IWORD = prove
+ (`!d. word_zx(iword d:int64):int16 = iword d`,
+  GEN_TAC THEN REWRITE_TAC[word_zx; WORD_IWORD; IWORD_EQ; DIMINDEX_16] THEN
+  MP_TAC(ISPEC `d:int` (INST_TYPE [`:64`,`:N`] VAL_IWORD_CONG)) THEN
+  REWRITE_TAC[DIMINDEX_64] THEN
+  MATCH_MP_TAC(INTEGER_RULE
+   `(m:int) divides n ==> (a == b) (mod n) ==> (a == b) (mod m)`) THEN
+  REWRITE_TAC[GSYM(NUM_REDUCE_CONV `16 + 48`); INT_POW_ADD] THEN
+  CONV_TAC INTEGER_RULE);;
+
+let V5D_RECODE_WIN7 = CONV_RULE NUM_REDUCE_CONV (SPEC `7` V5D_RECODE_WIN);;
+let V5D_RECODE_WIN10 = CONV_RULE NUM_REDUCE_CONV (SPEC `10` V5D_RECODE_WIN);;
+let V5D_RECODE_DIGIT7 = CONV_RULE NUM_REDUCE_CONV (SPEC `7` V5D_RECODE_DIGIT);;
+let V5D_RECODE_DIGIT10 = CONV_RULE NUM_REDUCE_CONV (SPEC `10` V5D_RECODE_DIGIT);;
+
+(* The routine at pc + 56700: out = the dwords (522 of them, 2088 bytes),
+   RSI = n' and RDX = m' (each 9 words), R8 and R9 the flips of n' and m'
+   as all-ones or zero words. *)
+
+let V5D_RECODE_MEMSAFE = prove
+ (`!out pn pm np mp fp fg pc tables stackpointer returnaddress e.
+     nonoverlapping (out,2088) (word pc,94088) /\
+     nonoverlapping (out,2088) (pn,72) /\
+     nonoverlapping (out,2088) (pm,72) /\
+     nonoverlapping (out,2088) (stackpointer,8)
+     ==> ensures x86
+          (\s. bytes_loaded s (word pc)
+                 (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+               read RIP s = word(pc + 56700) /\
+               read RSP s = stackpointer /\
+               read (memory :> bytes64 stackpointer) s = returnaddress /\
+               read RDI s = out /\ read RSI s = pn /\ read RDX s = pm /\
+               read R8 s = (if fp then word 18446744073709551615 else word 0) /\
+               read R9 s = (if fg then word 18446744073709551615 else word 0) /\
+               bignum_from_memory (pn,9) s = np /\
+               bignum_from_memory (pm,9) s = mp /\
+               read events s = e)
+          (\s. read RIP s = returnaddress /\
+               read RSP s = word_add stackpointer (word 8) /\
+               read (memory :> bytes(out,2088)) s = v5d_dwords np fp mp fg 522 /\
+               exists e2. read events s = APPEND e2 e /\
+                          memaccess_inbounds e2
+                           [pn,72; pm,72; out,2088; stackpointer,8] [out,2088])
+          (MAYCHANGE [RIP; RSP; RAX; RBX; RCX; RDX; R8; R9; R10; R11; R12; R13] ,,
+           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+           MAYCHANGE [memory :> bytes(out,2088)])`,
+  let exec = P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN REPEAT STRIP_TAC THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  ENSURES_WHILE_PUP_TAC `522` `pc + 56732` `pc + 56918`
+   `\i s. (read RDI s = out /\ read RSI s = pn /\ read R9 s = pm /\
+           read R8 s = word 0 /\
+           read R12 s = (if fp then word 18446744073709551615 else word 0) /\
+           read R13 s = (if fg then word 18446744073709551615 else word 0) /\
+           read RAX s = word(p521_wnaf_win 7 np i) /\
+           read RBX s = word(p521_wnaf_win 10 mp i) /\
+           read R11 s = word i /\
+           read RSP s = stackpointer /\
+           read (memory :> bytes64 stackpointer) s = returnaddress /\
+           read (memory :> bytes(pn,72)) s = np /\
+           read (memory :> bytes(pm,72)) s = mp /\
+           read (memory :> bytes(out,4 * i)) s = v5d_dwords np fp mp fg i /\
+           (exists ea. read events s = APPEND ea e /\
+                       memaccess_inbounds ea
+                        [pn,72; pm,72; out,2088; stackpointer,8] [out,2088])) /\
+          (read ZF s <=> i = 522)` THEN
+  REPEAT CONJ_TAC THENL
+   [ARITH_TAC;
+
+    (*** Initialization ***)
+
+    ENSURES_INIT_TAC "s0" THEN
+    SUBGOAL_THEN `read (memory :> bytes64 pn) s0 = word(bigdigit np 0) /\
+                  read (memory :> bytes64 pm) s0 = word(bigdigit mp 0)`
+    STRIP_ASSUME_TAC THENL
+     [CONJ_TAC THENL [EXPAND_TAC "np"; EXPAND_TAC "mp"] THEN
+      REWRITE_TAC[ARITH_RULE `72 = 8 * 9`; GSYM BIGNUM_FROM_MEMORY_BYTES] THEN
+      REWRITE_TAC[BIGDIGIT_BIGNUM_FROM_MEMORY] THEN
+      CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[WORD_ADD_0; WORD_VAL];
+      ALL_TAC] THEN
+    X86_STEPS_TAC exec (1--9) THEN
+    ENSURES_FINAL_STATE_TAC THEN
+    ASM_REWRITE_TAC[MULT_CLAUSES; READ_MEMORY_BYTES_TRIVIAL] THEN
+    P521_DMUL_MEMSAFE_CONJ_TAC THEN
+    REWRITE_TAC[v5d_dwords] THEN
+    REWRITE_TAC[ARITH_RULE `127 = 2 EXP 7 - 1 /\ 1023 = 2 EXP 10 - 1`] THEN
+    REWRITE_TAC[WORD_AND_MASK_WORD; p521_wnaf_win] THEN
+    REWRITE_TAC[bigdigit; MULT_CLAUSES; EXP; DIV_1] THEN
+    REWRITE_TAC[MOD_MOD_EXP_MIN] THEN CONV_TAC NUM_REDUCE_CONV THEN
+    REWRITE_TAC[VAL_WORD; DIMINDEX_64; MOD_MOD_REFL] THEN
+    REWRITE_TAC[ARITH_RULE `18446744073709551616 = 2 EXP 64 /\
+                            128 = 2 EXP 7 /\ 1024 = 2 EXP 10`;
+                MOD_MOD_EXP_MIN] THEN
+    CONV_TAC NUM_REDUCE_CONV;
+
+    (*** Loop body ***)
+
+    X_GEN_TAC `i:num` THEN STRIP_TAC THEN
+    VAL_INT64_TAC `i:num` THEN
+    REWRITE_TAC[V5D_READ_BYTES_STEP4] THEN
+    ENSURES_INIT_TAC "s0" THEN P521_DMUL_STRIP_EVENTS_TAC THEN
+    X86_STEPS_TAC exec (1--35) THEN
+    SUBGOAL_THEN `read RDX s35:int64 = word((i + 7) DIV 64)` MP_TAC THENL
+     [ASM_REWRITE_TAC[GSYM WORD_ADD] THEN
+      ASM_SIMP_TAC[P521_DMUL_WORD_USHR_WORD_SMALL;
+                   ARITH_RULE `i < 522 ==> i + 7 < 2 EXP 64`] THEN
+      CONV_TAC NUM_REDUCE_CONV;
+      FIRST_X_ASSUM(K ALL_TAC o check
+       (can (term_match [] `read RDX s35 = a`) o concl)) THEN
+      DISCH_TAC] THEN
+    SUBGOAL_THEN `val(word((i + 7) DIV 64):int64) = (i + 7) DIV 64`
+    ASSUME_TAC THENL
+     [MATCH_MP_TAC VAL_WORD_EQ THEN REWRITE_TAC[DIMINDEX_64] THEN
+      UNDISCH_TAC `i < 522` THEN ARITH_TAC;
+      ALL_TAC] THEN
+    SUBGOAL_THEN
+     `read (memory :> bytes64 (word_add pn (word(8 * ((i + 7) DIV 64))))) s35 =
+      word(bigdigit np ((i + 7) DIV 64))`
+    ASSUME_TAC THENL
+     [EXPAND_TAC "np" THEN
+      REWRITE_TAC[ARITH_RULE `72 = 8 * 9`; GSYM BIGNUM_FROM_MEMORY_BYTES] THEN
+      REWRITE_TAC[BIGDIGIT_BIGNUM_FROM_MEMORY] THEN
+      ASM_SIMP_TAC[ARITH_RULE `i < 522 ==> (i + 7) DIV 64 < 9`] THEN
+      REWRITE_TAC[WORD_VAL];
+      ALL_TAC] THEN
+    SUBGOAL_THEN `read RCX s35:int64 = word(i + 7)` MP_TAC THENL
+     [ASM_REWRITE_TAC[GSYM WORD_ADD];
+      FIRST_X_ASSUM(K ALL_TAC o check
+       (can (term_match [] `read RCX s35 = a`) o concl)) THEN
+      DISCH_TAC] THEN
+    SUBGOAL_THEN `val(word(i + 7):int64) = i + 7` ASSUME_TAC THENL
+     [MATCH_MP_TAC VAL_WORD_EQ THEN REWRITE_TAC[DIMINDEX_64] THEN
+      UNDISCH_TAC `i < 522` THEN ARITH_TAC;
+      ALL_TAC] THEN
+    X86_STEPS_TAC exec (36--44) THEN
+    SUBGOAL_THEN `read RDX s44:int64 = word((i + 10) DIV 64)` MP_TAC THENL
+     [ASM_REWRITE_TAC[GSYM WORD_ADD] THEN
+      ASM_SIMP_TAC[P521_DMUL_WORD_USHR_WORD_SMALL;
+                   ARITH_RULE `i < 522 ==> i + 10 < 2 EXP 64`] THEN
+      CONV_TAC NUM_REDUCE_CONV;
+      FIRST_X_ASSUM(K ALL_TAC o check
+       (can (term_match [] `read RDX s44 = a`) o concl)) THEN
+      DISCH_TAC] THEN
+    SUBGOAL_THEN `val(word((i + 10) DIV 64):int64) = (i + 10) DIV 64`
+    ASSUME_TAC THENL
+     [MATCH_MP_TAC VAL_WORD_EQ THEN REWRITE_TAC[DIMINDEX_64] THEN
+      UNDISCH_TAC `i < 522` THEN ARITH_TAC;
+      ALL_TAC] THEN
+    SUBGOAL_THEN
+     `read (memory :> bytes64 (word_add pm (word(8 * ((i + 10) DIV 64))))) s44 =
+      word(bigdigit mp ((i + 10) DIV 64))`
+    ASSUME_TAC THENL
+     [EXPAND_TAC "mp" THEN
+      REWRITE_TAC[ARITH_RULE `72 = 8 * 9`; GSYM BIGNUM_FROM_MEMORY_BYTES] THEN
+      REWRITE_TAC[BIGDIGIT_BIGNUM_FROM_MEMORY] THEN
+      ASM_SIMP_TAC[ARITH_RULE `i < 522 ==> (i + 10) DIV 64 < 9`] THEN
+      REWRITE_TAC[WORD_VAL];
+      ALL_TAC] THEN
+    SUBGOAL_THEN `read RCX s44:int64 = word(i + 10)` MP_TAC THENL
+     [ASM_REWRITE_TAC[GSYM WORD_ADD];
+      FIRST_X_ASSUM(K ALL_TAC o check
+       (can (term_match [] `read RCX s44 = a`) o concl)) THEN
+      DISCH_TAC] THEN
+    SUBGOAL_THEN `val(word(i + 10):int64) = i + 10` ASSUME_TAC THENL
+     [MATCH_MP_TAC VAL_WORD_EQ THEN REWRITE_TAC[DIMINDEX_64] THEN
+      UNDISCH_TAC `i < 522` THEN ARITH_TAC;
+      ALL_TAC] THEN
+    X86_STEPS_TAC exec (45--52) THEN
+    SUBGOAL_THEN `(i + 7) DIV 64 < 9 /\ (i + 10) DIV 64 < 9`
+    STRIP_ASSUME_TAC THENL
+     [UNDISCH_TAC `i < 522` THEN ARITH_TAC; ALL_TAC] THEN
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+    P521_DMUL_MEMSAFE_CONJ_TAC THEN
+    ASM_SIMP_TAC[V5D_RECODE_WIN7; V5D_RECODE_WIN10; P521_DMUL_ZF_522] THEN
+    REWRITE_TAC[GSYM WORD_ADD; V5D_DWORD_VAL; MULT_CLAUSES] THEN
+    REWRITE_TAC[V5D_RECODE_DIGIT7; V5D_RECODE_DIGIT10; V5D_RECODE_SGN;
+                V5D_ZX16_IWORD] THEN
+    REWRITE_TAC[GSYM ADD1; v5d_dwords; v5d_dw; v5d_digit; v5d_w16];
+
+    (*** Back edge ***)
+
+    X_GEN_TAC `i:num` THEN STRIP_TAC THEN
+    ASM_SIMP_TAC[LT_IMP_NE] THEN
+    ENSURES_INIT_TAC "s0" THEN P521_DMUL_STRIP_EVENTS_TAC THEN
+    X86_STEPS_TAC exec [1] THEN
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+    P521_DMUL_MEMSAFE_CONJ_TAC;
+
+    (*** Exit and return ***)
+
+    REWRITE_TAC[] THEN
+    ENSURES_INIT_TAC "s0" THEN P521_DMUL_STRIP_EVENTS_TAC THEN
+    X86_STEPS_TAC exec (1--2) THEN
+    ENSURES_FINAL_STATE_TAC THEN
+    RULE_ASSUM_TAC(CONV_RULE(DEPTH_CONV NUM_MULT_CONV)) THEN
+    ASM_REWRITE_TAC[] THEN
+    P521_DMUL_MEMSAFE_CONJ_TAC]);;
+
+let V5D_RECODE_CORRECT = prove
+ (`!out pn pm np mp fp fg pc tables stackpointer returnaddress.
+     nonoverlapping (out,2088) (word pc,94088) /\
+     nonoverlapping (out,2088) (pn,72) /\
+     nonoverlapping (out,2088) (pm,72) /\
+     nonoverlapping (out,2088) (stackpointer,8)
+     ==> ensures x86
+          (\s. bytes_loaded s (word pc)
+                 (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+               read RIP s = word(pc + 56700) /\
+               read RSP s = stackpointer /\
+               read (memory :> bytes64 stackpointer) s = returnaddress /\
+               read RDI s = out /\ read RSI s = pn /\ read RDX s = pm /\
+               read R8 s = (if fp then word 18446744073709551615 else word 0) /\
+               read R9 s = (if fg then word 18446744073709551615 else word 0) /\
+               bignum_from_memory (pn,9) s = np /\
+               bignum_from_memory (pm,9) s = mp)
+          (\s. read RIP s = returnaddress /\
+               read RSP s = word_add stackpointer (word 8) /\
+               read (memory :> bytes(out,2088)) s = v5d_dwords np fp mp fg 522)
+          (MAYCHANGE [RIP; RSP; RAX; RBX; RCX; RDX; R8; R9; R10; R11; R12; R13] ,,
+           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+           MAYCHANGE [memory :> bytes(out,2088)])`,
+  P521_DMC_RECODE_CORRECT_TAC V5D_RECODE_MEMSAFE);;
+
+(* ------------------------------------------------------------------------- *)
+(* The frame of the main code. In the lemmas below, stackpointer is the      *)
+(* bottom of the stack region used by the function (11080 bytes below the    *)
+(* return address): the callees of the main code use the 24 bytes above it,  *)
+(* the main code's frame (rbp = rsp after the allocation) starts at          *)
+(* stackpointer + 24: the frame of p521_jscalarmul's routines below + 8576   *)
+(* of it (the state at + 24, the entry at + 456, the pool at + 600, the      *)
+(* constants at + 1928, F and F^2 at + 2440 and + 2512, the table of P at    *)
+(* + 3736), then this code's: the argument pointers at + 8600 .. + 8624, the *)
+(* position at + 8632, the saved digit at + 8648, the G entry and F^3        *)
+(* pointers at + 8656 and + 8664, F^3 and 2p - F^3 at + 8688 and + 8760, z   *)
+(* at + 8832 and the digit dwords at + 8920; the six callee-saved registers  *)
+(* pushed at entry are at + 11032 (r15) .. + 11072 (rbx) and the return      *)
+(* address at + 11080.                                                       *)
+(* ------------------------------------------------------------------------- *)
+
+let v5d_fr k = 24 + k;;                 (* frame offset k from stackpointer *)
+
+let dmulc_hyps =
+ "ALL (nonoverlapping (stackpointer,11080))
+      [(word pc,94088); (word tables,41472);
+       (scalar,72); (point,216); (bscalar,72)] /\\
+  ALL (nonoverlapping (res,216)) [(word pc,94088); (stackpointer,11088)] /\\
+  riprel32_within_bounds tables (pc + 54100) /\\
+  riprel32_within_bounds tables (pc + 56993)";;
+
+(* The facts kept throughout the main code: the code and the table, the
+   frame registers and constants, the saved registers and arguments, and the
+   inputs (for the fallback). *)
+
+let dmulc_frame =
+ "bytes_loaded s (word pc)
+    (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\\
+  read (memory :> bytes(word tables,41472)) s =
+  num_of_bytelist p521_jscalarmuldouble_VARIABLE_TIME_table_data /\\
+  read RSP s = word_add stackpointer (word 24) /\\
+  read RBP s = word_add stackpointer (word 24) /\\
+  read R14 s = word 58 /\\
+  read R15 s = word_add stackpointer (word 2056) /\\
+  v5j_ctab_ok (word_add stackpointer (word 1928)) s /\\
+  read (memory :> bytes64 (word_add stackpointer (word 8600))) s = res /\\
+  read (memory :> bytes64 (word_add stackpointer (word 8608))) s = scalar /\\
+  read (memory :> bytes64 (word_add stackpointer (word 8616))) s = point /\\
+  read (memory :> bytes64 (word_add stackpointer (word 8624))) s = bscalar /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11032))) s = r150 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11040))) s = r140 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11048))) s = r130 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11056))) s = r120 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11064))) s = rbp0 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11072))) s = rbx0 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11080))) s =
+  returnaddress /\\
+  bignum_from_memory (scalar,9) s = n /\\
+  bignum_from_memory (point,9) s = x /\\
+  bignum_from_memory (word_add point (word 72),9) s = y /\\
+  bignum_from_memory (word_add point (word 144),9) s = z /\\
+  bignum_from_memory (bscalar,9) s = m";;
+
+let dmulc_final =
+ "read RIP s = returnaddress /\\
+  read RSP s = word_add stackpointer (word 11088) /\\
+  read RBX s = rbx0 /\\ read RBP s = rbp0 /\\ read R12 s = r120 /\\
+  read R13 s = r130 /\\ read R14 s = r140 /\\ read R15 s = r150 /\\
+  (!P. P IN group_carrier p521_group /\\ represents_p521 P (x,y,z)
+       ==> represents_p521
+            (group_mul p521_group (group_pow p521_group P n)
+                                  (group_pow p521_group G_521 m))
+            (bignum_triple_from_memory(res,9) s))";;
+
+let dmulc_cframe =
+ "MAYCHANGE [RIP; RSP; RAX; RCX; RDX; RSI; RDI; R8; R9; R10; R11] ,,
+  MAYCHANGE [RBX; RBP; R12; R13; R14; R15] ,,
+  MAYCHANGE [CF; PF; AF; ZF; SF; OF] ,, MAYCHANGE [events] ,,
+  MAYCHANGE [memory :> bytes(res,216); memory :> bytes(stackpointer,11080)]";;
+
+let dmulc_vars =
+ "res scalar point bscalar n x y z m tables pc stackpointer returnaddress
+  rbx0 rbp0 r120 r130 r140 r150";;
+
+let dmulc_mk vs hyps pre =
+  parse_term
+   ("!" ^ dmulc_vars ^ " " ^ vs ^ ".\n" ^ dmulc_hyps ^ hyps ^
+    "\n==> ensures x86 (\\s. " ^ pre ^ ")\n (\\s. " ^ dmulc_final ^
+    ")\n (" ^ dmulc_cframe ^ ")");;
+
+let dmulc_goal vs pre = dmulc_mk vs "" pre;;
+
+(* ------------------------------------------------------------------------- *)
+(* The fallback: the copy of the previous version entered by a jump with the *)
+(* original arguments, after the frame is released and the callee-saved      *)
+(* registers restored.                                                       *)
+(* ------------------------------------------------------------------------- *)
+
+(* The standard ABI theorem of the copy with a SIMD-free frame. *)
+
+let DMULC_FB_SHARP =
+  X86_SIMD_SHARPEN_RULE
+   (REWRITE_RULE[P521_DMUL_BYTES_LOADED_DATA] P521_DMUL_FB_STANDARD_CORRECT)
+   (REWRITE_TAC[fst P521_DMUL_FB_EXEC] THEN
+    X86_ADD_RETURN_STACK_TAC P521_DMUL_FB_EXEC
+     (REWRITE_RULE[P521_DMUL_BYTES_LOADED_DATA; fst P521_DMUL_FB_EXEC]
+      P521_DMUL_FB_CORRECT)
+     `[RBX; RBP; R12; R13; R14; R15]` 6392);;
+
+(* The table of the copy is the first 4608 bytes of the table. *)
+
+let DMULC_TABLE_PREFIX = prove
+ (`?rest. p521_jscalarmuldouble_VARIABLE_TIME_table_data =
+          APPEND p521_jscalarmuldouble_VARIABLE_TIME_fb_table_data rest`,
+  REWRITE_TAC[p521_jscalarmuldouble_VARIABLE_TIME_table_data;
+              p521_jscalarmuldouble_VARIABLE_TIME_fb_table_data] THEN
+  CONV_TAC BYTELIST_SUBLIST_CONV);;
+
+let DMULC_BYTES_LOADED_DATA =
+  P521_DMUL_BYTES_LOADED_RULE p521_jscalarmuldouble_VARIABLE_TIME_table_data;;
+
+let DMULC_FB_TABLE_LOADED = prove
+ (`!s t. read (memory :> bytes(t,41472)) s =
+         num_of_bytelist p521_jscalarmuldouble_VARIABLE_TIME_table_data
+         ==> read (memory :> bytes(t,4608)) s =
+             num_of_bytelist p521_jscalarmuldouble_VARIABLE_TIME_fb_table_data`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[GSYM DMULC_BYTES_LOADED_DATA] THEN
+  X_CHOOSE_THEN `rest:byte list` SUBST1_TAC DMULC_TABLE_PREFIX THEN
+  REWRITE_TAC[bytes_loaded_append; GSYM P521_DMUL_BYTES_LOADED_DATA] THEN
+  SIMP_TAC[]);;
+
+(* The bytes_loaded fact of the copy of the previous version, from that of
+   the whole code. *)
+
+let DMULC_FB_LOADED =
+  BYTES_LOADED_SUBPROGRAM_RULE v5d_tmc'
+   (GEN `pc:num`
+     (SPECL [`pc:num`; `tables:num`]
+            p521_jscalarmuldouble_VARIABLE_TIME_fb_tmc))
+   v5d_toff_fb;;
+
+let dmulc_fbexit_goal =
+  dmulc_goal "" (dmulc_frame ^ " /\\ read RIP s = word(pc + " ^
+                 string_of_int v5d_toff_fallback ^ ")");;
+
+let dmulc_main_vars =
+  [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`; `n:num`;
+   `x:num`; `y:num`; `z:num`; `m:num`; `tables:num`; `pc:num`;
+   `stackpointer:int64`; `returnaddress:int64`; `rbx0:int64`; `rbp0:int64`;
+   `r120:int64`; `r130:int64`; `r140:int64`; `r150:int64`];;
+
+let DMULC_FALLBACK_EXIT = prove
+ (dmulc_fbexit_goal,
+  MAP_EVERY X_GEN_TAC dmulc_main_vars THEN
+  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN STRIP_TAC THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN ENSURES_INIT_TAC "s0" THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--12) THEN
+  MP_TAC(SPECL [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`;
+                `n:num`; `x:num,y:num,z:num`; `m:num`; `tables:num`;
+                mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral v5d_toff_fb);
+                `word_add stackpointer (word 11080):int64`;
+                `returnaddress:int64`] DMULC_FB_SHARP) THEN
+  REWRITE_TAC[fst P521_DMUL_FB_EXEC; ALL; NONOVERLAPPING_CLAUSES] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  REWRITE_TAC[ARITH_RULE `(pc + 56960) + 33 = pc + 56993`] THEN
+  ANTS_TAC THENL
+   [ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN NONOVERLAPPING_TAC;
+    ALL_TAC] THEN
+  X86_BIGSTEP_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC "s13" THENL
+   [REWRITE_TAC[C_ARGUMENTS; PAIR_EQ; bignum_triple_from_memory;
+                BIGNUM_FROM_MEMORY_BYTES;
+                WORD_RULE `word(8 * 9) = word 72 /\
+                           word(16 * 9) = word 144`] THEN
+    ASM_REWRITE_TAC[] THEN
+    CONJ_TAC THENL
+     [FIRST_X_ASSUM(MATCH_ACCEPT_TAC o MATCH_MP DMULC_FB_LOADED);
+      FIRST_X_ASSUM(MATCH_ACCEPT_TAC o MATCH_MP DMULC_FB_TABLE_LOADED)];
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[bignum_triple_from_memory; BIGNUM_FROM_MEMORY_BYTES] THEN
+    ASM_REWRITE_TAC[]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The static table of the 256 odd multiples G, 3G, ..., 511G: after the 32  *)
+(* entries of the previous version (4608 bytes), entry i at 4608 + 144 i is  *)
+(* (2 i + 1) * G as x then y in radix 2^58 (9 tight limbs each).             *)
+(* ------------------------------------------------------------------------- *)
+
+let V5D_GPOWS =
+  let g2 = P521_HMB_TANGENT_RULE P521_HMB_G_THM in
+  let rec loop i acc =
+    if i >= 256 then rev acc
+    else loop (i + 1) (P521_HMB_CHORD_RULE (hd acc) g2 :: acc) in
+  map (REWRITE_RULE[CONJUNCT1 GROUP_ZPOW_POW]) (loop 1 [P521_HMB_G_THM]);;
+
+let v5d_gent = new_definition
+ `v5d_gent P (gx,gy) <=>
+    r58_bounded [288230376151711743; 288230376151711743; 288230376151711743;
+                 288230376151711743; 288230376151711743; 288230376151711743;
+                 288230376151711743; 288230376151711743; 144115188075855871] gx /\
+    r58_bounded [288230376151711743; 288230376151711743; 288230376151711743;
+                 288230376151711743; 288230376151711743; 288230376151711743;
+                 288230376151711743; 288230376151711743; 144115188075855871] gy /\
+    P = SOME(&(r58_value gx),&(r58_value gy))`;;
+
+(* the entry fact of |- group_pow p521_group G_521 k = SOME(&x,&y), with the
+   two 9-word numbers whose words are the radix-2^58 limbs of x and y (as
+   numerals, the form in which the table lemma's tactic leaves them) *)
+let V5D_GENT_RULE th =
+  let p, r = dest_eq(concl th) in
+  let xt, yt = dest_pair(rand r) in
+  let x = dest_numeral(rand xt) and y = dest_numeral(rand yt) in
+  let m58 = power_num (num 2) (num 58) and m64 = power_num (num 2) (num 64) in
+  let limbs v = map (fun i -> mod_num (quo_num v (power_num m58 (num i))) m58) (0--8) in
+  let wn v = mk_numeral(itlist2 (fun l i a -> a +/ l */ power_num m64 (num i))
+                                (limbs v) (0--8) (num 0)) in
+  let tm = list_mk_comb(`v5d_gent`, [p; mk_pair(wn x, wn y)]) in
+  prove(tm,
+    REWRITE_TAC[v5d_gent; th; r58_bounded; r58_value; bigdigit] THEN
+    CONV_TAC NUM_REDUCE_CONV THEN
+    REWRITE_TAC[option_INJ; PAIR_EQ; INT_OF_NUM_EQ]);;
+
+let V5D_GENTS = map V5D_GENT_RULE V5D_GPOWS;;
+
+let V5D_GTABLE = prove
+ (`!wpc s. read (memory :> bytes(wpc,41472)) s =
+           num_of_bytelist p521_jscalarmuldouble_VARIABLE_TIME_table_data
+           ==> !i. i < 256
+                   ==> v5d_gent (group_pow p521_group G_521 (2 * i + 1))
+                        (bignum_from_memory (word_add wpc (word(4608 + 144 * i)),9) s,
+                         bignum_from_memory
+                          (word_add wpc (word(4608 + 144 * i + 72)),9) s)`,
+  P521_DMUL_GTABLE_TAC V5D_GENTS DMULC_BYTES_LOADED_DATA
+    p521_jscalarmuldouble_VARIABLE_TIME_table_data);;
+
+(* ------------------------------------------------------------------------- *)
+(* The chain lemmas: the setup facts (the digits, the table of P, F, F^2,    *)
+(* F^3 and 2p - F^3 with their bounds and congruences, the entries of P as   *)
+(* points at the scale f = F rem p), the chain state and its invariant.      *)
+(* ------------------------------------------------------------------------- *)
+
+let v5d_cls l = "[" ^ String.concat "; " (map string_of_term l) ^ "]";;
+
+let v5d_cls_ent = v5d_cls v5j_ent
+and v5d_cls_kin = v5d_cls v5j_kin
+and v5d_cls_x3 = v5d_cls v5j_x3cls
+and v5d_cls_st n = v5d_cls (assoc n v5j_stcls);;
+
+let v5d_f = "&(r58_value tF) rem &p_521";;
+let v5d_rv v = "&(r58_value " ^ v ^ ") rem &p_521";;
+
+let dmulc_setup =
+ "read (memory :> bytes(word_add stackpointer (word 8920),2088)) s = v5d_dws n m /\\
+  read (memory :> bytes(word_add stackpointer (word 3736),4608)) s = tab /\\
+  bignum_from_memory (word_add stackpointer (word 2440),9) s = tF /\\
+  bignum_from_memory (word_add stackpointer (word 2512),9) s = tC /\\
+  bignum_from_memory (word_add stackpointer (word 8688),9) s = f3 /\\
+  bignum_from_memory (word_add stackpointer (word 8760),9) s = f3n /\\
+  r58_bounded " ^ v5d_cls_ent ^ " tF /\\
+  r58_bounded " ^ v5d_cls_ent ^ " tC /\\
+  r58_bounded " ^ v5d_cls_kin ^ " tC /\\
+  r58_bounded " ^ v5d_cls_kin ^ " f3 /\\
+  r58_bounded " ^ v5d_cls_kin ^ " f3n /\\
+  (!e. e < 32 ==> r58_bounded " ^ v5d_cls_ent ^ " (v5j_tx tab e) /\\
+                  r58_bounded " ^ v5d_cls_ent ^ " (v5j_ty tab e)) /\\
+  (!P. P IN group_carrier p521_group /\\ represents_p521 P (x,y,z)
+       ==> (&(r58_value tC) == &(r58_value tF) pow 2) (mod &p_521) /\\
+           (&(r58_value f3) == &(r58_value tF) pow 3) (mod &p_521) /\\
+           (&(r58_value f3n) == --(&(r58_value tF) pow 3)) (mod &p_521) /\\
+           !e. e < 32
+               ==> v5j_pt (" ^ v5d_f ^ ")
+                    (group_zpow p521_group P (&(2 * e + 1)))
+                    (&(r58_value (v5j_tx tab e)) rem &p_521,
+                     &(r58_value (v5j_ty tab e)) rem &p_521))";;
+
+let dmulc_setup_vars = "tab tF tC f3 f3n";;
+
+(* The chain state (nu, m, Un, k, Y, Z) at frame + 0 (stackpointer + 24). *)
+
+let dmulc_state =
+ "bignum_from_memory (word_add stackpointer (word 24),9) s = nuv /\\
+  bignum_from_memory (word_add stackpointer (word 96),9) s = mv /\\
+  bignum_from_memory (word_add stackpointer (word 168),9) s = unv /\\
+  bignum_from_memory (word_add stackpointer (word 240),9) s = kv /\\
+  bignum_from_memory (word_add stackpointer (word 312),9) s = yv /\\
+  bignum_from_memory (word_add stackpointer (word 384),9) s = zv /\\
+  r58_bounded " ^ v5d_cls_st "nu" ^ " nuv /\\
+  r58_bounded " ^ v5d_cls_st "m" ^ " mv /\\
+  r58_bounded " ^ v5d_cls_st "Un" ^ " unv /\\
+  r58_bounded " ^ v5d_cls_st "k" ^ " kv /\\
+  r58_bounded " ^ v5d_cls_st "Y" ^ " yv /\\
+  r58_bounded " ^ v5d_cls_st "Z" ^ " zv";;
+
+let dmulc_state_vars = "nuv mv unv kv yv zv x3v";;
+
+let dmulc_hypP =
+ "P IN group_carrier p521_group /\\ represents_p521 P (x,y,z) /\\
+  P = group_zpow p521_group G_521 kp";;
+
+(* The invariant: the state of G_521^e at the scale f (or z == 0) for the
+   exponent e = v5d_e kp n m i after the positions i, ..., 521. *)
+
+let dmulc_inv i =
+ "(!P kp. " ^ dmulc_hypP ^ "
+         ==> v5d_inv (" ^ v5d_f ^ ") (v5d_e kp n m " ^ i ^ ")
+              (" ^ String.concat ", " (map v5d_rv ["nuv"; "mv"; "unv"; "kv"; "yv"; "zv"]) ^ "))";;
+
+(* At the end (i = 0, the last operation an addition): the Jacobian (X3, Y,
+   Z) of the result at the scale f, X3 at frame + 1512. *)
+
+let dmulc_x3 =
+ "bignum_from_memory (word_add stackpointer (word 1536),9) s = x3v /\\
+  r58_bounded " ^ v5d_cls_x3 ^ " x3v /\\
+  (!P kp. " ^ dmulc_hypP ^ "
+          ==> (" ^ v5d_rv "zv" ^ " == &0) (mod &p_521) \\/
+              v5j_pt (" ^ v5d_f ^ " * " ^ v5d_rv "zv" ^ ")
+               (group_zpow p521_group G_521 (v5d_e kp n m 0))
+               (" ^ v5d_rv "x3v" ^ ", " ^ v5d_rv "yv" ^ "))";;
+
+(* The loop head (positions i, ..., 521 done, the position i stored). *)
+
+let dmulc_loop_tm =
+  dmulc_mk (dmulc_setup_vars ^ " " ^ dmulc_state_vars) " /\\ i <= 521"
+   (dmulc_frame ^ " /\\\n" ^ dmulc_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + " ^ string_of_int v5d_toff_loop ^ ") /\\
+     read (memory :> bytes64 (word_add stackpointer (word 8632))) s = word i /\\\n" ^
+    dmulc_state ^ " /\\\n" ^ dmulc_inv "i" ^ " /\\\n(i = 0 ==> " ^ dmulc_x3 ^ ")");;
+
+let dmulc_loop_goal = mk_forall(`i:num`,dmulc_loop_tm);;
+
+(* the invariant for other state names *)
+let dmulc_inv_n i names =
+ "(!P kp. " ^ dmulc_hypP ^ "
+         ==> v5d_inv (" ^ v5d_f ^ ") (v5d_e kp n m " ^ i ^ ")
+              (" ^ String.concat ", " (map v5d_rv names) ^ "))";;
+
+(* ------------------------------------------------------------------------- *)
+(* Tactics for the chain lemmas (main-level code: frame = stackpointer + 24, *)
+(* the constants at stackpointer + 1928).                                    *)
+(* ------------------------------------------------------------------------- *)
+
+let v5d_ma k = mk_comb(mk_comb(`word_add:int64->int64->int64`, `stackpointer:int64`),
+                       mk_comb(`word:num->int64`, mk_small_numeral (24 + k)));;
+let v5d_mframe = `word_add stackpointer (word 24):int64`;;
+
+let V5D_SET_MAIN_BLOB () =
+  V5D_SET_BLOB ();
+  r58_ctab := `word_add stackpointer (word 1928):int64`;;
+
+V5D_SET_MAIN_BLOB ();;
+
+let V5D_INTRO_TAC vs =
+  MAP_EVERY X_GEN_TAC (dmulc_main_vars @ vs) THEN
+  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN STRIP_TAC THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES; v5j_ctab_ok] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV);;
+
+let V5D_MBLOB_TAC th ins mk outs : tactic =
+  R58_RCALL_BN_TAC (v5d_blob, p521_jscalarmul_routines_mc, th)
+    (map v5d_ma ins) (fun vals s1 pcoff -> mk vals @ [v5d_mframe; pcoff; v5j_retad s1])
+    (map (fun (k,nm) -> v5d_ma k, nm) outs);;
+
+let V5D_MLEAF_TAC (off, submc, th) ilist : tactic = fun (asl,w as gl) ->
+  let n = r58_state_num (asl,w) in
+  let s1 = r58_svar (n + 1) in
+  (R58_HIDE_BOUNDS_TAC (X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n + 1]) THEN
+   R58_HIDE_BOUNDS_TAC
+    (X86_SUBROUTINE_SIM_TAC
+      (v5d_tmc', P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC, off, submc, th)
+       ilist (n + 2)) THEN
+   FILTER_ASSUM_TAC (fun th -> not (vfree_in s1 (concl th))) THEN
+   R58_NESTED_ADDR_TAC THEN
+   RULE_ASSUM_TAC(REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES]) THEN
+   R58X_COMPACT_MAYCHANGE_TAC) gl;;
+
+let V5D_MMODP_TAC =
+  V5D_MLEAF_TAC (v5d_toff_mod_p521_9, bignum_mod_p521_9_tmc, V5J_MODP_TH)
+    (v5j_lib_ilist v5d_toff_mod_p521_9);;
+
+let V5D_MTOSAT_TAC : tactic =
+  V5D_MLEAF_TAC (v5d_toff_tosat, p521_jscalarmul_tosat_mc, P521_JSCALARMUL_TOSAT_CALL)
+    (v5j_lib_ilist v5d_toff_tosat) THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th -> is_imp(concl th) &&
+     can (find_term ((=) `r58_bounded`)) (lhand(concl th)))) THEN
+  ANTS_TAC THENL [V5J_WEAKEN_BOUND_TAC; DISCH_TAC];;
+
+let V5D_MSTEPS_TAC k : tactic = REPLICATE_TAC k V5J_STEP1_TAC;;
+
+let V5D_FINISH_TAC =
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[bignum_triple_from_memory; BIGNUM_FROM_MEMORY_BYTES] THEN
+  ASM_REWRITE_TAC[];;
+
+(* Jump at state n to the chain lemma th (instantiated with the main
+   variables and vs): its hypotheses and precondition from the assumptions,
+   what remains of the precondition left to ptac. *)
+
+let V5D_JUMP_TAC th vs n ptac =
+  MP_TAC(SPECL (dmulc_main_vars @ vs) th) THEN
+  REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES; BIGNUM_FROM_MEMORY_BYTES; v5j_ctab_ok] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  ASM_REWRITE_TAC[] THEN
+  X86_BIGSTEP_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC ("s"^string_of_int(n+1)) THEN
+  (fun (asl,w) ->
+     if (try fst(dest_const(fst(strip_comb w))) = "eventually" with Failure _ -> false)
+     then V5D_FINISH_TAC (asl,w) else ptac (asl,w));;
+
+let V5D_RIP_TAC n ths =
+  let s = mk_var("s"^string_of_int n,`:x86state`) in
+  let pat = vsubst [s,`s:x86state`] `read RIP s = a` in
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] pat) o concl)) THEN
+  ASM_REWRITE_TAC ths THEN DISCH_TAC;;
+
+(* A call of a local routine (own code at offset off of the whole code, or
+   the whole code at offset 0) with the constant table fact at the call. *)
+
+let V5D_MCALL_TAC (off, submc, th) ilist : tactic = fun (asl,w as gl) ->
+  let n = r58_state_num (asl,w) in
+  let s1 = r58_svar (n + 1) in
+  (R58_HIDE_BOUNDS_TAC (X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n + 1]) THEN
+   R58_NESTED_ADDR_TAC THEN
+   (fun (asl1,w1 as g1) ->
+      let cth = TAC_PROOF((asl1, mk_comb(mk_comb(`v5j_ctab_ok`, !r58_ctab), s1)),
+                  REWRITE_TAC[v5j_ctab_ok] THEN
+                  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+                  ASM_REWRITE_TAC[]) in
+      (ASSUME_TAC cth THEN
+       R58_HIDE_BOUNDS_TAC
+        (X86_SUBROUTINE_SIM_TAC
+          (v5d_tmc', P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC, off, submc, th)
+          ilist (n + 2)) THEN
+       FILTER_ASSUM_TAC (fun th -> not (vfree_in s1 (concl th))) THEN
+       R58_NESTED_ADDR_TAC THEN
+       RULE_ASSUM_TAC(REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES]) THEN
+       R58X_COMPACT_MAYCHANGE_TAC) g1)) gl;;
+
+(* the bytes read of the 9 words at stackpointer + k as the variable nm *)
+let V5D_MABBREV_TAC nm k : tactic = fun (asl,w as gl) ->
+  let n = r58_state_num (asl,w) in
+  ABBREV_TAC (mk_eq(mk_var(nm,`:num`), v5j_bytes9 (v5d_ma (k - 24)) (r58_svar n))) gl;;
+
+(* ------------------------------------------------------------------------- *)
+(* The end of the chain (the loop head with position 0): z = Z * F reduced,  *)
+(* the fallback if it is zero, otherwise the output (X3, Y, z) reduced.      *)
+(* ------------------------------------------------------------------------- *)
+
+let V5D_OUT_MATH = prove
+ (`!f zr Zo x3 y sz rx ry Q.
+     v5j_chain_end zr f = &Zo rem &p_521 /\
+     (&sz == &Zo) (mod &p_521) /\ ~(sz MOD p_521 = 0) /\
+     (&rx == &x3) (mod &p_521) /\ (&ry == &y) (mod &p_521) /\
+     ((zr == &0) (mod &p_521) \/
+      v5j_pt (f * zr) Q (&x3 rem &p_521, &y rem &p_521))
+     ==> represents_p521 Q (rx MOD p_521, ry MOD p_521, sz MOD p_521)`,
+  REPEAT GEN_TAC THEN DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  FIRST_X_ASSUM(MP_TAC o MATCH_MP V5J_END_CONG) THEN DISCH_TAC THEN
+  SUBGOAL_THEN `(&(sz MOD p_521) == f * zr) (mod &p_521)` ASSUME_TAC THENL
+   [REWRITE_TAC[GSYM INT_OF_NUM_REM; INT_CONG_LREM] THEN
+    MAP_EVERY UNDISCH_TAC
+     [`(&sz == &Zo) (mod &p_521)`; `(&Zo rem &p_521 == zr * f) (mod &p_521)`] THEN
+    REWRITE_TAC[INT_CONG_LREM] THEN CONV_TAC INTEGER_RULE;
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(DISJ_CASES_TAC o check (is_disj o concl)) THENL
+   [SUBGOAL_THEN `(&(sz MOD p_521) == &0) (mod &p_521)` MP_TAC THENL
+     [MAP_EVERY UNDISCH_TAC
+       [`(&(sz MOD p_521) == f * zr) (mod &p_521)`; `(zr == &0) (mod &p_521)`] THEN
+      CONV_TAC INTEGER_RULE;
+      MP_TAC(SPEC `sz MOD p_521` V5J_NUM_CONG_ZERO) THEN
+      REWRITE_TAC[MOD_LT_EQ; V5J_P521_NZ] THEN
+      DISCH_THEN SUBST1_TAC THEN ASM_REWRITE_TAC[]];
+    MATCH_MP_TAC V5J_PT_REPRESENTS THEN
+    MAP_EVERY EXISTS_TAC [`f * zr:int`; `&x3 rem &p_521:int`; `&y rem &p_521:int`] THEN
+    ASM_REWRITE_TAC[MOD_LT_EQ; V5J_P521_NZ] THEN
+    REWRITE_TAC[GSYM INT_OF_NUM_REM; INT_CONG_LREM; INT_CONG_RREM] THEN
+    ASM_REWRITE_TAC[]]);;
+
+(* the end from state 3 (at the label done) *)
+
+let V5D_LOOP_END_TAC : tactic =
+  V5D_MBLOB_TAC P521_JSCALARMUL_END [360; 2416] I [(2632, "Zo")] THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MTOSAT_TAC THEN
+  V5J_MABBREV_AT_TAC "sz" `word_add stackpointer (word 8832):int64` THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MMODP_TAC THEN
+  BIGNUM_LDIGITIZE_TAC "zz_"
+   `read (memory :> bytes (word_add stackpointer (word 8832),8 * 9)) s13` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (14--23) THEN
+  P521_RIP_REWRITE_TAC 23 [P521_DMUL_OR9_EQ_0] THEN
+  FIRST_ASSUM(fun th -> if is_eq(concl th) && rhs(concl th) = `sz MOD p_521`
+                        then P521_RIP_REWRITE_TAC 23 [th] else NO_TAC) THEN
+  ASM_CASES_TAC `sz MOD p_521 = 0` THEN V5D_RIP_TAC 23 [] THENL
+   [V5D_JUMP_TAC DMULC_FALLBACK_EXIT [] 23 ALL_TAC; ALL_TAC] THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MTOSAT_TAC THEN V5J_MABBREV_AT_TAC "rx" `res:int64` THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MMODP_TAC THEN
+  V5D_MSTEPS_TAC 3 THEN V5D_MTOSAT_TAC THEN
+  V5J_MABBREV_AT_TAC "ry" `word_add (res:int64) (word 72)` THEN
+  V5D_MSTEPS_TAC 3 THEN V5D_MMODP_TAC THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (42--68) THEN
+  SUBGOAL_THEN `read (memory :> bytes (word_add res (word 144),8 * 9)) s68 = sz MOD p_521`
+  ASSUME_TAC THENL
+   [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[bignum_triple_from_memory; BIGNUM_FROM_MEMORY_BYTES] THEN
+  REWRITE_TAC[WORD_RULE `word(8 * 9):int64 = word 72 /\
+                         word(16 * 9):int64 = word 144`] THEN
+  ASM_REWRITE_TAC[] THEN
+  X_GEN_TAC `P:(int#int)option` THEN STRIP_TAC THEN
+  FIRST_ASSUM(X_CHOOSE_TAC `kp:int` o MATCH_MP V5D_CYCLIC) THEN
+  FIRST_X_ASSUM(fun th -> if is_forall(concl th) &&
+      can (find_term ((=) `v5j_pt`)) (concl th) &&
+      can (find_term ((=) `x3v:num`)) (concl th)
+    then MP_TAC(SPECL [`P:(int#int)option`; `kp:int`] th) else NO_TAC) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  REWRITE_TAC[GSYM V5D_E_FINAL] THEN
+  MATCH_MP_TAC V5D_OUT_MATH THEN
+  MAP_EVERY EXISTS_TAC
+   [`&(r58_value tF) rem &p_521:int`; `&(r58_value zv) rem &p_521:int`;
+    `r58_value Zo`; `r58_value x3v`; `r58_value yv`] THEN
+  ASM_REWRITE_TAC[];;
+
+(* ------------------------------------------------------------------------- *)
+(* The digits of a position in the code: the dword read, its zero test, the  *)
+(* G digit by sar, the P digit by movsx, the position counter.               *)
+(* ------------------------------------------------------------------------- *)
+
+let V5D_WORD_SUB1 = prove
+ (`!i. word_sub (word(i + 1)) (word 1):int64 = word i`,
+  REWRITE_TAC[WORD_ADD] THEN CONV_TAC WORD_RULE);;
+
+let V5D_READ_DWORD = prove
+ (`!a i s n m.
+     read (memory :> bytes(word_add a (word 8920),2088)) s = v5d_dws n m /\
+     i < 522
+     ==> read (memory :> bytes32 (word_add a (word (24 + 4 * i + 8896)))) s =
+         word(v5d_dw (v5d_dp n i) (v5d_dg m i))`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`word_add a (word 8920):int64`; `4 * i`; `2088`; `v5d_dws n m`;
+                `s:x86state`] V5J_READ_BYTES32_SUB) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THEN
+  REWRITE_TAC[ARITH_RULE `8920 + 4 * i = 24 + 4 * i + 8896`] THEN
+  DISCH_THEN SUBST1_TAC THEN AP_TERM_TAC THEN
+  REWRITE_TAC[ARITH_RULE `8 * 4 * i = 32 * i`; v5d_dws; v5d_dp; v5d_dg] THEN
+  MATCH_MP_TAC V5D_DWORDS_DIGIT THEN ASM_REWRITE_TAC[]);;
+
+let V5D_DW_VAL = prove
+ (`!a b. val(word_zx(word_zx(word(v5d_dw a b):int32):int64):int32) = v5d_dw a b`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[VAL_WORD_ZX_GEN; VAL_WORD; DIMINDEX_32; DIMINDEX_64] THEN
+  MP_TAC(SPECL [`a:int`; `b:int`] V5D_DW_LT) THEN
+  SIMP_TAC[MOD_LT; ARITH_RULE `x < 2 EXP 32 ==> x < 2 EXP 64`] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN SIMP_TAC[MOD_LT]);;
+
+let V5D_W16_EQ_0 = prove
+ (`!d. abs d < &32768 ==> (v5d_w16 d = 0 <=> d = &0)`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[v5d_w16; VAL_EQ_0; GSYM IVAL_EQ_0] THEN
+  MATCH_MP_TAC(INT_ARITH `x:int = d ==> (x = &0 <=> d = &0)`) THEN
+  MATCH_MP_TAC IVAL_IWORD THEN REWRITE_TAC[DIMINDEX_16] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN ASM_INT_ARITH_TAC);;
+
+let V5D_DW_EQ_0 = prove
+ (`!n m i. v5d_dw (v5d_dp n i) (v5d_dg m i) = 0 <=>
+           v5d_dp n i = &0 /\ v5d_dg m i = &0`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[v5d_dw; ADD_EQ_0; MULT_EQ_0; ARITH_EQ] THEN
+  BINOP_TAC THEN MATCH_MP_TAC V5D_W16_EQ_0 THEN
+  MP_TAC(SPECL [`n:num`; `i:num`] V5D_DP_BOUND) THEN
+  MP_TAC(SPECL [`m:num`; `i:num`] V5D_DG_BOUND) THEN INT_ARITH_TAC);;
+
+prioritize_int();;
+
+let V5D_ZX4 = prove
+ (`!x:int32. word_zx(word_zx(word_zx(word_zx x:int64):int32):int64):int32 = x`,
+  CONV_TAC WORD_BLAST);;
+
+let V5D_DW_WORD = prove
+ (`!a b. word(v5d_dw a b):int32 = word_join (iword b:int16) (iword a:int16)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[GSYM VAL_EQ] THEN
+  SIMP_TAC[VAL_WORD_JOIN_SIMPLE; DIMINDEX_16; DIMINDEX_32; ARITH] THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_32] THEN
+  SIMP_TAC[MOD_LT; V5D_DW_LT] THEN REWRITE_TAC[v5d_dw; v5d_w16] THEN ARITH_TAC);;
+
+let V5D_ISHR_JOIN = prove
+ (`!(h:int16) (l:int16). word_ishr (word_join h l:int32) 16 = word_sx h`,
+  CONV_TAC WORD_BLAST);;
+
+let V5D_SX_IWORD16 = prove
+ (`!b. abs b < &32768 ==> word_sx (iword b:int16):int32 = iword b`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[word_sx] THEN AP_TERM_TAC THEN
+  MATCH_MP_TAC IVAL_IWORD THEN REWRITE_TAC[DIMINDEX_16] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN ASM_INT_ARITH_TAC);;
+
+let V5D_IWORD32_EQ_0 = prove
+ (`!d. abs d < &32768 ==> (val(iword d:int32) = 0 <=> d = &0)`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[VAL_EQ_0; GSYM IVAL_EQ_0] THEN
+  MATCH_MP_TAC(INT_ARITH `x:int = d ==> (x = &0 <=> d = &0)`) THEN
+  MATCH_MP_TAC IVAL_IWORD THEN REWRITE_TAC[DIMINDEX_32] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN ASM_INT_ARITH_TAC);;
+
+let V5D_DG_ISHR = prove
+ (`!n m i. word_ishr (word (v5d_dw (v5d_dp n i) (v5d_dg m i)):int32) 16 =
+           iword (v5d_dg m i)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[V5D_DW_WORD; V5D_ISHR_JOIN] THEN
+  MATCH_MP_TAC V5D_SX_IWORD16 THEN
+  MP_TAC(SPECL [`m:num`; `i:num`] V5D_DG_BOUND) THEN INT_ARITH_TAC);;
+
+let V5D_DG_ZERO32 = prove
+ (`!m i. val(iword (v5d_dg m i):int32) = 0 <=> v5d_dg m i = &0`,
+  REPEAT GEN_TAC THEN MATCH_MP_TAC V5D_IWORD32_EQ_0 THEN
+  MP_TAC(SPECL [`m:num`; `i:num`] V5D_DG_BOUND) THEN INT_ARITH_TAC);;
+
+let V5D_DP_W16 = prove
+ (`!a b. word (val (word_zx (word (v5d_dw a b):int32):int64) MOD 65536):int16 = iword a`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[VAL_WORD_ZX_GEN; VAL_WORD; DIMINDEX_32; DIMINDEX_64] THEN
+  MP_TAC(SPECL [`a:int`; `b:int`] V5D_DW_LT) THEN
+  SIMP_TAC[MOD_LT; ARITH_RULE `x < 2 EXP 32 ==> x < 2 EXP 64`] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN
+  DISCH_TAC THEN REWRITE_TAC[v5d_dw] THEN
+  ONCE_REWRITE_TAC[ARITH_RULE `a + 65536 * b = 65536 * b + a`] THEN
+  REWRITE_TAC[MOD_MULT_ADD] THEN SIMP_TAC[MOD_LT; V5D_W16_LT] THEN
+  REWRITE_TAC[v5d_w16; WORD_VAL]);;
+let V5D_DP_SX = prove
+ (`!a b. abs a < &32768
+         ==> word_sx (word (val (word_zx (word (v5d_dw a b):int32):int64) MOD 65536):int16):int32 =
+             iword a`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[V5D_DP_W16] THEN
+  MATCH_MP_TAC V5D_SX_IWORD16 THEN ASM_REWRITE_TAC[]);;
+let V5D_DP_MOVSX = prove
+ (`!n m i. word_sx (word (val (word_zx (word (v5d_dw (v5d_dp n i) (v5d_dg m i)):int32):int64)
+                          MOD 65536):int16):int32 = iword (v5d_dp n i)`,
+  REPEAT GEN_TAC THEN MATCH_MP_TAC V5D_DP_SX THEN
+  MP_TAC(SPECL [`n:num`; `i:num`] V5D_DP_BOUND) THEN INT_ARITH_TAC);;
+
+prioritize_num();;
+
+(* more digit and entry facts *)
+
+prioritize_int();;
+
+let V5D_DP_TEST = prove
+ (`!n m i. val(word_and (word_zx (word_zx (word (v5d_dw (v5d_dp n i) (v5d_dg m i)):int32):int64):int32)
+                        (word 65535)) = 0 <=> v5d_dp n i = &0`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[V5D_DW_WORD] THEN
+  SUBGOAL_THEN `!(h:int16) (l:int16).
+      word_and (word_zx (word_zx (word_join h l:int32):int64):int32) (word 65535) =
+      word_zx l` (fun th -> REWRITE_TAC[th]) THENL
+   [CONV_TAC WORD_BLAST; ALL_TAC] THEN
+  REWRITE_TAC[VAL_WORD_ZX_GEN; DIMINDEX_16; DIMINDEX_32] THEN
+  MP_TAC(ISPEC `iword(v5d_dp n i):int16` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_16] THEN
+  SIMP_TAC[MOD_LT; ARITH_RULE `x < 2 EXP 16 ==> x < 2 EXP 32`] THEN DISCH_TAC THEN
+  REWRITE_TAC[GSYM v5d_w16] THEN MATCH_MP_TAC V5D_W16_EQ_0 THEN
+  MP_TAC(SPECL [`n:num`; `i:num`] V5D_DP_BOUND) THEN INT_ARITH_TAC);;
+
+prioritize_num();;
+
+let V5D_ZX3_64 = prove
+ (`!x:int32. word_zx (word_zx (word_zx x:int64):int32):int64 = word_zx x`,
+  CONV_TAC WORD_BLAST);;
+
+let V5D_TIGHT_KIN = prove
+ (`!x. r58_bounded [288230376151711743; 288230376151711743; 288230376151711743;
+                    288230376151711743; 288230376151711743; 288230376151711743;
+                    288230376151711743; 288230376151711743; 144115188075855871] x
+       ==> r58_bounded [1152921504606846975; 1152921504606846975; 1152921504606846975;
+                        1152921504606846975; 1152921504606846975; 1152921504606846975;
+                        1152921504606846975; 1152921504606846975; 1152921504606846975] x`,
+  REWRITE_TAC[r58_bounded] THEN ARITH_TAC);;
+
+let V5D_GTABLE_ENTRY = prove
+ (`!wpc s e. read (memory :> bytes(word wpc,41472)) s =
+             num_of_bytelist p521_jscalarmuldouble_VARIABLE_TIME_table_data /\ e < 256
+             ==> v5d_gent (group_pow p521_group G_521 (2 * e + 1))
+                  (read (memory :> bytes (word_add (word wpc) (word (144 * e + 4608)),8 * 9)) s,
+                   read (memory :> bytes (word_add (word wpc) (word ((144 * e + 4608) + 72)),8 * 9)) s)`,
+  REPEAT STRIP_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o SPEC `e:num` o MATCH_MP V5D_GTABLE) THEN
+  ASM_REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN
+  REWRITE_TAC[ARITH_RULE `4608 + 144 * e + 72 = (144 * e + 4608) + 72`;
+              ARITH_RULE `4608 + 144 * e = 144 * e + 4608`]);;
+
+let V5D_KOUT_ENT = prove
+ (subst [hl v5j_kmul_out, `ko:num list`; hl v5j_ent, `en:num list`; hl v5j_yent, `ye:num list`]
+   `!x. r58_bounded ko x ==> r58_bounded en x /\ r58_bounded ye x`,
+  REWRITE_TAC[r58_bounded] THEN ARITH_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* The loop of the chain (label loop), by induction on the position i: from  *)
+(* the loop head with positions i, ..., 521 done, the final postcondition.   *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_loop_vs = [`tab:num`; `tF:num`; `tC:num`; `f3:num`; `f3n:num`;
+  `nuv:num`; `mv:num`; `unv:num`; `kv:num`; `yv:num`; `zv:num`; `x3v:num`];;
+let dmulc_loop_vs' = butlast dmulc_loop_vs;;
+
+let v5d_stoffs = [0;72;144;216;288;360] and v5d_stnames = ["nu";"m";"un";"k";"y";"z"];;
+let v5d_oldst = map (fun v -> parse_term(v5d_rv v)) ["nuv"; "mv"; "unv"; "kv"; "yv"; "zv"];;
+let v5d_setup_terms = [`tab:num`; `tF:num`; `tC:num`; `f3:num`; `f3n:num`];;
+let v5d_hypP_tm = parse_term dmulc_hypP;;
+
+let dmulc_invjac_n i names =
+  match names with
+    [nu;m0;un;k;y;z;x3] ->
+     "(!P kp. " ^ dmulc_hypP ^ "
+           ==> v5d_inv (" ^ v5d_f ^ ") (v5d_e kp n m " ^ i ^ ")
+                (" ^ String.concat ", " (map v5d_rv [nu;m0;un;k;y;z]) ^ ") /\\
+               ((" ^ v5d_rv z ^ " == &0) (mod &p_521) \\/
+                v5j_pt (" ^ v5d_f ^ " * " ^ v5d_rv z ^ ")
+                 (group_zpow p521_group G_521 (v5d_e kp n m " ^ i ^ "))
+                 (" ^ v5d_rv x3 ^ ", " ^ v5d_rv y ^ ")))"
+  | _ -> failwith "dmulc_invjac_n";;
+
+let v5d_kin_tm v = subst [v,`x:num`] (rand(concl(SPEC `x:num` V5D_TIGHT_KIN)));;
+
+let V5D_X3_JX = prove
+ (subst [hl v5j_x3cls, `x3:num list`; hl (assoc "JX" v5d_j2s_incls), `jx:num list`]
+   `!x. r58_bounded x3 x ==> r58_bounded jx x`,
+  REWRITE_TAC[r58_bounded] THEN ARITH_TAC);;
+
+(* ---- the routine calls ---- *)
+
+let V5D_MDBL_TAC sfx =
+  R58_RCALL_BN_TAC (v5d_toff_dbl, p521_jscalarmul_dbl_mc, P521_JSCALARMUL_DBL_CALL)
+    (map v5d_ma v5d_stoffs)
+    (fun vals s1 pcoff -> vals @ [v5d_mframe; pcoff; v5j_rd `RSP` s1; v5j_retad s1])
+    (map2 (fun k n -> v5d_ma k, n ^ sfx) v5d_stoffs v5d_stnames);;
+
+(* the entry of the P digit v5d_dp n i = +/-(2 ev + 1), as xe = its x
+   (v5j_tx tab ev) and ye; from the state before the call of entp *)
+let V5D_ENTP_POS_TAC (pos:term) (ev:term) : tactic =
+  FIRST_ASSUM(fun th ->
+    if is_forall(concl th) && can (find_term ((=) `v5j_ty`)) (concl th) &&
+       can (find_term ((=) `r58_bounded`)) (concl th)
+    then STRIP_ASSUME_TAC(MP (SPEC ev th)
+          (ASSUME (mk_binop `(<):num->num->bool` ev `32`))) else NO_TAC) THEN
+  V5D_MCALL_TAC (v5d_toff_entp, p521_jscalarmuldouble_VARIABLE_TIME_entp_mc,
+                 P521_JSCALARMULDOUBLE_VARIABLE_TIME_ENTP_CALL)
+   [v5d_mframe; mk_comb(`v5d_dp n`,pos); ev; `tab:num`;
+    mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral v5d_toff_entp);
+    `read RSP s`; `read (memory :> bytes64(read RSP s)) s`] THEN
+  V5D_MABBREV_TAC "ye" 528;;
+
+let V5D_ENTP_TAC = V5D_ENTP_POS_TAC `i:num`;;
+
+let V5D_ADD_TAC sfx : tactic =
+  V5D_MBLOB_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_ADD8
+    [0;72;144;216;288;360;432;504] I
+    (map2 (fun k n -> (k, n ^ sfx)) (v5d_stoffs @ [1512]) (v5d_stnames @ ["x3"]));;
+
+(* the G entry facts for the index ev (ev < 256) at the current state: gx, gy
+   its x and y, their bounds, G^(2 ev + 1) = SOME(gx,gy) *)
+let V5D_GENT_FACTS_TAC (ev:term) : tactic = fun (asl,w as gl) ->
+  let n = r58_state_num (asl,w) in
+  let sv = r58_svar n in
+  let rd k = subst [sv,`s:x86state`; k,`k:num`]
+    `read (memory :> bytes (word_add (word tables) (word k),8 * 9)) s` in
+  let off = subst [ev,`e:num`] `144 * e + 4608` in
+  (FIRST_ASSUM(fun th ->
+     if can (term_match [] `read (memory :> bytes(word wpc,41472)) s =
+                            num_of_bytelist p521_jscalarmuldouble_VARIABLE_TIME_table_data`)
+            (concl th)
+     then MP_TAC(MATCH_MP V5D_GTABLE_ENTRY
+                  (CONJ th (ASSUME (mk_binop `(<):num->num->bool` ev `256`))))
+     else NO_TAC) THEN
+   ABBREV_TAC (mk_eq(`gx:num`, rd off)) THEN
+   ABBREV_TAC (mk_eq(`gy:num`, rd (mk_binop `(+):num->num->num` off `72`))) THEN
+   REWRITE_TAC[v5d_gent] THEN STRIP_TAC THEN
+   SUBGOAL_THEN (mk_conj(v5d_kin_tm `gx:num`, v5d_kin_tm `gy:num`)) STRIP_ASSUME_TAC THENL
+    [CONJ_TAC THEN MATCH_MP_TAC V5D_TIGHT_KIN THEN ASM_REWRITE_TAC[]; ALL_TAC]) gl;;
+
+let V5D_ENTG_POS_TAC (pos:term) (ev:term) : tactic =
+  V5D_MCALL_TAC (0, v5d_tmc', P521_JSCALARMULDOUBLE_VARIABLE_TIME_ENTG)
+   [v5d_mframe; mk_comb(`v5d_dg m`,pos); ev; `gx:num`; `gy:num`; `tC:num`;
+    `f3:num`; `f3n:num`; `pc:num`; `tables:num`;
+    `read (memory :> bytes64(read RSP s)) s`] THEN
+  V5D_MABBREV_TAC "xg" 456 THEN V5D_MABBREV_TAC "yg" 528;;
+
+let V5D_ENTG_TAC = V5D_ENTG_POS_TAC `i:num`;;
+
+let V5D_KOUT_TAC (vs:term list) : tactic =
+  MAP_EVERY (fun v -> FIRST_ASSUM(fun th ->
+    if can (term_match [] (lhand(snd(strip_forall(concl V5D_KOUT_ENT))))) (concl th) &&
+       rand(concl th) = v
+    then STRIP_ASSUME_TAC(MATCH_MP V5D_KOUT_ENT th) else NO_TAC)) vs;;
+
+let V5D_J2S_TAC sfx : tactic =
+  R58_RCALL_BN_TAC (0, v5d_tmc', P521_JSCALARMULDOUBLE_VARIABLE_TIME_J2S)
+    (map v5d_ma v5d_j2s_inslots)
+    (fun vals s1 _ -> vals @ [v5d_mframe; `pc:num`; `tables:num`; v5j_retad s1])
+    (map2 (fun k n -> v5d_ma k, n ^ sfx) v5d_stoffs v5d_stnames);;
+
+(* ---- the mathematics at a jump ---- *)
+
+let V5D_OLDINV_TAC : tactic =
+  FIRST_X_ASSUM(MP_TAC o SPECL [`P:(int#int)option`; `kp:int`] o
+    check (fun th -> is_forall(concl th) && can (find_term ((=) `v5d_inv`)) (concl th))) THEN
+  ASM_REWRITE_TAC[];;
+
+(* the facts of the setup for the point P (after its hypotheses are in the
+   assumptions): the congruences of F^2, F^3, 2p - F^3 and the entries *)
+let V5D_SETUP_P_TAC : tactic =
+  FIRST_ASSUM(fun th ->
+    if is_forall(concl th) && can (find_term ((=) `v5j_tx`)) (concl th) &&
+       can (find_term ((=) `v5j_pt`)) (concl th) &&
+       type_of(fst(dest_forall(concl th))) = `:(int#int)option`
+    then STRIP_ASSUME_TAC(MP (SPEC `P:(int#int)option` th)
+                 (CONJ (ASSUME `P IN group_carrier p521_group`)
+                       (ASSUME `represents_p521 P (x,y,z)`)))
+    else NO_TAC);;
+
+let v5d_is_pentries th =
+  is_forall(concl th) && can (find_term ((=) `v5j_tx`)) (concl th) &&
+  can (find_term ((=) `v5j_pt`)) (concl th) &&
+  type_of(fst(dest_forall(concl th))) = `:num`;;
+
+let V5D_TABLE_ENTRY_TAC (ev:term) : tactic =
+  FIRST_ASSUM(fun th ->
+    if v5d_is_pentries th
+    then MP_TAC(MP (SPEC ev th) (ASSUME (mk_binop `(<):num->num->bool` ev `32`)))
+    else NO_TAC) THEN
+  REWRITE_TAC[ASSUME `P = group_zpow p521_group G_521 kp`] THEN SIMP_TAC[];;
+
+let V5D_FNZ_TAC : tactic =
+  FIRST_ASSUM(fun th ->
+    if v5d_is_pentries th
+    then MP_TAC(CONJUNCT1(REWRITE_RULE[v5j_pt] (MP (SPEC `0` th) (ARITH_RULE `0 < 32`))))
+    else NO_TAC) THEN
+  REWRITE_TAC[INT_CONG_LREM];;
+
+let V5D_FROM_CONJ_TAC (v:term) : tactic =
+  FIRST_ASSUM(fun th ->
+    if is_forall(concl th) && can (find_term ((=) v)) (concl th) &&
+       can (find_term ((=) `v5d_inv`)) (concl th)
+    then MP_TAC(MP (SPECL [`P:(int#int)option`; `kp:int`] th) (ASSUME v5d_hypP_tm))
+    else NO_TAC) THEN SIMP_TAC[];;
+
+let V5D_IH_JUMP_TAC vs n ptac : tactic =
+  FIRST_X_ASSUM(fun ih ->
+    if is_forall(concl ih) &&
+       can (find_term (fun t -> try fst(dest_const t) = "ensures" with Failure _ -> false))
+           (concl ih)
+    then V5D_JUMP_TAC ih vs n ptac else NO_TAC);;
+
+(* the new invariant (state names sfx) from the conjunction with the
+   Jacobian, then the jump to the loop head (state n) *)
+let V5D_LOOP_JUMP_TAC sfx n ptac : tactic =
+  let nm s = s ^ sfx in
+  SUBGOAL_THEN (parse_term (dmulc_inv_n "i" (map nm v5d_stnames))) ASSUME_TAC THENL
+   [REPEAT GEN_TAC THEN DISCH_TAC THEN V5D_FROM_CONJ_TAC (mk_var(nm "x3",`:num`));
+    ALL_TAC] THEN
+  V5D_IH_JUMP_TAC (v5d_setup_terms @
+    map (fun s -> mk_var(nm s,`:num`)) (v5d_stnames @ ["x3"])) n ptac;;
+
+(* ---- the branches ---- *)
+
+(* both digits zero at position i: the doubling, from state 8 *)
+let V5D_LOOP_DBL_TAC : tactic =
+  FIRST_X_ASSUM(CONJUNCTS_THEN ASSUME_TAC o check (fun th ->
+    concl th = `v5d_dp n i = &0 /\ v5d_dg m i = &0`)) THEN
+  V5D_MDBL_TAC "1" THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [11] THEN
+  SUBGOAL_THEN `~(i = 0)` ASSUME_TAC THENL
+   [DISCH_TAC THEN UNDISCH_TAC `v5d_dp n i = &0` THEN ASM_REWRITE_TAC[V5D_DP_0];
+    ALL_TAC] THEN
+  SUBGOAL_THEN (parse_term (dmulc_inv_n "i" ["nu1"; "m1"; "un1"; "k1"; "y1"; "z1"]))
+  ASSUME_TAC THENL
+   [REPEAT STRIP_TAC THEN MATCH_MP_TAC V5D_STEP_DBL THEN
+    MAP_EVERY EXISTS_TAC v5d_oldst THEN ASM_REWRITE_TAC[] THEN V5D_OLDINV_TAC;
+    ALL_TAC] THEN
+  V5D_IH_JUMP_TAC (v5d_setup_terms @
+    [`nu1:num`; `m1:num`; `un1:num`; `k1:num`; `y1:num`; `z1:num`; `0`]) 11 ALL_TAC;;
+
+(* the P digit only (from state 11, G digit zero) *)
+let V5D_LOOP_P_TAC : tactic =
+  SUBGOAL_THEN `~(v5d_dp n i = &0)` ASSUME_TAC THENL
+   [UNDISCH_TAC `~(v5d_dp n i = &0 /\ v5d_dg m i = &0)` THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `abs(v5d_dp n i) < &32768` ASSUME_TAC THENL
+   [MP_TAC(SPECL [`n:num`; `i:num`] V5D_DP_BOUND) THEN INT_ARITH_TAC; ALL_TAC] THEN
+  MP_TAC(SPECL [`n:num`; `i:num`] V5D_DP_CASES) THEN ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(X_CHOOSE_THEN `e:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [12] THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RAX s12 = a`) o concl)) THEN
+  ASM_SIMP_TAC[V5D_DP_SX] THEN DISCH_TAC THEN
+  V5D_ENTP_TAC `e:num` THEN V5D_ADD_TAC "2" THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [17] THEN
+  SUBGOAL_THEN (parse_term (dmulc_invjac_n "i" ["nu2";"m2";"un2";"k2";"y2";"z2";"x32"]))
+  ASSUME_TAC THENL
+   [REPEAT GEN_TAC THEN STRIP_TAC THEN V5D_SETUP_P_TAC THEN MATCH_MP_TAC V5D_STEP_ADD THEN
+    MAP_EVERY EXISTS_TAC ([`kp * v5d_dp n i`] @ v5d_oldst @
+      [`&(r58_value (v5j_tx tab e)) rem &p_521`; `&(r58_value ye) rem &p_521`]) THEN
+    ASM_REWRITE_TAC[INT_ADD_RID] THEN CONJ_TAC THENL
+     [V5D_OLDINV_TAC;
+      MATCH_MP_TAC V5D_PENT THEN EXISTS_TAC `e:num` THEN
+      EXISTS_TAC `r58_value (v5j_ty tab e)` THEN ASM_REWRITE_TAC[] THEN
+      V5D_TABLE_ENTRY_TAC `e:num`];
+    ALL_TAC] THEN
+  V5D_LOOP_JUMP_TAC "2" 17
+   (DISCH_THEN SUBST_ALL_TAC THEN REPEAT GEN_TAC THEN DISCH_TAC THEN
+    V5D_FROM_CONJ_TAC `x32:num`);;
+
+(* the G digit only (from state 13, P digit zero) *)
+let V5D_LOOP_G_TAC : tactic =
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [14] THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RAX s14 = a`) o concl)) THEN
+  REWRITE_TAC[V5D_ZX3_64] THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`m:num`; `i:num`] V5D_DG_CASES) THEN ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(X_CHOOSE_THEN `e:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+  V5D_GENT_FACTS_TAC `e:num` THEN V5D_ENTG_TAC `e:num` THEN
+  V5D_KOUT_TAC [`xg:num`; `yg:num`] THEN V5D_ADD_TAC "3" THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [19] THEN
+  SUBGOAL_THEN `~(i = 0)` ASSUME_TAC THENL
+   [DISCH_TAC THEN UNDISCH_TAC `~(v5d_dg m i = &0)` THEN ASM_REWRITE_TAC[V5D_DG_0];
+    ALL_TAC] THEN
+  SUBGOAL_THEN (parse_term (dmulc_invjac_n "i" ["nu3";"m3";"un3";"k3";"y3";"z3";"x33"]))
+  ASSUME_TAC THENL
+   [REPEAT GEN_TAC THEN STRIP_TAC THEN V5D_SETUP_P_TAC THEN MATCH_MP_TAC V5D_STEP_ADD THEN
+    MAP_EVERY EXISTS_TAC ([`v5d_dg m i`] @ v5d_oldst @
+      [`&(r58_value xg) rem &p_521`; `&(r58_value yg) rem &p_521`]) THEN
+    ASM_REWRITE_TAC[INT_MUL_RZERO; INT_ADD_LID] THEN CONJ_TAC THENL
+     [V5D_OLDINV_TAC;
+      MATCH_MP_TAC V5D_GENT_PT THEN
+      MAP_EVERY EXISTS_TAC [`&(r58_value tF):int`; `r58_value tC`; `f3:num`; `f3n:num`;
+                            `e:num`; `&(r58_value gx):int`; `&(r58_value gy):int`] THEN
+      ASM_REWRITE_TAC[INT_CONG_LREM; INT_CONG_REFL] THEN V5D_FNZ_TAC];
+    ALL_TAC] THEN
+  V5D_LOOP_JUMP_TAC "3" 19 ALL_TAC;;
+
+(* both digits (from state 13) *)
+let V5D_LOOP_BOTH_TAC : tactic =
+  SUBGOAL_THEN `abs(v5d_dp n i) < &32768` ASSUME_TAC THENL
+   [MP_TAC(SPECL [`n:num`; `i:num`] V5D_DP_BOUND) THEN INT_ARITH_TAC; ALL_TAC] THEN
+  MP_TAC(SPECL [`n:num`; `i:num`] V5D_DP_CASES) THEN ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(X_CHOOSE_THEN `e:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+  MP_TAC(SPECL [`m:num`; `i:num`] V5D_DG_CASES) THEN ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(X_CHOOSE_THEN `eg:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (14--15) THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RAX s15 = a`) o concl)) THEN
+  ASM_SIMP_TAC[V5D_DP_SX] THEN DISCH_TAC THEN
+  V5D_ENTP_TAC `e:num` THEN V5D_ADD_TAC "4" THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [20] THEN
+  V5D_GENT_FACTS_TAC `eg:num` THEN V5D_ENTG_TAC `eg:num` THEN
+  V5D_KOUT_TAC [`xg:num`; `yg:num`] THEN
+  FIRST_ASSUM(fun th -> if can (term_match [] (lhand(snd(strip_forall(concl V5D_X3_JX)))))
+                              (concl th) && rand(concl th) = `x34:num`
+                        then ASSUME_TAC(MATCH_MP V5D_X3_JX th) else NO_TAC) THEN
+  V5D_J2S_TAC "5" THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [25] THEN
+  SUBGOAL_THEN `~(i = 0)` ASSUME_TAC THENL
+   [DISCH_TAC THEN UNDISCH_TAC `~(v5d_dg m i = &0)` THEN ASM_REWRITE_TAC[V5D_DG_0];
+    ALL_TAC] THEN
+  SUBGOAL_THEN (parse_term (dmulc_inv_n "i" ["nu5";"m5";"un5";"k5";"y5";"z5"]))
+  ASSUME_TAC THENL
+   [REPEAT GEN_TAC THEN STRIP_TAC THEN V5D_SETUP_P_TAC THEN MATCH_MP_TAC V5D_STEP_BOTH THEN
+    MAP_EVERY EXISTS_TAC (v5d_oldst @
+      [`&(r58_value (v5j_tx tab e)) rem &p_521`; `&(r58_value ye) rem &p_521`] @
+      map (fun v -> parse_term(v5d_rv v)) ["nu4";"m4";"un4";"k4";"y4";"z4";"x34"] @
+      [`&(r58_value xg) rem &p_521`; `&(r58_value yg) rem &p_521`]) THEN
+    ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THENL
+     [V5D_OLDINV_TAC;
+      MATCH_MP_TAC V5D_PENT THEN EXISTS_TAC `e:num` THEN
+      EXISTS_TAC `r58_value (v5j_ty tab e)` THEN ASM_REWRITE_TAC[] THEN
+      V5D_TABLE_ENTRY_TAC `e:num`;
+      MATCH_MP_TAC V5D_GENT_PT THEN
+      MAP_EVERY EXISTS_TAC [`&(r58_value tF):int`; `r58_value tC`; `f3:num`; `f3n:num`;
+                            `eg:num`; `&(r58_value gx):int`; `&(r58_value gy):int`] THEN
+      ASM_REWRITE_TAC[INT_CONG_LREM; INT_CONG_REFL] THEN V5D_FNZ_TAC];
+    ALL_TAC] THEN
+  V5D_IH_JUMP_TAC (v5d_setup_terms @
+    [`nu5:num`; `m5:num`; `un5:num`; `k5:num`; `y5:num`; `z5:num`; `0`]) 25 ALL_TAC;;
+
+(* the head of the step: the position i + 1 stored, the dword of position i
+   loaded and tested, the case split on its digits *)
+let V5D_LOOP_STEP_TAC : tactic =
+  REWRITE_TAC[ADD1; ARITH_RULE `~(i + 1 = 0)`] THEN
+  V5D_INTRO_TAC dmulc_loop_vs' THEN
+  SUBGOAL_THEN `i <= 521 /\ i < 522` STRIP_ASSUME_TAC THENL
+   [ASM_ARITH_TAC; ALL_TAC] THEN
+  ENSURES_INIT_TAC "s0" THEN
+  VAL_INT64_TAC `i + 1` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
+  V5D_RIP_TAC 3 [ARITH_RULE `~(i + 1 = 0)`] THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (4--5) THEN
+  FIRST_ASSUM(fun th ->
+    if can (term_match []
+         `read (memory :> bytes(word_add a (word 8920),2088)) s = v5d_dws n m`) (concl th)
+    then ASSUME_TAC(MATCH_MP V5D_READ_DWORD (CONJ th (ASSUME `i < 522`)))
+    else NO_TAC) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[V5D_WORD_SUB1]) THEN VAL_INT64_TAC `i:num` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (6--8) THEN
+  V5D_RIP_TAC 8 [V5D_DW_VAL; V5D_DW_EQ_0] THEN
+  ASM_CASES_TAC `v5d_dp n i = &0 /\ v5d_dg m i = &0` THEN V5D_RIP_TAC 8 [] THENL
+   [V5D_LOOP_DBL_TAC; ALL_TAC] THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (9--11) THEN
+  V5D_RIP_TAC 11 [V5D_ZX4; V5D_DG_ISHR; V5D_DG_ZERO32] THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RDX s11 = a`) o concl)) THEN
+  REWRITE_TAC[V5D_ZX4; V5D_DG_ISHR] THEN DISCH_TAC THEN
+  ASM_CASES_TAC `v5d_dg m i = &0` THEN V5D_RIP_TAC 11 [] THENL
+   [V5D_LOOP_P_TAC; ALL_TAC] THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (12--13) THEN
+  V5D_RIP_TAC 13 [V5D_DP_TEST] THEN
+  ASM_CASES_TAC `v5d_dp n i = &0` THEN V5D_RIP_TAC 13 [] THENL
+   [V5D_LOOP_G_TAC; V5D_LOOP_BOTH_TAC];;
+
+let DMULC_LOOP = prove
+ (dmulc_loop_goal,
+  INDUCT_TAC THENL
+   [V5D_INTRO_TAC dmulc_loop_vs THEN REWRITE_TAC[] THEN ENSURES_INIT_TAC "s0" THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
+    V5D_LOOP_END_TAC;
+    V5D_LOOP_STEP_TAC]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The start at the top position t (label found, rcx = t): t = 0 goes to the *)
+(* fallback; otherwise the state of the entry of the digit at t (P or G, by  *)
+(* start), or of the P entry plus the G entry (both digits, by j2s on the    *)
+(* Jacobian (x, y, 1) of the P entry), then the loop head with position t.   *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_top_hyps t =
+ " /\\ " ^ t ^ " <= 521 /\\
+  (!k. " ^ t ^ " < k /\\ k <= 521 ==> v5d_dp n k = &0 /\\ v5d_dg m k = &0)";;
+
+let dmulc_start_tm =
+  dmulc_mk dmulc_setup_vars
+   (dmulc_top_hyps "t" ^ " /\\ ~(v5d_dp n t = &0 /\\ v5d_dg m t = &0)")
+   (dmulc_frame ^ " /\\\n" ^ dmulc_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + " ^ string_of_int v5d_toff_found ^ ") /\\
+     read RCX s = word t");;
+
+let dmulc_start_goal = mk_forall(`t:num`,dmulc_start_tm);;
+
+let V5D_VAL_ZX32 = prove
+ (`!t. t <= 521 ==> val(word_zx (word t:int64):int32) = t`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[VAL_WORD_ZX_GEN; VAL_WORD; DIMINDEX_32; DIMINDEX_64] THEN
+  SUBGOAL_THEN `t < 2 EXP 32 /\ t < 2 EXP 64` STRIP_ASSUME_TAC THENL
+   [ASM_ARITH_TAC; ASM_SIMP_TAC[MOD_LT]]);;
+
+prioritize_int();;
+
+let V5D_CONG_F2 = prove
+ (`!c f. (&c == &f pow 2) (mod &p_521)
+         ==> (&c rem &p_521 == (&f rem &p_521) pow 2) (mod &p_521)`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[INT_CONG_LREM] THEN
+  MP_TAC(ISPECL [`&f:int`; `&p_521:int`] INT_REM_MOD_SELF) THEN
+  POP_ASSUM MP_TAC THEN CONV_TAC INTEGER_RULE);;
+
+prioritize_num();;
+
+let V5D_ENT_JX = prove
+ (subst [hl v5j_ent, `en:num list`; hl (assoc "JX" v5d_j2s_incls), `jx:num list`]
+   `!x. r58_bounded en x ==> r58_bounded jx x`,
+  REWRITE_TAC[r58_bounded] THEN ARITH_TAC);;
+
+let V5D_YENT_Y = prove
+ (subst [hl v5j_yent, `ye:num list`; hl (assoc "Y" v5j_stcls), `yc:num list`]
+   `!x. r58_bounded ye x ==> r58_bounded yc x`,
+  REWRITE_TAC[r58_bounded] THEN ARITH_TAC);;
+
+let V5D_BOUNDED_1 = prove
+ (subst [hl (assoc "Z" v5j_stcls), `zc:num list`] `r58_bounded zc 1`,
+  REWRITE_TAC[r58_bounded; bigdigit] THEN CONV_TAC NUM_REDUCE_CONV);;
+
+let V5D_R58_1 = prove
+ (`&(r58_value 1) rem &p_521 = &1`,
+  REWRITE_TAC[r58_value; bigdigit] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  REWRITE_TAC[p_521] THEN CONV_TAC INT_REDUCE_CONV);;
+
+let V5D_RESTORE_TAC n (l:(term*term) list) : tactic =
+  let sv = mk_var("s"^string_of_int n,`:x86state`) in
+  MAP_EVERY (fun (a,v) ->
+    let tm = subst [sv,`s:x86state`; a,`a:int64`]
+      `read (memory :> bytes (a,8 * 9)) s` in
+    SUBGOAL_THEN (mk_eq(tm,v)) ASSUME_TAC THENL
+     [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN ASM_REWRITE_TAC[];
+      ALL_TAC]) l;;
+
+(* the start from the entry (x, y) at frame + 432 (start routine), state n
+   before the call of start *)
+let V5D_START_STATE_TAC : tactic =
+  V5D_MBLOB_TAC P521_JSCALARMUL_START [432; 504; 2488] I
+   [(0,"nu0");(72,"m0");(144,"un0");(216,"k0");(288,"y0")];;
+
+let V5D_START_P_TAC : tactic =
+  SUBGOAL_THEN `~(v5d_dp n t = &0)` ASSUME_TAC THENL
+   [UNDISCH_TAC `~(v5d_dp n t = &0 /\ v5d_dg m t = &0)` THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `abs(v5d_dp n t) < &32768` ASSUME_TAC THENL
+   [MP_TAC(SPECL [`n:num`; `t:num`] V5D_DP_BOUND) THEN INT_ARITH_TAC; ALL_TAC] THEN
+  MP_TAC(SPECL [`n:num`; `t:num`] V5D_DP_CASES) THEN ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(X_CHOOSE_THEN `e:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [8] THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RAX s8 = a`) o concl)) THEN
+  ASM_SIMP_TAC[V5D_DP_SX] THEN DISCH_TAC THEN
+  V5D_ENTP_POS_TAC `t:num` `e:num` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [11] THEN
+  V5D_START_STATE_TAC THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [14] THEN
+  SUBGOAL_THEN (parse_term (dmulc_inv_n "t" ["nu0";"m0";"un0";"k0";"y0";"2"]))
+  ASSUME_TAC THENL
+   [REPEAT GEN_TAC THEN STRIP_TAC THEN V5D_SETUP_P_TAC THEN REWRITE_TAC[V5J_R58_2] THEN
+    ASM_SIMP_TAC[V5D_E_TOP] THEN ASM_REWRITE_TAC[INT_ADD_RID] THEN
+    MATCH_MP_TAC V5D_INV_START THEN
+    MAP_EVERY EXISTS_TAC [`&(r58_value (v5j_tx tab e)) rem &p_521`;
+                          `&(r58_value ye) rem &p_521`; `&(r58_value tC) rem &p_521`] THEN
+    ASM_REWRITE_TAC[] THEN CONJ_TAC THENL
+     [MATCH_MP_TAC V5D_PENT THEN EXISTS_TAC `e:num` THEN
+      EXISTS_TAC `r58_value (v5j_ty tab e)` THEN ASM_REWRITE_TAC[] THEN
+      V5D_TABLE_ENTRY_TAC `e:num`;
+      MATCH_MP_TAC V5D_CONG_F2 THEN ASM_REWRITE_TAC[]];
+    ALL_TAC] THEN
+  ASSUME_TAC V5J_BOUNDED_2 THEN
+  V5D_JUMP_TAC (SPEC `t:num` DMULC_LOOP)
+    (v5d_setup_terms @ [`nu0:num`; `m0:num`; `un0:num`; `k0:num`; `y0:num`; `2`; `0`])
+    14 ALL_TAC;;
+
+let V5D_START_G_TAC : tactic =
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [10] THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RAX s10 = a`) o concl)) THEN
+  REWRITE_TAC[V5D_ZX3_64] THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`m:num`; `t:num`] V5D_DG_CASES) THEN ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(X_CHOOSE_THEN `e:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+  V5D_GENT_FACTS_TAC `e:num` THEN V5D_ENTG_POS_TAC `t:num` `e:num` THEN
+  V5D_KOUT_TAC [`xg:num`; `yg:num`] THEN
+  V5D_START_STATE_TAC THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [15] THEN
+  SUBGOAL_THEN (parse_term (dmulc_inv_n "t" ["nu0";"m0";"un0";"k0";"y0";"2"]))
+  ASSUME_TAC THENL
+   [REPEAT GEN_TAC THEN STRIP_TAC THEN V5D_SETUP_P_TAC THEN REWRITE_TAC[V5J_R58_2] THEN
+    ASM_SIMP_TAC[V5D_E_TOP] THEN ASM_REWRITE_TAC[INT_MUL_RZERO; INT_ADD_LID] THEN
+    MATCH_MP_TAC V5D_INV_START THEN
+    MAP_EVERY EXISTS_TAC [`&(r58_value xg) rem &p_521`;
+                          `&(r58_value yg) rem &p_521`; `&(r58_value tC) rem &p_521`] THEN
+    ASM_REWRITE_TAC[] THEN CONJ_TAC THENL
+     [MATCH_MP_TAC V5D_GENT_PT THEN
+      MAP_EVERY EXISTS_TAC [`&(r58_value tF):int`; `r58_value tC`; `f3:num`; `f3n:num`;
+                            `e:num`; `&(r58_value gx):int`; `&(r58_value gy):int`] THEN
+      ASM_REWRITE_TAC[INT_CONG_LREM; INT_CONG_REFL] THEN V5D_FNZ_TAC;
+      MATCH_MP_TAC V5D_CONG_F2 THEN ASM_REWRITE_TAC[]];
+    ALL_TAC] THEN
+  ASSUME_TAC V5J_BOUNDED_2 THEN
+  V5D_JUMP_TAC (SPEC `t:num` DMULC_LOOP)
+    (v5d_setup_terms @ [`nu0:num`; `m0:num`; `un0:num`; `k0:num`; `y0:num`; `2`; `0`])
+    15 ALL_TAC;;
+
+let V5D_START_BOTH_TAC : tactic =
+  SUBGOAL_THEN `abs(v5d_dp n t) < &32768` ASSUME_TAC THENL
+   [MP_TAC(SPECL [`n:num`; `t:num`] V5D_DP_BOUND) THEN INT_ARITH_TAC; ALL_TAC] THEN
+  MP_TAC(SPECL [`n:num`; `t:num`] V5D_DP_CASES) THEN ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(X_CHOOSE_THEN `e:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+  MP_TAC(SPECL [`m:num`; `t:num`] V5D_DG_CASES) THEN ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(X_CHOOSE_THEN `eg:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (10--11) THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RAX s11 = a`) o concl)) THEN
+  ASM_SIMP_TAC[V5D_DP_SX] THEN DISCH_TAC THEN
+  V5D_ENTP_POS_TAC `t:num` `e:num` THEN
+  BIGNUM_LDIGITIZE_TAC "xe_"
+   `read (memory :> bytes (word_add stackpointer (word 456),8 * 9)) s13` THEN
+  BIGNUM_LDIGITIZE_TAC "ye_"
+   `read (memory :> bytes (word_add stackpointer (word 528),8 * 9)) s13` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (14--58) THEN
+  V5D_RESTORE_TAC 58 [`word_add stackpointer (word 1536):int64`,`v5j_tx tab e`;
+                      `word_add stackpointer (word 312):int64`,`ye:num`] THEN
+  SUBGOAL_THEN `read (memory :> bytes (word_add stackpointer (word 384),8 * 9)) s58 = 1`
+  ASSUME_TAC THENL
+   [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[bignum_of_wordlist] THEN CONV_TAC WORD_REDUCE_CONV THEN
+    CONV_TAC NUM_REDUCE_CONV;
+    ALL_TAC] THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [59] THEN
+  V5D_GENT_FACTS_TAC `eg:num` THEN V5D_ENTG_POS_TAC `t:num` `eg:num` THEN
+  V5D_KOUT_TAC [`xg:num`; `yg:num`] THEN
+  FIRST_ASSUM(fun th -> if can (term_match [] (lhand(snd(strip_forall(concl V5D_ENT_JX)))))
+                              (concl th) && rand(concl th) = `v5j_tx tab e`
+                        then ASSUME_TAC(MATCH_MP V5D_ENT_JX th) else NO_TAC) THEN
+  FIRST_ASSUM(fun th -> if can (term_match [] (lhand(snd(strip_forall(concl V5D_YENT_Y)))))
+                              (concl th) && rand(concl th) = `ye:num`
+                        then ASSUME_TAC(MATCH_MP V5D_YENT_Y th) else NO_TAC) THEN
+  ASSUME_TAC V5D_BOUNDED_1 THEN
+  V5D_J2S_TAC "5" THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [64] THEN
+  SUBGOAL_THEN (parse_term (dmulc_inv_n "t" ["nu5";"m5";"un5";"k5";"y5";"z5"]))
+  ASSUME_TAC THENL
+   [REPEAT GEN_TAC THEN STRIP_TAC THEN V5D_SETUP_P_TAC THEN
+    ASM_SIMP_TAC[V5D_E_TOP] THEN
+    MATCH_MP_TAC V5D_INV_J2S THEN
+    MAP_EVERY EXISTS_TAC [`&(r58_value (v5j_tx tab e)) rem &p_521`;
+                          `&(r58_value ye) rem &p_521`;
+                          `&(r58_value 1) rem &p_521`;
+                          `&(r58_value xg) rem &p_521`; `&(r58_value yg) rem &p_521`] THEN
+    ASM_REWRITE_TAC[] THEN CONJ_TAC THENL
+     [DISJ2_TAC THEN REWRITE_TAC[V5D_R58_1] THEN MATCH_MP_TAC V5D_PT_ONE THEN
+      MATCH_MP_TAC V5D_PENT THEN EXISTS_TAC `e:num` THEN
+      EXISTS_TAC `r58_value (v5j_ty tab e)` THEN ASM_REWRITE_TAC[] THEN
+      V5D_TABLE_ENTRY_TAC `e:num`;
+      MATCH_MP_TAC V5D_GENT_PT THEN
+      MAP_EVERY EXISTS_TAC [`&(r58_value tF):int`; `r58_value tC`; `f3:num`; `f3n:num`;
+                            `eg:num`; `&(r58_value gx):int`; `&(r58_value gy):int`] THEN
+      ASM_REWRITE_TAC[INT_CONG_LREM; INT_CONG_REFL] THEN V5D_FNZ_TAC];
+    ALL_TAC] THEN
+  V5D_JUMP_TAC (SPEC `t:num` DMULC_LOOP)
+    (v5d_setup_terms @ [`nu5:num`; `m5:num`; `un5:num`; `k5:num`; `y5:num`; `z5:num`; `0`])
+    64 ALL_TAC;;
+
+let DMULC_START = prove
+ (dmulc_start_goal,
+  GEN_TAC THEN V5D_INTRO_TAC v5d_setup_terms THEN ENSURES_INIT_TAC "s0" THEN
+  VAL_INT64_TAC `t:num` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--2) THEN
+  SUBGOAL_THEN `t < 522` ASSUME_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+  V5D_RIP_TAC 2 [MP (SPEC `t:num` V5D_VAL_ZX32) (ASSUME `t <= 521`)] THEN
+  ASM_CASES_TAC `t = 0` THEN V5D_RIP_TAC 2 [] THENL
+   [V5D_JUMP_TAC DMULC_FALLBACK_EXIT [] 2 ALL_TAC; ALL_TAC] THEN
+  FIRST_ASSUM(fun th ->
+    if can (term_match []
+         `read (memory :> bytes(word_add a (word 8920),2088)) s = v5d_dws n m`) (concl th)
+    then ASSUME_TAC(MATCH_MP V5D_READ_DWORD (CONJ th (ASSUME `t < 522`)))
+    else NO_TAC) THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (3--7) THEN
+  V5D_RIP_TAC 7 [V5D_ZX4; V5D_DG_ISHR; V5D_DG_ZERO32] THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RDX s7 = a`) o concl)) THEN
+  REWRITE_TAC[V5D_ZX4; V5D_DG_ISHR] THEN DISCH_TAC THEN
+  ASM_CASES_TAC `v5d_dg m t = &0` THEN V5D_RIP_TAC 7 [] THENL
+   [V5D_START_P_TAC; ALL_TAC] THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (8--9) THEN
+  V5D_RIP_TAC 9 [V5D_DP_TEST] THEN
+  ASM_CASES_TAC `v5d_dp n t = &0` THEN V5D_RIP_TAC 9 [] THENL
+   [V5D_START_G_TAC; V5D_START_BOTH_TAC]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The search for the top position (label top, rcx = j, the digits above j   *)
+(* zero), by induction on j: the first position with a nonzero dword goes to *)
+(* the start (position 0 always has a P digit).                              *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_search_tm =
+  dmulc_mk dmulc_setup_vars (dmulc_top_hyps "j")
+   (dmulc_frame ^ " /\\\n" ^ dmulc_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + " ^ string_of_int v5d_toff_top ^ ") /\\
+     read RCX s = word j");;
+
+let dmulc_search_goal = mk_forall(`j:num`,dmulc_search_tm);;
+
+let V5D_SUB32_1 = prove
+ (`!j. j + 1 <= 521
+       ==> word_zx (word_sub (word_zx (word (j + 1):int64):int32) (word 1)):int64 = word j`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[GSYM VAL_EQ] THEN
+  REWRITE_TAC[VAL_WORD_ZX_GEN; VAL_WORD_SUB; VAL_WORD; DIMINDEX_32; DIMINDEX_64] THEN
+  SUBGOAL_THEN `(j + 1) MOD 2 EXP 64 = j + 1 /\ (j + 1) MOD 2 EXP 32 = j + 1 /\
+                j MOD 2 EXP 64 = j`
+  STRIP_ASSUME_TAC THENL
+   [REPEAT CONJ_TAC THEN MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  SUBGOAL_THEN `(j + 1) + 4294967295 = j + 1 * 4294967296` SUBST1_TAC THENL
+   [ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[MOD_MULT_ADD] THEN
+  SUBGOAL_THEN `j < 4294967296 /\ j < 18446744073709551616` STRIP_ASSUME_TAC THENL
+   [ASM_ARITH_TAC; ASM_SIMP_TAC[MOD_LT]]);;
+
+let DMULC_SEARCH = prove
+ (dmulc_search_goal,
+  INDUCT_TAC THENL
+   [V5D_INTRO_TAC v5d_setup_terms THEN ENSURES_INIT_TAC "s0" THEN
+    FIRST_ASSUM(fun th ->
+      if can (term_match []
+           `read (memory :> bytes(word_add a (word 8920),2088)) s = v5d_dws n m`) (concl th)
+      then ASSUME_TAC(CONV_RULE(LAND_CONV(ONCE_DEPTH_CONV NUM_REDUCE_CONV))
+                       (MATCH_MP V5D_READ_DWORD (CONJ th (ARITH_RULE `0 < 522`))))
+      else NO_TAC) THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
+    V5D_RIP_TAC 3 [V5D_DW_VAL; V5D_DW_EQ_0; V5D_DP_0] THEN
+    ASSUME_TAC(SPEC `n:num` V5D_DP_0) THEN
+    V5D_JUMP_TAC (SPEC `0` DMULC_START) v5d_setup_terms 3 ALL_TAC;
+    REWRITE_TAC[ADD1] THEN V5D_INTRO_TAC v5d_setup_terms THEN ENSURES_INIT_TAC "s0" THEN
+    SUBGOAL_THEN `j + 1 < 522` ASSUME_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+    FIRST_ASSUM(fun th ->
+      if can (term_match []
+           `read (memory :> bytes(word_add a (word 8920),2088)) s = v5d_dws n m`) (concl th)
+      then ASSUME_TAC(MATCH_MP V5D_READ_DWORD (CONJ th (ASSUME `j + 1 < 522`)))
+      else NO_TAC) THEN
+    VAL_INT64_TAC `j + 1` THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
+    V5D_RIP_TAC 3 [V5D_DW_VAL; V5D_DW_EQ_0] THEN
+    ASM_CASES_TAC `v5d_dp n (j + 1) = &0 /\ v5d_dg m (j + 1) = &0` THEN
+    V5D_RIP_TAC 3 [] THENL
+     [X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (4--5) THEN
+      FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RCX s5 = a`) o concl)) THEN
+      ASM_SIMP_TAC[V5D_SUB32_1] THEN DISCH_TAC THEN
+      FIRST_X_ASSUM(CONJUNCTS_THEN ASSUME_TAC o check (fun th ->
+        concl th = `v5d_dp n (j + 1) = &0 /\ v5d_dg m (j + 1) = &0`)) THEN
+      SUBGOAL_THEN `j <= 521 /\
+                    (!k. j < k /\ k <= 521 ==> v5d_dp n k = &0 /\ v5d_dg m k = &0)`
+      STRIP_ASSUME_TAC THENL
+       [CONJ_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+        X_GEN_TAC `k:num` THEN STRIP_TAC THEN ASM_CASES_TAC `k = j + 1` THEN
+        ASM_REWRITE_TAC[] THEN
+        FIRST_X_ASSUM(fun th -> if is_forall(concl th) &&
+            can (find_term ((=) `v5d_dp:num->num->int`)) (concl th)
+          then MATCH_MP_TAC th else NO_TAC) THEN
+        ASM_ARITH_TAC;
+        ALL_TAC] THEN
+      FIRST_X_ASSUM(fun ih ->
+        if is_forall(concl ih) &&
+           can (find_term (fun t -> try fst(dest_const t) = "ensures"
+                                    with Failure _ -> false)) (concl ih)
+        then V5D_JUMP_TAC ih v5d_setup_terms 5 ALL_TAC else NO_TAC);
+      V5D_JUMP_TAC (SPEC `j + 1` DMULC_START) v5d_setup_terms 3 ALL_TAC]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The main code from the entry: the frame, the constants, the scalars mod   *)
+(* n_521 and n', m', their digits, the point mod p_521 (z = 0 goes to the    *)
+(* fallback) in radix 2^58, the table of P at the scale F, F^3 and 2p - F^3, *)
+(* then the search from position 521 (DMULC_SEARCH).                         *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_entry_pre =
+ "bytes_loaded s (word pc)
+    (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\\
+  bytes_loaded s (word tables) p521_jscalarmuldouble_VARIABLE_TIME_table_data /\\
+  read RIP s = word pc /\\
+  read RSP s = word_add stackpointer (word 11080) /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11080))) s = returnaddress /\\
+  C_ARGUMENTS [res; scalar; point; bscalar] s /\\
+  read RBX s = rbx0 /\\ read RBP s = rbp0 /\\ read R12 s = r120 /\\
+  read R13 s = r130 /\\ read R14 s = r140 /\\ read R15 s = r150 /\\
+  bignum_from_memory (scalar,9) s = n /\\
+  bignum_from_memory (point,9) s = x /\\
+  bignum_from_memory (word_add point (word 72),9) s = y /\\
+  bignum_from_memory (word_add point (word 144),9) s = z /\\
+  bignum_from_memory (bscalar,9) s = m";;
+
+let dmulc_main_goal = dmulc_mk "" "" dmulc_entry_pre;;
+
+let V5D_SUBMASK = prove
+ (`!k0:int64. word_sub (word_and k0 (word 1)) (word 1) =
+              (if bit 0 k0 then word 0 else word 18446744073709551615)`,
+  GEN_TAC THEN REWRITE_TAC[WORD_AND_1_BITVAL] THEN
+  BOOL_CASES_TAC `bit 0 (k0:int64)` THEN REWRITE_TAC[BITVAL_CLAUSES] THEN
+  CONV_TAC WORD_REDUCE_CONV);;
+
+let V5D_NEGMASK = prove
+ (`!k0:int64. word_neg (word_and k0 (word 1)) =
+              (if bit 0 k0 then word 18446744073709551615 else word 0)`,
+  GEN_TAC THEN REWRITE_TAC[WORD_AND_1_BITVAL] THEN
+  BOOL_CASES_TAC `bit 0 (k0:int64)` THEN REWRITE_TAC[BITVAL_CLAUSES] THEN
+  CONV_TAC WORD_REDUCE_CONV);;
+
+let V5D_MASKVAL = prove
+ (`!b. (val(if b then word 18446744073709551615 else word 0:int64) = 0 <=> ~b) /\
+       (val(if b then word 0 else word 18446744073709551615:int64) = 0 <=> b)`,
+  GEN_TAC THEN BOOL_CASES_TAC `b:bool` THEN REWRITE_TAC[] THEN
+  CONV_TAC(WORD_REDUCE_CONV THENC NUM_REDUCE_CONV));;
+
+let V5D_SEL9 = prove
+ (`!c a0 a1 a2 a3 a4 a5 a6 a7 a8 b0 b1 b2 b3 b4 b5 b6 b7 b8:int64.
+     bignum_of_wordlist [if c then a0 else b0; if c then a1 else b1;
+                         if c then a2 else b2; if c then a3 else b3;
+                         if c then a4 else b4; if c then a5 else b5;
+                         if c then a6 else b6; if c then a7 else b7;
+                         if c then a8 else b8] =
+     if c then bignum_of_wordlist [a0;a1;a2;a3;a4;a5;a6;a7;a8]
+     else bignum_of_wordlist [b0;b1;b2;b3;b4;b5;b6;b7;b8]`,
+  GEN_TAC THEN BOOL_CASES_TAC `c:bool` THEN REWRITE_TAC[]);;
+
+let V5D_VAL_WORD_SUB_LE = prove
+ (`!c (f:int64). c < 2 EXP 64 /\ val f <= c ==> val(word_sub (word c) f) = c - val f`,
+  REPEAT STRIP_TAC THEN
+  SUBGOAL_THEN `word_sub (word c) f:int64 = word(c - val f)` SUBST1_TAC THENL
+   [REWRITE_TAC[WORD_SUB; GSYM VAL_EQ] THEN
+    ASM_SIMP_TAC[VAL_WORD; DIMINDEX_64; MOD_LT] THEN
+    REWRITE_TAC[WORD_VAL] THEN ASM_SIMP_TAC[VAL_WORD; DIMINDEX_64; MOD_LT];
+    REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC]);;
+
+let v5d_f3n_words =
+  let c = `word 576460752303423486:int64` and c8 = `word 288230376151711742:int64` in
+  map (fun i -> mk_comb(mk_comb(`word_sub:int64->int64->int64`, if i = 8 then c8 else c),
+                        mk_var("f"^string_of_int i,`:int64`))) (0--8);;
+
+let v5d_fw = map (fun i -> mk_var("f"^string_of_int i,`:int64`)) (0--8);;
+
+let V5D_F3N = prove
+ (let bw l = mk_comb(`bignum_of_wordlist`, mk_list(l,`:int64`)) in
+  list_mk_forall(v5d_fw,
+   mk_imp(mk_comb(mk_comb(`r58_bounded`, hl v5j_kmul_out), bw v5d_fw),
+          mk_conj(mk_comb(mk_comb(`r58_bounded`, hl v5j_kin), bw v5d_f3n_words),
+                  subst [bw v5d_f3n_words, `a:num`; bw v5d_fw, `b:num`]
+                    `(&(r58_value a) == --(&(r58_value b))) (mod &p_521)`))),
+  REPEAT GEN_TAC THEN REWRITE_TAC[r58_bounded; r58_value] THEN
+  CONV_TAC(DEPTH_CONV BIGDIGIT_WORDLIST_CONV) THEN STRIP_TAC THEN
+  MAP_EVERY (fun (f,c) ->
+    SUBGOAL_THEN (subst [f,`f:int64`; c,`c:num`]
+      `val(word_sub (word c) f) = c - val(f:int64)`) SUBST1_TAC THENL
+     [MATCH_MP_TAC V5D_VAL_WORD_SUB_LE THEN CONV_TAC NUM_REDUCE_CONV THEN ASM_ARITH_TAC;
+      ALL_TAC])
+   (zip v5d_fw (map (fun i -> if i = 8 then `288230376151711742` else `576460752303423486`) (0--8))) THEN
+  CONJ_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+  ASM_SIMP_TAC[GSYM INT_OF_NUM_SUB; GSYM INT_OF_NUM_ADD; GSYM INT_OF_NUM_MUL;
+               ARITH_RULE `a <= 288230376151712435 ==> a <= 576460752303423486`;
+               ARITH_RULE `a <= 288230376151711743 ==> a <= 576460752303423486`;
+               ARITH_RULE `a <= 144115188075855871 ==> a <= 288230376151711742`] THEN
+  REWRITE_TAC[GSYM INT_OF_NUM_POW; p_521] THEN
+  CONV_TAC INT_REDUCE_CONV THEN CONV_TAC INTEGER_RULE);;
+
+let V5D_ENT_KIN = prove
+ (subst [hl v5j_ent, `en:num list`; hl v5j_kin, `ki:num list`]
+   `!x. r58_bounded en x ==> r58_bounded ki x`,
+  REWRITE_TAC[r58_bounded] THEN ARITH_TAC);;
+
+let V5D_WEAK_TAC (th:thm) (v:term) : tactic =
+  FIRST_ASSUM(fun a -> if can (term_match [] (lhand(snd(strip_forall(concl th))))) (concl a) &&
+                          rand(concl a) = v
+                       then ASSUME_TAC(MATCH_MP th a) else NO_TAC);;
+
+let V5D_KOUT_KIN = prove
+ (subst [hl v5j_kmul_out, `ko:num list`; hl v5j_kin, `ki:num list`]
+   `!x. r58_bounded ko x ==> r58_bounded ki x`,
+  REWRITE_TAC[r58_bounded] THEN ARITH_TAC);;
+
+let v5d_table_tuple =
+  let rv t = mk_binop `(rem):int->int->int` (mk_comb(`(&):num->int`, mk_comb(`r58_value`, t))) `&p_521:int` in
+  let ents = flat(map (fun e ->
+     let et = mk_small_numeral e in
+     [rv (list_mk_comb(`v5j_tx`, [`tab:num`; et])); rv (list_mk_comb(`v5j_ty`, [`tab:num`; et]))]) (0--31)) in
+  end_itlist (fun a b -> mk_pair(a,b)) (ents @ [rv `tF:num`; rv `tC:num`]);;
+
+let V5D_TABLE_SETUP = prove
+ (mk_forall(`x:num`, mk_forall(`y:num`, mk_forall(`z:num`,
+   list_mk_forall([`tab:num`; `tF:num`; `tC:num`; `f3:num`; `f3n:num`; `P:(int#int)option`],
+   mk_imp(list_mk_conj
+    [`~(z MOD p_521 = 0)`; `P IN group_carrier p521_group`; `represents_p521 P (x,y,z)`;
+     mk_eq(`v5j_table (&(x MOD p_521) rem &p_521) (&(y MOD p_521) rem &p_521)
+                      (&(z MOD p_521) rem &p_521)`, v5d_table_tuple);
+     `(&(r58_value f3) == &(r58_value tC) * &(r58_value tF)) (mod &p_521)`;
+     `(&(r58_value f3n) == --(&(r58_value f3))) (mod &p_521)`],
+    `(&(r58_value tC) == &(r58_value tF) pow 2) (mod &p_521) /\
+     (&(r58_value f3) == &(r58_value tF) pow 3) (mod &p_521) /\
+     (&(r58_value f3n) == --(&(r58_value tF) pow 3)) (mod &p_521) /\
+     !e. e < 32
+         ==> v5j_pt (&(r58_value tF) rem &p_521)
+              (group_zpow p521_group P (&(2 * e + 1)))
+              (&(r58_value (v5j_tx tab e)) rem &p_521,
+               &(r58_value (v5j_ty tab e)) rem &p_521)`))))),
+  REPEAT GEN_TAC THEN DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  FIRST_ASSUM(STRIP_ASSUME_TAC o MATCH_MP V5J_REPRESENTS_IN) THEN
+  SUBGOAL_THEN `x MOD p_521 = x /\ y MOD p_521 = y /\ z MOD p_521 = z`
+   (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th])) THENL
+   [ASM_SIMP_TAC[MOD_LT]; ALL_TAC] THEN
+  SUBGOAL_THEN `&x rem &p_521 = &x /\ &y rem &p_521 = &y /\ &z rem &p_521 = &z`
+   (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th])) THENL
+   [ASM_SIMP_TAC[V5J_REM_LT]; ALL_TAC] THEN
+  FIRST_X_ASSUM(MP_TAC o check (fun th -> is_imp(concl th) && lhand(concl th) = `~(z = 0)`)) THEN
+  ASM_REWRITE_TAC[] THEN REWRITE_TAC[LEFT_IMP_EXISTS_THM] THEN
+  MAP_EVERY X_GEN_TAC [`xa:int`; `ya:int`] THEN STRIP_TAC THEN
+  SUBGOAL_THEN `~((&z == &0) (mod &p_521))` ASSUME_TAC THENL
+   [ASM_SIMP_TAC[V5J_NUM_CONG_ZERO]; ALL_TAC] THEN
+  (fun (asl,w as gl) ->
+     let tabfact = snd(find (fun (_,th) -> is_eq(concl th) &&
+        (try fst(dest_const(fst(strip_comb(lhs(concl th))))) = "v5j_table" with Failure _ -> false)) asl) in
+     let th = MATCH_MP V5J_TABLE_PT (end_itlist CONJ
+       [ASSUME `P = SOME(xa:int,ya:int)`; ASSUME `P IN group_carrier p521_group`;
+        ASSUME `~((&z == &0) (mod &p_521))`; ASSUME `(&x == xa * &z pow 2) (mod &p_521)`;
+        ASSUME `(&y == ya * &z pow 3) (mod &p_521)`; tabfact]) in
+     STRIP_ASSUME_TAC th gl) THEN
+  REPEAT CONJ_TAC THENL
+   [FIRST_X_ASSUM(MP_TAC o check (fun th -> can (term_match [] `(a:int == b pow 2) (mod &p_521)`) (concl th))) THEN
+    REWRITE_TAC[INT_CONG_LREM] THEN
+    MP_TAC(ISPECL [`&(r58_value tF):int`; `&p_521:int`] INT_REM_MOD_SELF) THEN
+    CONV_TAC INTEGER_RULE;
+    FIRST_X_ASSUM(MP_TAC o check (fun th -> can (term_match [] `(a:int == b pow 2) (mod &p_521)`) (concl th))) THEN
+    REWRITE_TAC[INT_CONG_LREM] THEN
+    MP_TAC(ISPECL [`&(r58_value tF):int`; `&p_521:int`] INT_REM_MOD_SELF) THEN
+    UNDISCH_TAC `(&(r58_value f3) == &(r58_value tC) * &(r58_value tF)) (mod &p_521)` THEN
+    CONV_TAC INTEGER_RULE;
+    FIRST_X_ASSUM(MP_TAC o check (fun th -> can (term_match [] `(a:int == b pow 2) (mod &p_521)`) (concl th))) THEN
+    REWRITE_TAC[INT_CONG_LREM] THEN
+    MP_TAC(ISPECL [`&(r58_value tF):int`; `&p_521:int`] INT_REM_MOD_SELF) THEN
+    UNDISCH_TAC `(&(r58_value f3) == &(r58_value tC) * &(r58_value tF)) (mod &p_521)` THEN
+    UNDISCH_TAC `(&(r58_value f3n) == --(&(r58_value f3))) (mod &p_521)` THEN
+    CONV_TAC INTEGER_RULE;
+    CONV_TAC EXPAND_CASES_CONV THEN CONV_TAC NUM_REDUCE_CONV THEN ASM_REWRITE_TAC[]]);;
+
+let V5D_MMODN_TAC =
+  V5D_MLEAF_TAC (v5d_toff_mod_n521_9, bignum_mod_n521_9_alt_tmc, V5J_MODN_TH)
+    (v5j_lib_ilist v5d_toff_mod_n521_9);;
+
+let V5D_MFROMSAT_TAC =
+  V5D_MLEAF_TAC (v5d_toff_fromsat, p521_jscalarmul_fromsat_mc, P521_JSCALARMUL_FROMSAT_CALL)
+    (v5j_lib_ilist v5d_toff_fromsat);;
+
+let V5D_MTAB_TAC : tactic = fun (asl,w as gl) ->
+  let n = r58_state_num (asl,w) in
+  let sv = r58_svar n in
+  let tabrd = subst [sv, `s:x86state`]
+    `read (memory :> bytes (word_add stackpointer (word 3736),4608)) s` in
+  (ABBREV_TAC (mk_eq(`tab:num`, tabrd)) THEN
+   (fun (asl,w as gl) ->
+     let tfact = snd(find (fun (_,th) -> concl th = mk_eq(tabrd, `tab:num`)) asl) in
+     let eqs = flat(map (fun e ->
+        let th = MP (SPECL [`word_add stackpointer (word 3736):int64`; `tab:num`; sv;
+                            mk_small_numeral e] V5J_TAB_READ)
+                    (CONJ tfact (ARITH_RULE (mk_binop `(<):num->num->bool`
+                                  (mk_small_numeral e) `32`))) in
+        CONJUNCTS (CONV_RULE (V5J_WORDRED_CONV THENC
+                              ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) th))
+       (0--31)) in
+     RULE_ASSUM_TAC(REWRITE_RULE eqs) gl)) gl;;
+
+let v5d_f3n_tm = mk_comb(`bignum_of_wordlist`,
+  mk_list(map (subst [`f0:int64`,`f0:int64`]) (map (fun t ->
+    let c,f = dest_comb t in mk_comb(c, mk_var("f3w_" ^ string_of_int
+       (int_of_string(String.sub (fst(dest_var f)) 1 1)), `:int64`))) v5d_f3n_words), `:int64`));;
+
+let DMULC_MAIN = prove
+ (dmulc_main_goal,
+  MAP_EVERY X_GEN_TAC dmulc_main_vars THEN
+  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES; C_ARGUMENTS] THEN STRIP_TAC THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN
+  ENSURES_INIT_TAC "s0" THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[DMULC_BYTES_LOADED_DATA]) THEN
+
+  (*** The frame, the constants, the arguments; the scalars mod n_521 ***)
+
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--121) THEN
+  V5D_MMODN_TAC THEN V5D_MSTEPS_TAC 2 THEN V5D_MMODN_TAC THEN
+
+  (*** n' and its flip ***)
+
+  BIGNUM_LDIGITIZE_TAC "k_"
+   `read (memory :> bytes (word_add stackpointer (word 600),8 * 9)) s127` THEN
+  X86_ACCSTEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC
+   [129;132;135;138;141;144;147;150;153] (128--194) THEN
+  SUBGOAL_THEN `bignum_of_wordlist [k_0; k_1; k_2; k_3; k_4; k_5; k_6; k_7; k_8] < n_521`
+  ASSUME_TAC THENL
+   [ASM_REWRITE_TAC[] THEN REWRITE_TAC[MOD_LT_EQ; n_521] THEN ARITH_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN `~carry_s153` ASSUME_TAC THENL
+   [SUBGOAL_THEN
+     `carry_s153 <=> n_521 < bignum_of_wordlist [k_0; k_1; k_2; k_3; k_4; k_5; k_6; k_7; k_8]`
+     SUBST1_TAC THENL
+     [MATCH_MP_TAC FLAG_FROM_CARRY_LT THEN EXISTS_TAC `576` THEN
+      REWRITE_TAC[n_521; bignum_of_wordlist; GSYM REAL_OF_NUM_CLAUSES] THEN
+      ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ o DECARRY_RULE) THEN
+      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN BOUNDER_TAC[];
+      ASM_ARITH_TAC];
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `bignum_of_wordlist [sum_s129; sum_s132; sum_s135; sum_s138; sum_s141; sum_s144;
+                        sum_s147; sum_s150; sum_s153] =
+    n_521 - bignum_of_wordlist [k_0; k_1; k_2; k_3; k_4; k_5; k_6; k_7; k_8]`
+  ASSUME_TAC THENL
+   [REWRITE_TAC[GSYM REAL_OF_NUM_EQ] THEN
+    SIMP_TAC[GSYM REAL_OF_NUM_SUB; LT_IMP_LE; ASSUME
+     `bignum_of_wordlist [k_0; k_1; k_2; k_3; k_4; k_5; k_6; k_7; k_8] < n_521`] THEN
+    REWRITE_TAC[n_521; bignum_of_wordlist; GSYM REAL_OF_NUM_CLAUSES] THEN
+    ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o DESUM_RULE) THEN
+    REWRITE_TAC[BITVAL_CLAUSES; ASSUME `~carry_s153`] THEN
+    DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN REAL_ARITH_TAC;
+    ALL_TAC] THEN
+  SUBGOAL_THEN `bit 0 (k_0:int64) <=> ODD(n MOD n_521)` ASSUME_TAC THENL
+   [FIRST_ASSUM(SUBST1_TAC o SYM o check (fun th -> is_eq(concl th) &&
+      rhs(concl th) = `n MOD n_521`)) THEN
+    REWRITE_TAC[V5J_EVEN_WORD];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `read (memory :> bytes (word_add stackpointer (word 744),8 * 9)) s194 =
+                v5d_np n` ASSUME_TAC THENL
+   [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[V5D_SUBMASK; V5D_MASKVAL] THEN ASM_REWRITE_TAC[V5D_SEL9; v5d_np] THEN
+    REWRITE_TAC[NOT_ODD] THEN
+    COND_CASES_TAC THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read R8 s194 = a`) o concl)) THEN
+  ASM_REWRITE_TAC[V5D_SUBMASK; GSYM NOT_EVEN] THEN
+  REWRITE_TAC[COND_SWAP] THEN DISCH_TAC THEN
+
+  (*** m' and its flip ***)
+
+  BIGNUM_LDIGITIZE_TAC "l_"
+   `read (memory :> bytes (word_add stackpointer (word 1104),8 * 9)) s194` THEN
+  X86_ACCSTEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC
+   [196;199;202;205;208;211;214;217;220] (195--261) THEN
+  SUBGOAL_THEN `bignum_of_wordlist [l_0; l_1; l_2; l_3; l_4; l_5; l_6; l_7; l_8] < n_521`
+  ASSUME_TAC THENL
+   [ASM_REWRITE_TAC[] THEN REWRITE_TAC[MOD_LT_EQ; n_521] THEN ARITH_TAC; ALL_TAC] THEN
+  SUBGOAL_THEN `~carry_s220` ASSUME_TAC THENL
+   [SUBGOAL_THEN
+     `carry_s220 <=> n_521 < bignum_of_wordlist [l_0; l_1; l_2; l_3; l_4; l_5; l_6; l_7; l_8]`
+     SUBST1_TAC THENL
+     [MATCH_MP_TAC FLAG_FROM_CARRY_LT THEN EXISTS_TAC `576` THEN
+      REWRITE_TAC[n_521; bignum_of_wordlist; GSYM REAL_OF_NUM_CLAUSES] THEN
+      ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ o DECARRY_RULE) THEN
+      DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN BOUNDER_TAC[];
+      ASM_ARITH_TAC];
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `bignum_of_wordlist [sum_s196; sum_s199; sum_s202; sum_s205; sum_s208; sum_s211;
+                        sum_s214; sum_s217; sum_s220] =
+    n_521 - bignum_of_wordlist [l_0; l_1; l_2; l_3; l_4; l_5; l_6; l_7; l_8]`
+  ASSUME_TAC THENL
+   [REWRITE_TAC[GSYM REAL_OF_NUM_EQ] THEN
+    SIMP_TAC[GSYM REAL_OF_NUM_SUB; LT_IMP_LE; ASSUME
+     `bignum_of_wordlist [l_0; l_1; l_2; l_3; l_4; l_5; l_6; l_7; l_8] < n_521`] THEN
+    REWRITE_TAC[n_521; bignum_of_wordlist; GSYM REAL_OF_NUM_CLAUSES] THEN
+    ACCUMULATOR_POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o DESUM_RULE) THEN
+    REWRITE_TAC[BITVAL_CLAUSES; ASSUME `~carry_s220`] THEN
+    DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN REAL_ARITH_TAC;
+    ALL_TAC] THEN
+  SUBGOAL_THEN `bit 0 (l_0:int64) <=> ODD(m MOD n_521)` ASSUME_TAC THENL
+   [FIRST_ASSUM(SUBST1_TAC o SYM o check (fun th -> is_eq(concl th) &&
+      rhs(concl th) = `m MOD n_521`)) THEN
+    REWRITE_TAC[V5J_EVEN_WORD];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `read (memory :> bytes (word_add stackpointer (word 1248),8 * 9)) s261 =
+                v5d_mp m` ASSUME_TAC THENL
+   [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[V5D_NEGMASK; V5D_MASKVAL] THEN ASM_REWRITE_TAC[V5D_SEL9; v5d_mp] THEN
+    COND_CASES_TAC THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read R9 s261 = a`) o concl)) THEN
+  ASM_REWRITE_TAC[V5D_NEGMASK] THEN DISCH_TAC THEN
+
+  (*** The digits ***)
+
+  ASSUME_TAC(SPEC `n:num` V5D_NP_LT) THEN ASSUME_TAC(SPEC `m:num` V5D_MP_LT) THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (262--264) THEN
+  V5D_MLEAF_TAC (0, v5d_tmc', V5D_RECODE_CORRECT)
+   [`read RDI s`; `read RSI s`; `read RDX s`; `v5d_np n`; `v5d_mp m`;
+    `EVEN(n MOD n_521)`; `ODD(m MOD n_521)`; `pc:num`; `tables:num`;
+    `read RSP s`; `read (memory :> bytes64(read RSP s)) s`] THEN
+
+  (*** The point mod p_521; z = 0 goes to the fallback ***)
+
+  V5D_MSTEPS_TAC 2 THEN V5D_MMODP_TAC THEN
+  V5D_MSTEPS_TAC 3 THEN V5D_MMODP_TAC THEN
+  V5D_MSTEPS_TAC 3 THEN V5D_MMODP_TAC THEN
+  BIGNUM_LDIGITIZE_TAC "zp_"
+   `read (memory :> bytes (word_add stackpointer (word 1032),8 * 9)) s280` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (281--290) THEN
+  P521_RIP_REWRITE_TAC 290 [P521_DMUL_OR9_EQ_0] THEN
+  FIRST_ASSUM(fun th -> if is_eq(concl th) && rhs(concl th) = `z MOD p_521`
+                        then P521_RIP_REWRITE_TAC 290 [th] else NO_TAC) THEN
+  ASM_CASES_TAC `z MOD p_521 = 0` THEN V5D_RIP_TAC 290 [] THENL
+   [V5D_JUMP_TAC DMULC_FALLBACK_EXIT [] 290 ALL_TAC; ALL_TAC] THEN
+
+  (*** The point in radix 2^58, the table, F^3 and 2p - F^3 ***)
+
+  V5D_RESTORE_TAC 290 [`word_add stackpointer (word 1032):int64`,`z MOD p_521`] THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MFROMSAT_TAC THEN V5J_FROMSAT_POST_TAC "xv" THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MFROMSAT_TAC THEN V5J_FROMSAT_POST_TAC "yv" THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MFROMSAT_TAC THEN V5J_FROMSAT_POST_TAC "zv" THEN
+  V5D_MBLOB_TAC P521_JSCALARMUL_TABLE [7888; 7960; 7024] I [(2416, "tF"); (2488, "tC")] THEN
+  V5D_MTAB_TAC THEN
+  V5D_WEAK_TAC V5D_ENT_KIN `tC:num` THEN V5D_WEAK_TAC V5D_ENT_KIN `tF:num` THEN
+  V5D_MSTEPS_TAC 3 THEN
+  V5D_MCALL_TAC (v5d_toff_kmul, p521_jscalarmul_kmul_mc, P521_JSCALARMUL_KMUL_CALL)
+   [`read RDI s`; `read RSI s`; `read RCX s`; `tC:num`; `tF:num`; v5d_mframe;
+    `word_add stackpointer (word 1928):int64`;
+    mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral v5d_toff_kmul);
+    `read RSP s`; `read (memory :> bytes64(read RSP s)) s`] THEN
+  V5D_MABBREV_TAC "f3" 8688 THEN
+  BIGNUM_LDIGITIZE_TAC "f3w_"
+   `read (memory :> bytes (word_add stackpointer (word 8688),8 * 9)) s309` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (310--336) THEN
+  V5D_WEAK_TAC V5D_KOUT_KIN `f3:num` THEN
+  FIRST_ASSUM(fun th ->
+    if can (term_match [] (lhand(snd(strip_forall(concl V5D_KOUT_KIN))))) (concl th) &&
+       rand(concl th) = `f3:num`
+    then (fun g -> let eq = snd(find (fun (_,t) -> is_eq(concl t) && rhs(concl t) = `f3:num` &&
+                                         (try fst(dest_const(fst(strip_comb(lhs(concl t))))) =
+                                              "bignum_of_wordlist" with Failure _ -> false)) (fst g)) in
+                   STRIP_ASSUME_TAC(MATCH_MP V5D_F3N (REWRITE_RULE[GSYM eq] th)) g)
+    else NO_TAC) THEN
+  V5D_RESTORE_TAC 336 [`word_add stackpointer (word 8688):int64`,`f3:num`] THEN
+  SUBGOAL_THEN (mk_eq(`read (memory :> bytes (word_add stackpointer (word 8760),8 * 9)) s336`,
+                      v5d_f3n_tm)) ASSUME_TAC THENL
+   [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  ABBREV_TAC (mk_eq(`f3n:num`, v5d_f3n_tm)) THEN
+
+  (*** The search from position 521 ***)
+
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [337] THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[GSYM v5d_dws]) THEN
+  SUBGOAL_THEN (parse_term ("!e. e < 32 ==> r58_bounded " ^ v5d_cls_ent ^ " (v5j_tx tab e) /\\
+                  r58_bounded " ^ v5d_cls_ent ^ " (v5j_ty tab e)")) ASSUME_TAC THENL
+   [CONV_TAC EXPAND_CASES_CONV THEN CONV_TAC NUM_REDUCE_CONV THEN ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `(&(r58_value f3n) == --(&(r58_value f3))) (mod &p_521)` ASSUME_TAC THENL
+   [FIRST_ASSUM(MP_TAC o check (fun th ->
+      can (term_match [] `(&(r58_value f3n) == --(&(r58_value b))) (mod &p_521)`)
+          (concl th))) THEN
+    FIRST_ASSUM(fun th -> if is_eq(concl th) && rhs(concl th) = `f3:num` &&
+       (try fst(dest_const(fst(strip_comb(lhs(concl th))))) = "bignum_of_wordlist"
+        with Failure _ -> false)
+     then REWRITE_TAC[th] else NO_TAC);
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `!P. P IN group_carrier p521_group /\ represents_p521 P (x,y,z)
+        ==> (&(r58_value tC) == &(r58_value tF) pow 2) (mod &p_521) /\
+            (&(r58_value f3) == &(r58_value tF) pow 3) (mod &p_521) /\
+            (&(r58_value f3n) == --(&(r58_value tF) pow 3)) (mod &p_521) /\
+            !e. e < 32
+                ==> v5j_pt (&(r58_value tF) rem &p_521)
+                     (group_zpow p521_group P (&(2 * e + 1)))
+                     (&(r58_value (v5j_tx tab e)) rem &p_521,
+                      &(r58_value (v5j_ty tab e)) rem &p_521)`
+  ASSUME_TAC THENL
+   [X_GEN_TAC `P:(int#int)option` THEN STRIP_TAC THEN
+    MATCH_MP_TAC(SPECL [`x:num`; `y:num`; `z:num`] V5D_TABLE_SETUP) THEN
+    ASM_REWRITE_TAC[];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `521 <= 521 /\
+                (!k. 521 < k /\ k <= 521 ==> v5d_dp n k = &0 /\ v5d_dg m k = &0)`
+  STRIP_ASSUME_TAC THENL
+   [REWRITE_TAC[LE_REFL; ARITH_RULE `~(521 < k /\ k <= 521)`]; ALL_TAC] THEN
+  V5D_JUMP_TAC (SPEC `521` DMULC_SEARCH)
+   [`tab:num`; `tF:num`; `tC:num`; `f3:num`; `f3n:num`] 337 ALL_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* Correctness of the standard ABI version.                                  *)
+(* ------------------------------------------------------------------------- *)
+
+let DMULC_NOIBT_TAC =
+  REWRITE_TAC[FORALL_PAIR_THM;
+              fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
+  MAP_EVERY X_GEN_TAC
+   [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`; `n:num`;
+    `x:num`; `y:num`; `z:num`; `m:num`; `tables:num`; `pc:num`] THEN
+  WORD_FORALL_OFFSET_TAC 11080 THEN
+  MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `returnaddress:int64`] THEN
+  REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES; SOME_FLAGS;
+              MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN STRIP_TAC THEN
+  ENSURES_PRESERVED_TAC "rbx_init" `RBX` THEN
+  ENSURES_PRESERVED_TAC "rbp_init" `RBP` THEN
+  ENSURES_PRESERVED_TAC "r12_init" `R12` THEN
+  ENSURES_PRESERVED_TAC "r13_init" `R13` THEN
+  ENSURES_PRESERVED_TAC "r14_init" `R14` THEN
+  ENSURES_PRESERVED_TAC "r15_init" `R15` THEN
+  MP_TAC(SPECL
+   [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`; `n:num`;
+    `x:num`; `y:num`; `z:num`; `m:num`; `tables:num`; `pc:num`;
+    `stackpointer:int64`; `returnaddress:int64`; `rbx_init:int64`;
+    `rbp_init:int64`; `r12_init:int64`; `r13_init:int64`; `r14_init:int64`;
+    `r15_init:int64`] DMULC_MAIN) THEN
+  ASM_REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES] THEN
+  DISCH_THEN(fun th ->
+    MATCH_MP_TAC ENSURES_FRAME_SUBSUMED THEN
+    EXISTS_TAC (rand(concl th)) THEN CONJ_TAC THENL
+     [SUBSUMED_MAYCHANGE_TAC;
+      MATCH_MP_TAC ENSURES_PREPOSTCONDITION_THM THEN
+      MAP_EVERY EXISTS_TAC
+       [rand(rator(rator(concl th))); rand(rator(concl th))] THEN
+      REWRITE_TAC[th]]) THEN
+  CONJ_TAC THEN GEN_TAC THEN
+  REWRITE_TAC[C_ARGUMENTS; bignum_triple_from_memory; PAIR_EQ;
+              WORD_RULE `word(8 * 9):int64 = word 72 /\
+                         word(16 * 9):int64 = word 144`] THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[];;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT =
+ time prove
+ (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
+    riprel32_within_bounds tables (pc + 54100) /\
+    riprel32_within_bounds tables (pc + 56993) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 11080),11080))
+        [(word pc,
+          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+         (word tables,41472); (scalar,72); (point,216); (bscalar,72)] /\
+    ALL (nonoverlapping (res,216))
+        [(word pc,
+          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+         (word_sub stackpointer (word 11080),11088)]
+    ==> ensures x86
+         (\s. bytes_loaded s (word pc)
+                (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+              read RIP s = word pc /\
+              bytes_loaded s (word tables)
+                p521_jscalarmuldouble_VARIABLE_TIME_table_data /\
+              read RSP s = stackpointer /\
+              read (memory :> bytes64 stackpointer) s = returnaddress /\
+              C_ARGUMENTS [res; scalar; point; bscalar] s /\
+              bignum_from_memory (scalar,9) s = n /\
+              bignum_triple_from_memory (point,9) s = xyz /\
+              bignum_from_memory (bscalar,9) s = m)
+         (\s. read RIP s = returnaddress /\
+              read RSP s = word_add stackpointer (word 8) /\
+              !P. P IN group_carrier p521_group /\ represents_p521 P xyz
+                  ==> represents_p521
+                       (group_mul p521_group (group_pow p521_group P n)
+                                             (group_pow p521_group G_521 m))
+                       (bignum_triple_from_memory(res,9) s))
+         (MAYCHANGE [RSP] ,, MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+          MAYCHANGE [memory :> bytes(res,216);
+                     memory :>
+                     bytes(word_sub stackpointer (word 11080),11080)])`,
+  DMULC_NOIBT_TAC);;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE = prove
+ (`!pc tables.
+     p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables =
+     APPEND [word 0xf3:byte; word 0x0f; word 0x1e; word 0xfa]
+            (p521_jscalarmuldouble_VARIABLE_TIME_tmc (pc + 4) tables)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[p521_jscalarmuldouble_VARIABLE_TIME_mc;
+              p521_jscalarmuldouble_VARIABLE_TIME_tmc; APPEND] THEN
+  REWRITE_TAC[GSYM INT_OF_NUM_ADD] THEN
+  REWRITE_TAC[INT_ARITH `(&pc + &4) + &54100:int = &pc + &54104 /\
+                         (&pc + &4) + &56993:int = &pc + &56997`]);;
+
+let LENGTH_P521_JSCALARMULDOUBLE_VARIABLE_TIME_MC = prove
+ (`!pc tables.
+     LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables) = 94092`,
+  REWRITE_TAC[P521_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE;
+              LENGTH_APPEND; LENGTH;
+              fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
+  ARITH_TAC);;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_CORRECT = time prove
+ (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
+    riprel32_within_bounds tables (pc + 54104) /\
+    riprel32_within_bounds tables (pc + 56997) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 11080),11080))
         [(word pc,
           LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables));
-         (word tables,4608); (scalar,72); (point,216); (bscalar,72)] /\
+         (word tables,41472); (scalar,72); (point,216); (bscalar,72)] /\
     ALL (nonoverlapping (res,216))
         [(word pc,
           LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables));
-         (word_sub stackpointer (word 6392),6400)]
+         (word_sub stackpointer (word 11080),11088)]
+    ==> ensures x86
+         (\s. bytes_loaded s (word pc)
+                (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables) /\
+              read RIP s = word pc /\
+              bytes_loaded s (word tables)
+                p521_jscalarmuldouble_VARIABLE_TIME_table_data /\
+              read RSP s = stackpointer /\
+              read (memory :> bytes64 stackpointer) s = returnaddress /\
+              C_ARGUMENTS [res; scalar; point; bscalar] s /\
+              bignum_from_memory (scalar,9) s = n /\
+              bignum_triple_from_memory (point,9) s = xyz /\
+              bignum_from_memory (bscalar,9) s = m)
+         (\s. read RIP s = returnaddress /\
+              read RSP s = word_add stackpointer (word 8) /\
+              !P. P IN group_carrier p521_group /\ represents_p521 P xyz
+                  ==> represents_p521
+                       (group_mul p521_group (group_pow p521_group P n)
+                                             (group_pow p521_group G_521 m))
+                       (bignum_triple_from_memory(res,9) s))
+         (MAYCHANGE [RSP] ,, MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+          MAYCHANGE [memory :> bytes(res,216);
+                     memory :>
+                     bytes(word_sub stackpointer (word 11080),11080)])`,
+  REWRITE_TAC[LENGTH_P521_JSCALARMULDOUBLE_VARIABLE_TIME_MC] THEN
+  MATCH_ACCEPT_TAC(ADD_IBT_RULE
+    ~bridge:(Some P521_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE)
+    (REWRITE_RULE[fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
+      P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT)));;
+
+(* ------------------------------------------------------------------------- *)
+(* Correctness of Windows ABI version.                                       *)
+(* ------------------------------------------------------------------------- *)
+
+(* The Windows entry prepends an ABI dispatcher to the standard ABI body:
+   it saves rdi and rsi, moves the arguments and calls the standard code
+   (which uses no SIMD registers), which follows after padding at offset 64
+   of the trimmed code. *)
+
+let p521_jscalarmuldouble_VARIABLE_TIME_windows_mc,_ =
+  define_assert_relocs_from_elf
+    "p521_jscalarmuldouble_VARIABLE_TIME_windows_mc"
+    "x86/p521/p521_jscalarmuldouble_VARIABLE_TIME.obj"
+    (fun b ADDR -> p521_jscalarmuldouble_VARIABLE_TIME_body
+       v5d_windows_prefix b ADDR);;
+
+let p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc =
+  define_trimmed "p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc"
+                 p521_jscalarmuldouble_VARIABLE_TIME_windows_mc;;
+
+let WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC =
+  X86_MK_EXEC_RULE p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc;;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_CORRECT =
+ time prove
+ (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
+    riprel32_within_bounds tables (pc + 54164) /\
+    riprel32_within_bounds tables (pc + 57057) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 11104),11104))
+        [(word pc,
+          LENGTH
+           (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc pc tables));
+         (word tables,41472); (scalar,72); (point,216); (bscalar,72)] /\
+    ALL (nonoverlapping (res,216))
+        [(word pc,
+          LENGTH
+           (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc pc tables));
+         (word_sub stackpointer (word 11104),11112)]
+    ==> ensures x86
+         (\s. bytes_loaded s (word pc)
+                (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc
+                   pc tables) /\
+              read RIP s = word pc /\
+              bytes_loaded s (word tables)
+                p521_jscalarmuldouble_VARIABLE_TIME_table_data /\
+              read RSP s = stackpointer /\
+              read (memory :> bytes64 stackpointer) s = returnaddress /\
+              WINDOWS_C_ARGUMENTS [res; scalar; point; bscalar] s /\
+              bignum_from_memory (scalar,9) s = n /\
+              bignum_triple_from_memory (point,9) s = xyz /\
+              bignum_from_memory (bscalar,9) s = m)
+         (\s. read RIP s = returnaddress /\
+              read RSP s = word_add stackpointer (word 8) /\
+              !P. P IN group_carrier p521_group /\ represents_p521 P xyz
+                  ==> represents_p521
+                       (group_mul p521_group (group_pow p521_group P n)
+                                             (group_pow p521_group G_521 m))
+                       (bignum_triple_from_memory(res,9) s))
+         (MAYCHANGE [RSP] ,,
+          WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+          MAYCHANGE [memory :> bytes(res,216);
+                     memory :>
+                     bytes(word_sub stackpointer (word 11104),11104)])`,
+  let baseth =
+    X86_SIMD_SHARPEN_RULE
+     P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT
+     DMULC_NOIBT_TAC in
+  let subth =
+    CONV_RULE(ONCE_DEPTH_CONV NUM_MULT_CONV)
+     (REWRITE_RULE[bignum_triple_from_memory; DMULC_BYTES_LOADED_DATA]
+       baseth) in
+  REWRITE_TAC[DMULC_BYTES_LOADED_DATA;
+              fst WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
+  REPLICATE_TAC 9 GEN_TAC THEN WORD_FORALL_OFFSET_TAC 11104 THEN
+  REWRITE_TAC[ALL; WINDOWS_C_ARGUMENTS; SOME_FLAGS;
+              WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES] THEN REPEAT STRIP_TAC THEN
+  ENSURES_PRESERVED_TAC "rsi_init" `RSI` THEN
+  ENSURES_PRESERVED_TAC "rdi_init" `RDI` THEN
+  REWRITE_TAC[bignum_triple_from_memory; WORD_RULE
+    `word(8 * 9) = word 72 /\ word(16 * 9) = word 144`] THEN
+  REWRITE_TAC(!simulation_precanon_thms) THEN ENSURES_INIT_TAC "s0" THEN
+  UNDISCH_THEN `read RSP s0 = word_add stackpointer (word 11104)`
+   (fun th -> SUBST_ALL_TAC th THEN ASSUME_TAC th) THEN
+  RULE_ASSUM_TAC
+   (CONV_RULE(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)) THEN
+  X86_STEPS_TAC WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--7) THEN
+  X86_SUBROUTINE_SIM_TAC
+   (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc,
+    WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+    64,p521_jscalarmuldouble_VARIABLE_TIME_tmc,subth)
+   [`read RDI s`; `read RSI s`; `read RDX s`; `read RCX s`;
+    `read(memory :> bytes(read RSI s,8 * 9)) s`;
+    `read(memory :> bytes(read RDX s,8 * 9)) s,
+     read(memory :> bytes(word_add (read RDX s) (word 72),8 * 9)) s,
+     read(memory :> bytes(word_add (read RDX s) (word 144),8 * 9)) s`;
+    `read(memory :> bytes(read RCX s,8 * 9)) s`;
+    `tables:num`; `pc + 64`; `read RSP s`;
+    `read (memory :> bytes64 (read RSP s)) s`] 8 THEN
+  X86_STEPS_TAC WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (9--11) THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[]);;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE = prove
+ (`!pc tables.
+     p521_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables =
+     APPEND [word 0xf3:byte; word 0x0f; word 0x1e; word 0xfa]
+            (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc (pc + 4)
+               tables)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[p521_jscalarmuldouble_VARIABLE_TIME_windows_mc;
+              p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc; APPEND] THEN
+  REWRITE_TAC[GSYM INT_OF_NUM_ADD] THEN
+  REWRITE_TAC[INT_ARITH `(&pc + &4) + &54164:int = &pc + &54168 /\
+                         (&pc + &4) + &57057:int = &pc + &57061`]);;
+
+let LENGTH_P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC = prove
+ (`!pc tables.
+     LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables) =
+     94156`,
+  REWRITE_TAC[P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE;
+              LENGTH_APPEND; LENGTH;
+              fst WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
+  ARITH_TAC);;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_SUBROUTINE_CORRECT =
+ time prove
+ (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
+    riprel32_within_bounds tables (pc + 54168) /\
+    riprel32_within_bounds tables (pc + 57061) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 11104),11104))
+        [(word pc,
+          LENGTH
+           (p521_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables));
+         (word tables,41472); (scalar,72); (point,216); (bscalar,72)] /\
+    ALL (nonoverlapping (res,216))
+        [(word pc,
+          LENGTH
+           (p521_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables));
+         (word_sub stackpointer (word 11104),11112)]
+    ==> ensures x86
+         (\s. bytes_loaded s (word pc)
+                (p521_jscalarmuldouble_VARIABLE_TIME_windows_mc
+                   pc tables) /\
+              read RIP s = word pc /\
+              bytes_loaded s (word tables)
+                p521_jscalarmuldouble_VARIABLE_TIME_table_data /\
+              read RSP s = stackpointer /\
+              read (memory :> bytes64 stackpointer) s = returnaddress /\
+              WINDOWS_C_ARGUMENTS [res; scalar; point; bscalar] s /\
+              bignum_from_memory (scalar,9) s = n /\
+              bignum_triple_from_memory (point,9) s = xyz /\
+              bignum_from_memory (bscalar,9) s = m)
+         (\s. read RIP s = returnaddress /\
+              read RSP s = word_add stackpointer (word 8) /\
+              !P. P IN group_carrier p521_group /\ represents_p521 P xyz
+                  ==> represents_p521
+                       (group_mul p521_group (group_pow p521_group P n)
+                                             (group_pow p521_group G_521 m))
+                       (bignum_triple_from_memory(res,9) s))
+         (MAYCHANGE [RSP] ,,
+          WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+          MAYCHANGE [memory :> bytes(res,216);
+                     memory :>
+                     bytes(word_sub stackpointer (word 11104),11104)])`,
+  REWRITE_TAC[LENGTH_P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC] THEN
+  MATCH_ACCEPT_TAC(ADD_IBT_RULE
+    ~bridge:(Some P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE)
+    (REWRITE_RULE[fst WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
+      P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_CORRECT)));;
+
+(* ------------------------------------------------------------------------- *)
+(* Memory safety of the routines called by the chain: the callees' theorems  *)
+(* in the memory-safety form (from their safety theorems), and the local     *)
+(* routines j2s, entp, entg (simulated with their callees' forms). The       *)
+(* region of the routines is the 8600 bytes from frame - 24.                 *)
+(* ------------------------------------------------------------------------- *)
+
+let V5D_MS_KMUL = P521_DMUL_MEMSAFE_OF_SAFE P521_JSCALARMUL_KMUL_CALL_SAFE;;
+let V5D_MS_KSQR = P521_DMUL_MEMSAFE_OF_SAFE P521_JSCALARMUL_KSQR_CALL_SAFE;;
+let V5D_MS_LADD = P521_DMUL_MEMSAFE_OF_SAFE P521_JSCALARMUL_LADD_CALL_SAFE;;
+let V5D_MS_LSUB = P521_DMUL_MEMSAFE_OF_SAFE P521_JSCALARMUL_LSUB_CALL_SAFE;;
+let V5D_MS_DBL = P521_DMUL_MEMSAFE_OF_SAFE P521_JSCALARMUL_DBL_CALL_SAFE;;
+let V5D_MS_FROMSAT = P521_DMUL_MEMSAFE_OF_SAFE P521_JSCALARMUL_FROMSAT_CALL_SAFE;;
+let V5D_MS_TOSAT = P521_DMUL_MEMSAFE_OF_SAFE P521_JSCALARMUL_TOSAT_CALL_SAFE;;
+let V5D_MS_MODN = P521_DMUL_MEMSAFE_OF_SAFE V5J_MODN_SAFE;;
+let V5D_MS_MODP = P521_DMUL_MEMSAFE_OF_SAFE V5J_MODP_SAFE;;
+let V5D_MS_END = P521_DMUL_MEMSAFE_OF_SAFE P521_JSCALARMULDOUBLE_VARIABLE_TIME_END_SAFE24;;
+let V5D_MS_START = P521_DMUL_MEMSAFE_OF_SAFE P521_JSCALARMULDOUBLE_VARIABLE_TIME_START_SAFE24;;
+let V5D_MS_ADD8 = P521_DMUL_MEMSAFE_OF_SAFE P521_JSCALARMULDOUBLE_VARIABLE_TIME_ADD8_SAFE24;;
+let V5D_MS_TABLE = P521_DMUL_MEMSAFE_OF_SAFE P521_JSCALARMULDOUBLE_VARIABLE_TIME_TABLE_SAFE24;;
+
+(* a kernel call at the state n (the callee's entry), frame-relative *)
+let v5d_rds = map (fun r -> mk_comb(mk_comb(`read:(x86state,int64)component->x86state->int64`, r),
+                                     `s:x86state`));;
+
+let V5D_MS_KCALL_TAC (fr:term) (ctab:term) name n =
+  let off, mc, th, regs, hasframe =
+    match name with
+      "kmul" -> v5d_toff_kmul, p521_jscalarmul_kmul_mc, V5D_MS_KMUL, [`RDI`; `RSI`; `RCX`], true
+    | "ksqr" -> v5d_toff_ksqr, p521_jscalarmul_ksqr_mc, V5D_MS_KSQR, [`RDI`; `RSI`], true
+    | "ladd" -> v5d_toff_ladd, p521_jscalarmul_ladd_mc, V5D_MS_LADD, [`RDI`; `RSI`; `RDX`], false
+    | "lsub" -> v5d_toff_lsub, p521_jscalarmul_lsub_mc, V5D_MS_LSUB, [`RDI`; `RSI`; `RDX`], false
+    | _ -> failwith "V5D_MS_KCALL_TAC" in
+  let vs = fst(strip_forall(concl th)) in
+  let fv = if hasframe then [`frame:int64`, fr] else [] in
+  let sub = fv @ [`ctab:int64`, ctab] in
+  let avoid = freesl (map snd sub) in
+  let ren = map (fun v -> v, (if exists (fun (a,_) -> a = v) sub then v else variant avoid v)) vs in
+  let keep = map snd (filter (fun (v,_) -> not (exists (fun (a,_) -> a = v) sub)) ren) in
+  let inst = map (fun (v,v') -> try assoc v sub with Failure _ -> v') ren in
+  let th' = GENL keep (CONV_RULE(TOP_DEPTH_CONV R58_NESTED_ADDR_CONV) (SPECL inst th)) in
+  P521_DMUL_NORMALIZE_EVENTS_TAC (n - 1) THEN
+  X86_SUBROUTINE_SIM_TAC
+   (v5d_tmc', P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC, off, mc, th')
+   ([`read events s`] @ v5d_rds regs @
+    [mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral off);
+     `read RSP s`; `read (memory :> bytes64(read RSP s)) s`]) n THEN
+  R58_NESTED_ADDR_TAC;;
+
+let v5d_ms_kcalls fr ctab =
+  map (fun (nm, off) ->
+         mk_comb(`word:num->int64`, mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral off)),
+         V5D_MS_KCALL_TAC fr ctab nm)
+      ["kmul", v5d_toff_kmul; "ksqr", v5d_toff_ksqr; "ladd", v5d_toff_ladd; "lsub", v5d_toff_lsub];;
+
+let v5d_fr24l = `[word_sub frame (word 24),8600]:(int64#num)list`;;
+
+(* ---- j2s ---- *)
+
+let v5d_j2s_ms_goal =
+ `!e frame pc tables returnaddress.
+     nonoverlapping (word pc,94088) (frame,432) /\
+     nonoverlapping (word pc,94088) (word_add frame (word 576),864) /\
+     nonoverlapping (word pc,94088) (word_add frame (word 1584),320) /\
+     nonoverlapping (word pc,94088) (word_sub frame (word 16),16)
+     ==> ensures x86
+          (\s. bytes_loaded s (word pc)
+                 (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+               read RIP s = word(pc + 54204) /\
+               read RSP s = word_sub frame (word 8) /\
+               read (memory :> bytes64 (word_sub frame (word 8))) s = returnaddress /\
+               read RBP s = frame /\ read R14 s = word 58 /\
+               read R15 s = word_add frame (word 2032) /\
+               read events s = e)
+          (\s. read RIP s = returnaddress /\ read RSP s = frame /\
+               exists e2. read events s = APPEND e2 e /\
+                          memaccess_inbounds e2 [word_sub frame (word 24),8600]
+                                                [word_sub frame (word 24),8600])
+          (MAYCHANGE [RIP; RSP; RAX; RBX; RCX; RDX; RSI; RDI; R8; R9; R10; R11; R12; R13] ,,
+           MAYCHANGE [CF; PF; AF; ZF; SF; OF] ,, MAYCHANGE [events] ,,
+           MAYCHANGE [memory :> bytes(frame,432);
+                      memory :> bytes(word_add frame (word 576),864);
+                      memory :> bytes(word_add frame (word 1584),320);
+                      memory :> bytes(word_sub frame (word 16),8)])`;;
+
+let V5D_MS_ROUTINE_TAC pubs calls : tactic =
+  X_GEN_TAC `e:(uarch_event)list` THEN WORD_FORALL_OFFSET_TAC 24 THEN REPEAT GEN_TAC THEN
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  ENSURES_INIT_TAC "s0" THEN
+  V5J_SAFE_RUN_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC pubs calls
+    `returnaddress:int64` THEN
+  R58_NESTED_ADDR_TAC THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[R58_WORD_SUB_ADD] THEN
+  P521_DMUL_DISCHARGE_MEMSAFE_TAC;;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_J2S_MS = time prove
+ (v5d_j2s_ms_goal,
+  V5D_MS_ROUTINE_TAC [`e:(uarch_event)list`; `frame:int64`; `pc:num`; `tables:num`;
+                      `returnaddress:int64`]
+    (v5d_ms_kcalls `word_add frame (word 24):int64` `word_add frame (word 1928):int64`));;
+
+(* ---- entp ---- *)
+
+let v5d_entp_ms_goal =
+ `!e frame d ep pc tables returnaddress.
+     nonoverlapping (word pc,94088) (word_add frame (word 432),144) /\
+     (d = &(2 * ep + 1) \/ d = --(&(2 * ep + 1))) /\ ep < 32
+     ==> ensures x86
+          (\s. bytes_loaded s (word pc)
+                 (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+               read RIP s = word(pc + 53692) /\
+               read RSP s = word_sub frame (word 8) /\
+               read (memory :> bytes64 (word_sub frame (word 8))) s = returnaddress /\
+               read RBP s = frame /\
+               read R15 s = word_add frame (word 2032) /\
+               read RAX s = word_zx (iword d:int32) /\
+               read events s = e)
+          (\s. read RIP s = returnaddress /\ read RSP s = frame /\
+               exists e2. read events s = APPEND e2 e /\
+                          memaccess_inbounds e2 [word_sub frame (word 24),8600]
+                                                [word_sub frame (word 24),8600])
+          (MAYCHANGE [RIP; RSP; RAX; RCX; RDX; RSI] ,,
+           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+           MAYCHANGE [memory :> bytes(word_add frame (word 432),144)])`;;
+
+let V5D_ECASES_X v n t r =
+  let gl = mk_forall(v, mk_imp(mk_binop `(<):num->num->bool` v (mk_small_numeral n), mk_eq(t, r))) in
+  prove(gl, CONV_TAC EXPAND_CASES_CONV THEN
+            REWRITE_TAC[GSYM WORD_IWORD; IWORD_INT_NEG] THEN
+            CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN
+            CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN REWRITE_TAC[]);;
+let V5D_ENTP_MS_CASE_TAC rdxval : tactic =
+  (fun (asl,w as gl) ->
+     let rd l = rand(concl(snd(find (fun (_,th) -> is_eq(concl th) && lhs(concl th) = l) asl))) in
+     let th1 = V5D_ECASES_X `ep:num` 32 (rd `read RSI s7`)
+                 `word_add frame (word (144 * ep + 3736)):int64`
+     and th2 = V5D_ECASES_X `ep:num` 32 (rd `read RDX s7`) rdxval in
+     let eth = ASSUME `ep < 32` in
+     RULE_ASSUM_TAC(REWRITE_RULE[MP (SPEC `ep:num` th1) eth; MP (SPEC `ep:num` th2) eth]) gl) THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (8--80) THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[];;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_ENTP_MS = time prove
+ (v5d_entp_ms_goal,
+  X_GEN_TAC `e:(uarch_event)list` THEN WORD_FORALL_OFFSET_TAC 24 THEN
+  MAP_EVERY X_GEN_TAC [`frame:int64`; `d:int`; `ep:num`; `pc:num`; `tables:num`;
+                       `returnaddress:int64`] THEN
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  FIRST_X_ASSUM(DISJ_CASES_THEN SUBST1_TAC o check (is_disj o concl)) THEN
+  ENSURES_INIT_TAC "s0" THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--7) THENL
+   [V5D_ENTP_MS_CASE_TAC `word 0:int64`;
+    V5D_ENTP_MS_CASE_TAC `word 4294967295:int64`] THEN
+  P521_DMUL_DISCHARGE_MEMSAFE_TAC);;
+
+(* ---- entg ---- *)
+
+let v5d_entg_ms_goal =
+ `!es frame d e pc tables returnaddress.
+     nonoverlapping (word pc,94088) (word_add frame (word 432),144) /\
+     nonoverlapping (word pc,94088) (word_add frame (word 1584),320) /\
+     nonoverlapping (word pc,94088) (word_add frame (word 8632),16) /\
+     nonoverlapping (word pc,94088) (word_sub frame (word 16),16) /\
+     nonoverlapping (word_add (word tables) (word (144 * e + 4608)),144)
+                    (word_add frame (word 432),144) /\
+     nonoverlapping (word_add (word tables) (word (144 * e + 4608)),144)
+                    (word_add frame (word 1584),320) /\
+     nonoverlapping (word_add (word tables) (word (144 * e + 4608)),144)
+                    (word_add frame (word 8632),16) /\
+     nonoverlapping (word_add (word tables) (word (144 * e + 4608)),144)
+                    (word_sub frame (word 16),16) /\
+     riprel32_within_bounds tables (pc + 54100) /\
+     (d = &(2 * e + 1) \/ d = --(&(2 * e + 1))) /\ e < 256
+     ==> ensures x86
+          (\s. bytes_loaded s (word pc)
+                 (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+               read RIP s = word(pc + 54076) /\
+               read RSP s = word_sub frame (word 8) /\
+               read (memory :> bytes64 (word_sub frame (word 8))) s = returnaddress /\
+               read RBP s = frame /\ read R14 s = word 58 /\
+               read R15 s = word_add frame (word 2032) /\
+               read RAX s = word_zx (iword d:int32) /\
+               read events s = es)
+          (\s. read RIP s = returnaddress /\ read RSP s = frame /\
+               exists e2. read events s = APPEND e2 es /\
+                 memaccess_inbounds e2
+                  [word_add (word tables) (word (144 * e + 4608)),144;
+                   word_sub frame (word 24),8600; word_add frame (word 8632),16;
+                   word_add frame (word 8664),144]
+                  [word_sub frame (word 24),8600; word_add frame (word 8632),16])
+          (MAYCHANGE [RIP; RSP; RAX; RBX; RCX; RDX; RSI; RDI; R8; R9; R10; R11; R12; R13] ,,
+           MAYCHANGE [CF; PF; AF; ZF; SF; OF] ,, MAYCHANGE [events] ,,
+           MAYCHANGE [memory :> bytes(word_add frame (word 432),144);
+                      memory :> bytes(word_add frame (word 1584),320);
+                      memory :> bytes(word_add frame (word 8632),16);
+                      memory :> bytes(word_sub frame (word 16),8)])`;;
+let V5D_ENTG_MS_CASE_TAC rdxval fptr : tactic =
+  (fun (asl,w as gl) ->
+     let rd l = rand(concl(snd(find (fun (_,th) -> is_eq(concl th) && lhs(concl th) = l) asl))) in
+     let th1 = V5D_ECASES_RULE 256 (rd `read RAX s8`) `word (144 * e):int64`
+     and th2 = V5D_ECASES_RULE 256 (rd `read RDX s8`) rdxval in
+     let eth = ASSUME `e < 256` in
+     RULE_ASSUM_TAC(REWRITE_RULE[MP (SPEC `e:num` th1) eth; MP (SPEC `e:num` th2) eth]) gl) THEN
+  SUBGOAL_THEN `val(word (144 * e):int64) = 144 * e`
+   (fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th; MULT_CLAUSES])) THENL
+   [REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN MATCH_MP_TAC MOD_LT THEN
+    UNDISCH_TAC `e < 256` THEN ARITH_TAC; ALL_TAC] THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (9--17) THEN
+  R58_NESTED_ADDR_TAC THEN
+  V5D_MS_KCALL_TAC `word_add frame (word 24):int64` `word_add frame (word 1928):int64`
+    "kmul" 18 THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (19--20) THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RSI s20 = a`) o concl)) THEN
+  REWRITE_TAC[V5D_WORD_ADD_ADD] THEN DISCH_TAC THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (21--23) THEN
+  R58_NESTED_ADDR_TAC THEN
+  V5D_MS_KCALL_TAC `word_add frame (word 24):int64` `word_add frame (word 1928):int64`
+    "kmul" 24 THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [25] THEN
+  R58_NESTED_ADDR_TAC THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[R58_WORD_SUB_ADD];;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_ENTG_MS = time prove
+ (v5d_entg_ms_goal,
+  X_GEN_TAC `es:(uarch_event)list` THEN WORD_FORALL_OFFSET_TAC 24 THEN
+  MAP_EVERY X_GEN_TAC [`frame:int64`; `d:int`; `e:num`; `pc:num`; `tables:num`;
+                       `returnaddress:int64`] THEN
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
+  FIRST_X_ASSUM(DISJ_CASES_THEN SUBST1_TAC o check (is_disj o concl)) THEN
+  ENSURES_INIT_TAC "s0" THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--8) THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RSI s8 = a`) o concl)) THEN
+  IMP_REWRITE_TAC[RIP_REL_ADDR_FOLD] THEN ASM_REWRITE_TAC[] THEN DISCH_TAC THENL
+   [V5D_ENTG_MS_CASE_TAC `word 0:int64` `8688`;
+    V5D_ENTG_MS_CASE_TAC `word 4294967295:int64` `8760`] THEN
+  P521_DMUL_DISCHARGE_MEMSAFE_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* The digit facts for any recoded numbers np, mp and flips fp, fg (memory   *)
+(* safety does not depend on the values of the scalars).                     *)
+(* ------------------------------------------------------------------------- *)
+
+prioritize_int();;
+
+let V5D_DIGIT7_BOUND = prove
+ (`!np fp i. abs(v5d_digit 7 np fp i) < &64`,
+  REPEAT GEN_TAC THEN
+  MP_TAC(SPECL [`7`; `np:num`; `fp:bool`; `i:num`] V5D_DIGIT_BOUND) THEN
+  CONV_TAC NUM_REDUCE_CONV THEN CONV_TAC INT_REDUCE_CONV THEN REWRITE_TAC[]);;
+
+let V5D_DIGIT10_BOUND = prove
+ (`!mp fg i. abs(v5d_digit 10 mp fg i) < &512`,
+  REPEAT GEN_TAC THEN
+  MP_TAC(SPECL [`10`; `mp:num`; `fg:bool`; `i:num`] V5D_DIGIT_BOUND) THEN
+  CONV_TAC NUM_REDUCE_CONV THEN CONV_TAC INT_REDUCE_CONV THEN REWRITE_TAC[]);;
+
+let V5D_DIGIT7_CASES = prove
+ (`!np fp i. ~(v5d_digit 7 np fp i = &0)
+             ==> ?e. e < 32 /\
+                     (v5d_digit 7 np fp i = &(2 * e + 1) \/
+                      v5d_digit 7 np fp i = --(&(2 * e + 1)))`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`7`; `np:num`; `fp:bool`; `i:num`] V5D_DIGIT_CASES) THEN
+  ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[]);;
+
+let V5D_DIGIT10_CASES = prove
+ (`!mp fg i. ~(v5d_digit 10 mp fg i = &0)
+             ==> ?e. e < 256 /\
+                     (v5d_digit 10 mp fg i = &(2 * e + 1) \/
+                      v5d_digit 10 mp fg i = --(&(2 * e + 1)))`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN
+  MP_TAC(SPECL [`10`; `mp:num`; `fg:bool`; `i:num`] V5D_DIGIT_CASES) THEN
+  ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[]);;
+
+let V5D_DIGIT0_NZ = prove
+ (`!np fp. ODD np ==> ~(v5d_digit 7 np fp 0 = &0)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[V5D_DIGIT_ZERO] THEN
+  SIMP_TAC[V5D_WNAF_DIGIT_0; ARITH_RULE `2 <= 7`] THEN
+  REWRITE_TAC[GSYM NOT_ODD]);;
+
+let V5D_DG_ISHR_G = prove
+ (`!np fp mp fg i.
+     word_ishr (word (v5d_dw (v5d_digit 7 np fp i) (v5d_digit 10 mp fg i)):int32) 16 =
+     iword (v5d_digit 10 mp fg i)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[V5D_DW_WORD; V5D_ISHR_JOIN] THEN
+  MATCH_MP_TAC V5D_SX_IWORD16 THEN
+  MP_TAC(SPECL [`mp:num`; `fg:bool`; `i:num`] V5D_DIGIT10_BOUND) THEN INT_ARITH_TAC);;
+
+let V5D_DG_ZERO32_G = prove
+ (`!mp fg i. val(iword (v5d_digit 10 mp fg i):int32) = 0 <=> v5d_digit 10 mp fg i = &0`,
+  REPEAT GEN_TAC THEN MATCH_MP_TAC V5D_IWORD32_EQ_0 THEN
+  MP_TAC(SPECL [`mp:num`; `fg:bool`; `i:num`] V5D_DIGIT10_BOUND) THEN INT_ARITH_TAC);;
+
+let V5D_DP_TEST_G = prove
+ (`!np fp mp fg i.
+     val(word_and (word_zx (word_zx (word (v5d_dw (v5d_digit 7 np fp i)
+                                                 (v5d_digit 10 mp fg i)):int32):int64):int32)
+                  (word 65535)) = 0 <=> v5d_digit 7 np fp i = &0`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[V5D_DW_WORD] THEN
+  SUBGOAL_THEN `!(h:int16) (l:int16).
+      word_and (word_zx (word_zx (word_join h l:int32):int64):int32) (word 65535) =
+      word_zx l` (fun th -> REWRITE_TAC[th]) THENL
+   [CONV_TAC WORD_BLAST; ALL_TAC] THEN
+  REWRITE_TAC[VAL_WORD_ZX_GEN; DIMINDEX_16; DIMINDEX_32] THEN
+  MP_TAC(ISPEC `iword(v5d_digit 7 np fp i):int16` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_16] THEN
+  SIMP_TAC[MOD_LT; ARITH_RULE `x < 2 EXP 16 ==> x < 2 EXP 32`] THEN DISCH_TAC THEN
+  REWRITE_TAC[GSYM v5d_w16] THEN MATCH_MP_TAC V5D_W16_EQ_0 THEN
+  MP_TAC(SPECL [`np:num`; `fp:bool`; `i:num`] V5D_DIGIT7_BOUND) THEN INT_ARITH_TAC);;
+
+prioritize_num();;
+
+let V5D_DW_EQ_0_G = prove
+ (`!np fp mp fg i. v5d_dw (v5d_digit 7 np fp i) (v5d_digit 10 mp fg i) = 0 <=>
+                   v5d_digit 7 np fp i = &0 /\ v5d_digit 10 mp fg i = &0`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[v5d_dw; ADD_EQ_0; MULT_EQ_0; ARITH_EQ] THEN
+  BINOP_TAC THEN MATCH_MP_TAC V5D_W16_EQ_0 THEN
+  MP_TAC(SPECL [`np:num`; `fp:bool`; `i:num`] V5D_DIGIT7_BOUND) THEN
+  MP_TAC(SPECL [`mp:num`; `fg:bool`; `i:num`] V5D_DIGIT10_BOUND) THEN INT_ARITH_TAC);;
+
+let V5D_READ_DWORD_G = prove
+ (`!a i s np fp mp fg.
+     read (memory :> bytes(word_add a (word 8920),2088)) s =
+     v5d_dwords np fp mp fg 522 /\ i < 522
+     ==> read (memory :> bytes32 (word_add a (word (24 + 4 * i + 8896)))) s =
+         word(v5d_dw (v5d_digit 7 np fp i) (v5d_digit 10 mp fg i))`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`word_add a (word 8920):int64`; `4 * i`; `2088`;
+                `v5d_dwords np fp mp fg 522`; `s:x86state`] V5J_READ_BYTES32_SUB) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THEN
+  REWRITE_TAC[ARITH_RULE `8920 + 4 * i = 24 + 4 * i + 8896`] THEN
+  DISCH_THEN SUBST1_TAC THEN AP_TERM_TAC THEN
+  REWRITE_TAC[ARITH_RULE `8 * 4 * i = 32 * i`] THEN
+  MATCH_MP_TAC V5D_DWORDS_DIGIT THEN ASM_REWRITE_TAC[]);;
+
+(* ------------------------------------------------------------------------- *)
+(* Memory safety of the main code: lemmas mirroring the correctness chain    *)
+(* (fallback exit, loop, start, search, main), each from its label to the    *)
+(* final return, with the trace from its start.                              *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_ms_frame =
+ "bytes_loaded s (word pc)
+    (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\\
+  read (memory :> bytes(word tables,41472)) s =
+  num_of_bytelist p521_jscalarmuldouble_VARIABLE_TIME_table_data /\\
+  read RSP s = word_add stackpointer (word 24) /\\
+  read RBP s = word_add stackpointer (word 24) /\\
+  read R14 s = word 58 /\\
+  read R15 s = word_add stackpointer (word 2056) /\\
+  read (memory :> bytes64 (word_add stackpointer (word 8600))) s = res /\\
+  read (memory :> bytes64 (word_add stackpointer (word 8608))) s = scalar /\\
+  read (memory :> bytes64 (word_add stackpointer (word 8616))) s = point /\\
+  read (memory :> bytes64 (word_add stackpointer (word 8624))) s = bscalar /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11032))) s = r150 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11040))) s = r140 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11048))) s = r130 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11056))) s = r120 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11064))) s = rbp0 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11072))) s = rbx0 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11080))) s =
+  returnaddress /\\
+  read events s = e";;
+
+let dmulc_ms_setup =
+ "read (memory :> bytes(word_add stackpointer (word 8920),2088)) s =
+  v5d_dwords np fp mp fg 522 /\\ ODD np";;
+
+let dmulc_top_hyps_g t =
+ " /\\ " ^ t ^ " <= 521 /\\
+  (!k. " ^ t ^ " < k /\\ k <= 521
+       ==> v5d_digit 7 np fp k = &0 /\\ v5d_digit 10 mp fg k = &0)";;
+
+let dmulc_ms_final =
+ "read RIP s = returnaddress /\\
+  read RSP s = word_add stackpointer (word 11088) /\\
+  read RBX s = rbx0 /\\ read RBP s = rbp0 /\\ read R12 s = r120 /\\
+  read R13 s = r130 /\\ read R14 s = r140 /\\ read R15 s = r150 /\\
+  (exists e2.
+     read events s = APPEND e2 e /\\
+     memaccess_inbounds e2
+      [scalar,72; point,216; bscalar,72; res,216; stackpointer,11088;
+       word tables,41472]
+      [res,216; stackpointer,11080])";;
+
+let dmulc_ms_vars =
+ "res scalar point bscalar (np:num) (fp:bool) (mp:num) (fg:bool) tables pc stackpointer returnaddress
+  rbx0 rbp0 r120 r130 r140 r150";;
+
+let dmulc_ms_main_vars =
+  [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`; `np:num`;
+   `fp:bool`; `mp:num`; `fg:bool`; `tables:num`; `pc:num`; `stackpointer:int64`;
+   `returnaddress:int64`; `rbx0:int64`; `rbp0:int64`; `r120:int64`;
+   `r130:int64`; `r140:int64`; `r150:int64`];;
+
+let dmulc_ms_mk vs hyps pre =
+  parse_term
+   ("!" ^ dmulc_ms_vars ^ " " ^ vs ^ " e.\n" ^ dmulc_hyps ^ hyps ^
+    "\n==> ensures x86 (\\s. " ^ pre ^ ")\n (\\s. " ^ dmulc_ms_final ^
+    ")\n (" ^ dmulc_cframe ^ ")");;
+
+let V5D_MS_INTRO_TAC vs =
+  MAP_EVERY X_GEN_TAC (dmulc_ms_main_vars @ vs @ [`e:(uarch_event)list`]) THEN
+  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN STRIP_TAC THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES];;
+
+let dmulc_ms_trace n asl =
+  let sv = mk_var("s"^string_of_int n,`:x86state`) in
+  rhs(concl(snd(find (fun (_,th) -> let c = concl th in
+     is_eq c && lhs c = mk_comb(`read events`,sv)) asl)));;
+
+let V5D_MS_FINISH_TAC =
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+  P521_DMUL_DISCHARGE_MEMSAFE_TAC;;
+
+let V5D_MS_JUMP_TAC th vs n (asl,w) =
+  let etm = dmulc_ms_trace n asl in
+  (MP_TAC(SPECL (dmulc_ms_main_vars @ vs @ [etm]) th) THEN
+   REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES; BIGNUM_FROM_MEMORY_BYTES] THEN
+   ASM_REWRITE_TAC[] THEN
+   X86_BIGSTEP_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC ("s"^string_of_int(n+1)) THEN
+   (fun (asl,w) ->
+      if (try fst(dest_const(fst(strip_comb w))) = "eventually"
+          with Failure _ -> false)
+      then V5D_MS_FINISH_TAC (asl,w) else ALL_TAC (asl,w))) (asl,w);;
+
+(* a call (the call instruction at the next state, then the callee by its
+   memory-safety theorem th at offset off, with the instantiations sub of its
+   fixed variables, normalized) *)
+let V5D_MS_SIM_TAC (off, mc, th) (sub:(term*term) list) ilist n : tactic =
+  let vs = fst(strip_forall(concl th)) in
+  let avoid = freesl (map snd sub) in
+  let ren = map (fun v -> v, (if exists (fun (a,_) -> a = v) sub then v else variant avoid v)) vs in
+  let keep = map snd (filter (fun (v,_) -> not (exists (fun (a,_) -> a = v) sub)) ren) in
+  let inst = map (fun (v,v') -> try assoc v sub with Failure _ -> v') ren in
+  let th' = GENL keep (CONV_RULE(TOP_DEPTH_CONV R58_NESTED_ADDR_CONV) (SPECL inst th)) in
+  P521_DMUL_NORMALIZE_EVENTS_TAC (n - 1) THEN
+  X86_SUBROUTINE_SIM_TAC
+   (v5d_tmc', P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC, off, mc, th') ilist n THEN
+  R58_NESTED_ADDR_TAC;;
+
+let V5D_MSCALL_TAC (off, mc, th) sub ilist : tactic = fun (asl,w as gl) ->
+  let n = r58_state_num (asl,w) in
+  (X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n + 1] THEN
+   V5D_MS_SIM_TAC (off, mc, th) sub ilist (n + 2)) gl;;
+
+let v5d_msfr = [`frame:int64`, `word_add stackpointer (word 24):int64`];;
+let v5d_ms_tail off =
+  [mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral off);
+   `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
+
+(* the routines of the chain *)
+let V5D_MS_DBL_TAC =
+  V5D_MSCALL_TAC (v5d_toff_dbl, p521_jscalarmul_dbl_mc, V5D_MS_DBL) v5d_msfr
+    ([`read events s`] @ v5d_ms_tail v5d_toff_dbl);;
+
+let v5d_ms_btail =
+  [mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral v5d_blob);
+   `read (memory :> bytes64(read RSP s)) s`];;
+
+let V5D_MS_BLOB_TAC th =
+  V5D_MSCALL_TAC (v5d_blob, p521_jscalarmul_routines_mc, th) v5d_msfr
+    ([`read events s`] @ v5d_ms_btail);;
+
+let V5D_MS_ENTP_TAC pos ev =
+  V5D_MSCALL_TAC (0, v5d_tmc', P521_JSCALARMULDOUBLE_VARIABLE_TIME_ENTP_MS) v5d_msfr
+    [`read events s`; mk_comb(`v5d_digit 7 np fp`,pos); ev; `pc:num`; `tables:num`;
+     `read (memory :> bytes64(read RSP s)) s`];;
+
+let V5D_MS_ENTG_TAC pos ev =
+  V5D_MSCALL_TAC (0, v5d_tmc', P521_JSCALARMULDOUBLE_VARIABLE_TIME_ENTG_MS) v5d_msfr
+    [`read events s`; mk_comb(`v5d_digit 10 mp fg`,pos); ev; `pc:num`; `tables:num`;
+     `read (memory :> bytes64(read RSP s)) s`];;
+
+let V5D_MS_J2S_TAC =
+  V5D_MSCALL_TAC (0, v5d_tmc', P521_JSCALARMULDOUBLE_VARIABLE_TIME_J2S_MS) v5d_msfr
+    [`read events s`; `pc:num`; `tables:num`;
+     `read (memory :> bytes64(read RSP s)) s`];;
+
+let V5D_MS_LEAF_TAC (off, mc, th) =
+  V5D_MSCALL_TAC (off, mc, th) []
+    ([`read events s`; `read RDI s`; `read RSI s`] @ v5d_ms_tail off);;
+
+let V5D_MS_TOSAT_TAC = V5D_MS_LEAF_TAC (v5d_toff_tosat, p521_jscalarmul_tosat_mc, V5D_MS_TOSAT);;
+let V5D_MS_FROMSAT_TAC = V5D_MS_LEAF_TAC (v5d_toff_fromsat, p521_jscalarmul_fromsat_mc, V5D_MS_FROMSAT);;
+let V5D_MS_MODP_TAC = V5D_MS_LEAF_TAC (v5d_toff_mod_p521_9, bignum_mod_p521_9_tmc, V5D_MS_MODP);;
+let V5D_MS_MODN_TAC = V5D_MS_LEAF_TAC (v5d_toff_mod_n521_9, bignum_mod_n521_9_alt_tmc, V5D_MS_MODN);;
+
+(* ---- the fallback exit ---- *)
+
+let DMULC_FB_SAFE_SHARP =
+  X86_SIMD_SHARPEN_RULE
+   (REWRITE_RULE[P521_DMUL_BYTES_LOADED_DATA] P521_DMUL_FB_STANDARD_SAFE)
+   P521_DMUL_NOIBT_SAFE_TAC;;
+
+let dmulc_fbexit_ms_goal =
+  dmulc_ms_mk "" "" (dmulc_ms_frame ^ " /\\ read RIP s = word(pc + " ^
+                     string_of_int v5d_toff_fallback ^ ")");;
+
+let DMULC_FALLBACK_EXIT_MS = prove
+ (dmulc_fbexit_ms_goal,
+  V5D_MS_INTRO_TAC [] THEN ENSURES_INIT_TAC "s0" THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--12) THEN
+  W(fun (asl,w) ->
+    MP_TAC(SPECL [dmulc_ms_trace 12 asl; `res:int64`; `scalar:int64`;
+                  `point:int64`; `bscalar:int64`; `tables:num`;
+                  mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral v5d_toff_fb);
+                  `word_add stackpointer (word 11080):int64`;
+                  `returnaddress:int64`] DMULC_FB_SAFE_SHARP)) THEN
+  REWRITE_TAC[fst P521_DMUL_FB_EXEC; ALL; NONOVERLAPPING_CLAUSES] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  REWRITE_TAC[ARITH_RULE `(pc + 56960) + 33 = pc + 56993`] THEN
+  ANTS_TAC THENL
+   [ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN NONOVERLAPPING_TAC;
+    ALL_TAC] THEN
+  X86_BIGSTEP_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC "s13" THENL
+   [REWRITE_TAC[C_ARGUMENTS] THEN ASM_REWRITE_TAC[] THEN
+    CONJ_TAC THENL
+     [FIRST_X_ASSUM(MATCH_ACCEPT_TAC o MATCH_MP DMULC_FB_LOADED);
+      FIRST_X_ASSUM(MATCH_ACCEPT_TAC o MATCH_MP DMULC_FB_TABLE_LOADED)];
+    V5D_MS_FINISH_TAC]);;
+
+(* ---- the loop ---- *)
+
+let dmulc_ms_loop_tm =
+  dmulc_ms_mk "" " /\\ i <= 521"
+   (dmulc_ms_frame ^ " /\\\n" ^ dmulc_ms_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + " ^ string_of_int v5d_toff_loop ^ ") /\\
+     read (memory :> bytes64 (word_add stackpointer (word 8632))) s = word i");;
+
+let dmulc_ms_loop_goal = mk_forall(`i:num`,dmulc_ms_loop_tm);;
+
+let V5D_MS_IH_JUMP_TAC vs n : tactic =
+  FIRST_X_ASSUM(fun ih ->
+    if is_forall(concl ih) &&
+       can (find_term (fun t -> try fst(dest_const t) = "ensures" with Failure _ -> false))
+           (concl ih)
+    then V5D_MS_JUMP_TAC ih vs n else NO_TAC);;
+
+let V5D_MS_LOOP_END_TAC : tactic =
+  V5D_MS_BLOB_TAC V5D_MS_END THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MS_TOSAT_TAC THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MS_MODP_TAC THEN
+  BIGNUM_LDIGITIZE_TAC "zz_"
+   `read (memory :> bytes (word_add stackpointer (word 8832),8 * 9)) s13` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (14--23) THEN
+  P521_RIP_REWRITE_TAC 23 [P521_DMUL_OR9_EQ_0] THEN
+  ASM_CASES_TAC `bignum_of_wordlist [zz_0; zz_1; zz_2; zz_3; zz_4; zz_5; zz_6; zz_7; zz_8] = 0` THEN
+  V5D_RIP_TAC 23 [] THENL
+   [V5D_MS_JUMP_TAC DMULC_FALLBACK_EXIT_MS [] 23; ALL_TAC] THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MS_TOSAT_TAC THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MS_MODP_TAC THEN
+  V5D_MSTEPS_TAC 3 THEN V5D_MS_TOSAT_TAC THEN
+  V5D_MSTEPS_TAC 3 THEN V5D_MS_MODP_TAC THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (42--68) THEN
+  V5D_MS_FINISH_TAC;;
+
+let V5D_MS_LOOP_STEP_TAC : tactic =
+  REWRITE_TAC[ADD1] THEN V5D_MS_INTRO_TAC [] THEN
+  SUBGOAL_THEN `i <= 521 /\ i < 522` STRIP_ASSUME_TAC THENL
+   [ASM_ARITH_TAC; ALL_TAC] THEN
+  ENSURES_INIT_TAC "s0" THEN
+  VAL_INT64_TAC `i + 1` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
+  V5D_RIP_TAC 3 [ARITH_RULE `~(i + 1 = 0)`] THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (4--5) THEN
+  FIRST_ASSUM(fun th ->
+    if can (term_match []
+         `read (memory :> bytes(word_add a (word 8920),2088)) s = v5d_dwords np fp mp fg 522`) (concl th)
+    then ASSUME_TAC(MATCH_MP V5D_READ_DWORD_G (CONJ th (ASSUME `i < 522`)))
+    else NO_TAC) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[V5D_WORD_SUB1]) THEN VAL_INT64_TAC `i:num` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (6--8) THEN
+  V5D_RIP_TAC 8 [V5D_DW_VAL; V5D_DW_EQ_0_G] THEN
+  ASM_CASES_TAC `v5d_digit 7 np fp i = &0 /\ v5d_digit 10 mp fg i = &0` THEN V5D_RIP_TAC 8 [] THENL
+   [V5D_MS_DBL_TAC THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [11] THEN
+    V5D_MS_IH_JUMP_TAC [] 11;
+    ALL_TAC] THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (9--11) THEN
+  V5D_RIP_TAC 11 [V5D_ZX4; V5D_DG_ISHR_G; V5D_DG_ZERO32_G] THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RDX s11 = a`) o concl)) THEN
+  REWRITE_TAC[V5D_ZX4; V5D_DG_ISHR_G] THEN DISCH_TAC THEN
+  ASM_CASES_TAC `v5d_digit 10 mp fg i = &0` THEN V5D_RIP_TAC 11 [] THENL
+   [SUBGOAL_THEN `~(v5d_digit 7 np fp i = &0)` ASSUME_TAC THENL
+     [UNDISCH_TAC `~(v5d_digit 7 np fp i = &0 /\ v5d_digit 10 mp fg i = &0)` THEN ASM_REWRITE_TAC[];
+      ALL_TAC] THEN
+    SUBGOAL_THEN `abs(v5d_digit 7 np fp i) < &32768` ASSUME_TAC THENL
+     [MP_TAC(SPECL [`np:num`; `fp:bool`; `i:num`] V5D_DIGIT7_BOUND) THEN INT_ARITH_TAC; ALL_TAC] THEN
+    MP_TAC(SPECL [`np:num`; `fp:bool`; `i:num`] V5D_DIGIT7_CASES) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(X_CHOOSE_THEN `ep:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [12] THEN
+    FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RAX s12 = a`) o concl)) THEN
+    ASM_SIMP_TAC[V5D_DP_SX] THEN DISCH_TAC THEN
+    V5D_MS_ENTP_TAC `i:num` `ep:num` THEN V5D_MS_BLOB_TAC V5D_MS_ADD8 THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [17] THEN
+    V5D_MS_IH_JUMP_TAC [] 17;
+    ALL_TAC] THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (12--13) THEN
+  V5D_RIP_TAC 13 [V5D_DP_TEST_G] THEN
+  ASM_CASES_TAC `v5d_digit 7 np fp i = &0` THEN V5D_RIP_TAC 13 [] THENL
+   [X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [14] THEN
+    FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RAX s14 = a`) o concl)) THEN
+    REWRITE_TAC[V5D_ZX3_64] THEN DISCH_TAC THEN
+    MP_TAC(SPECL [`mp:num`; `fg:bool`; `i:num`] V5D_DIGIT10_CASES) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(X_CHOOSE_THEN `eg:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+    V5D_MS_ENTG_TAC `i:num` `eg:num` THEN V5D_MS_BLOB_TAC V5D_MS_ADD8 THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [19] THEN
+    V5D_MS_IH_JUMP_TAC [] 19;
+    SUBGOAL_THEN `abs(v5d_digit 7 np fp i) < &32768` ASSUME_TAC THENL
+     [MP_TAC(SPECL [`np:num`; `fp:bool`; `i:num`] V5D_DIGIT7_BOUND) THEN INT_ARITH_TAC; ALL_TAC] THEN
+    MP_TAC(SPECL [`np:num`; `fp:bool`; `i:num`] V5D_DIGIT7_CASES) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(X_CHOOSE_THEN `ep:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+    MP_TAC(SPECL [`mp:num`; `fg:bool`; `i:num`] V5D_DIGIT10_CASES) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(X_CHOOSE_THEN `eg:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (14--15) THEN
+    FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RAX s15 = a`) o concl)) THEN
+    ASM_SIMP_TAC[V5D_DP_SX] THEN DISCH_TAC THEN
+    V5D_MS_ENTP_TAC `i:num` `ep:num` THEN V5D_MS_BLOB_TAC V5D_MS_ADD8 THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [20] THEN
+    V5D_MS_ENTG_TAC `i:num` `eg:num` THEN V5D_MS_J2S_TAC THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [25] THEN
+    V5D_MS_IH_JUMP_TAC [] 25];;
+
+let DMULC_LOOP_MS = prove
+ (dmulc_ms_loop_goal,
+  INDUCT_TAC THENL
+   [V5D_MS_INTRO_TAC [] THEN ENSURES_INIT_TAC "s0" THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
+    V5D_MS_LOOP_END_TAC;
+    V5D_MS_LOOP_STEP_TAC]);;
+
+(* ---- the start ---- *)
+
+let dmulc_ms_start_tm =
+  dmulc_ms_mk ""
+   (dmulc_top_hyps_g "t" ^ " /\\ ~(v5d_digit 7 np fp t = &0 /\\ v5d_digit 10 mp fg t = &0)")
+   (dmulc_ms_frame ^ " /\\\n" ^ dmulc_ms_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + " ^ string_of_int v5d_toff_found ^ ") /\\
+     read RCX s = word t");;
+
+let dmulc_ms_start_goal = mk_forall(`t:num`,dmulc_ms_start_tm);;
+
+let V5D_MS_START_JUMP_TAC n =
+  V5D_MS_JUMP_TAC (SPEC `t:num` DMULC_LOOP_MS) [] n;;
+
+let DMULC_START_MS = prove
+ (dmulc_ms_start_goal,
+  GEN_TAC THEN V5D_MS_INTRO_TAC [] THEN ENSURES_INIT_TAC "s0" THEN
+  VAL_INT64_TAC `t:num` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--2) THEN
+  SUBGOAL_THEN `t < 522` ASSUME_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+  V5D_RIP_TAC 2 [MP (SPEC `t:num` V5D_VAL_ZX32) (ASSUME `t <= 521`)] THEN
+  ASM_CASES_TAC `t = 0` THEN V5D_RIP_TAC 2 [] THENL
+   [V5D_MS_JUMP_TAC DMULC_FALLBACK_EXIT_MS [] 2; ALL_TAC] THEN
+  FIRST_ASSUM(fun th ->
+    if can (term_match []
+         `read (memory :> bytes(word_add a (word 8920),2088)) s = v5d_dwords np fp mp fg 522`) (concl th)
+    then ASSUME_TAC(MATCH_MP V5D_READ_DWORD_G (CONJ th (ASSUME `t < 522`)))
+    else NO_TAC) THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (3--7) THEN
+  V5D_RIP_TAC 7 [V5D_ZX4; V5D_DG_ISHR_G; V5D_DG_ZERO32_G] THEN
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RDX s7 = a`) o concl)) THEN
+  REWRITE_TAC[V5D_ZX4; V5D_DG_ISHR_G] THEN DISCH_TAC THEN
+  ASM_CASES_TAC `v5d_digit 10 mp fg t = &0` THEN V5D_RIP_TAC 7 [] THENL
+   [SUBGOAL_THEN `~(v5d_digit 7 np fp t = &0)` ASSUME_TAC THENL
+     [UNDISCH_TAC `~(v5d_digit 7 np fp t = &0 /\ v5d_digit 10 mp fg t = &0)` THEN ASM_REWRITE_TAC[];
+      ALL_TAC] THEN
+    SUBGOAL_THEN `abs(v5d_digit 7 np fp t) < &32768` ASSUME_TAC THENL
+     [MP_TAC(SPECL [`np:num`; `fp:bool`; `t:num`] V5D_DIGIT7_BOUND) THEN INT_ARITH_TAC; ALL_TAC] THEN
+    MP_TAC(SPECL [`np:num`; `fp:bool`; `t:num`] V5D_DIGIT7_CASES) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(X_CHOOSE_THEN `ep:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [8] THEN
+    FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RAX s8 = a`) o concl)) THEN
+    ASM_SIMP_TAC[V5D_DP_SX] THEN DISCH_TAC THEN
+    V5D_MS_ENTP_TAC `t:num` `ep:num` THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [11] THEN
+    V5D_MS_BLOB_TAC V5D_MS_START THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [14] THEN
+    V5D_MS_START_JUMP_TAC 14;
+    ALL_TAC] THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (8--9) THEN
+  V5D_RIP_TAC 9 [V5D_DP_TEST_G] THEN
+  ASM_CASES_TAC `v5d_digit 7 np fp t = &0` THEN V5D_RIP_TAC 9 [] THENL
+   [X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [10] THEN
+    FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RAX s10 = a`) o concl)) THEN
+    REWRITE_TAC[V5D_ZX3_64] THEN DISCH_TAC THEN
+    MP_TAC(SPECL [`mp:num`; `fg:bool`; `t:num`] V5D_DIGIT10_CASES) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(X_CHOOSE_THEN `eg:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+    V5D_MS_ENTG_TAC `t:num` `eg:num` THEN
+    V5D_MS_BLOB_TAC V5D_MS_START THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [15] THEN
+    V5D_MS_START_JUMP_TAC 15;
+    SUBGOAL_THEN `abs(v5d_digit 7 np fp t) < &32768` ASSUME_TAC THENL
+     [MP_TAC(SPECL [`np:num`; `fp:bool`; `t:num`] V5D_DIGIT7_BOUND) THEN INT_ARITH_TAC; ALL_TAC] THEN
+    MP_TAC(SPECL [`np:num`; `fp:bool`; `t:num`] V5D_DIGIT7_CASES) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(X_CHOOSE_THEN `ep:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+    MP_TAC(SPECL [`mp:num`; `fg:bool`; `t:num`] V5D_DIGIT10_CASES) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(X_CHOOSE_THEN `eg:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (10--11) THEN
+    FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RAX s11 = a`) o concl)) THEN
+    ASM_SIMP_TAC[V5D_DP_SX] THEN DISCH_TAC THEN
+    V5D_MS_ENTP_TAC `t:num` `ep:num` THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (14--59) THEN
+    V5D_MS_ENTG_TAC `t:num` `eg:num` THEN V5D_MS_J2S_TAC THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [64] THEN
+    V5D_MS_START_JUMP_TAC 64]);;
+
+(* ---- the search ---- *)
+
+let dmulc_ms_search_tm =
+  dmulc_ms_mk "" (dmulc_top_hyps_g "j")
+   (dmulc_ms_frame ^ " /\\\n" ^ dmulc_ms_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + " ^ string_of_int v5d_toff_top ^ ") /\\
+     read RCX s = word j");;
+
+let dmulc_ms_search_goal = mk_forall(`j:num`,dmulc_ms_search_tm);;
+
+let DMULC_SEARCH_MS = prove
+ (dmulc_ms_search_goal,
+  INDUCT_TAC THENL
+   [V5D_MS_INTRO_TAC [] THEN ENSURES_INIT_TAC "s0" THEN
+    FIRST_ASSUM(fun th ->
+      if can (term_match []
+           `read (memory :> bytes(word_add a (word 8920),2088)) s = v5d_dwords np fp mp fg 522`) (concl th)
+      then ASSUME_TAC(CONV_RULE(LAND_CONV(ONCE_DEPTH_CONV NUM_REDUCE_CONV))
+                       (MATCH_MP V5D_READ_DWORD_G (CONJ th (ARITH_RULE `0 < 522`))))
+      else NO_TAC) THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
+    ASSUME_TAC(UNDISCH(SPECL [`np:num`; `fp:bool`] V5D_DIGIT0_NZ)) THEN
+    V5D_RIP_TAC 3 [V5D_DW_VAL; V5D_DW_EQ_0_G] THEN
+    V5D_MS_JUMP_TAC (SPEC `0` DMULC_START_MS) [] 3;
+    REWRITE_TAC[ADD1] THEN V5D_MS_INTRO_TAC [] THEN ENSURES_INIT_TAC "s0" THEN
+    SUBGOAL_THEN `j + 1 < 522` ASSUME_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+    FIRST_ASSUM(fun th ->
+      if can (term_match []
+           `read (memory :> bytes(word_add a (word 8920),2088)) s = v5d_dwords np fp mp fg 522`) (concl th)
+      then ASSUME_TAC(MATCH_MP V5D_READ_DWORD_G (CONJ th (ASSUME `j + 1 < 522`)))
+      else NO_TAC) THEN
+    VAL_INT64_TAC `j + 1` THEN
+    X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
+    V5D_RIP_TAC 3 [V5D_DW_VAL; V5D_DW_EQ_0_G] THEN
+    ASM_CASES_TAC `v5d_digit 7 np fp (j + 1) = &0 /\ v5d_digit 10 mp fg (j + 1) = &0` THEN
+    V5D_RIP_TAC 3 [] THENL
+     [X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (4--5) THEN
+      FIRST_X_ASSUM(MP_TAC o check (can (term_match [] `read RCX s5 = a`) o concl)) THEN
+      ASM_SIMP_TAC[V5D_SUB32_1] THEN DISCH_TAC THEN
+      FIRST_X_ASSUM(CONJUNCTS_THEN ASSUME_TAC o check (fun th ->
+        concl th = `v5d_digit 7 np fp (j + 1) = &0 /\ v5d_digit 10 mp fg (j + 1) = &0`)) THEN
+      SUBGOAL_THEN `j <= 521 /\
+                    (!k. j < k /\ k <= 521 ==> v5d_digit 7 np fp k = &0 /\ v5d_digit 10 mp fg k = &0)`
+      STRIP_ASSUME_TAC THENL
+       [CONJ_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+        X_GEN_TAC `k:num` THEN STRIP_TAC THEN ASM_CASES_TAC `k = j + 1` THEN
+        ASM_REWRITE_TAC[] THEN
+        FIRST_X_ASSUM(fun th -> if is_forall(concl th) &&
+            can (find_term ((=) `v5d_digit:num->num->bool->num->int`)) (concl th)
+          then MATCH_MP_TAC th else NO_TAC) THEN
+        ASM_ARITH_TAC;
+        ALL_TAC] THEN
+      V5D_MS_IH_JUMP_TAC [] 5;
+      V5D_MS_JUMP_TAC (SPEC `j + 1` DMULC_START_MS) [] 3]]);;
+
+(* ---- the main code ---- *)
+
+let dmulc_ms_entry_pre =
+ "bytes_loaded s (word pc)
+    (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\\
+  bytes_loaded s (word tables) p521_jscalarmuldouble_VARIABLE_TIME_table_data /\\
+  read RIP s = word pc /\\
+  read RSP s = word_add stackpointer (word 11080) /\\
+  read (memory :> bytes64 (word_add stackpointer (word 11080))) s = returnaddress /\\
+  C_ARGUMENTS [res; scalar; point; bscalar] s /\\
+  read RBX s = rbx0 /\\ read RBP s = rbp0 /\\ read R12 s = r120 /\\
+  read R13 s = r130 /\\ read R14 s = r140 /\\ read R15 s = r150 /\\
+  read events s = e";;
+
+let dmulc_ms_main_goal =
+  parse_term
+   ("!res scalar point bscalar tables pc stackpointer returnaddress
+      rbx0 rbp0 r120 r130 r140 r150 e.\n" ^ dmulc_hyps ^
+    "\n==> ensures x86 (\\s. " ^ dmulc_ms_entry_pre ^ ")\n (\\s. " ^ dmulc_ms_final ^
+    ")\n (" ^ dmulc_cframe ^ ")");;
+
+let V5D_BIT0_SUBC = prove
+ (`!k:int64. bit 0 (word_sub (word 13506215149420700681) k) <=> ~bit 0 k`,
+  CONV_TAC WORD_BLAST);;
+
+let V5D_ODD_SEL = prove
+ (`!a s (w:int64). read (memory :> bytes64 a) s = w
+          ==> (ODD(read (memory :> bytes(a,8 * 9)) s) <=> bit 0 w)`,
+  REPEAT STRIP_TAC THEN CONV_TAC(LAND_CONV(RAND_CONV BIGNUM_LEXPAND_CONV)) THEN
+  ASM_REWRITE_TAC[V5J_EVEN_WORD]);;
+
+let V5D_MS_KMUL_MAIN_TAC =
+  V5D_MSCALL_TAC (v5d_toff_kmul, p521_jscalarmul_kmul_mc, V5D_MS_KMUL)
+   [`frame:int64`, `word_add stackpointer (word 24):int64`;
+    `ctab:int64`, `word_add stackpointer (word 1928):int64`]
+   ([`read events s`; `read RDI s`; `read RSI s`; `read RCX s`] @ v5d_ms_tail v5d_toff_kmul);;
+
+let DMULC_MAIN_MS = prove
+ (dmulc_ms_main_goal,
+  MAP_EVERY X_GEN_TAC
+   [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`; `tables:num`; `pc:num`;
+    `stackpointer:int64`; `returnaddress:int64`; `rbx0:int64`; `rbp0:int64`;
+    `r120:int64`; `r130:int64`; `r140:int64`; `r150:int64`; `e:(uarch_event)list`] THEN
+  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES; C_ARGUMENTS] THEN STRIP_TAC THEN
+  ENSURES_INIT_TAC "s0" THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[DMULC_BYTES_LOADED_DATA]) THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--121) THEN
+  V5D_MS_MODN_TAC THEN V5D_MSTEPS_TAC 2 THEN V5D_MS_MODN_TAC THEN
+  BIGNUM_LDIGITIZE_TAC "k_"
+   `read (memory :> bytes (word_add stackpointer (word 600),8 * 9)) s127` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (128--194) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[V5D_SUBMASK; V5D_MASKVAL]) THEN
+  SUBGOAL_THEN `read R8 s194 = (if ~bit 0 (k_0:int64) then word 18446744073709551615 else word 0)`
+  ASSUME_TAC THENL
+   [ASM_REWRITE_TAC[] THEN BOOL_CASES_TAC `bit 0 (k_0:int64)` THEN REWRITE_TAC[];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `ODD(read (memory :> bytes (word_add stackpointer (word 744),8 * 9)) s194)`
+  ASSUME_TAC THENL
+   [FIRST_ASSUM(fun th -> if can (term_match []
+        `read (memory :> bytes64 (word_add stackpointer (word 744))) s194 = w`) (concl th)
+      then REWRITE_TAC[MATCH_MP V5D_ODD_SEL th] else NO_TAC) THEN
+    ASM_CASES_TAC `bit 0 (k_0:int64)` THEN ASM_REWRITE_TAC[V5D_BIT0_SUBC];
+    ALL_TAC] THEN
+  BIGNUM_LDIGITIZE_TAC "l_"
+   `read (memory :> bytes (word_add stackpointer (word 1104),8 * 9)) s194` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (195--261) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[V5D_NEGMASK; V5D_MASKVAL]) THEN
+  ABBREV_TAC `npv = read (memory :> bytes (word_add stackpointer (word 744),8 * 9)) s261` THEN
+  ABBREV_TAC `mpv = read (memory :> bytes (word_add stackpointer (word 1248),8 * 9)) s261` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (262--264) THEN
+  V5D_MSCALL_TAC (0, v5d_tmc', V5D_RECODE_MEMSAFE) []
+   [`read RDI s`; `read RSI s`; `read RDX s`; `npv:num`; `mpv:num`;
+    `~bit 0 (k_0:int64)`; `bit 0 (l_0:int64)`; `pc:num`; `tables:num`;
+    `read RSP s`; `read (memory :> bytes64(read RSP s)) s`; `read events s`] THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MS_MODP_TAC THEN
+  V5D_MSTEPS_TAC 3 THEN V5D_MS_MODP_TAC THEN
+  V5D_MSTEPS_TAC 3 THEN V5D_MS_MODP_TAC THEN
+  BIGNUM_LDIGITIZE_TAC "zp_"
+   `read (memory :> bytes (word_add stackpointer (word 1032),8 * 9)) s280` THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (281--290) THEN
+  P521_RIP_REWRITE_TAC 290 [P521_DMUL_OR9_EQ_0] THEN
+  ASM_CASES_TAC `bignum_of_wordlist [zp_0; zp_1; zp_2; zp_3; zp_4; zp_5; zp_6; zp_7; zp_8] = 0` THEN
+  V5D_RIP_TAC 290 [] THENL
+   [V5D_MS_JUMP_TAC DMULC_FALLBACK_EXIT_MS [] 290; ALL_TAC] THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MS_FROMSAT_TAC THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MS_FROMSAT_TAC THEN
+  V5D_MSTEPS_TAC 2 THEN V5D_MS_FROMSAT_TAC THEN
+  V5D_MS_BLOB_TAC V5D_MS_TABLE THEN
+  V5D_MSTEPS_TAC 3 THEN V5D_MS_KMUL_MAIN_TAC THEN
+  X86_STEPS_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (310--337) THEN
+  SUBGOAL_THEN `521 <= 521 /\
+                (!k. 521 < k /\ k <= 521
+                     ==> v5d_digit 7 npv (~bit 0 (k_0:int64)) k = &0 /\
+                         v5d_digit 10 mpv (bit 0 (l_0:int64)) k = &0)`
+  STRIP_ASSUME_TAC THENL
+   [REWRITE_TAC[LE_REFL; ARITH_RULE `~(521 < k /\ k <= 521)`]; ALL_TAC] THEN
+  (fun (asl,w as gl) ->
+     let etm = dmulc_ms_trace 337 asl in
+     (MP_TAC(SPECL ([`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`;
+                     `npv:num`; `~bit 0 (k_0:int64)`; `mpv:num`; `bit 0 (l_0:int64)`;
+                     `tables:num`; `pc:num`; `stackpointer:int64`; `returnaddress:int64`;
+                     `rbx0:int64`; `rbp0:int64`; `r120:int64`; `r130:int64`;
+                     `r140:int64`; `r150:int64`] @ [etm])
+                    (SPEC `521` DMULC_SEARCH_MS)) THEN
+      REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES; BIGNUM_FROM_MEMORY_BYTES] THEN
+      ASM_REWRITE_TAC[] THEN
+      X86_BIGSTEP_TAC P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC "s338" THEN
+      V5D_MS_FINISH_TAC) gl));;
+
+(* ------------------------------------------------------------------------- *)
+(* Memory safety of the standard ABI and Windows ABI versions.               *)
+(* ------------------------------------------------------------------------- *)
+
+let DMULC_NOIBT_SAFE_TAC =
+  REWRITE_TAC[fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
+  MAP_EVERY X_GEN_TAC
+   [`e:(uarch_event)list`; `res:int64`; `scalar:int64`; `point:int64`;
+    `bscalar:int64`; `tables:num`; `pc:num`] THEN
+  WORD_FORALL_OFFSET_TAC 11080 THEN
+  MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `returnaddress:int64`] THEN
+  REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES; SOME_FLAGS;
+              MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN STRIP_TAC THEN
+  ENSURES_PRESERVED_TAC "rbx_init" `RBX` THEN
+  ENSURES_PRESERVED_TAC "rbp_init" `RBP` THEN
+  ENSURES_PRESERVED_TAC "r12_init" `R12` THEN
+  ENSURES_PRESERVED_TAC "r13_init" `R13` THEN
+  ENSURES_PRESERVED_TAC "r14_init" `R14` THEN
+  ENSURES_PRESERVED_TAC "r15_init" `R15` THEN
+  MP_TAC(SPECL
+   [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`;
+    `tables:num`; `pc:num`; `stackpointer:int64`; `returnaddress:int64`;
+    `rbx_init:int64`; `rbp_init:int64`; `r12_init:int64`; `r13_init:int64`;
+    `r14_init:int64`; `r15_init:int64`; `e:(uarch_event)list`]
+   DMULC_MAIN_MS) THEN
+  ASM_REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES] THEN
+  DISCH_THEN(fun th ->
+    MATCH_MP_TAC ENSURES_FRAME_SUBSUMED THEN
+    EXISTS_TAC (rand(concl th)) THEN CONJ_TAC THENL
+     [SUBSUMED_MAYCHANGE_TAC;
+      MATCH_MP_TAC ENSURES_PREPOSTCONDITION_THM THEN
+      MAP_EVERY EXISTS_TAC
+       [rand(rator(rator(concl th))); rand(rator(concl th))] THEN
+      REWRITE_TAC[th]]) THEN
+  CONJ_TAC THEN GEN_TAC THEN REWRITE_TAC[C_ARGUMENTS] THEN
+  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
+  EXISTS_TAC `e2:(uarch_event)list` THEN ASM_REWRITE_TAC[];;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_SAFE = time prove
+ (`forall e res scalar point bscalar tables pc stackpointer returnaddress.
+    riprel32_within_bounds tables (pc + 54100) /\
+    riprel32_within_bounds tables (pc + 56993) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 11080),11080))
+        [(word pc,
+          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+         (word tables,41472); (scalar,72); (point,216); (bscalar,72)] /\
+    ALL (nonoverlapping (res,216))
+        [(word pc,
+          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+         (word_sub stackpointer (word 11080),11088)]
+    ==> ensures x86
+         (\s. bytes_loaded s (word pc)
+                (p521_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+              read RIP s = word pc /\
+              bytes_loaded s (word tables)
+                p521_jscalarmuldouble_VARIABLE_TIME_table_data /\
+              read RSP s = stackpointer /\
+              read (memory :> bytes64 stackpointer) s = returnaddress /\
+              C_ARGUMENTS [res; scalar; point; bscalar] s /\
+              read events s = e)
+         (\s. read RIP s = returnaddress /\
+              read RSP s = word_add stackpointer (word 8) /\
+              exists e2.
+                read events s = APPEND e2 e /\
+                memaccess_inbounds e2
+                  [scalar,72; point,216; bscalar,72; res,216;
+                   word_sub stackpointer (word 11080),11088; word tables,41472]
+                  [res,216; word_sub stackpointer (word 11080),11080])
+         (MAYCHANGE [RSP] ,, MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+          MAYCHANGE [memory :> bytes(res,216);
+                     memory :>
+                     bytes(word_sub stackpointer (word 11080),11080)])`,
+  DMULC_NOIBT_SAFE_TAC);;
+
+let P521_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_SAFE = time prove
+ (`forall e res scalar point bscalar tables pc stackpointer returnaddress.
+    riprel32_within_bounds tables (pc + 54104) /\
+    riprel32_within_bounds tables (pc + 56997) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 11080),11080))
+        [(word pc,
+          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables));
+         (word tables,41472); (scalar,72); (point,216); (bscalar,72)] /\
+    ALL (nonoverlapping (res,216))
+        [(word pc,
+          LENGTH (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables));
+         (word_sub stackpointer (word 11080),11088)]
     ==> ensures x86
          (\s. bytes_loaded s (word pc)
                 (p521_jscalarmuldouble_VARIABLE_TIME_mc pc tables) /\
@@ -13518,38 +19265,33 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_SAFE = time prove
                 read events s = APPEND e2 e /\
                 memaccess_inbounds e2
                   [scalar,72; point,216; bscalar,72; res,216;
-                   word_sub stackpointer (word 6392),6400; word tables,4608]
-                  [res,216; word_sub stackpointer (word 6392),6392])
+                   word_sub stackpointer (word 11080),11088; word tables,41472]
+                  [res,216; word_sub stackpointer (word 11080),11080])
          (MAYCHANGE [RSP] ,, MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
           MAYCHANGE [memory :> bytes(res,216);
                      memory :>
-                     bytes(word_sub stackpointer (word 6392),6392)])`,
+                     bytes(word_sub stackpointer (word 11080),11080)])`,
   REWRITE_TAC[LENGTH_P521_JSCALARMULDOUBLE_VARIABLE_TIME_MC] THEN
   MATCH_ACCEPT_TAC(ADD_IBT_RULE
     ~bridge:(Some P521_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE)
     (REWRITE_RULE[fst P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
       P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_SAFE)));;
 
-(* ------------------------------------------------------------------------- *)
-(* Memory safety of the Windows ABI version, again by stepping the wrapper   *)
-(* by hand around the standard ABI subroutine theorem, applied to the trace  *)
-(* after the saves of rdi and rsi and the call.                              *)
-(* ------------------------------------------------------------------------- *)
-
 let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_SAFE =
  time prove
  (`forall e res scalar point bscalar tables pc stackpointer returnaddress.
-    riprel32_within_bounds tables (pc + 0x37) /\
-    ALL (nonoverlapping (word_sub stackpointer (word 6416),6416))
+    riprel32_within_bounds tables (pc + 54164) /\
+    riprel32_within_bounds tables (pc + 57057) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 11104),11104))
         [(word pc,
           LENGTH
            (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc pc tables));
-         (word tables,4608); (scalar,72); (point,216); (bscalar,72)] /\
+         (word tables,41472); (scalar,72); (point,216); (bscalar,72)] /\
     ALL (nonoverlapping (res,216))
         [(word pc,
           LENGTH
            (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc pc tables));
-         (word_sub stackpointer (word 6416),6424)]
+         (word_sub stackpointer (word 11104),11112)]
     ==> ensures x86
          (\s. bytes_loaded s (word pc)
                 (p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc
@@ -13567,24 +19309,23 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_SAFE =
                 read events s = APPEND e2 e /\
                 memaccess_inbounds e2
                   [scalar,72; point,216; bscalar,72; res,216;
-                   word_sub stackpointer (word 6416),6424; word tables,4608]
-                  [res,216; word_sub stackpointer (word 6416),6416])
+                   word_sub stackpointer (word 11104),11112; word tables,41472]
+                  [res,216; word_sub stackpointer (word 11104),11104])
          (MAYCHANGE [RSP] ,,
           WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
           MAYCHANGE [memory :> bytes(res,216);
-                     memory :>
-                     bytes(word_sub stackpointer (word 6416),6416)])`,
+                     memory :> bytes(word_sub stackpointer (word 11104),11104)])`,
   let subth =
-    X86_SIMD_SHARPEN_RULE
-     (REWRITE_RULE[P521_DMUL_BYTES_LOADED_DATA]
-       P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_SAFE)
-     P521_DMUL_NOIBT_SAFE_TAC in
-  REWRITE_TAC[P521_DMUL_BYTES_LOADED_DATA;
+    REWRITE_RULE[DMULC_BYTES_LOADED_DATA]
+     (X86_SIMD_SHARPEN_RULE
+       P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_SAFE
+       DMULC_NOIBT_SAFE_TAC) in
+  REWRITE_TAC[DMULC_BYTES_LOADED_DATA;
               fst WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
   MAP_EVERY X_GEN_TAC
    [`e:(uarch_event)list`; `res:int64`; `scalar:int64`; `point:int64`;
     `bscalar:int64`; `tables:num`; `pc:num`] THEN
-  WORD_FORALL_OFFSET_TAC 6416 THEN
+  WORD_FORALL_OFFSET_TAC 11104 THEN
   MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `returnaddress:int64`] THEN
   REWRITE_TAC[NONOVERLAPPING_CLAUSES; ALL] THEN
   REWRITE_TAC[WINDOWS_C_ARGUMENTS; SOME_FLAGS;
@@ -13596,7 +19337,7 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_SAFE =
   X86_STEPS_TAC WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--7) THEN
   P521_DMUL_SPEC_EVENTS_TAC 7 subth
    [`read RDI s7`; `read RSI s7`; `read RDX s7`; `read RCX s7`;
-    `tables:num`; `pc + 0x16`; `read RSP s7`;
+    `tables:num`; `pc + 64`; `read RSP s7`;
     `read (memory :> bytes64 (read RSP s7)) s7`] THEN
   ASM_REWRITE_TAC[C_ARGUMENTS; NONOVERLAPPING_CLAUSES; ALL] THEN
   TRY(ANTS_TAC THENL
@@ -13614,7 +19355,7 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_SAFE =
    [FIRST_ASSUM(MATCH_ACCEPT_TAC o MATCH_MP
      (BYTES_LOADED_SUBPROGRAM_RULE
         p521_jscalarmuldouble_VARIABLE_TIME_windows_tmc
-        p521_jscalarmuldouble_VARIABLE_TIME_tmc 0x16));
+        p521_jscalarmuldouble_VARIABLE_TIME_tmc 64));
     RULE_ASSUM_TAC(CONV_RULE(TRY_CONV RIP_PLUS_CONV))] THEN
   X86_STEPS_TAC WINDOWS_P521_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (9--11) THEN
   ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
@@ -13623,17 +19364,18 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_SAFE =
 let P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_SUBROUTINE_SAFE =
  time prove
  (`forall e res scalar point bscalar tables pc stackpointer returnaddress.
-    riprel32_within_bounds tables (pc + 0x3b) /\
-    ALL (nonoverlapping (word_sub stackpointer (word 6416),6416))
+    riprel32_within_bounds tables (pc + 54168) /\
+    riprel32_within_bounds tables (pc + 57061) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 11104),11104))
         [(word pc,
           LENGTH
            (p521_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables));
-         (word tables,4608); (scalar,72); (point,216); (bscalar,72)] /\
+         (word tables,41472); (scalar,72); (point,216); (bscalar,72)] /\
     ALL (nonoverlapping (res,216))
         [(word pc,
           LENGTH
            (p521_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables));
-         (word_sub stackpointer (word 6416),6424)]
+         (word_sub stackpointer (word 11104),11112)]
     ==> ensures x86
          (\s. bytes_loaded s (word pc)
                 (p521_jscalarmuldouble_VARIABLE_TIME_windows_mc
@@ -13651,13 +19393,12 @@ let P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_SUBROUTINE_SAFE =
                 read events s = APPEND e2 e /\
                 memaccess_inbounds e2
                   [scalar,72; point,216; bscalar,72; res,216;
-                   word_sub stackpointer (word 6416),6424; word tables,4608]
-                  [res,216; word_sub stackpointer (word 6416),6416])
+                   word_sub stackpointer (word 11104),11112; word tables,41472]
+                  [res,216; word_sub stackpointer (word 11104),11104])
          (MAYCHANGE [RSP] ,,
           WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
           MAYCHANGE [memory :> bytes(res,216);
-                     memory :>
-                     bytes(word_sub stackpointer (word 6416),6416)])`,
+                     memory :> bytes(word_sub stackpointer (word 11104),11104)])`,
   REWRITE_TAC[LENGTH_P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC] THEN
   MATCH_ACCEPT_TAC(ADD_IBT_RULE
     ~bridge:(Some P521_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE)
