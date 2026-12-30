@@ -6,9 +6,16 @@
 (* ========================================================================= *)
 (* Double scalar multiplication for NIST P-384 in plain Jacobian             *)
 (* coordinates, not constant-time: given a point P and scalars n and m,      *)
-(* compute n * P + m * G for the standard generator G, using width-5 wNAF    *)
-(* for n with a table of odd multiples of P built at runtime and width-7     *)
-(* wNAF for m with a static table of G.                                      *)
+(* compute n * P + m * G for the standard generator G. One doubling chain    *)
+(* over the 385 wNAF positions in the tangent coordinates of p384_jscalarmul *)
+(* (through a copy of its standard ABI code, whose local routines are used), *)
+(* with width-7 digits of n and the table of odd multiples of P at a common  *)
+(* scale F of p384_jscalarmul, and width-10 digits of m with a static table  *)
+(* of the 256 odd multiples G, 3 * G, ..., 511 * G in affine coordinates,    *)
+(* each entry rescaled to F by two multiplications. The cases outside the    *)
+(* chain (P at infinity, both scalars zero, an addition with result z = 0)   *)
+(* are handed to a copy of the previous version of this function, by a tail  *)
+(* jump with the original arguments; it uses the first 32 table entries.     *)
 (* ========================================================================= *)
 
 needs "x86/proofs/base.ml";;
@@ -27,17 +34,455 @@ needs "x86/proofs/bignum_sqr_p384.ml";;
 needs "x86/proofs/consttime.ml";;
 needs "common/p384_scalarmuldouble.ml";;
 needs "x86/proofs/utils/p384_scalarmuldouble_common.ml";;
+needs "x86/proofs/p384_jscalarmul.ml";;
+needs "x86/proofs/utils/p384_jscalarmuldouble_chain.ml";;
 
 (* ------------------------------------------------------------------------- *)
-(* Code. The standard and Windows versions share the code after the entry:   *)
-(* the Windows entry just calls the standard ABI code, so the body is a      *)
-(* function of the bytes before it (the endbr64, plus the Windows wrapper).  *)
+(* Code. The standard and Windows versions share the code after the entry    *)
+(* (the Windows entry calls the standard ABI code): the main code and its    *)
+(* local recoding routine, a copy of the standard ABI code of                *)
+(* p384_jscalarmul, padding, and a copy of the previous version of this      *)
+(* function, whose table address is this function's table. Offsets are       *)
+(* those of the trimmed code.                                                *)
 (* ------------------------------------------------------------------------- *)
 
-(* *** print_literal_relocs_from_elf
-   "x86/p384/p384_jscalarmuldouble_VARIABLE_TIME.o";; *** *)
+let p384_jscalarmuldouble_VARIABLE_TIME_main_body :
+  'a. int list -> (int list -> 'a) -> (string * int -> 'a) -> 'a list =
+  fun prefix b ADDR -> [b(prefix @ [
+  0x41; 0x57;              (* PUSH (% r15) *)
+  0x41; 0x56;              (* PUSH (% r14) *)
+  0x41; 0x55;              (* PUSH (% r13) *)
+  0x41; 0x54;              (* PUSH (% r12) *)
+  0x55;                    (* PUSH (% rbp) *)
+  0x53;                    (* PUSH (% rbx) *)
+  0x48; 0x81; 0xec; 0x38; 0x1a; 0x00; 0x00;
+                           (* SUB (% rsp) (Imm32 (word 6712)) *)
+  0x48; 0x89; 0x3c; 0x24;  (* MOV (Memop Quadword (%% (rsp,0))) (% rdi) *)
+  0x48; 0x89; 0x74; 0x24; 0x08;
+                           (* MOV (Memop Quadword (%% (rsp,8))) (% rsi) *)
+  0x48; 0x89; 0x54; 0x24; 0x10;
+                           (* MOV (Memop Quadword (%% (rsp,16))) (% rdx) *)
+  0x48; 0x89; 0x4c; 0x24; 0x18;
+                           (* MOV (Memop Quadword (%% (rsp,24))) (% rcx) *)
+  0x4c; 0x8d; 0x3d]); ADDR ("WHOLE_READONLY_data",(-4)); b[
+                           (* LEA (% r15) (Riprel (word_sx (iword (&WHOLE_READONLY_data - (&pc + &47))))) *)
+  0x48; 0x8b; 0x42; 0x60;  (* MOV (% rax) (Memop Quadword (%% (rdx,96))) *)
+  0x48; 0x0b; 0x42; 0x68;  (* OR (% rax) (Memop Quadword (%% (rdx,104))) *)
+  0x48; 0x0b; 0x42; 0x70;  (* OR (% rax) (Memop Quadword (%% (rdx,112))) *)
+  0x48; 0x0b; 0x42; 0x78;  (* OR (% rax) (Memop Quadword (%% (rdx,120))) *)
+  0x48; 0x0b; 0x82; 0x80; 0x00; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rdx,128))) *)
+  0x48; 0x0b; 0x82; 0x88; 0x00; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rdx,136))) *)
+  0x0f; 0x84; 0xdc; 0x03; 0x00; 0x00;
+                           (* JE (Imm32 (word 988)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0x30; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,560)) *)
+  0x48; 0x8b; 0x74; 0x24; 0x10;
+                           (* MOV (% rsi) (Memop Quadword (%% (rsp,16))) *)
+  0x48; 0x8d; 0x94; 0x24; 0x30; 0x0e; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rsp,3632)) *)
+  0x48; 0x8d; 0x4c; 0x24; 0x20;
+                           (* LEA (% rcx) (%% (rsp,32)) *)
+  0xe8; 0xd3; 0x07; 0x00; 0x00;
+                           (* CALL (Imm32 (word 2003)) *)
+  0x48; 0x8d; 0x7c; 0x24; 0x50;
+                           (* LEA (% rdi) (%% (rsp,80)) *)
+  0x48; 0x8d; 0x74; 0x24; 0x20;
+                           (* LEA (% rsi) (%% (rsp,32)) *)
+  0xe8; 0xaa; 0x36; 0x00; 0x00;
+                           (* CALL (Imm32 (word 13994)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0xd0; 0x01; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,464)) *)
+  0x48; 0x8d; 0x74; 0x24; 0x50;
+                           (* LEA (% rsi) (%% (rsp,80)) *)
+  0x48; 0x8d; 0x54; 0x24; 0x20;
+                           (* LEA (% rdx) (%% (rsp,32)) *)
+  0xe8; 0x9c; 0x32; 0x00; 0x00;
+                           (* CALL (Imm32 (word 12956)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0x80; 0x00; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,128)) *)
+  0x48; 0x8d; 0xb4; 0x24; 0xd0; 0x01; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rsp,464)) *)
+  0x48; 0x8d; 0x94; 0x24; 0xd0; 0x01; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rsp,464)) *)
+  0xe8; 0xa9; 0x39; 0x00; 0x00;
+                           (* CALL (Imm32 (word 14761)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0xb0; 0x00; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,176)) *)
+  0x48; 0x8d; 0xb4; 0x24; 0x80; 0x00; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rsp,128)) *)
+  0xe8; 0xa7; 0x3a; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15015)) *)
+  0x48; 0x8b; 0x74; 0x24; 0x08;
+                           (* MOV (% rsi) (Memop Quadword (%% (rsp,8))) *)
+  0x48; 0x8b; 0x4c; 0x24; 0x18;
+                           (* MOV (% rcx) (Memop Quadword (%% (rsp,24))) *)
+  0x48; 0x8b; 0x06;        (* MOV (% rax) (Memop Quadword (%% (rsi,0))) *)
+  0x48; 0x89; 0x84; 0x24; 0x40; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5184))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x08;  (* MOV (% rax) (Memop Quadword (%% (rsi,8))) *)
+  0x48; 0x89; 0x84; 0x24; 0x48; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5192))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x10;  (* MOV (% rax) (Memop Quadword (%% (rsi,16))) *)
+  0x48; 0x89; 0x84; 0x24; 0x50; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5200))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x18;  (* MOV (% rax) (Memop Quadword (%% (rsi,24))) *)
+  0x48; 0x89; 0x84; 0x24; 0x58; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5208))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x20;  (* MOV (% rax) (Memop Quadword (%% (rsi,32))) *)
+  0x48; 0x89; 0x84; 0x24; 0x60; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5216))) (% rax) *)
+  0x48; 0x8b; 0x46; 0x28;  (* MOV (% rax) (Memop Quadword (%% (rsi,40))) *)
+  0x48; 0x89; 0x84; 0x24; 0x68; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5224))) (% rax) *)
+  0x48; 0x8b; 0x01;        (* MOV (% rax) (Memop Quadword (%% (rcx,0))) *)
+  0x48; 0x89; 0x84; 0x24; 0x78; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5240))) (% rax) *)
+  0x48; 0x8b; 0x41; 0x08;  (* MOV (% rax) (Memop Quadword (%% (rcx,8))) *)
+  0x48; 0x89; 0x84; 0x24; 0x80; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5248))) (% rax) *)
+  0x48; 0x8b; 0x41; 0x10;  (* MOV (% rax) (Memop Quadword (%% (rcx,16))) *)
+  0x48; 0x89; 0x84; 0x24; 0x88; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5256))) (% rax) *)
+  0x48; 0x8b; 0x41; 0x18;  (* MOV (% rax) (Memop Quadword (%% (rcx,24))) *)
+  0x48; 0x89; 0x84; 0x24; 0x90; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5264))) (% rax) *)
+  0x48; 0x8b; 0x41; 0x20;  (* MOV (% rax) (Memop Quadword (%% (rcx,32))) *)
+  0x48; 0x89; 0x84; 0x24; 0x98; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5272))) (% rax) *)
+  0x48; 0x8b; 0x41; 0x28;  (* MOV (% rax) (Memop Quadword (%% (rcx,40))) *)
+  0x48; 0x89; 0x84; 0x24; 0xa0; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5280))) (% rax) *)
+  0x31; 0xc0;              (* XOR (% eax) (% eax) *)
+  0x48; 0x89; 0x84; 0x24; 0x70; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5232))) (% rax) *)
+  0x48; 0x89; 0x84; 0x24; 0xa8; 0x14; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,5288))) (% rax) *)
+  0x48; 0x8d; 0xbc; 0x24; 0x30; 0x0e; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,3632)) *)
+  0x48; 0x8d; 0xb4; 0x24; 0x40; 0x14; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rsp,5184)) *)
+  0xba; 0x07; 0x00; 0x00; 0x00;
+                           (* MOV (% edx) (Imm32 (word 7)) *)
+  0xe8; 0xca; 0x02; 0x00; 0x00;
+                           (* CALL (Imm32 (word 714)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0x38; 0x11; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,4408)) *)
+  0x48; 0x8d; 0xb4; 0x24; 0x78; 0x14; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rsp,5240)) *)
+  0xba; 0x0a; 0x00; 0x00; 0x00;
+                           (* MOV (% edx) (Imm32 (word 10)) *)
+  0xe8; 0xb0; 0x02; 0x00; 0x00;
+                           (* CALL (Imm32 (word 688)) *)
+  0x41; 0xbc; 0x80; 0x01; 0x00; 0x00;
+                           (* MOV (% r12d) (Imm32 (word 384)) *)
+  0x42; 0x0f; 0xb7; 0x84; 0x64; 0x30; 0x0e; 0x00; 0x00;
+                           (* MOVZX (% eax) (Memop Word (%%%% (rsp,1,r12,&3632))) *)
+  0x42; 0x0f; 0xb7; 0x8c; 0x64; 0x38; 0x11; 0x00; 0x00;
+                           (* MOVZX (% ecx) (Memop Word (%%%% (rsp,1,r12,&4408))) *)
+  0x09; 0xc8;              (* OR (% eax) (% ecx) *)
+  0x75; 0x0b;              (* JNE (Imm8 (word 11)) *)
+  0x49; 0x83; 0xec; 0x01;  (* SUB (% r12) (Imm8 (word 1)) *)
+  0x73; 0xe4;              (* JAE (Imm8 (word 228)) *)
+  0xe9; 0x60; 0x02; 0x00; 0x00;
+                           (* JMP (Imm32 (word 608)) *)
+  0x45; 0x31; 0xed;        (* XOR (% r13d) (% r13d) *)
+  0x46; 0x0f; 0xbf; 0xb4; 0x64; 0x30; 0x0e; 0x00; 0x00;
+                           (* MOVSX (% r14d) (Memop Word (%%%% (rsp,1,r12,&3632))) *)
+  0x45; 0x85; 0xf6;        (* TEST (% r14d) (% r14d) *)
+  0x74; 0x26;              (* JE (Imm8 (word 38)) *)
+  0x41; 0x8d; 0x46; 0xff;  (* LEA (% eax) (%% (r14,18446744073709551615)) *)
+  0x6b; 0xc0; 0x30;        (* IMUL3 (% eax) (% eax,Imm8 (word 48)) *)
+  0x48; 0x8d; 0xb4; 0x04; 0x30; 0x02; 0x00; 0x00;
+                           (* LEA (% rsi) (%%%% (rsp,0,rax,&560)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x00; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,224)) *)
+  0x48; 0x8d; 0x54; 0x24; 0x20;
+                           (* LEA (% rdx) (%% (rsp,32)) *)
+  0xe8; 0x12; 0x2c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11282)) *)
+  0xe9; 0x38; 0x01; 0x00; 0x00;
+                           (* JMP (Imm32 (word 312)) *)
+  0x46; 0x0f; 0xbf; 0xb4; 0x64; 0x38; 0x11; 0x00; 0x00;
+                           (* MOVSX (% r14d) (Memop Word (%%%% (rsp,1,r12,&4408))) *)
+  0x41; 0x8d; 0x46; 0xff;  (* LEA (% eax) (%% (r14,18446744073709551615)) *)
+  0x6b; 0xc0; 0x30;        (* IMUL3 (% eax) (% eax,Imm8 (word 48)) *)
+  0x49; 0x8d; 0x1c; 0x07;  (* LEA (% rbx) (%%% (r15,0,rax)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0xd0; 0x01; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,464)) *)
+  0x48; 0x89; 0xde;        (* MOV (% rsi) (% rbx) *)
+  0x48; 0x8d; 0x54; 0x24; 0x50;
+                           (* LEA (% rdx) (%% (rsp,80)) *)
+  0xe8; 0x05; 0x31; 0x00; 0x00;
+                           (* CALL (Imm32 (word 12549)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0x00; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,512)) *)
+  0x48; 0x8d; 0x73; 0x30;  (* LEA (% rsi) (%% (rbx,48)) *)
+  0x48; 0x8d; 0x94; 0x24; 0x80; 0x00; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rsp,128)) *)
+  0xe8; 0xec; 0x30; 0x00; 0x00;
+                           (* CALL (Imm32 (word 12524)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x00; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,224)) *)
+  0x48; 0x8d; 0xb4; 0x24; 0xd0; 0x01; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rsp,464)) *)
+  0x48; 0x8d; 0x54; 0x24; 0x20;
+                           (* LEA (% rdx) (%% (rsp,32)) *)
+  0xe8; 0xb1; 0x2b; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11185)) *)
+  0x49; 0x83; 0xec; 0x01;  (* SUB (% r12) (Imm8 (word 1)) *)
+  0x0f; 0x82; 0x94; 0x01; 0x00; 0x00;
+                           (* JB (Imm32 (word 404)) *)
+  0x42; 0x0f; 0xb7; 0x84; 0x64; 0x30; 0x0e; 0x00; 0x00;
+                           (* MOVZX (% eax) (Memop Word (%%%% (rsp,1,r12,&3632))) *)
+  0x42; 0x0f; 0xb7; 0x8c; 0x64; 0x38; 0x11; 0x00; 0x00;
+                           (* MOVZX (% ecx) (Memop Word (%%%% (rsp,1,r12,&4408))) *)
+  0x09; 0xc8;              (* OR (% eax) (% ecx) *)
+  0x75; 0x13;              (* JNE (Imm8 (word 19)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x00; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,224)) *)
+  0xe8; 0x54; 0x2d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11604)) *)
+  0x41; 0x83; 0xf5; 0x01;  (* XOR (% r13d) (Imm8 (word 1)) *)
+  0xeb; 0xcd;              (* JMP (Imm8 (word 205)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x00; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,224)) *)
+  0xe8; 0xdf; 0x2d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11743)) *)
+  0x41; 0x83; 0xf5; 0x01;  (* XOR (% r13d) (Imm8 (word 1)) *)
+  0x46; 0x0f; 0xbf; 0xb4; 0x64; 0x30; 0x0e; 0x00; 0x00;
+                           (* MOVSX (% r14d) (Memop Word (%%%% (rsp,1,r12,&3632))) *)
+  0x45; 0x85; 0xf6;        (* TEST (% r14d) (% r14d) *)
+  0x0f; 0x84; 0x86; 0x00; 0x00; 0x00;
+                           (* JE (Imm32 (word 134)) *)
+  0x44; 0x89; 0xf0;        (* MOV (% eax) (% r14d) *)
+  0xf7; 0xd8;              (* NEG (% eax) *)
+  0x41; 0x0f; 0x48; 0xc6;  (* CMOVS (% eax) (% r14d) *)
+  0x83; 0xe8; 0x01;        (* SUB (% eax) (Imm8 (word 1)) *)
+  0x6b; 0xc0; 0x30;        (* IMUL3 (% eax) (% eax,Imm8 (word 48)) *)
+  0x48; 0x8d; 0x9c; 0x04; 0x30; 0x02; 0x00; 0x00;
+                           (* LEA (% rbx) (%%%% (rsp,0,rax,&560)) *)
+  0x44; 0x89; 0xf6;        (* MOV (% esi) (% r14d) *)
+  0xc1; 0xee; 0x1f;        (* SHR (% esi) (Imm8 (word 31)) *)
+  0x44; 0x31; 0xee;        (* XOR (% esi) (% r13d) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x48; 0x8d; 0xbc; 0x24; 0x00; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,512)) *)
+  0x48; 0x8d; 0x53; 0x30;  (* LEA (% rdx) (%% (rbx,48)) *)
+  0xe8; 0x67; 0x3a; 0x00; 0x00;
+                           (* CALL (Imm32 (word 14951)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x00; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,224)) *)
+  0x48; 0x89; 0xde;        (* MOV (% rsi) (% rbx) *)
+  0x48; 0x8d; 0x94; 0x24; 0x00; 0x02; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rsp,512)) *)
+  0xe8; 0xef; 0x2d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11759)) *)
+  0x41; 0x83; 0xf5; 0x01;  (* XOR (% r13d) (Imm8 (word 1)) *)
+  0x48; 0x8b; 0x84; 0x24; 0x40; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rsp,320))) *)
+  0x48; 0x0b; 0x84; 0x24; 0x48; 0x01; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rsp,328))) *)
+  0x48; 0x0b; 0x84; 0x24; 0x50; 0x01; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rsp,336))) *)
+  0x48; 0x0b; 0x84; 0x24; 0x58; 0x01; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rsp,344))) *)
+  0x48; 0x0b; 0x84; 0x24; 0x60; 0x01; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rsp,352))) *)
+  0x48; 0x0b; 0x84; 0x24; 0x68; 0x01; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rsp,360))) *)
+  0x0f; 0x84; 0xf1; 0x00; 0x00; 0x00;
+                           (* JE (Imm32 (word 241)) *)
+  0x46; 0x0f; 0xbf; 0xb4; 0x64; 0x38; 0x11; 0x00; 0x00;
+                           (* MOVSX (% r14d) (Memop Word (%%%% (rsp,1,r12,&4408))) *)
+  0x45; 0x85; 0xf6;        (* TEST (% r14d) (% r14d) *)
+  0x0f; 0x84; 0x12; 0xff; 0xff; 0xff;
+                           (* JE (Imm32 (word 4294967058)) *)
+  0x44; 0x89; 0xf0;        (* MOV (% eax) (% r14d) *)
+  0xf7; 0xd8;              (* NEG (% eax) *)
+  0x41; 0x0f; 0x48; 0xc6;  (* CMOVS (% eax) (% r14d) *)
+  0x83; 0xe8; 0x01;        (* SUB (% eax) (Imm8 (word 1)) *)
+  0x6b; 0xc0; 0x30;        (* IMUL3 (% eax) (% eax,Imm8 (word 48)) *)
+  0x49; 0x8d; 0x1c; 0x07;  (* LEA (% rbx) (%%% (r15,0,rax)) *)
+  0x44; 0x89; 0xf5;        (* MOV (% ebp) (% r14d) *)
+  0xc1; 0xed; 0x1f;        (* SHR (% ebp) (Imm8 (word 31)) *)
+  0x44; 0x31; 0xed;        (* XOR (% ebp) (% r13d) *)
+  0x48; 0x8d; 0xbc; 0x24; 0xd0; 0x01; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,464)) *)
+  0x48; 0x89; 0xde;        (* MOV (% rsi) (% rbx) *)
+  0x48; 0x8d; 0x54; 0x24; 0x50;
+                           (* LEA (% rdx) (%% (rsp,80)) *)
+  0xe8; 0xb3; 0x2f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 12211)) *)
+  0x48; 0x8d; 0x94; 0x24; 0x80; 0x00; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rsp,128)) *)
+  0x48; 0x8d; 0x84; 0x24; 0xb0; 0x00; 0x00; 0x00;
+                           (* LEA (% rax) (%% (rsp,176)) *)
+  0x85; 0xed;              (* TEST (% ebp) (% ebp) *)
+  0x48; 0x0f; 0x45; 0xd0;  (* CMOVNE (% rdx) (% rax) *)
+  0x48; 0x8d; 0xbc; 0x24; 0x00; 0x02; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,512)) *)
+  0x48; 0x8d; 0x73; 0x30;  (* LEA (% rsi) (%% (rbx,48)) *)
+  0xe8; 0x8c; 0x2f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 12172)) *)
+  0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x00; 0x00; 0x00;
+                           (* LEA (% rdi) (%% (rsp,224)) *)
+  0x48; 0x8d; 0xb4; 0x24; 0xd0; 0x01; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rsp,464)) *)
+  0x48; 0x8d; 0x94; 0x24; 0x00; 0x02; 0x00; 0x00;
+                           (* LEA (% rdx) (%% (rsp,512)) *)
+  0xe8; 0x2e; 0x2d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11566)) *)
+  0x41; 0x83; 0xf5; 0x01;  (* XOR (% r13d) (Imm8 (word 1)) *)
+  0x48; 0x8b; 0x84; 0x24; 0x40; 0x01; 0x00; 0x00;
+                           (* MOV (% rax) (Memop Quadword (%% (rsp,320))) *)
+  0x48; 0x0b; 0x84; 0x24; 0x48; 0x01; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rsp,328))) *)
+  0x48; 0x0b; 0x84; 0x24; 0x50; 0x01; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rsp,336))) *)
+  0x48; 0x0b; 0x84; 0x24; 0x58; 0x01; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rsp,344))) *)
+  0x48; 0x0b; 0x84; 0x24; 0x60; 0x01; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rsp,352))) *)
+  0x48; 0x0b; 0x84; 0x24; 0x68; 0x01; 0x00; 0x00;
+                           (* OR (% rax) (Memop Quadword (%% (rsp,360))) *)
+  0x74; 0x34;              (* JE (Imm8 (word 52)) *)
+  0xe9; 0x62; 0xfe; 0xff; 0xff;
+                           (* JMP (Imm32 (word 4294966882)) *)
+  0x48; 0x8b; 0x3c; 0x24;  (* MOV (% rdi) (Memop Quadword (%% (rsp,0))) *)
+  0x48; 0x8d; 0xb4; 0x24; 0xe0; 0x00; 0x00; 0x00;
+                           (* LEA (% rsi) (%% (rsp,224)) *)
+  0x48; 0x8d; 0x54; 0x24; 0x20;
+                           (* LEA (% rdx) (%% (rsp,32)) *)
+  0x4c; 0x89; 0xe9;        (* MOV (% rcx) (% r13) *)
+  0x48; 0x83; 0xe9; 0x01;  (* SUB (% rcx) (Imm8 (word 1)) *)
+  0xe8; 0x97; 0x2e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11927)) *)
+  0x48; 0x81; 0xc4; 0x38; 0x1a; 0x00; 0x00;
+                           (* ADD (% rsp) (Imm32 (word 6712)) *)
+  0x5b;                    (* POP (% rbx) *)
+  0x5d;                    (* POP (% rbp) *)
+  0x41; 0x5c;              (* POP (% r12) *)
+  0x41; 0x5d;              (* POP (% r13) *)
+  0x41; 0x5e;              (* POP (% r14) *)
+  0x41; 0x5f;              (* POP (% r15) *)
+  0xc3;                    (* RET *)
+  0x48; 0x8b; 0x3c; 0x24;  (* MOV (% rdi) (Memop Quadword (%% (rsp,0))) *)
+  0x48; 0x8b; 0x74; 0x24; 0x08;
+                           (* MOV (% rsi) (Memop Quadword (%% (rsp,8))) *)
+  0x48; 0x8b; 0x54; 0x24; 0x10;
+                           (* MOV (% rdx) (Memop Quadword (%% (rsp,16))) *)
+  0x48; 0x8b; 0x4c; 0x24; 0x18;
+                           (* MOV (% rcx) (Memop Quadword (%% (rsp,24))) *)
+  0x48; 0x81; 0xc4; 0x38; 0x1a; 0x00; 0x00;
+                           (* ADD (% rsp) (Imm32 (word 6712)) *)
+  0x5b;                    (* POP (% rbx) *)
+  0x5d;                    (* POP (% rbp) *)
+  0x41; 0x5c;              (* POP (% r12) *)
+  0x41; 0x5d;              (* POP (% r13) *)
+  0x41; 0x5e;              (* POP (% r14) *)
+  0x41; 0x5f;              (* POP (% r15) *)
+  0xe9; 0x2c; 0x56; 0x00; 0x00;
+                           (* JMP (Imm32 (word 22060)) *)
+  0x49; 0x89; 0xd0;        (* MOV (% r8) (% rdx) *)
+  0x89; 0xd1;              (* MOV (% ecx) (% edx) *)
+  0x41; 0xb9; 0x01; 0x00; 0x00; 0x00;
+                           (* MOV (% r9d) (Imm32 (word 1)) *)
+  0x49; 0xd3; 0xe1;        (* SHL (% r9) (% cl) *)
+  0xff; 0xc9;              (* DEC (% ecx) *)
+  0x41; 0xba; 0x01; 0x00; 0x00; 0x00;
+                           (* MOV (% r10d) (Imm32 (word 1)) *)
+  0x49; 0xd3; 0xe2;        (* SHL (% r10) (% cl) *)
+  0x49; 0xff; 0xc9;        (* DEC (% r9) *)
+  0x48; 0x8b; 0x06;        (* MOV (% rax) (Memop Quadword (%% (rsi,0))) *)
+  0x4c; 0x21; 0xc8;        (* AND (% rax) (% r9) *)
+  0x45; 0x31; 0xc9;        (* XOR (% r9d) (% r9d) *)
+  0x45; 0x31; 0xdb;        (* XOR (% r11d) (% r11d) *)
+  0x48; 0x89; 0xc1;        (* MOV (% rcx) (% rax) *)
+  0x4c; 0x21; 0xd1;        (* AND (% rcx) (% r10) *)
+  0x48; 0x8d; 0x14; 0x09;  (* LEA (% rdx) (%%% (rcx,0,rcx)) *)
+  0x48; 0xf7; 0xda;        (* NEG (% rdx) *)
+  0x48; 0x01; 0xc2;        (* ADD (% rdx) (% rax) *)
+  0x48; 0xd1; 0xe8;        (* SHR (% rax) (Imm8 (word 1)) *)
+  0x48; 0x0f; 0x42; 0xc1;  (* CMOVB (% rax) (% rcx) *)
+  0x49; 0x0f; 0x43; 0xd1;  (* CMOVAE (% rdx) (% r9) *)
+  0x66; 0x42; 0x89; 0x14; 0x5f;
+                           (* MOV (Memop Word (%%% (rdi,1,r11))) (% dx) *)
+  0x4b; 0x8d; 0x0c; 0x03;  (* LEA (% rcx) (%%% (r11,0,r8)) *)
+  0x48; 0x89; 0xca;        (* MOV (% rdx) (% rcx) *)
+  0x48; 0xc1; 0xea; 0x06;  (* SHR (% rdx) (Imm8 (word 6)) *)
+  0x48; 0x8b; 0x14; 0xd6;  (* MOV (% rdx) (Memop Quadword (%%% (rsi,3,rdx))) *)
+  0x48; 0xd3; 0xea;        (* SHR (% rdx) (% cl) *)
+  0x83; 0xe2; 0x01;        (* AND (% edx) (Imm8 (word 1)) *)
+  0x48; 0xf7; 0xda;        (* NEG (% rdx) *)
+  0x4c; 0x21; 0xd2;        (* AND (% rdx) (% r10) *)
+  0x48; 0x01; 0xd0;        (* ADD (% rax) (% rdx) *)
+  0x49; 0xff; 0xc3;        (* INC (% r11) *)
+  0x49; 0x81; 0xfb; 0x81; 0x01; 0x00; 0x00;
+                           (* CMP (% r11) (Imm32 (word 385)) *)
+  0x75; 0xb6;              (* JNE (Imm8 (word 182)) *)
+  0xc3;                    (* RET *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x90;                    (* NOP *)
+  0x90;                    (* NOP *)
+  0x90;                    (* NOP *)
+  0x90                     (* NOP *)
+]];;
 
-let p384_jscalarmuldouble_VARIABLE_TIME_body :
+(* The padding (63 bytes of NOPs) between the two copies *)
+
+let dmul_pad_fb = [
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00;
+  0x00; 0x00; 0x00; 0x66; 0x66; 0x2e; 0x0f; 0x1f;
+  0x84; 0x00; 0x00; 0x00; 0x00; 0x00; 0x66; 0x66;
+  0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00;
+  0x00; 0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00;
+  0x00; 0x00; 0x00; 0x00; 0x66; 0x66; 0x2e; 0x0f;
+  0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00; 0x0f;
+  0x1f; 0x40; 0x00; 0x90; 0x90; 0x90; 0x90
+];;
+
+(* The ENDBR64, the Windows ABI entry and its padding (NOPs) up to 4 mod 64,
+   before the standard ABI code in the Windows version (68 bytes). *)
+
+let dmul_windows_prefix = [
+  0xf3; 0x0f; 0x1e; 0xfa;  (* ENDBR64 *)
+  0x57;                    (* PUSH (% rdi) *)
+  0x56;                    (* PUSH (% rsi) *)
+  0x48; 0x89; 0xcf;        (* MOV (% rdi) (% rcx) *)
+  0x48; 0x89; 0xd6;        (* MOV (% rsi) (% rdx) *)
+  0x4c; 0x89; 0xc2;        (* MOV (% rdx) (% r8) *)
+  0x4c; 0x89; 0xc9;        (* MOV (% rcx) (% r9) *)
+  0xe8; 0x2d; 0x00; 0x00; 0x00;
+                           (* CALL (Imm32 (word 45)) *)
+  0x5e;                    (* POP (% rsi) *)
+  0x5f;                    (* POP (% rdi) *)
+  0xc3;                    (* RET *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x66; 0x66; 0x2e; 0x0f; 0x1f; 0x84; 0x00; 0x00; 0x00; 0x00; 0x00;
+                           (* NOP_N (Memop Word (%%% (rax,0,rax))) *)
+  0x0f; 0x1f; 0x44; 0x00; 0x00;
+                           (* NOP_N (Memop Doubleword (%%% (rax,0,rax))) *)
+  0x90;                    (* NOP *)
+  0x90;                    (* NOP *)
+  0x90;                    (* NOP *)
+  0x90                     (* NOP *)
+];;
+
+let p384_jscalarmuldouble_VARIABLE_TIME_fb_body :
   'a. int list -> (int list -> 'a) -> (string * int -> 'a) -> 'a list =
   fun prefix b ADDR -> [b(prefix @ [
   0x41; 0x57;              (* PUSH (% r15) *)
@@ -277,56 +722,56 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rsi) (%% (rsp,576)) *)
   0x48; 0x8d; 0x94; 0x24; 0xd0; 0x02; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,720)) *)
-  0xe8; 0x91; 0x3f; 0x00; 0x00;
-                           (* CALL (Imm32 (word 16273)) *)
+  0xe8; 0x15; 0x40; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16405)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x90; 0x09; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2448)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x60; 0x09; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2400)) *)
   0x48; 0x8d; 0x94; 0x24; 0x60; 0x03; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,864)) *)
-  0xe8; 0x74; 0x3f; 0x00; 0x00;
-                           (* CALL (Imm32 (word 16244)) *)
+  0xe8; 0xf8; 0x3f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16376)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xc0; 0x09; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2496)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x90; 0x09; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2448)) *)
   0x48; 0x8d; 0x94; 0x24; 0xf0; 0x03; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,1008)) *)
-  0xe8; 0x57; 0x3f; 0x00; 0x00;
-                           (* CALL (Imm32 (word 16215)) *)
+  0xe8; 0xdb; 0x3f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16347)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xf0; 0x09; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2544)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xc0; 0x09; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2496)) *)
   0x48; 0x8d; 0x94; 0x24; 0x80; 0x04; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,1152)) *)
-  0xe8; 0x3a; 0x3f; 0x00; 0x00;
-                           (* CALL (Imm32 (word 16186)) *)
+  0xe8; 0xbe; 0x3f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16318)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x20; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2592)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xf0; 0x09; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2544)) *)
   0x48; 0x8d; 0x94; 0x24; 0x10; 0x05; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,1296)) *)
-  0xe8; 0x1d; 0x3f; 0x00; 0x00;
-                           (* CALL (Imm32 (word 16157)) *)
+  0xe8; 0xa1; 0x3f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16289)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x50; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2640)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x20; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2592)) *)
   0x48; 0x8d; 0x94; 0x24; 0xa0; 0x05; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,1440)) *)
-  0xe8; 0x00; 0x3f; 0x00; 0x00;
-                           (* CALL (Imm32 (word 16128)) *)
+  0xe8; 0x84; 0x3f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16260)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x80; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2688)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x50; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2640)) *)
   0x48; 0x8d; 0x94; 0x24; 0x30; 0x06; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,1584)) *)
-  0xe8; 0xe3; 0x3e; 0x00; 0x00;
-                           (* CALL (Imm32 (word 16099)) *)
+  0xe8; 0x67; 0x3f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16231)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x80; 0x0a; 0x00; 0x00;
@@ -339,368 +784,368 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0x50; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2640)) *)
-  0xe8; 0xb1; 0x3e; 0x00; 0x00;
-                           (* CALL (Imm32 (word 16049)) *)
+  0xe8; 0x35; 0x3f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16181)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0x30; 0x06; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,1584)) *)
-  0xe8; 0x94; 0x3e; 0x00; 0x00;
-                           (* CALL (Imm32 (word 16020)) *)
+  0xe8; 0x18; 0x3f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16152)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0x77; 0x3e; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15991)) *)
+  0xe8; 0xfb; 0x3e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16123)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2880)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0x5a; 0x3e; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15962)) *)
+  0xe8; 0xde; 0x3e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16094)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x00; 0x09; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2304)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xd0; 0x05; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,1488)) *)
   0x48; 0x8d; 0x94; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2832)) *)
-  0xe8; 0x3d; 0x3e; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15933)) *)
+  0xe8; 0xc1; 0x3e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16065)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x30; 0x09; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2352)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x00; 0x06; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,1536)) *)
   0x48; 0x8d; 0x94; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2880)) *)
-  0xe8; 0x20; 0x3e; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15904)) *)
+  0xe8; 0xa4; 0x3e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16036)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0x20; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2592)) *)
-  0xe8; 0x03; 0x3e; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15875)) *)
+  0xe8; 0x87; 0x3e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 16007)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0xa0; 0x05; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,1440)) *)
-  0xe8; 0xe6; 0x3d; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15846)) *)
+  0xe8; 0x6a; 0x3e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15978)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0xc9; 0x3d; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15817)) *)
+  0xe8; 0x4d; 0x3e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15949)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2880)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0xac; 0x3d; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15788)) *)
+  0xe8; 0x30; 0x3e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15920)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xa0; 0x08; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2208)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x40; 0x05; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,1344)) *)
   0x48; 0x8d; 0x94; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2832)) *)
-  0xe8; 0x8f; 0x3d; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15759)) *)
+  0xe8; 0x13; 0x3e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15891)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xd0; 0x08; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2256)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x70; 0x05; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,1392)) *)
   0x48; 0x8d; 0x94; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2880)) *)
-  0xe8; 0x72; 0x3d; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15730)) *)
+  0xe8; 0xf6; 0x3d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15862)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0xf0; 0x09; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2544)) *)
-  0xe8; 0x55; 0x3d; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15701)) *)
+  0xe8; 0xd9; 0x3d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15833)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0x10; 0x05; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,1296)) *)
-  0xe8; 0x38; 0x3d; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15672)) *)
+  0xe8; 0xbc; 0x3d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15804)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0x1b; 0x3d; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15643)) *)
+  0xe8; 0x9f; 0x3d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15775)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2880)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0xfe; 0x3c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15614)) *)
+  0xe8; 0x82; 0x3d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15746)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x40; 0x08; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2112)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x04; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,1200)) *)
   0x48; 0x8d; 0x94; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2832)) *)
-  0xe8; 0xe1; 0x3c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15585)) *)
+  0xe8; 0x65; 0x3d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15717)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x70; 0x08; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2160)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xe0; 0x04; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,1248)) *)
   0x48; 0x8d; 0x94; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2880)) *)
-  0xe8; 0xc4; 0x3c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15556)) *)
+  0xe8; 0x48; 0x3d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15688)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0xc0; 0x09; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2496)) *)
-  0xe8; 0xa7; 0x3c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15527)) *)
+  0xe8; 0x2b; 0x3d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15659)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0x80; 0x04; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,1152)) *)
-  0xe8; 0x8a; 0x3c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15498)) *)
+  0xe8; 0x0e; 0x3d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15630)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0x6d; 0x3c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15469)) *)
+  0xe8; 0xf1; 0x3c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15601)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2880)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0x50; 0x3c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15440)) *)
+  0xe8; 0xd4; 0x3c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15572)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x07; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2016)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x20; 0x04; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,1056)) *)
   0x48; 0x8d; 0x94; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2832)) *)
-  0xe8; 0x33; 0x3c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15411)) *)
+  0xe8; 0xb7; 0x3c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15543)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x10; 0x08; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2064)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x50; 0x04; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,1104)) *)
   0x48; 0x8d; 0x94; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2880)) *)
-  0xe8; 0x16; 0x3c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15382)) *)
+  0xe8; 0x9a; 0x3c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15514)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0x90; 0x09; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2448)) *)
-  0xe8; 0xf9; 0x3b; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15353)) *)
+  0xe8; 0x7d; 0x3c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15485)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0xf0; 0x03; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,1008)) *)
-  0xe8; 0xdc; 0x3b; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15324)) *)
+  0xe8; 0x60; 0x3c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15456)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0xbf; 0x3b; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15295)) *)
+  0xe8; 0x43; 0x3c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15427)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2880)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0xa2; 0x3b; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15266)) *)
+  0xe8; 0x26; 0x3c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15398)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x80; 0x07; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,1920)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x90; 0x03; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,912)) *)
   0x48; 0x8d; 0x94; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2832)) *)
-  0xe8; 0x85; 0x3b; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15237)) *)
+  0xe8; 0x09; 0x3c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15369)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xb0; 0x07; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,1968)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xc0; 0x03; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,960)) *)
   0x48; 0x8d; 0x94; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2880)) *)
-  0xe8; 0x68; 0x3b; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15208)) *)
+  0xe8; 0xec; 0x3b; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15340)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0x60; 0x09; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2400)) *)
-  0xe8; 0x4b; 0x3b; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15179)) *)
+  0xe8; 0xcf; 0x3b; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15311)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0x60; 0x03; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,864)) *)
-  0xe8; 0x2e; 0x3b; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15150)) *)
+  0xe8; 0xb2; 0x3b; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15282)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0x11; 0x3b; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15121)) *)
+  0xe8; 0x95; 0x3b; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15253)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2880)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0xf4; 0x3a; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15092)) *)
+  0xe8; 0x78; 0x3b; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15224)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x20; 0x07; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,1824)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x00; 0x03; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,768)) *)
   0x48; 0x8d; 0x94; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2832)) *)
-  0xe8; 0xd7; 0x3a; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15063)) *)
+  0xe8; 0x5b; 0x3b; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15195)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x50; 0x07; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,1872)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x30; 0x03; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,816)) *)
   0x48; 0x8d; 0x94; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2880)) *)
-  0xe8; 0xba; 0x3a; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15034)) *)
+  0xe8; 0x3e; 0x3b; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15166)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0x40; 0x02; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,576)) *)
-  0xe8; 0x9d; 0x3a; 0x00; 0x00;
-                           (* CALL (Imm32 (word 15005)) *)
+  0xe8; 0x21; 0x3b; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15137)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0xd0; 0x02; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,720)) *)
-  0xe8; 0x80; 0x3a; 0x00; 0x00;
-                           (* CALL (Imm32 (word 14976)) *)
+  0xe8; 0x04; 0x3b; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15108)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2784)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0x63; 0x3a; 0x00; 0x00;
-                           (* CALL (Imm32 (word 14947)) *)
+  0xe8; 0xe7; 0x3a; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15079)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2880)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0x94; 0x24; 0xe0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2784)) *)
-  0xe8; 0x46; 0x3a; 0x00; 0x00;
-                           (* CALL (Imm32 (word 14918)) *)
+  0xe8; 0xca; 0x3a; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15050)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xc0; 0x06; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,1728)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x70; 0x02; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,624)) *)
   0x48; 0x8d; 0x94; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2832)) *)
-  0xe8; 0x29; 0x3a; 0x00; 0x00;
-                           (* CALL (Imm32 (word 14889)) *)
+  0xe8; 0xad; 0x3a; 0x00; 0x00;
+                           (* CALL (Imm32 (word 15021)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xf0; 0x06; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,1776)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xa0; 0x02; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,672)) *)
   0x48; 0x8d; 0x94; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2880)) *)
-  0xe8; 0x0c; 0x3a; 0x00; 0x00;
-                           (* CALL (Imm32 (word 14860)) *)
+  0xe8; 0x90; 0x3a; 0x00; 0x00;
+                           (* CALL (Imm32 (word 14992)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2736)) *)
   0x48; 0x8d; 0x94; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2736)) *)
-  0xe8; 0xef; 0x39; 0x00; 0x00;
-                           (* CALL (Imm32 (word 14831)) *)
+  0xe8; 0x73; 0x3a; 0x00; 0x00;
+                           (* CALL (Imm32 (word 14963)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,2880)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,2832)) *)
   0x48; 0x8d; 0x94; 0x24; 0xb0; 0x0a; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2736)) *)
-  0xe8; 0xd2; 0x39; 0x00; 0x00;
-                           (* CALL (Imm32 (word 14802)) *)
+  0xe8; 0x56; 0x3a; 0x00; 0x00;
+                           (* CALL (Imm32 (word 14934)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x60; 0x06; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,1632)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xe0; 0x01; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,480)) *)
   0x48; 0x8d; 0x94; 0x24; 0x10; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2832)) *)
-  0xe8; 0xb5; 0x39; 0x00; 0x00;
-                           (* CALL (Imm32 (word 14773)) *)
+  0xe8; 0x39; 0x3a; 0x00; 0x00;
+                           (* CALL (Imm32 (word 14905)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x90; 0x06; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,1680)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x10; 0x02; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,528)) *)
   0x48; 0x8d; 0x94; 0x24; 0x40; 0x0b; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,2880)) *)
-  0xe8; 0x98; 0x39; 0x00; 0x00;
-                           (* CALL (Imm32 (word 14744)) *)
+  0xe8; 0x1c; 0x3a; 0x00; 0x00;
+                           (* CALL (Imm32 (word 14876)) *)
   0x31; 0xc0;              (* XOR (% eax) (% eax) *)
   0x48; 0x89; 0x04; 0x24;  (* MOV (Memop Quadword (%% (rsp,0))) (% rax) *)
   0x48; 0x89; 0x44; 0x24; 0x08;
@@ -984,24 +1429,24 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rsi) (%% (rsp,104)) *)
   0x48; 0x8d; 0x54; 0x24; 0x68;
                            (* LEA (% rdx) (%% (rsp,104)) *)
-  0xe8; 0x2c; 0x36; 0x00; 0x00;
-                           (* CALL (Imm32 (word 13868)) *)
+  0xe8; 0xb0; 0x36; 0x00; 0x00;
+                           (* CALL (Imm32 (word 14000)) *)
   0x48; 0x8d; 0xbc; 0x24; 0xb8; 0x01; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,440)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x88; 0x01; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,392)) *)
   0x48; 0x8d; 0x54; 0x24; 0x68;
                            (* LEA (% rdx) (%% (rsp,104)) *)
-  0xe8; 0x12; 0x36; 0x00; 0x00;
-                           (* CALL (Imm32 (word 13842)) *)
+  0xe8; 0x96; 0x36; 0x00; 0x00;
+                           (* CALL (Imm32 (word 13974)) *)
   0x48; 0x8d; 0xbc; 0x24; 0x88; 0x01; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,392)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x58; 0x01; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,344)) *)
   0x48; 0x8d; 0x94; 0x24; 0xb8; 0x01; 0x00; 0x00;
                            (* LEA (% rdx) (%% (rsp,440)) *)
-  0xe8; 0xf5; 0x35; 0x00; 0x00;
-                           (* CALL (Imm32 (word 13813)) *)
+  0xe8; 0x79; 0x36; 0x00; 0x00;
+                           (* CALL (Imm32 (word 13945)) *)
   0x48; 0x8b; 0x84; 0x24; 0x88; 0x01; 0x00; 0x00;
                            (* MOV (% rax) (Memop Quadword (%% (rsp,392))) *)
   0x48; 0x33; 0x44; 0x24; 0x38;
@@ -1132,8 +1577,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0x51; 0x30;  (* LEA (% rdx) (%% (rcx,48)) *)
   0x48; 0x8d; 0x3c; 0x24;  (* LEA (% rdi) (%% (rsp,0)) *)
   0x48; 0x8d; 0x76; 0x60;  (* LEA (% rsi) (%% (rsi,96)) *)
-  0xe8; 0x4c; 0x34; 0x00; 0x00;
-                           (* CALL (Imm32 (word 13388)) *)
+  0xe8; 0xd0; 0x34; 0x00; 0x00;
+                           (* CALL (Imm32 (word 13520)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1143,8 +1588,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0x7c; 0x24; 0x30;
                            (* LEA (% rdi) (%% (rsp,48)) *)
   0x48; 0x8d; 0x76; 0x60;  (* LEA (% rsi) (%% (rsi,96)) *)
-  0xe8; 0x4b; 0x38; 0x00; 0x00;
-                           (* CALL (Imm32 (word 14411)) *)
+  0xe8; 0xa1; 0x38; 0x00; 0x00;
+                           (* CALL (Imm32 (word 14497)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1157,8 +1602,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0x7c; 0x24; 0x60;
                            (* LEA (% rdi) (%% (rsp,96)) *)
   0x48; 0x8d; 0x71; 0x60;  (* LEA (% rsi) (%% (rcx,96)) *)
-  0xe8; 0xf4; 0x33; 0x00; 0x00;
-                           (* CALL (Imm32 (word 13300)) *)
+  0xe8; 0x78; 0x34; 0x00; 0x00;
+                           (* CALL (Imm32 (word 13432)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1168,8 +1613,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0xbc; 0x24; 0x90; 0x00; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,144)) *)
   0x48; 0x8d; 0x76; 0x60;  (* LEA (% rsi) (%% (rsi,96)) *)
-  0xe8; 0xf0; 0x37; 0x00; 0x00;
-                           (* CALL (Imm32 (word 14320)) *)
+  0xe8; 0x46; 0x38; 0x00; 0x00;
+                           (* CALL (Imm32 (word 14406)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1181,8 +1626,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,192)) *)
   0x48; 0x8d; 0x74; 0x24; 0x30;
                            (* LEA (% rsi) (%% (rsp,48)) *)
-  0xe8; 0x9e; 0x33; 0x00; 0x00;
-                           (* CALL (Imm32 (word 13214)) *)
+  0xe8; 0x22; 0x34; 0x00; 0x00;
+                           (* CALL (Imm32 (word 13346)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1194,8 +1639,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,240)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x90; 0x00; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,144)) *)
-  0xe8; 0x6e; 0x33; 0x00; 0x00;
-                           (* CALL (Imm32 (word 13166)) *)
+  0xe8; 0xf2; 0x33; 0x00; 0x00;
+                           (* CALL (Imm32 (word 13298)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1206,8 +1651,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,96)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x90; 0x00; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,144)) *)
-  0xe8; 0x47; 0x33; 0x00; 0x00;
-                           (* CALL (Imm32 (word 13127)) *)
+  0xe8; 0xcb; 0x33; 0x00; 0x00;
+                           (* CALL (Imm32 (word 13259)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1267,8 +1712,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0x3c; 0x24;  (* LEA (% rdi) (%% (rsp,0)) *)
   0x48; 0x8d; 0x74; 0x24; 0x30;
                            (* LEA (% rsi) (%% (rsp,48)) *)
-  0xe8; 0x66; 0x32; 0x00; 0x00;
-                           (* CALL (Imm32 (word 12902)) *)
+  0xe8; 0xea; 0x32; 0x00; 0x00;
+                           (* CALL (Imm32 (word 13034)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1326,8 +1771,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,48)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x90; 0x00; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,144)) *)
-  0xe8; 0xdc; 0x35; 0x00; 0x00;
-                           (* CALL (Imm32 (word 13788)) *)
+  0xe8; 0x32; 0x36; 0x00; 0x00;
+                           (* CALL (Imm32 (word 13874)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1335,8 +1780,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0xbc; 0x24; 0x20; 0x01; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,288)) *)
   0x48; 0x8d; 0x34; 0x24;  (* LEA (% rsi) (%% (rsp,0)) *)
-  0xe8; 0xbb; 0x35; 0x00; 0x00;
-                           (* CALL (Imm32 (word 13755)) *)
+  0xe8; 0x11; 0x36; 0x00; 0x00;
+                           (* CALL (Imm32 (word 13841)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1347,8 +1792,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,240)) *)
   0x48; 0x8d; 0x74; 0x24; 0x30;
                            (* LEA (% rsi) (%% (rsp,48)) *)
-  0xe8; 0x6c; 0x31; 0x00; 0x00;
-                           (* CALL (Imm32 (word 12652)) *)
+  0xe8; 0xf0; 0x31; 0x00; 0x00;
+                           (* CALL (Imm32 (word 12784)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1359,8 +1804,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,48)) *)
   0x48; 0x8d; 0x74; 0x24; 0x30;
                            (* LEA (% rsi) (%% (rsp,48)) *)
-  0xe8; 0x45; 0x31; 0x00; 0x00;
-                           (* CALL (Imm32 (word 12613)) *)
+  0xe8; 0xc9; 0x31; 0x00; 0x00;
+                           (* CALL (Imm32 (word 12745)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1525,8 +1970,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,144)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x90; 0x00; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,144)) *)
-  0xe8; 0xfb; 0x2e; 0x00; 0x00;
-                           (* CALL (Imm32 (word 12027)) *)
+  0xe8; 0x7f; 0x2f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 12159)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1588,8 +2033,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,192)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xc0; 0x00; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,192)) *)
-  0xe8; 0x12; 0x2e; 0x00; 0x00;
-                           (* CALL (Imm32 (word 11794)) *)
+  0xe8; 0x96; 0x2e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11926)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1599,8 +2044,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0xbc; 0x24; 0xf0; 0x00; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,240)) *)
   0x48; 0x8d; 0x34; 0x24;  (* LEA (% rsi) (%% (rsp,0)) *)
-  0xe8; 0xe9; 0x2d; 0x00; 0x00;
-                           (* CALL (Imm32 (word 11753)) *)
+  0xe8; 0x6d; 0x2e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11885)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1612,8 +2057,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,144)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x90; 0x00; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,144)) *)
-  0xe8; 0xb8; 0x2d; 0x00; 0x00;
-                           (* CALL (Imm32 (word 11704)) *)
+  0xe8; 0x3c; 0x2e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11836)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x50; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,336))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x58; 0x01; 0x00; 0x00;
@@ -1919,8 +2364,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0x7c; 0x24; 0x30;
                            (* LEA (% rdi) (%% (rsp,48)) *)
   0x48; 0x8d; 0x76; 0x60;  (* LEA (% rsi) (%% (rsi,96)) *)
-  0xe8; 0xbb; 0x2d; 0x00; 0x00;
-                           (* CALL (Imm32 (word 11707)) *)
+  0xe8; 0x11; 0x2e; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11793)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x58; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,344))) *)
   0x48; 0x8b; 0x06;        (* MOV (% rax) (Memop Quadword (%% (rsi,0))) *)
@@ -2016,8 +2461,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0xbc; 0x24; 0xc0; 0x00; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,192)) *)
   0x48; 0x8d; 0x76; 0x30;  (* LEA (% rsi) (%% (rsi,48)) *)
-  0xe8; 0x87; 0x2c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 11399)) *)
+  0xe8; 0xdd; 0x2c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11485)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x58; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,344))) *)
   0x48; 0x8d; 0x94; 0x24; 0x90; 0x00; 0x00; 0x00;
@@ -2026,8 +2471,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,96)) *)
   0x48; 0x8d; 0x74; 0x24; 0x60;
                            (* LEA (% rsi) (%% (rsp,96)) *)
-  0xe8; 0x43; 0x28; 0x00; 0x00;
-                           (* CALL (Imm32 (word 10307)) *)
+  0xe8; 0xc7; 0x28; 0x00; 0x00;
+                           (* CALL (Imm32 (word 10439)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x58; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,344))) *)
   0x48; 0x8d; 0x94; 0x24; 0xc0; 0x00; 0x00; 0x00;
@@ -2035,22 +2480,22 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0xbc; 0x24; 0x90; 0x00; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,144)) *)
   0x48; 0x8d; 0x36;        (* LEA (% rsi) (%% (rsi,0)) *)
-  0xe8; 0x23; 0x28; 0x00; 0x00;
-                           (* CALL (Imm32 (word 10275)) *)
+  0xe8; 0xa7; 0x28; 0x00; 0x00;
+                           (* CALL (Imm32 (word 10407)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x58; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,344))) *)
   0x48; 0x8d; 0xbc; 0x24; 0xf0; 0x00; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,240)) *)
   0x48; 0x8d; 0x74; 0x24; 0x60;
                            (* LEA (% rsi) (%% (rsp,96)) *)
-  0xe8; 0x2e; 0x2c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 11310)) *)
+  0xe8; 0x84; 0x2c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11396)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x58; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,344))) *)
   0x48; 0x8d; 0x3c; 0x24;  (* LEA (% rdi) (%% (rsp,0)) *)
   0x48; 0x8d; 0x34; 0x24;  (* LEA (% rsi) (%% (rsp,0)) *)
-  0xe8; 0x19; 0x2c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 11289)) *)
+  0xe8; 0x6f; 0x2c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 11375)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x58; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,344))) *)
   0x49; 0xb8; 0xff; 0xff; 0xff; 0xff; 0x00; 0x00; 0x00; 0x00;
@@ -2245,8 +2690,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,48)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xc0; 0x00; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,192)) *)
-  0xe8; 0x9c; 0x29; 0x00; 0x00;
-                           (* CALL (Imm32 (word 10652)) *)
+  0xe8; 0xf2; 0x29; 0x00; 0x00;
+                           (* CALL (Imm32 (word 10738)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x58; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,344))) *)
   0x48; 0x8d; 0x54; 0x24; 0x60;
@@ -2255,8 +2700,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,96)) *)
   0x48; 0x8d; 0xb4; 0x24; 0xf0; 0x00; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,240)) *)
-  0xe8; 0x58; 0x25; 0x00; 0x00;
-                           (* CALL (Imm32 (word 9560)) *)
+  0xe8; 0xdc; 0x25; 0x00; 0x00;
+                           (* CALL (Imm32 (word 9692)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x58; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,344))) *)
   0x48; 0x8b; 0xbc; 0x24; 0x20; 0x01; 0x00; 0x00;
@@ -2546,8 +2991,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* MOV (Memop Quadword (%% (rsp,352))) (% rdi) *)
   0x48; 0x8d; 0x3c; 0x24;  (* LEA (% rdi) (%% (rsp,0)) *)
   0x48; 0x8d; 0x76; 0x60;  (* LEA (% rsi) (%% (rsi,96)) *)
-  0xe8; 0xd1; 0x25; 0x00; 0x00;
-                           (* CALL (Imm32 (word 9681)) *)
+  0xe8; 0x27; 0x26; 0x00; 0x00;
+                           (* CALL (Imm32 (word 9767)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x20; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,288))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x28; 0x01; 0x00; 0x00;
@@ -2560,8 +3005,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0x7c; 0x24; 0x30;
                            (* LEA (% rdi) (%% (rsp,48)) *)
   0x48; 0x8d; 0x76; 0x60;  (* LEA (% rsi) (%% (rsi,96)) *)
-  0xe8; 0x7a; 0x21; 0x00; 0x00;
-                           (* CALL (Imm32 (word 8570)) *)
+  0xe8; 0xfe; 0x21; 0x00; 0x00;
+                           (* CALL (Imm32 (word 8702)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x20; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,288))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x28; 0x01; 0x00; 0x00;
@@ -2572,8 +3017,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0x7c; 0x24; 0x60;
                            (* LEA (% rdi) (%% (rsp,96)) *)
   0x48; 0x8d; 0x34; 0x24;  (* LEA (% rsi) (%% (rsp,0)) *)
-  0xe8; 0x51; 0x21; 0x00; 0x00;
-                           (* CALL (Imm32 (word 8529)) *)
+  0xe8; 0xd5; 0x21; 0x00; 0x00;
+                           (* CALL (Imm32 (word 8661)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x20; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,288))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x28; 0x01; 0x00; 0x00;
@@ -2630,8 +3075,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0x7c; 0x24; 0x30;
                            (* LEA (% rdi) (%% (rsp,48)) *)
   0x48; 0x8d; 0x34; 0x24;  (* LEA (% rsi) (%% (rsp,0)) *)
-  0xe8; 0x8c; 0x20; 0x00; 0x00;
-                           (* CALL (Imm32 (word 8332)) *)
+  0xe8; 0x10; 0x21; 0x00; 0x00;
+                           (* CALL (Imm32 (word 8464)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x20; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,288))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x28; 0x01; 0x00; 0x00;
@@ -2686,8 +3131,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0x3c; 0x24;  (* LEA (% rdi) (%% (rsp,0)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x90; 0x00; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,144)) *)
-  0xe8; 0x05; 0x24; 0x00; 0x00;
-                           (* CALL (Imm32 (word 9221)) *)
+  0xe8; 0x5b; 0x24; 0x00; 0x00;
+                           (* CALL (Imm32 (word 9307)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x20; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,288))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x28; 0x01; 0x00; 0x00;
@@ -2696,8 +3141,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,192)) *)
   0x48; 0x8d; 0x74; 0x24; 0x30;
                            (* LEA (% rsi) (%% (rsp,48)) *)
-  0xe8; 0xe3; 0x23; 0x00; 0x00;
-                           (* CALL (Imm32 (word 9187)) *)
+  0xe8; 0x39; 0x24; 0x00; 0x00;
+                           (* CALL (Imm32 (word 9273)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x20; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,288))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x28; 0x01; 0x00; 0x00;
@@ -2708,8 +3153,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x48; 0x8d; 0xbc; 0x24; 0xf0; 0x00; 0x00; 0x00;
                            (* LEA (% rdi) (%% (rsp,240)) *)
   0x48; 0x8d; 0x34; 0x24;  (* LEA (% rsi) (%% (rsp,0)) *)
-  0xe8; 0x92; 0x1f; 0x00; 0x00;
-                           (* CALL (Imm32 (word 8082)) *)
+  0xe8; 0x16; 0x20; 0x00; 0x00;
+                           (* CALL (Imm32 (word 8214)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x20; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,288))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x28; 0x01; 0x00; 0x00;
@@ -2718,8 +3163,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdx) (%% (rsp,96)) *)
   0x48; 0x8d; 0x3c; 0x24;  (* LEA (% rdi) (%% (rsp,0)) *)
   0x48; 0x8d; 0x34; 0x24;  (* LEA (% rsi) (%% (rsp,0)) *)
-  0xe8; 0x70; 0x1f; 0x00; 0x00;
-                           (* CALL (Imm32 (word 8048)) *)
+  0xe8; 0xf4; 0x1f; 0x00; 0x00;
+                           (* CALL (Imm32 (word 8180)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x20; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,288))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x28; 0x01; 0x00; 0x00;
@@ -2882,8 +3327,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,144)) *)
   0x48; 0x8d; 0xb4; 0x24; 0x90; 0x00; 0x00; 0x00;
                            (* LEA (% rsi) (%% (rsp,144)) *)
-  0xe8; 0x34; 0x1d; 0x00; 0x00;
-                           (* CALL (Imm32 (word 7476)) *)
+  0xe8; 0xb8; 0x1d; 0x00; 0x00;
+                           (* CALL (Imm32 (word 7608)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x20; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,288))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x28; 0x01; 0x00; 0x00;
@@ -2946,8 +3391,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,96)) *)
   0x48; 0x8d; 0x74; 0x24; 0x60;
                            (* LEA (% rsi) (%% (rsp,96)) *)
-  0xe8; 0x4a; 0x1c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 7242)) *)
+  0xe8; 0xce; 0x1c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 7374)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x20; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,288))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x28; 0x01; 0x00; 0x00;
@@ -2958,8 +3403,8 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* LEA (% rdi) (%% (rsp,240)) *)
   0x48; 0x8d; 0x74; 0x24; 0x30;
                            (* LEA (% rsi) (%% (rsp,48)) *)
-  0xe8; 0x20; 0x1c; 0x00; 0x00;
-                           (* CALL (Imm32 (word 7200)) *)
+  0xe8; 0xa4; 0x1c; 0x00; 0x00;
+                           (* CALL (Imm32 (word 7332)) *)
   0x48; 0x8b; 0xb4; 0x24; 0x20; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,288))) *)
   0x48; 0x8b; 0x8c; 0x24; 0x28; 0x01; 0x00; 0x00;
@@ -3840,1009 +4285,1050 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* MOV (Memop Quadword (%% (rsp,232))) (% r14) *)
   0x48; 0x8b; 0xb4; 0x24; 0x18; 0x01; 0x00; 0x00;
                            (* MOV (% rsi) (Memop Quadword (%% (rsp,280))) *)
-  0x48; 0x8b; 0x14; 0x24;  (* MOV (% rdx) (Memop Quadword (%% (rsp,0))) *)
-  0x48; 0x8b; 0x4c; 0x24; 0x40;
-                           (* MOV (% rcx) (Memop Quadword (%% (rsp,64))) *)
-  0x48; 0x89; 0xd3;        (* MOV (% rbx) (% rdx) *)
-  0x48; 0x81; 0xe3; 0xff; 0xff; 0x0f; 0x00;
-                           (* AND (% rbx) (Imm32 (word 1048575)) *)
-  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0xfe; 0xff; 0xff;
-                           (* MOV (% rax) (Imm64 (word 18446741874686296064)) *)
-  0x48; 0x09; 0xc3;        (* OR (% rbx) (% rax) *)
-  0x48; 0x81; 0xe1; 0xff; 0xff; 0x0f; 0x00;
-                           (* AND (% rcx) (Imm32 (word 1048575)) *)
-  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0xc0;
-                           (* MOV (% rax) (Imm64 (word 13835058055282163712)) *)
-  0x48; 0x09; 0xc1;        (* OR (% rcx) (% rax) *)
-  0x48; 0xc7; 0xc0; 0xfe; 0xff; 0xff; 0xff;
-                           (* MOV (% rax) (Imm32 (word 4294967294)) *)
-  0x31; 0xed;              (* XOR (% ebp) (% ebp) *)
-  0xba; 0x02; 0x00; 0x00; 0x00;
-                           (* MOV (% edx) (Imm32 (word 2)) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x85; 0xf6;        (* TEST (% rsi) (% rsi) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0xf7; 0xc1; 0x01; 0x00; 0x00; 0x00;
-                           (* TEST (% rcx) (Imm32 (word 1)) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0xb8; 0x00; 0x00; 0x10; 0x00;
-                           (* MOV (% eax) (Imm32 (word 1048576)) *)
-  0x48; 0x8d; 0x14; 0x03;  (* LEA (% rdx) (%%% (rbx,0,rax)) *)
-  0x48; 0x8d; 0x3c; 0x01;  (* LEA (% rdi) (%%% (rcx,0,rax)) *)
-  0x48; 0xc1; 0xe2; 0x16;  (* SHL (% rdx) (Imm8 (word 22)) *)
-  0x48; 0xc1; 0xe7; 0x16;  (* SHL (% rdi) (Imm8 (word 22)) *)
-  0x48; 0xc1; 0xfa; 0x2b;  (* SAR (% rdx) (Imm8 (word 43)) *)
-  0x48; 0xc1; 0xff; 0x2b;  (* SAR (% rdi) (Imm8 (word 43)) *)
-  0x48; 0xb8; 0x00; 0x00; 0x10; 0x00; 0x00; 0x02; 0x00; 0x00;
-                           (* MOV (% rax) (Imm64 (word 2199024304128)) *)
-  0x48; 0x8d; 0x1c; 0x03;  (* LEA (% rbx) (%%% (rbx,0,rax)) *)
-  0x48; 0x8d; 0x0c; 0x01;  (* LEA (% rcx) (%%% (rcx,0,rax)) *)
-  0x48; 0xc1; 0xfb; 0x2a;  (* SAR (% rbx) (Imm8 (word 42)) *)
-  0x48; 0xc1; 0xf9; 0x2a;  (* SAR (% rcx) (Imm8 (word 42)) *)
-  0x48; 0x89; 0x94; 0x24; 0x20; 0x01; 0x00; 0x00;
-                           (* MOV (Memop Quadword (%% (rsp,288))) (% rdx) *)
-  0x48; 0x89; 0x9c; 0x24; 0x28; 0x01; 0x00; 0x00;
-                           (* MOV (Memop Quadword (%% (rsp,296))) (% rbx) *)
-  0x48; 0x89; 0xbc; 0x24; 0x30; 0x01; 0x00; 0x00;
-                           (* MOV (Memop Quadword (%% (rsp,304))) (% rdi) *)
-  0x48; 0x89; 0x8c; 0x24; 0x38; 0x01; 0x00; 0x00;
-                           (* MOV (Memop Quadword (%% (rsp,312))) (% rcx) *)
   0x4c; 0x8b; 0x24; 0x24;  (* MOV (% r12) (Memop Quadword (%% (rsp,0))) *)
-  0x49; 0x0f; 0xaf; 0xfc;  (* IMUL (% rdi) (% r12) *)
-  0x4c; 0x0f; 0xaf; 0xe2;  (* IMUL (% r12) (% rdx) *)
   0x4c; 0x8b; 0x6c; 0x24; 0x40;
                            (* MOV (% r13) (Memop Quadword (%% (rsp,64))) *)
-  0x49; 0x0f; 0xaf; 0xdd;  (* IMUL (% rbx) (% r13) *)
-  0x4c; 0x0f; 0xaf; 0xe9;  (* IMUL (% r13) (% rcx) *)
-  0x49; 0x01; 0xdc;        (* ADD (% r12) (% rbx) *)
-  0x49; 0x01; 0xfd;        (* ADD (% r13) (% rdi) *)
-  0x49; 0xc1; 0xfc; 0x14;  (* SAR (% r12) (Imm8 (word 20)) *)
-  0x49; 0xc1; 0xfd; 0x14;  (* SAR (% r13) (Imm8 (word 20)) *)
-  0x4c; 0x89; 0xe3;        (* MOV (% rbx) (% r12) *)
-  0x48; 0x81; 0xe3; 0xff; 0xff; 0x0f; 0x00;
-                           (* AND (% rbx) (Imm32 (word 1048575)) *)
-  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0xfe; 0xff; 0xff;
-                           (* MOV (% rax) (Imm64 (word 18446741874686296064)) *)
-  0x48; 0x09; 0xc3;        (* OR (% rbx) (% rax) *)
-  0x4c; 0x89; 0xe9;        (* MOV (% rcx) (% r13) *)
-  0x48; 0x81; 0xe1; 0xff; 0xff; 0x0f; 0x00;
-                           (* AND (% rcx) (Imm32 (word 1048575)) *)
-  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0xc0;
-                           (* MOV (% rax) (Imm64 (word 13835058055282163712)) *)
-  0x48; 0x09; 0xc1;        (* OR (% rcx) (% rax) *)
-  0x48; 0xc7; 0xc0; 0xfe; 0xff; 0xff; 0xff;
-                           (* MOV (% rax) (Imm32 (word 4294967294)) *)
-  0xba; 0x02; 0x00; 0x00; 0x00;
-                           (* MOV (% edx) (Imm32 (word 2)) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x85; 0xf6;        (* TEST (% rsi) (% rsi) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0xf7; 0xc1; 0x01; 0x00; 0x00; 0x00;
-                           (* TEST (% rcx) (Imm32 (word 1)) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0xb8; 0x00; 0x00; 0x10; 0x00;
-                           (* MOV (% eax) (Imm32 (word 1048576)) *)
-  0x4c; 0x8d; 0x04; 0x03;  (* LEA (% r8) (%%% (rbx,0,rax)) *)
-  0x4c; 0x8d; 0x14; 0x01;  (* LEA (% r10) (%%% (rcx,0,rax)) *)
-  0x49; 0xc1; 0xe0; 0x16;  (* SHL (% r8) (Imm8 (word 22)) *)
-  0x49; 0xc1; 0xe2; 0x16;  (* SHL (% r10) (Imm8 (word 22)) *)
-  0x49; 0xc1; 0xf8; 0x2b;  (* SAR (% r8) (Imm8 (word 43)) *)
-  0x49; 0xc1; 0xfa; 0x2b;  (* SAR (% r10) (Imm8 (word 43)) *)
-  0x48; 0xb8; 0x00; 0x00; 0x10; 0x00; 0x00; 0x02; 0x00; 0x00;
-                           (* MOV (% rax) (Imm64 (word 2199024304128)) *)
-  0x4c; 0x8d; 0x3c; 0x03;  (* LEA (% r15) (%%% (rbx,0,rax)) *)
-  0x4c; 0x8d; 0x1c; 0x01;  (* LEA (% r11) (%%% (rcx,0,rax)) *)
-  0x49; 0xc1; 0xff; 0x2a;  (* SAR (% r15) (Imm8 (word 42)) *)
-  0x49; 0xc1; 0xfb; 0x2a;  (* SAR (% r11) (Imm8 (word 42)) *)
-  0x4c; 0x89; 0xeb;        (* MOV (% rbx) (% r13) *)
+  0x48; 0xd1; 0xfe;        (* SAR (% rsi) (Imm8 (word 1)) *)
+  0x4d; 0x89; 0xe0;        (* MOV (% r8) (% r12) *)
+  0x49; 0x81; 0xe0; 0xff; 0xff; 0x01; 0x00;
+                           (* AND (% r8) (Imm32 (word 131071)) *)
+  0x49; 0xc1; 0xe0; 0x06;  (* SHL (% r8) (Imm8 (word 6)) *)
+  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Imm64 (word 4398046511104)) *)
+  0x49; 0x01; 0xc0;        (* ADD (% r8) (% rax) *)
+  0x4d; 0x89; 0xe9;        (* MOV (% r9) (% r13) *)
+  0x49; 0x81; 0xe1; 0xff; 0xff; 0x01; 0x00;
+                           (* AND (% r9) (Imm32 (word 131071)) *)
+  0x49; 0xc1; 0xe1; 0x07;  (* SHL (% r9) (Imm8 (word 7)) *)
+  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x40;
+                           (* MOV (% rax) (Imm64 (word 4611686018427387904)) *)
+  0x49; 0x01; 0xc1;        (* ADD (% r9) (% rax) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x48; 0xbb; 0x00; 0x00; 0x00; 0x00; 0x00; 0x08; 0x00; 0x00;
+                           (* MOV (% rbx) (Imm64 (word 8796093022208)) *)
+  0x4c; 0x01; 0xc3;        (* ADD (% rbx) (% r8) *)
+  0x48; 0xc1; 0xfb; 0x2c;  (* SAR (% rbx) (Imm8 (word 44)) *)
+  0x49; 0xb9; 0x00; 0x00; 0x00; 0x00; 0x00; 0x10; 0x00; 0x00;
+                           (* MOV (% r9) (Imm64 (word 17592186044416)) *)
+  0x4d; 0x01; 0xd1;        (* ADD (% r9) (% r10) *)
+  0x49; 0xc1; 0xf9; 0x2d;  (* SAR (% r9) (Imm8 (word 45)) *)
+  0xb8; 0x00; 0x00; 0x00; 0x01;
+                           (* MOV (% eax) (Imm32 (word 16777216)) *)
+  0x4c; 0x01; 0xc0;        (* ADD (% rax) (% r8) *)
+  0x48; 0xc1; 0xe0; 0x14;  (* SHL (% rax) (Imm8 (word 20)) *)
+  0x48; 0xc1; 0xf8; 0x2d;  (* SAR (% rax) (Imm8 (word 45)) *)
+  0xbd; 0x00; 0x00; 0x00; 0x02;
+                           (* MOV (% ebp) (Imm32 (word 33554432)) *)
+  0x4c; 0x01; 0xd5;        (* ADD (% rbp) (% r10) *)
+  0x48; 0xc1; 0xe5; 0x13;  (* SHL (% rbp) (Imm8 (word 19)) *)
+  0x48; 0xc1; 0xfd; 0x2d;  (* SAR (% rbp) (Imm8 (word 45)) *)
   0x4c; 0x89; 0xe1;        (* MOV (% rcx) (% r12) *)
-  0x4d; 0x0f; 0xaf; 0xe0;  (* IMUL (% r12) (% r8) *)
-  0x49; 0x0f; 0xaf; 0xdf;  (* IMUL (% rbx) (% r15) *)
-  0x49; 0x01; 0xdc;        (* ADD (% r12) (% rbx) *)
-  0x4d; 0x0f; 0xaf; 0xeb;  (* IMUL (% r13) (% r11) *)
-  0x49; 0x0f; 0xaf; 0xca;  (* IMUL (% rcx) (% r10) *)
-  0x49; 0x01; 0xcd;        (* ADD (% r13) (% rcx) *)
-  0x49; 0xc1; 0xfc; 0x14;  (* SAR (% r12) (Imm8 (word 20)) *)
-  0x49; 0xc1; 0xfd; 0x14;  (* SAR (% r13) (Imm8 (word 20)) *)
-  0x4c; 0x89; 0xe3;        (* MOV (% rbx) (% r12) *)
-  0x48; 0x81; 0xe3; 0xff; 0xff; 0x0f; 0x00;
-                           (* AND (% rbx) (Imm32 (word 1048575)) *)
-  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0xfe; 0xff; 0xff;
-                           (* MOV (% rax) (Imm64 (word 18446741874686296064)) *)
-  0x48; 0x09; 0xc3;        (* OR (% rbx) (% rax) *)
-  0x4c; 0x89; 0xe9;        (* MOV (% rcx) (% r13) *)
-  0x48; 0x81; 0xe1; 0xff; 0xff; 0x0f; 0x00;
-                           (* AND (% rcx) (Imm32 (word 1048575)) *)
-  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0xc0;
-                           (* MOV (% rax) (Imm64 (word 13835058055282163712)) *)
-  0x48; 0x09; 0xc1;        (* OR (% rcx) (% rax) *)
-  0x48; 0x8b; 0x84; 0x24; 0x20; 0x01; 0x00; 0x00;
-                           (* MOV (% rax) (Memop Quadword (%% (rsp,288))) *)
-  0x49; 0x0f; 0xaf; 0xc0;  (* IMUL (% rax) (% r8) *)
-  0x48; 0x8b; 0x94; 0x24; 0x30; 0x01; 0x00; 0x00;
-                           (* MOV (% rdx) (Memop Quadword (%% (rsp,304))) *)
-  0x49; 0x0f; 0xaf; 0xd7;  (* IMUL (% rdx) (% r15) *)
-  0x4c; 0x0f; 0xaf; 0x84; 0x24; 0x28; 0x01; 0x00; 0x00;
-                           (* IMUL (% r8) (Memop Quadword (%% (rsp,296))) *)
-  0x4c; 0x0f; 0xaf; 0xbc; 0x24; 0x38; 0x01; 0x00; 0x00;
-                           (* IMUL (% r15) (Memop Quadword (%% (rsp,312))) *)
-  0x4d; 0x01; 0xc7;        (* ADD (% r15) (% r8) *)
-  0x4c; 0x8d; 0x0c; 0x10;  (* LEA (% r9) (%%% (rax,0,rdx)) *)
-  0x48; 0x8b; 0x84; 0x24; 0x20; 0x01; 0x00; 0x00;
-                           (* MOV (% rax) (Memop Quadword (%% (rsp,288))) *)
-  0x49; 0x0f; 0xaf; 0xc2;  (* IMUL (% rax) (% r10) *)
-  0x48; 0x8b; 0x94; 0x24; 0x30; 0x01; 0x00; 0x00;
-                           (* MOV (% rdx) (Memop Quadword (%% (rsp,304))) *)
-  0x49; 0x0f; 0xaf; 0xd3;  (* IMUL (% rdx) (% r11) *)
-  0x4c; 0x0f; 0xaf; 0x94; 0x24; 0x28; 0x01; 0x00; 0x00;
-                           (* IMUL (% r10) (Memop Quadword (%% (rsp,296))) *)
-  0x4c; 0x0f; 0xaf; 0x9c; 0x24; 0x38; 0x01; 0x00; 0x00;
-                           (* IMUL (% r11) (Memop Quadword (%% (rsp,312))) *)
-  0x4d; 0x01; 0xd3;        (* ADD (% r11) (% r10) *)
-  0x4c; 0x8d; 0x2c; 0x10;  (* LEA (% r13) (%%% (rax,0,rdx)) *)
-  0x48; 0xc7; 0xc0; 0xfe; 0xff; 0xff; 0xff;
-                           (* MOV (% rax) (Imm32 (word 4294967294)) *)
-  0xba; 0x02; 0x00; 0x00; 0x00;
-                           (* MOV (% edx) (Imm32 (word 2)) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x85; 0xf6;        (* TEST (% rsi) (% rsi) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0xf7; 0xc1; 0x01; 0x00; 0x00; 0x00;
-                           (* TEST (% rcx) (Imm32 (word 1)) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x4c; 0x0f; 0x48; 0xc5;  (* CMOVS (% r8) (% rbp) *)
-  0x48; 0x89; 0xdf;        (* MOV (% rdi) (% rbx) *)
-  0x48; 0x85; 0xd1;        (* TEST (% rcx) (% rdx) *)
-  0x4c; 0x0f; 0x44; 0xc5;  (* CMOVE (% r8) (% rbp) *)
-  0x48; 0x0f; 0x44; 0xfd;  (* CMOVE (% rdi) (% rbp) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0x4c; 0x31; 0xc7;        (* XOR (% rdi) (% r8) *)
-  0x4c; 0x31; 0xc6;        (* XOR (% rsi) (% r8) *)
-  0x49; 0x0f; 0xba; 0xe0; 0x3f;
-                           (* BT (% r8) (Imm8 (word 63)) *)
-  0x48; 0x0f; 0x42; 0xd9;  (* CMOVB (% rbx) (% rcx) *)
-  0x49; 0x89; 0xc0;        (* MOV (% r8) (% rax) *)
-  0x48; 0x29; 0xc6;        (* SUB (% rsi) (% rax) *)
-  0x48; 0x8d; 0x0c; 0x39;  (* LEA (% rcx) (%%% (rcx,0,rdi)) *)
-  0x48; 0xd1; 0xf9;        (* SAR (% rcx) (Imm8 (word 1)) *)
-  0xb8; 0x00; 0x00; 0x10; 0x00;
-                           (* MOV (% eax) (Imm32 (word 1048576)) *)
-  0x4c; 0x8d; 0x04; 0x03;  (* LEA (% r8) (%%% (rbx,0,rax)) *)
-  0x4c; 0x8d; 0x24; 0x01;  (* LEA (% r12) (%%% (rcx,0,rax)) *)
-  0x49; 0xc1; 0xe0; 0x15;  (* SHL (% r8) (Imm8 (word 21)) *)
-  0x49; 0xc1; 0xe4; 0x15;  (* SHL (% r12) (Imm8 (word 21)) *)
-  0x49; 0xc1; 0xf8; 0x2b;  (* SAR (% r8) (Imm8 (word 43)) *)
-  0x49; 0xc1; 0xfc; 0x2b;  (* SAR (% r12) (Imm8 (word 43)) *)
-  0x48; 0xb8; 0x00; 0x00; 0x10; 0x00; 0x00; 0x02; 0x00; 0x00;
-                           (* MOV (% rax) (Imm64 (word 2199024304128)) *)
-  0x4c; 0x8d; 0x14; 0x03;  (* LEA (% r10) (%%% (rbx,0,rax)) *)
-  0x4c; 0x8d; 0x34; 0x01;  (* LEA (% r14) (%%% (rcx,0,rax)) *)
-  0x49; 0xc1; 0xfa; 0x2b;  (* SAR (% r10) (Imm8 (word 43)) *)
-  0x49; 0xc1; 0xfe; 0x2b;  (* SAR (% r14) (Imm8 (word 43)) *)
-  0x4c; 0x89; 0xc8;        (* MOV (% rax) (% r9) *)
-  0x49; 0x0f; 0xaf; 0xc0;  (* IMUL (% rax) (% r8) *)
+  0x48; 0x0f; 0xaf; 0xc8;  (* IMUL (% rcx) (% rax) *)
   0x4c; 0x89; 0xea;        (* MOV (% rdx) (% r13) *)
+  0x48; 0x0f; 0xaf; 0xd3;  (* IMUL (% rdx) (% rbx) *)
+  0x48; 0x01; 0xd1;        (* ADD (% rcx) (% rdx) *)
+  0x4c; 0x0f; 0xaf; 0xe5;  (* IMUL (% r12) (% rbp) *)
+  0x4d; 0x0f; 0xaf; 0xe9;  (* IMUL (% r13) (% r9) *)
+  0x4d; 0x01; 0xe5;        (* ADD (% r13) (% r12) *)
+  0x49; 0xc1; 0xfd; 0x11;  (* SAR (% r13) (Imm8 (word 17)) *)
+  0x49; 0x89; 0xcc;        (* MOV (% r12) (% rcx) *)
+  0x49; 0xc1; 0xfc; 0x11;  (* SAR (% r12) (Imm8 (word 17)) *)
+  0x48; 0xf7; 0xd8;        (* NEG (% rax) *)
+  0x48; 0xf7; 0xdb;        (* NEG (% rbx) *)
+  0x48; 0xf7; 0xdd;        (* NEG (% rbp) *)
+  0x49; 0xf7; 0xd9;        (* NEG (% r9) *)
+  0x48; 0x89; 0x84; 0x24; 0x20; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,288))) (% rax) *)
+  0x48; 0x89; 0x9c; 0x24; 0x28; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,296))) (% rbx) *)
+  0x48; 0x89; 0xac; 0x24; 0x30; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,304))) (% rbp) *)
+  0x4c; 0x89; 0x8c; 0x24; 0x38; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,312))) (% r9) *)
+  0x4d; 0x89; 0xe0;        (* MOV (% r8) (% r12) *)
+  0x49; 0x81; 0xe0; 0xff; 0xff; 0x01; 0x00;
+                           (* AND (% r8) (Imm32 (word 131071)) *)
+  0x49; 0xc1; 0xe0; 0x06;  (* SHL (% r8) (Imm8 (word 6)) *)
+  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Imm64 (word 4398046511104)) *)
+  0x49; 0x01; 0xc0;        (* ADD (% r8) (% rax) *)
+  0x4d; 0x89; 0xea;        (* MOV (% r10) (% r13) *)
+  0x49; 0x81; 0xe2; 0xff; 0xff; 0x01; 0x00;
+                           (* AND (% r10) (Imm32 (word 131071)) *)
+  0x49; 0xc1; 0xe2; 0x07;  (* SHL (% r10) (Imm8 (word 7)) *)
+  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x40;
+                           (* MOV (% rax) (Imm64 (word 4611686018427387904)) *)
+  0x49; 0x01; 0xc2;        (* ADD (% r10) (% rax) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0xbb; 0x00; 0x00; 0x00; 0x00; 0x00; 0x08; 0x00; 0x00;
+                           (* MOV (% rbx) (Imm64 (word 8796093022208)) *)
+  0x4c; 0x01; 0xc3;        (* ADD (% rbx) (% r8) *)
+  0x48; 0xc1; 0xfb; 0x2c;  (* SAR (% rbx) (Imm8 (word 44)) *)
+  0x49; 0xba; 0x00; 0x00; 0x00; 0x00; 0x00; 0x10; 0x00; 0x00;
+                           (* MOV (% r10) (Imm64 (word 17592186044416)) *)
+  0x4d; 0x01; 0xca;        (* ADD (% r10) (% r9) *)
+  0x49; 0xc1; 0xfa; 0x2d;  (* SAR (% r10) (Imm8 (word 45)) *)
+  0xb8; 0x00; 0x00; 0x00; 0x01;
+                           (* MOV (% eax) (Imm32 (word 16777216)) *)
+  0x4c; 0x01; 0xc0;        (* ADD (% rax) (% r8) *)
+  0x48; 0xc1; 0xe0; 0x14;  (* SHL (% rax) (Imm8 (word 20)) *)
+  0x48; 0xc1; 0xf8; 0x2d;  (* SAR (% rax) (Imm8 (word 45)) *)
+  0xbd; 0x00; 0x00; 0x00; 0x02;
+                           (* MOV (% ebp) (Imm32 (word 33554432)) *)
+  0x4c; 0x01; 0xcd;        (* ADD (% rbp) (% r9) *)
+  0x48; 0xc1; 0xe5; 0x13;  (* SHL (% rbp) (Imm8 (word 19)) *)
+  0x48; 0xc1; 0xfd; 0x2d;  (* SAR (% rbp) (Imm8 (word 45)) *)
+  0x4c; 0x89; 0xe1;        (* MOV (% rcx) (% r12) *)
+  0x48; 0x0f; 0xaf; 0xc8;  (* IMUL (% rcx) (% rax) *)
+  0x4c; 0x89; 0xea;        (* MOV (% rdx) (% r13) *)
+  0x48; 0x0f; 0xaf; 0xd3;  (* IMUL (% rdx) (% rbx) *)
+  0x48; 0x01; 0xd1;        (* ADD (% rcx) (% rdx) *)
+  0x4c; 0x0f; 0xaf; 0xe5;  (* IMUL (% r12) (% rbp) *)
+  0x4d; 0x0f; 0xaf; 0xea;  (* IMUL (% r13) (% r10) *)
+  0x4d; 0x01; 0xe5;        (* ADD (% r13) (% r12) *)
+  0x49; 0xc1; 0xfd; 0x11;  (* SAR (% r13) (Imm8 (word 17)) *)
+  0x49; 0x89; 0xcc;        (* MOV (% r12) (% rcx) *)
+  0x49; 0xc1; 0xfc; 0x11;  (* SAR (% r12) (Imm8 (word 17)) *)
+  0x48; 0x8b; 0x8c; 0x24; 0x20; 0x01; 0x00; 0x00;
+                           (* MOV (% rcx) (Memop Quadword (%% (rsp,288))) *)
+  0x48; 0x0f; 0xaf; 0xc8;  (* IMUL (% rcx) (% rax) *)
+  0x48; 0x8b; 0x94; 0x24; 0x30; 0x01; 0x00; 0x00;
+                           (* MOV (% rdx) (Memop Quadword (%% (rsp,304))) *)
+  0x48; 0x0f; 0xaf; 0xd3;  (* IMUL (% rdx) (% rbx) *)
+  0x48; 0x01; 0xd1;        (* ADD (% rcx) (% rdx) *)
+  0x48; 0x0f; 0xaf; 0x84; 0x24; 0x28; 0x01; 0x00; 0x00;
+                           (* IMUL (% rax) (Memop Quadword (%% (rsp,296))) *)
+  0x48; 0x0f; 0xaf; 0x9c; 0x24; 0x38; 0x01; 0x00; 0x00;
+                           (* IMUL (% rbx) (Memop Quadword (%% (rsp,312))) *)
+  0x48; 0x01; 0xd8;        (* ADD (% rax) (% rbx) *)
+  0x48; 0x8b; 0x9c; 0x24; 0x20; 0x01; 0x00; 0x00;
+                           (* MOV (% rbx) (Memop Quadword (%% (rsp,288))) *)
+  0x48; 0x0f; 0xaf; 0xdd;  (* IMUL (% rbx) (% rbp) *)
+  0x48; 0x8b; 0x94; 0x24; 0x30; 0x01; 0x00; 0x00;
+                           (* MOV (% rdx) (Memop Quadword (%% (rsp,304))) *)
   0x49; 0x0f; 0xaf; 0xd2;  (* IMUL (% rdx) (% r10) *)
-  0x4d; 0x0f; 0xaf; 0xc7;  (* IMUL (% r8) (% r15) *)
-  0x4d; 0x0f; 0xaf; 0xd3;  (* IMUL (% r10) (% r11) *)
-  0x4d; 0x01; 0xc2;        (* ADD (% r10) (% r8) *)
-  0x4c; 0x8d; 0x04; 0x10;  (* LEA (% r8) (%%% (rax,0,rdx)) *)
-  0x4c; 0x89; 0xc8;        (* MOV (% rax) (% r9) *)
-  0x49; 0x0f; 0xaf; 0xc4;  (* IMUL (% rax) (% r12) *)
+  0x48; 0x01; 0xd3;        (* ADD (% rbx) (% rdx) *)
+  0x48; 0x0f; 0xaf; 0xac; 0x24; 0x28; 0x01; 0x00; 0x00;
+                           (* IMUL (% rbp) (Memop Quadword (%% (rsp,296))) *)
+  0x4c; 0x0f; 0xaf; 0x94; 0x24; 0x38; 0x01; 0x00; 0x00;
+                           (* IMUL (% r10) (Memop Quadword (%% (rsp,312))) *)
+  0x4c; 0x01; 0xd5;        (* ADD (% rbp) (% r10) *)
+  0x48; 0x89; 0x8c; 0x24; 0x20; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,288))) (% rcx) *)
+  0x48; 0x89; 0x84; 0x24; 0x28; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,296))) (% rax) *)
+  0x48; 0x89; 0x9c; 0x24; 0x30; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,304))) (% rbx) *)
+  0x48; 0x89; 0xac; 0x24; 0x38; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,312))) (% rbp) *)
+  0x4d; 0x89; 0xe0;        (* MOV (% r8) (% r12) *)
+  0x49; 0x81; 0xe0; 0xff; 0xff; 0x01; 0x00;
+                           (* AND (% r8) (Imm32 (word 131071)) *)
+  0x49; 0xc1; 0xe0; 0x06;  (* SHL (% r8) (Imm8 (word 6)) *)
+  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0x04; 0x00; 0x00;
+                           (* MOV (% rax) (Imm64 (word 4398046511104)) *)
+  0x49; 0x01; 0xc0;        (* ADD (% r8) (% rax) *)
+  0x4d; 0x89; 0xe9;        (* MOV (% r9) (% r13) *)
+  0x49; 0x81; 0xe1; 0xff; 0xff; 0x01; 0x00;
+                           (* AND (% r9) (Imm32 (word 131071)) *)
+  0x49; 0xc1; 0xe1; 0x07;  (* SHL (% r9) (Imm8 (word 7)) *)
+  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x00; 0x40;
+                           (* MOV (% rax) (Imm64 (word 4611686018427387904)) *)
+  0x49; 0x01; 0xc1;        (* ADD (% r9) (% rax) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x48; 0xbb; 0x00; 0x00; 0x00; 0x00; 0x00; 0x08; 0x00; 0x00;
+                           (* MOV (% rbx) (Imm64 (word 8796093022208)) *)
+  0x4c; 0x01; 0xc3;        (* ADD (% rbx) (% r8) *)
+  0x48; 0xc1; 0xfb; 0x2c;  (* SAR (% rbx) (Imm8 (word 44)) *)
+  0x49; 0xb9; 0x00; 0x00; 0x00; 0x00; 0x00; 0x10; 0x00; 0x00;
+                           (* MOV (% r9) (Imm64 (word 17592186044416)) *)
+  0x4d; 0x01; 0xd1;        (* ADD (% r9) (% r10) *)
+  0x49; 0xc1; 0xf9; 0x2d;  (* SAR (% r9) (Imm8 (word 45)) *)
+  0xb8; 0x00; 0x00; 0x00; 0x01;
+                           (* MOV (% eax) (Imm32 (word 16777216)) *)
+  0x4c; 0x01; 0xc0;        (* ADD (% rax) (% r8) *)
+  0x48; 0xc1; 0xe0; 0x14;  (* SHL (% rax) (Imm8 (word 20)) *)
+  0x48; 0xc1; 0xf8; 0x2d;  (* SAR (% rax) (Imm8 (word 45)) *)
+  0xbd; 0x00; 0x00; 0x00; 0x02;
+                           (* MOV (% ebp) (Imm32 (word 33554432)) *)
+  0x4c; 0x01; 0xd5;        (* ADD (% rbp) (% r10) *)
+  0x48; 0xc1; 0xe5; 0x13;  (* SHL (% rbp) (Imm8 (word 19)) *)
+  0x48; 0xc1; 0xfd; 0x2d;  (* SAR (% rbp) (Imm8 (word 45)) *)
+  0x4c; 0x89; 0xe1;        (* MOV (% rcx) (% r12) *)
+  0x48; 0x0f; 0xaf; 0xc8;  (* IMUL (% rcx) (% rax) *)
   0x4c; 0x89; 0xea;        (* MOV (% rdx) (% r13) *)
-  0x49; 0x0f; 0xaf; 0xd6;  (* IMUL (% rdx) (% r14) *)
-  0x4d; 0x0f; 0xaf; 0xe7;  (* IMUL (% r12) (% r15) *)
-  0x4d; 0x0f; 0xaf; 0xf3;  (* IMUL (% r14) (% r11) *)
-  0x4d; 0x01; 0xe6;        (* ADD (% r14) (% r12) *)
-  0x4c; 0x8d; 0x24; 0x10;  (* LEA (% r12) (%%% (rax,0,rdx)) *)
+  0x48; 0x0f; 0xaf; 0xd3;  (* IMUL (% rdx) (% rbx) *)
+  0x48; 0x01; 0xd1;        (* ADD (% rcx) (% rdx) *)
+  0x4c; 0x0f; 0xaf; 0xe5;  (* IMUL (% r12) (% rbp) *)
+  0x4d; 0x0f; 0xaf; 0xe9;  (* IMUL (% r13) (% r9) *)
+  0x4d; 0x01; 0xe5;        (* ADD (% r13) (% r12) *)
+  0x49; 0xc1; 0xfd; 0x11;  (* SAR (% r13) (Imm8 (word 17)) *)
+  0x49; 0x89; 0xcc;        (* MOV (% r12) (% rcx) *)
+  0x49; 0xc1; 0xfc; 0x11;  (* SAR (% r12) (Imm8 (word 17)) *)
+  0x48; 0x8b; 0x8c; 0x24; 0x20; 0x01; 0x00; 0x00;
+                           (* MOV (% rcx) (Memop Quadword (%% (rsp,288))) *)
+  0x48; 0x0f; 0xaf; 0xc8;  (* IMUL (% rcx) (% rax) *)
+  0x48; 0x8b; 0x94; 0x24; 0x30; 0x01; 0x00; 0x00;
+                           (* MOV (% rdx) (Memop Quadword (%% (rsp,304))) *)
+  0x48; 0x0f; 0xaf; 0xd3;  (* IMUL (% rdx) (% rbx) *)
+  0x48; 0x01; 0xd1;        (* ADD (% rcx) (% rdx) *)
+  0x48; 0x0f; 0xaf; 0x84; 0x24; 0x28; 0x01; 0x00; 0x00;
+                           (* IMUL (% rax) (Memop Quadword (%% (rsp,296))) *)
+  0x48; 0x0f; 0xaf; 0x9c; 0x24; 0x38; 0x01; 0x00; 0x00;
+                           (* IMUL (% rbx) (Memop Quadword (%% (rsp,312))) *)
+  0x48; 0x01; 0xd8;        (* ADD (% rax) (% rbx) *)
+  0x48; 0x8b; 0x9c; 0x24; 0x20; 0x01; 0x00; 0x00;
+                           (* MOV (% rbx) (Memop Quadword (%% (rsp,288))) *)
+  0x48; 0x0f; 0xaf; 0xdd;  (* IMUL (% rbx) (% rbp) *)
+  0x48; 0x8b; 0x94; 0x24; 0x30; 0x01; 0x00; 0x00;
+                           (* MOV (% rdx) (Memop Quadword (%% (rsp,304))) *)
+  0x49; 0x0f; 0xaf; 0xd1;  (* IMUL (% rdx) (% r9) *)
+  0x48; 0x01; 0xd3;        (* ADD (% rbx) (% rdx) *)
+  0x48; 0x0f; 0xaf; 0xac; 0x24; 0x28; 0x01; 0x00; 0x00;
+                           (* IMUL (% rbp) (Memop Quadword (%% (rsp,296))) *)
+  0x4c; 0x0f; 0xaf; 0x8c; 0x24; 0x38; 0x01; 0x00; 0x00;
+                           (* IMUL (% r9) (Memop Quadword (%% (rsp,312))) *)
+  0x4c; 0x01; 0xcd;        (* ADD (% rbp) (% r9) *)
+  0x48; 0x89; 0x8c; 0x24; 0x20; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,288))) (% rcx) *)
+  0x48; 0x89; 0x84; 0x24; 0x28; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,296))) (% rax) *)
+  0x48; 0x89; 0x9c; 0x24; 0x30; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,304))) (% rbx) *)
+  0x48; 0x89; 0xac; 0x24; 0x38; 0x01; 0x00; 0x00;
+                           (* MOV (Memop Quadword (%% (rsp,312))) (% rbp) *)
+  0x4d; 0x89; 0xe0;        (* MOV (% r8) (% r12) *)
+  0x49; 0x81; 0xe0; 0xff; 0x00; 0x00; 0x00;
+                           (* AND (% r8) (Imm32 (word 255)) *)
+  0x49; 0xc1; 0xe0; 0x06;  (* SHL (% r8) (Imm8 (word 6)) *)
+  0xb8; 0x00; 0x00; 0x00; 0x01;
+                           (* MOV (% eax) (Imm32 (word 16777216)) *)
+  0x49; 0x01; 0xc0;        (* ADD (% r8) (% rax) *)
+  0x4d; 0x89; 0xea;        (* MOV (% r10) (% r13) *)
+  0x49; 0x81; 0xe2; 0xff; 0x00; 0x00; 0x00;
+                           (* AND (% r10) (Imm32 (word 255)) *)
+  0x49; 0xc1; 0xe2; 0x07;  (* SHL (% r10) (Imm8 (word 7)) *)
+  0x48; 0xb8; 0x00; 0x00; 0x00; 0x00; 0x08; 0x00; 0x00; 0x00;
+                           (* MOV (% rax) (Imm64 (word 34359738368)) *)
+  0x49; 0x01; 0xc2;        (* ADD (% r10) (% rax) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xd1;        (* MOV (% r9) (% r10) *)
+  0x49; 0x8d; 0x73; 0x01;  (* LEA (% rsi) (%% (r11,1)) *)
+  0xc4; 0xc2; 0xa8; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r10) *)
+  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
+  0x49; 0xd1; 0xf9;        (* SAR (% r9) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x49; 0x0f; 0x42; 0xf3;  (* CMOVB (% rsi) (% r11) *)
+  0x4d; 0x0f; 0x42; 0xc1;  (* CMOVB (% r8) (% r9) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xc9;        (* SUB (% r9) (% rcx) *)
+  0x48; 0x89; 0xf2;        (* MOV (% rdx) (% rsi) *)
+  0x48; 0xc1; 0xfa; 0x3f;  (* SAR (% rdx) (Imm8 (word 63)) *)
+  0x4d; 0x89; 0xca;        (* MOV (% r10) (% r9) *)
+  0x4c; 0x8d; 0x5e; 0x01;  (* LEA (% r11) (%% (rsi,1)) *)
+  0xc4; 0xc2; 0xb0; 0xf5; 0xc8;
+                           (* BZHI (% rcx) (% r8) (% r9) *)
+  0x48; 0xf7; 0xde;        (* NEG (% rsi) *)
+  0x49; 0xd1; 0xfa;        (* SAR (% r10) (Imm8 (word 1)) *)
+  0x48; 0x39; 0xca;        (* CMP (% rdx) (% rcx) *)
+  0x4c; 0x0f; 0x42; 0xde;  (* CMOVB (% r11) (% rsi) *)
+  0x4d; 0x0f; 0x42; 0xc2;  (* CMOVB (% r8) (% r10) *)
+  0x48; 0x31; 0xd1;        (* XOR (% rcx) (% rdx) *)
+  0x49; 0x29; 0xca;        (* SUB (% r10) (% rcx) *)
+  0xbb; 0x00; 0x00; 0x00; 0x02;
+                           (* MOV (% ebx) (Imm32 (word 33554432)) *)
+  0x4c; 0x01; 0xc3;        (* ADD (% rbx) (% r8) *)
+  0x48; 0xc1; 0xfb; 0x1a;  (* SAR (% rbx) (Imm8 (word 26)) *)
+  0x41; 0xb9; 0x00; 0x00; 0x00; 0x04;
+                           (* MOV (% r9d) (Imm32 (word 67108864)) *)
+  0x4d; 0x01; 0xd1;        (* ADD (% r9) (% r10) *)
+  0x49; 0xc1; 0xf9; 0x1b;  (* SAR (% r9) (Imm8 (word 27)) *)
+  0xb8; 0x00; 0x80; 0x00; 0x00;
+                           (* MOV (% eax) (Imm32 (word 32768)) *)
+  0x4c; 0x01; 0xc0;        (* ADD (% rax) (% r8) *)
+  0x48; 0xc1; 0xe0; 0x26;  (* SHL (% rax) (Imm8 (word 38)) *)
+  0x48; 0xc1; 0xf8; 0x36;  (* SAR (% rax) (Imm8 (word 54)) *)
+  0xbd; 0x00; 0x00; 0x01; 0x00;
+                           (* MOV (% ebp) (Imm32 (word 65536)) *)
+  0x4c; 0x01; 0xd5;        (* ADD (% rbp) (% r10) *)
+  0x48; 0xc1; 0xe5; 0x25;  (* SHL (% rbp) (Imm8 (word 37)) *)
+  0x48; 0xc1; 0xfd; 0x36;  (* SAR (% rbp) (Imm8 (word 54)) *)
+  0x48; 0x8b; 0x8c; 0x24; 0x20; 0x01; 0x00; 0x00;
+                           (* MOV (% rcx) (Memop Quadword (%% (rsp,288))) *)
+  0x48; 0x0f; 0xaf; 0xc8;  (* IMUL (% rcx) (% rax) *)
+  0x48; 0x8b; 0x94; 0x24; 0x30; 0x01; 0x00; 0x00;
+                           (* MOV (% rdx) (Memop Quadword (%% (rsp,304))) *)
+  0x48; 0x0f; 0xaf; 0xd3;  (* IMUL (% rdx) (% rbx) *)
+  0x48; 0x01; 0xd1;        (* ADD (% rcx) (% rdx) *)
+  0x48; 0x0f; 0xaf; 0x84; 0x24; 0x28; 0x01; 0x00; 0x00;
+                           (* IMUL (% rax) (Memop Quadword (%% (rsp,296))) *)
+  0x48; 0x0f; 0xaf; 0x9c; 0x24; 0x38; 0x01; 0x00; 0x00;
+                           (* IMUL (% rbx) (Memop Quadword (%% (rsp,312))) *)
+  0x48; 0x01; 0xd8;        (* ADD (% rax) (% rbx) *)
+  0x48; 0x8b; 0x9c; 0x24; 0x20; 0x01; 0x00; 0x00;
+                           (* MOV (% rbx) (Memop Quadword (%% (rsp,288))) *)
+  0x48; 0x0f; 0xaf; 0xdd;  (* IMUL (% rbx) (% rbp) *)
+  0x48; 0x8b; 0x94; 0x24; 0x30; 0x01; 0x00; 0x00;
+                           (* MOV (% rdx) (Memop Quadword (%% (rsp,304))) *)
+  0x49; 0x0f; 0xaf; 0xd1;  (* IMUL (% rdx) (% r9) *)
+  0x48; 0x01; 0xd3;        (* ADD (% rbx) (% rdx) *)
+  0x48; 0x0f; 0xaf; 0xac; 0x24; 0x28; 0x01; 0x00; 0x00;
+                           (* IMUL (% rbp) (Memop Quadword (%% (rsp,296))) *)
+  0x4c; 0x0f; 0xaf; 0x8c; 0x24; 0x38; 0x01; 0x00; 0x00;
+                           (* IMUL (% r9) (Memop Quadword (%% (rsp,312))) *)
+  0x4c; 0x01; 0xcd;        (* ADD (% rbp) (% r9) *)
+  0x4b; 0x8d; 0x74; 0x1b; 0x01;
+                           (* LEA (% rsi) (%%%% (r11,0,r11,&1)) *)
+  0x49; 0x89; 0xc8;        (* MOV (% r8) (% rcx) *)
+  0x49; 0x89; 0xc2;        (* MOV (% r10) (% rax) *)
+  0x49; 0x89; 0xdc;        (* MOV (% r12) (% rbx) *)
+  0x49; 0x89; 0xee;        (* MOV (% r14) (% rbp) *)
   0x48; 0x89; 0xb4; 0x24; 0x18; 0x01; 0x00; 0x00;
                            (* MOV (Memop Quadword (%% (rsp,280))) (% rsi) *)
   0x48; 0xff; 0x8c; 0x24; 0x10; 0x01; 0x00; 0x00;
                            (* DEC (Memop Quadword (%% (rsp,272))) *)
-  0x0f; 0x85; 0x19; 0xeb; 0xff; 0xff;
-                           (* JNE (Imm32 (word 4294961945)) *)
+  0x0f; 0x85; 0x95; 0xea; 0xff; 0xff;
+                           (* JNE (Imm32 (word 4294961813)) *)
   0x48; 0x8b; 0x04; 0x24;  (* MOV (% rax) (Memop Quadword (%% (rsp,0))) *)
   0x48; 0x8b; 0x4c; 0x24; 0x40;
                            (* MOV (% rcx) (Memop Quadword (%% (rsp,64))) *)
@@ -5348,111 +5834,99 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* ADOX (% r13) (% rbp) *)
   0x66; 0x4c; 0x0f; 0x38; 0xf6; 0xed;
                            (* ADCX (% r13) (% rbp) *)
-  0x4c; 0x89; 0xc0;        (* MOV (% rax) (% r8) *)
+  0x48; 0x8b; 0x5c; 0x24; 0x18;
+                           (* MOV (% rbx) (Memop Quadword (%% (rsp,24))) *)
+  0x48; 0x8b; 0x4c; 0x24; 0x20;
+                           (* MOV (% rcx) (Memop Quadword (%% (rsp,32))) *)
+  0x48; 0x8b; 0x54; 0x24; 0x28;
+                           (* MOV (% rdx) (Memop Quadword (%% (rsp,40))) *)
+  0x31; 0xed;              (* XOR (% ebp) (% ebp) *)
+  0xbe; 0x01; 0x00; 0x00; 0x00;
+                           (* MOV (% esi) (Imm32 (word 1)) *)
+  0x49; 0x89; 0xee;        (* MOV (% r14) (% rbp) *)
+  0x4c; 0x01; 0xdb;        (* ADD (% rbx) (% r11) *)
+  0x4c; 0x11; 0xe1;        (* ADC (% rcx) (% r12) *)
+  0x4c; 0x11; 0xea;        (* ADC (% rdx) (% r13) *)
+  0x4d; 0x11; 0xe0;        (* ADC (% r8) (% r12) *)
+  0x4d; 0x11; 0xe9;        (* ADC (% r9) (% r13) *)
+  0x49; 0x83; 0xd6; 0x00;  (* ADC (% r14) (Imm8 (word 0)) *)
+  0x4c; 0x89; 0xd8;        (* MOV (% rax) (% r11) *)
+  0x4c; 0x0f; 0xa4; 0xed; 0x20;
+                           (* SHLD (% rbp) (% r13) (Imm8 (word 32)) *)
+  0x4d; 0x0f; 0xa4; 0xe5; 0x20;
+                           (* SHLD (% r13) (% r12) (Imm8 (word 32)) *)
+  0x4d; 0x0f; 0xa4; 0xdc; 0x20;
+                           (* SHLD (% r12) (% r11) (Imm8 (word 32)) *)
   0x48; 0xc1; 0xe0; 0x20;  (* SHL (% rax) (Imm8 (word 32)) *)
-  0x4c; 0x89; 0xcb;        (* MOV (% rbx) (% r9) *)
-  0x4c; 0x0f; 0xa4; 0xc3; 0x20;
-                           (* SHLD (% rbx) (% r8) (Imm8 (word 32)) *)
-  0x4c; 0x89; 0xd1;        (* MOV (% rcx) (% r10) *)
-  0x4c; 0x0f; 0xa4; 0xc9; 0x20;
-                           (* SHLD (% rcx) (% r9) (Imm8 (word 32)) *)
-  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
-  0x4c; 0x0f; 0xa4; 0xd2; 0x20;
-                           (* SHLD (% rdx) (% r10) (Imm8 (word 32)) *)
-  0x4c; 0x89; 0xe5;        (* MOV (% rbp) (% r12) *)
-  0x4c; 0x0f; 0xa4; 0xdd; 0x20;
-                           (* SHLD (% rbp) (% r11) (Imm8 (word 32)) *)
-  0x4c; 0x89; 0xee;        (* MOV (% rsi) (% r13) *)
-  0x4c; 0x0f; 0xa4; 0xe6; 0x20;
-                           (* SHLD (% rsi) (% r12) (Imm8 (word 32)) *)
-  0x4d; 0x89; 0xee;        (* MOV (% r14) (% r13) *)
-  0x49; 0xc1; 0xee; 0x20;  (* SHR (% r14) (Imm8 (word 32)) *)
-  0x45; 0x31; 0xff;        (* XOR (% r15d) (% r15d) *)
-  0x49; 0x29; 0xc7;        (* SUB (% r15) (% rax) *)
-  0x48; 0x19; 0xd8;        (* SBB (% rax) (% rbx) *)
-  0x48; 0x19; 0xcb;        (* SBB (% rbx) (% rcx) *)
-  0x48; 0x19; 0xd1;        (* SBB (% rcx) (% rdx) *)
-  0x48; 0x19; 0xea;        (* SBB (% rdx) (% rbp) *)
-  0x48; 0x19; 0xf5;        (* SBB (% rbp) (% rsi) *)
-  0x4c; 0x19; 0xf6;        (* SBB (% rsi) (% r14) *)
-  0x49; 0x83; 0xde; 0x00;  (* SBB (% r14) (Imm8 (word 0)) *)
-  0x4c; 0x03; 0x3c; 0x24;  (* ADD (% r15) (Memop Quadword (%% (rsp,0))) *)
-  0x48; 0x13; 0x44; 0x24; 0x08;
-                           (* ADC (% rax) (Memop Quadword (%% (rsp,8))) *)
-  0x48; 0x13; 0x5c; 0x24; 0x10;
-                           (* ADC (% rbx) (Memop Quadword (%% (rsp,16))) *)
-  0x48; 0x13; 0x4c; 0x24; 0x18;
-                           (* ADC (% rcx) (Memop Quadword (%% (rsp,24))) *)
-  0x48; 0x13; 0x54; 0x24; 0x20;
-                           (* ADC (% rdx) (Memop Quadword (%% (rsp,32))) *)
-  0x48; 0x13; 0x6c; 0x24; 0x28;
-                           (* ADC (% rbp) (Memop Quadword (%% (rsp,40))) *)
-  0x48; 0x83; 0xd6; 0x01;  (* ADC (% rsi) (Imm8 (word 1)) *)
-  0x49; 0x83; 0xd6; 0x00;  (* ADC (% r14) (Imm8 (word 0)) *)
-  0x4d; 0x01; 0xc7;        (* ADD (% r15) (% r8) *)
-  0x4c; 0x11; 0xc8;        (* ADC (% rax) (% r9) *)
-  0x4c; 0x11; 0xd3;        (* ADC (% rbx) (% r10) *)
-  0x4c; 0x11; 0xd9;        (* ADC (% rcx) (% r11) *)
-  0x4c; 0x11; 0xe2;        (* ADC (% rdx) (% r12) *)
-  0x4c; 0x11; 0xed;        (* ADC (% rbp) (% r13) *)
-  0x48; 0x83; 0xd6; 0x00;  (* ADC (% rsi) (Imm8 (word 0)) *)
-  0x49; 0x83; 0xd6; 0x00;  (* ADC (% r14) (Imm8 (word 0)) *)
-  0x4c; 0x01; 0xc3;        (* ADD (% rbx) (% r8) *)
-  0x4c; 0x11; 0xc9;        (* ADC (% rcx) (% r9) *)
-  0x4c; 0x11; 0xd2;        (* ADC (% rdx) (% r10) *)
-  0x4c; 0x11; 0xdd;        (* ADC (% rbp) (% r11) *)
-  0x4c; 0x11; 0xe6;        (* ADC (% rsi) (% r12) *)
-  0x4d; 0x11; 0xee;        (* ADC (% r14) (% r13) *)
-  0x41; 0xb8; 0x00; 0x00; 0x00; 0x00;
-                           (* MOV (% r8d) (Imm32 (word 0)) *)
-  0x4d; 0x11; 0xc0;        (* ADC (% r8) (% r8) *)
-  0x49; 0x89; 0xf1;        (* MOV (% r9) (% rsi) *)
-  0x49; 0xc1; 0xe1; 0x20;  (* SHL (% r9) (Imm8 (word 32)) *)
-  0x4d; 0x89; 0xf2;        (* MOV (% r10) (% r14) *)
-  0x49; 0x0f; 0xa4; 0xf2; 0x20;
-                           (* SHLD (% r10) (% rsi) (Imm8 (word 32)) *)
-  0x4d; 0x89; 0xc3;        (* MOV (% r11) (% r8) *)
-  0x4d; 0x0f; 0xa4; 0xf3; 0x20;
-                           (* SHLD (% r11) (% r14) (Imm8 (word 32)) *)
-  0x45; 0x31; 0xe4;        (* XOR (% r12d) (% r12d) *)
-  0x4d; 0x29; 0xcc;        (* SUB (% r12) (% r9) *)
-  0x4d; 0x19; 0xd1;        (* SBB (% r9) (% r10) *)
-  0x4d; 0x19; 0xda;        (* SBB (% r10) (% r11) *)
-  0x49; 0x83; 0xdb; 0x00;  (* SBB (% r11) (Imm8 (word 0)) *)
-  0x49; 0x01; 0xf4;        (* ADD (% r12) (% rsi) *)
-  0x4d; 0x11; 0xf1;        (* ADC (% r9) (% r14) *)
-  0x4d; 0x11; 0xc2;        (* ADC (% r10) (% r8) *)
-  0x49; 0x83; 0xd3; 0x00;  (* ADC (% r11) (Imm8 (word 0)) *)
-  0x49; 0x01; 0xf2;        (* ADD (% r10) (% rsi) *)
-  0x4d; 0x11; 0xf3;        (* ADC (% r11) (% r14) *)
-  0x49; 0x83; 0xd0; 0x00;  (* ADC (% r8) (Imm8 (word 0)) *)
-  0x4d; 0x01; 0xe7;        (* ADD (% r15) (% r12) *)
-  0x4c; 0x11; 0xc8;        (* ADC (% rax) (% r9) *)
-  0x4c; 0x11; 0xd3;        (* ADC (% rbx) (% r10) *)
-  0x4c; 0x11; 0xd9;        (* ADC (% rcx) (% r11) *)
-  0x4c; 0x11; 0xc2;        (* ADC (% rdx) (% r8) *)
-  0x48; 0x83; 0xd5; 0x00;  (* ADC (% rbp) (Imm8 (word 0)) *)
-  0x41; 0xbd; 0x00; 0x00; 0x00; 0x00;
-                           (* MOV (% r13d) (Imm32 (word 0)) *)
-  0x49; 0x83; 0xd5; 0xff;  (* ADC (% r13) (Imm8 (word 255)) *)
-  0x49; 0xb9; 0x01; 0x00; 0x00; 0x00; 0xff; 0xff; 0xff; 0xff;
-                           (* MOV (% r9) (Imm64 (word 18446744069414584321)) *)
-  0x4d; 0x21; 0xe9;        (* AND (% r9) (% r13) *)
-  0x45; 0x89; 0xea;        (* MOV (% r10d) (% r13d) *)
-  0x4d; 0x89; 0xeb;        (* MOV (% r11) (% r13) *)
-  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
-  0x4d; 0x29; 0xcf;        (* SUB (% r15) (% r9) *)
-  0x4c; 0x19; 0xd0;        (* SBB (% rax) (% r10) *)
-  0x4c; 0x19; 0xdb;        (* SBB (% rbx) (% r11) *)
-  0x48; 0x83; 0xd9; 0x00;  (* SBB (% rcx) (Imm8 (word 0)) *)
-  0x48; 0x83; 0xda; 0x00;  (* SBB (% rdx) (Imm8 (word 0)) *)
+  0x48; 0x29; 0xc3;        (* SUB (% rbx) (% rax) *)
+  0x4c; 0x19; 0xe0;        (* SBB (% rax) (% r12) *)
+  0x4d; 0x19; 0xec;        (* SBB (% r12) (% r13) *)
+  0x49; 0x19; 0xed;        (* SBB (% r13) (% rbp) *)
   0x48; 0x83; 0xdd; 0x00;  (* SBB (% rbp) (Imm8 (word 0)) *)
-  0x4c; 0x89; 0x3f;        (* MOV (Memop Quadword (%% (rdi,0))) (% r15) *)
-  0x48; 0x89; 0x47; 0x08;  (* MOV (Memop Quadword (%% (rdi,8))) (% rax) *)
-  0x48; 0x89; 0x5f; 0x10;  (* MOV (Memop Quadword (%% (rdi,16))) (% rbx) *)
-  0x48; 0x89; 0x4f; 0x18;  (* MOV (Memop Quadword (%% (rdi,24))) (% rcx) *)
-  0x48; 0x89; 0x57; 0x20;  (* MOV (Memop Quadword (%% (rdi,32))) (% rdx) *)
-  0x48; 0x89; 0x6f; 0x28;  (* MOV (Memop Quadword (%% (rdi,40))) (% rbp) *)
+  0x4d; 0x01; 0xdc;        (* ADD (% r12) (% r11) *)
+  0x49; 0x11; 0xf5;        (* ADC (% r13) (% rsi) *)
+  0x48; 0x83; 0xd5; 0x00;  (* ADC (% rbp) (Imm8 (word 0)) *)
+  0x48; 0x01; 0xc1;        (* ADD (% rcx) (% rax) *)
+  0x4c; 0x11; 0xe2;        (* ADC (% rdx) (% r12) *)
+  0x4d; 0x11; 0xe8;        (* ADC (% r8) (% r13) *)
+  0x49; 0x11; 0xe9;        (* ADC (% r9) (% rbp) *)
+  0x4d; 0x11; 0xf2;        (* ADC (% r10) (% r14) *)
+  0xbd; 0x00; 0x00; 0x00; 0x00;
+                           (* MOV (% ebp) (Imm32 (word 0)) *)
+  0x48; 0x83; 0xd5; 0x00;  (* ADC (% rbp) (Imm8 (word 0)) *)
+  0x48; 0x89; 0xee;        (* MOV (% rsi) (% rbp) *)
+  0x4c; 0x8b; 0x1c; 0x24;  (* MOV (% r11) (Memop Quadword (%% (rsp,0))) *)
+  0x4c; 0x8b; 0x64; 0x24; 0x08;
+                           (* MOV (% r12) (Memop Quadword (%% (rsp,8))) *)
+  0x4c; 0x8b; 0x6c; 0x24; 0x10;
+                           (* MOV (% r13) (Memop Quadword (%% (rsp,16))) *)
+  0x49; 0x89; 0xee;        (* MOV (% r14) (% rbp) *)
+  0x4d; 0x01; 0xc3;        (* ADD (% r11) (% r8) *)
+  0x4d; 0x11; 0xcc;        (* ADC (% r12) (% r9) *)
+  0x4d; 0x11; 0xd5;        (* ADC (% r13) (% r10) *)
+  0x4c; 0x11; 0xcb;        (* ADC (% rbx) (% r9) *)
+  0x4c; 0x11; 0xd1;        (* ADC (% rcx) (% r10) *)
+  0x49; 0x83; 0xd6; 0x00;  (* ADC (% r14) (Imm8 (word 0)) *)
+  0x4c; 0x89; 0xc0;        (* MOV (% rax) (% r8) *)
+  0x4c; 0x0f; 0xa4; 0xd5; 0x20;
+                           (* SHLD (% rbp) (% r10) (Imm8 (word 32)) *)
+  0x4d; 0x0f; 0xa4; 0xca; 0x20;
+                           (* SHLD (% r10) (% r9) (Imm8 (word 32)) *)
+  0x4d; 0x0f; 0xa4; 0xc1; 0x20;
+                           (* SHLD (% r9) (% r8) (Imm8 (word 32)) *)
+  0x48; 0xc1; 0xe0; 0x20;  (* SHL (% rax) (Imm8 (word 32)) *)
+  0x49; 0x29; 0xc3;        (* SUB (% r11) (% rax) *)
+  0x4c; 0x19; 0xc8;        (* SBB (% rax) (% r9) *)
+  0x4d; 0x19; 0xd1;        (* SBB (% r9) (% r10) *)
+  0x49; 0x19; 0xea;        (* SBB (% r10) (% rbp) *)
+  0x48; 0x83; 0xdd; 0x00;  (* SBB (% rbp) (Imm8 (word 0)) *)
+  0x4d; 0x01; 0xc1;        (* ADD (% r9) (% r8) *)
+  0x49; 0x11; 0xf2;        (* ADC (% r10) (% rsi) *)
+  0x48; 0x83; 0xd5; 0x00;  (* ADC (% rbp) (Imm8 (word 0)) *)
+  0x49; 0x01; 0xc4;        (* ADD (% r12) (% rax) *)
+  0x4d; 0x11; 0xcd;        (* ADC (% r13) (% r9) *)
+  0x4c; 0x11; 0xd3;        (* ADC (% rbx) (% r10) *)
+  0x48; 0x11; 0xe9;        (* ADC (% rcx) (% rbp) *)
+  0x4c; 0x11; 0xf2;        (* ADC (% rdx) (% r14) *)
+  0x48; 0xc7; 0xc0; 0xff; 0xff; 0xff; 0xff;
+                           (* MOV (% rax) (Imm32 (word 4294967295)) *)
+  0x48; 0x83; 0xd0; 0x00;  (* ADC (% rax) (Imm8 (word 0)) *)
+  0x41; 0x89; 0xc0;        (* MOV (% r8d) (% eax) *)
+  0x49; 0x89; 0xc1;        (* MOV (% r9) (% rax) *)
+  0x4d; 0x31; 0xc1;        (* XOR (% r9) (% r8) *)
+  0x4c; 0x8d; 0x14; 0x00;  (* LEA (% r10) (%%% (rax,0,rax)) *)
+  0x4d; 0x01; 0xc3;        (* ADD (% r11) (% r8) *)
+  0x4d; 0x11; 0xcc;        (* ADC (% r12) (% r9) *)
+  0x4d; 0x11; 0xd5;        (* ADC (% r13) (% r10) *)
+  0x48; 0x11; 0xc3;        (* ADC (% rbx) (% rax) *)
+  0x48; 0x11; 0xc1;        (* ADC (% rcx) (% rax) *)
+  0x48; 0x11; 0xc2;        (* ADC (% rdx) (% rax) *)
+  0x4c; 0x89; 0x1f;        (* MOV (Memop Quadword (%% (rdi,0))) (% r11) *)
+  0x4c; 0x89; 0x67; 0x08;  (* MOV (Memop Quadword (%% (rdi,8))) (% r12) *)
+  0x4c; 0x89; 0x6f; 0x10;  (* MOV (Memop Quadword (%% (rdi,16))) (% r13) *)
+  0x48; 0x89; 0x5f; 0x18;  (* MOV (Memop Quadword (%% (rdi,24))) (% rbx) *)
+  0x48; 0x89; 0x4f; 0x20;  (* MOV (Memop Quadword (%% (rdi,32))) (% rcx) *)
+  0x48; 0x89; 0x57; 0x28;  (* MOV (Memop Quadword (%% (rdi,40))) (% rdx) *)
   0x48; 0x83; 0xc4; 0x30;  (* ADD (% rsp) (Imm8 (word 48)) *)
   0x41; 0x5f;              (* POP (% r15) *)
   0x41; 0x5e;              (* POP (% r14) *)
@@ -5638,111 +6112,99 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
                            (* ADCX (% r13) (% rax) *)
   0xf3; 0x4c; 0x0f; 0x38; 0xf6; 0xe8;
                            (* ADOX (% r13) (% rax) *)
-  0x4c; 0x89; 0xc0;        (* MOV (% rax) (% r8) *)
+  0x48; 0x8b; 0x5c; 0x24; 0x18;
+                           (* MOV (% rbx) (Memop Quadword (%% (rsp,24))) *)
+  0x48; 0x8b; 0x4c; 0x24; 0x20;
+                           (* MOV (% rcx) (Memop Quadword (%% (rsp,32))) *)
+  0x48; 0x8b; 0x54; 0x24; 0x28;
+                           (* MOV (% rdx) (Memop Quadword (%% (rsp,40))) *)
+  0x31; 0xed;              (* XOR (% ebp) (% ebp) *)
+  0xbe; 0x01; 0x00; 0x00; 0x00;
+                           (* MOV (% esi) (Imm32 (word 1)) *)
+  0x49; 0x89; 0xee;        (* MOV (% r14) (% rbp) *)
+  0x4c; 0x01; 0xdb;        (* ADD (% rbx) (% r11) *)
+  0x4c; 0x11; 0xe1;        (* ADC (% rcx) (% r12) *)
+  0x4c; 0x11; 0xea;        (* ADC (% rdx) (% r13) *)
+  0x4d; 0x11; 0xe0;        (* ADC (% r8) (% r12) *)
+  0x4d; 0x11; 0xe9;        (* ADC (% r9) (% r13) *)
+  0x49; 0x83; 0xd6; 0x00;  (* ADC (% r14) (Imm8 (word 0)) *)
+  0x4c; 0x89; 0xd8;        (* MOV (% rax) (% r11) *)
+  0x4c; 0x0f; 0xa4; 0xed; 0x20;
+                           (* SHLD (% rbp) (% r13) (Imm8 (word 32)) *)
+  0x4d; 0x0f; 0xa4; 0xe5; 0x20;
+                           (* SHLD (% r13) (% r12) (Imm8 (word 32)) *)
+  0x4d; 0x0f; 0xa4; 0xdc; 0x20;
+                           (* SHLD (% r12) (% r11) (Imm8 (word 32)) *)
   0x48; 0xc1; 0xe0; 0x20;  (* SHL (% rax) (Imm8 (word 32)) *)
-  0x4c; 0x89; 0xcb;        (* MOV (% rbx) (% r9) *)
-  0x4c; 0x0f; 0xa4; 0xc3; 0x20;
-                           (* SHLD (% rbx) (% r8) (Imm8 (word 32)) *)
-  0x4c; 0x89; 0xd1;        (* MOV (% rcx) (% r10) *)
-  0x4c; 0x0f; 0xa4; 0xc9; 0x20;
-                           (* SHLD (% rcx) (% r9) (Imm8 (word 32)) *)
-  0x4c; 0x89; 0xda;        (* MOV (% rdx) (% r11) *)
-  0x4c; 0x0f; 0xa4; 0xd2; 0x20;
-                           (* SHLD (% rdx) (% r10) (Imm8 (word 32)) *)
-  0x4c; 0x89; 0xe5;        (* MOV (% rbp) (% r12) *)
-  0x4c; 0x0f; 0xa4; 0xdd; 0x20;
-                           (* SHLD (% rbp) (% r11) (Imm8 (word 32)) *)
-  0x4c; 0x89; 0xee;        (* MOV (% rsi) (% r13) *)
-  0x4c; 0x0f; 0xa4; 0xe6; 0x20;
-                           (* SHLD (% rsi) (% r12) (Imm8 (word 32)) *)
-  0x4d; 0x89; 0xee;        (* MOV (% r14) (% r13) *)
-  0x49; 0xc1; 0xee; 0x20;  (* SHR (% r14) (Imm8 (word 32)) *)
-  0x45; 0x31; 0xff;        (* XOR (% r15d) (% r15d) *)
-  0x49; 0x29; 0xc7;        (* SUB (% r15) (% rax) *)
-  0x48; 0x19; 0xd8;        (* SBB (% rax) (% rbx) *)
-  0x48; 0x19; 0xcb;        (* SBB (% rbx) (% rcx) *)
-  0x48; 0x19; 0xd1;        (* SBB (% rcx) (% rdx) *)
-  0x48; 0x19; 0xea;        (* SBB (% rdx) (% rbp) *)
-  0x48; 0x19; 0xf5;        (* SBB (% rbp) (% rsi) *)
-  0x4c; 0x19; 0xf6;        (* SBB (% rsi) (% r14) *)
-  0x49; 0x83; 0xde; 0x00;  (* SBB (% r14) (Imm8 (word 0)) *)
-  0x4c; 0x03; 0x3c; 0x24;  (* ADD (% r15) (Memop Quadword (%% (rsp,0))) *)
-  0x48; 0x13; 0x44; 0x24; 0x08;
-                           (* ADC (% rax) (Memop Quadword (%% (rsp,8))) *)
-  0x48; 0x13; 0x5c; 0x24; 0x10;
-                           (* ADC (% rbx) (Memop Quadword (%% (rsp,16))) *)
-  0x48; 0x13; 0x4c; 0x24; 0x18;
-                           (* ADC (% rcx) (Memop Quadword (%% (rsp,24))) *)
-  0x48; 0x13; 0x54; 0x24; 0x20;
-                           (* ADC (% rdx) (Memop Quadword (%% (rsp,32))) *)
-  0x48; 0x13; 0x6c; 0x24; 0x28;
-                           (* ADC (% rbp) (Memop Quadword (%% (rsp,40))) *)
-  0x48; 0x83; 0xd6; 0x01;  (* ADC (% rsi) (Imm8 (word 1)) *)
-  0x49; 0x83; 0xd6; 0x00;  (* ADC (% r14) (Imm8 (word 0)) *)
-  0x4d; 0x01; 0xc7;        (* ADD (% r15) (% r8) *)
-  0x4c; 0x11; 0xc8;        (* ADC (% rax) (% r9) *)
-  0x4c; 0x11; 0xd3;        (* ADC (% rbx) (% r10) *)
-  0x4c; 0x11; 0xd9;        (* ADC (% rcx) (% r11) *)
-  0x4c; 0x11; 0xe2;        (* ADC (% rdx) (% r12) *)
-  0x4c; 0x11; 0xed;        (* ADC (% rbp) (% r13) *)
-  0x48; 0x83; 0xd6; 0x00;  (* ADC (% rsi) (Imm8 (word 0)) *)
-  0x49; 0x83; 0xd6; 0x00;  (* ADC (% r14) (Imm8 (word 0)) *)
-  0x4c; 0x01; 0xc3;        (* ADD (% rbx) (% r8) *)
-  0x4c; 0x11; 0xc9;        (* ADC (% rcx) (% r9) *)
-  0x4c; 0x11; 0xd2;        (* ADC (% rdx) (% r10) *)
-  0x4c; 0x11; 0xdd;        (* ADC (% rbp) (% r11) *)
-  0x4c; 0x11; 0xe6;        (* ADC (% rsi) (% r12) *)
-  0x4d; 0x11; 0xee;        (* ADC (% r14) (% r13) *)
-  0x41; 0xb8; 0x00; 0x00; 0x00; 0x00;
-                           (* MOV (% r8d) (Imm32 (word 0)) *)
-  0x4d; 0x11; 0xc0;        (* ADC (% r8) (% r8) *)
-  0x49; 0x89; 0xf1;        (* MOV (% r9) (% rsi) *)
-  0x49; 0xc1; 0xe1; 0x20;  (* SHL (% r9) (Imm8 (word 32)) *)
-  0x4d; 0x89; 0xf2;        (* MOV (% r10) (% r14) *)
-  0x49; 0x0f; 0xa4; 0xf2; 0x20;
-                           (* SHLD (% r10) (% rsi) (Imm8 (word 32)) *)
-  0x4d; 0x89; 0xc3;        (* MOV (% r11) (% r8) *)
-  0x4d; 0x0f; 0xa4; 0xf3; 0x20;
-                           (* SHLD (% r11) (% r14) (Imm8 (word 32)) *)
-  0x45; 0x31; 0xe4;        (* XOR (% r12d) (% r12d) *)
-  0x4d; 0x29; 0xcc;        (* SUB (% r12) (% r9) *)
-  0x4d; 0x19; 0xd1;        (* SBB (% r9) (% r10) *)
-  0x4d; 0x19; 0xda;        (* SBB (% r10) (% r11) *)
-  0x49; 0x83; 0xdb; 0x00;  (* SBB (% r11) (Imm8 (word 0)) *)
-  0x49; 0x01; 0xf4;        (* ADD (% r12) (% rsi) *)
-  0x4d; 0x11; 0xf1;        (* ADC (% r9) (% r14) *)
-  0x4d; 0x11; 0xc2;        (* ADC (% r10) (% r8) *)
-  0x49; 0x83; 0xd3; 0x00;  (* ADC (% r11) (Imm8 (word 0)) *)
-  0x49; 0x01; 0xf2;        (* ADD (% r10) (% rsi) *)
-  0x4d; 0x11; 0xf3;        (* ADC (% r11) (% r14) *)
-  0x49; 0x83; 0xd0; 0x00;  (* ADC (% r8) (Imm8 (word 0)) *)
-  0x4d; 0x01; 0xe7;        (* ADD (% r15) (% r12) *)
-  0x4c; 0x11; 0xc8;        (* ADC (% rax) (% r9) *)
-  0x4c; 0x11; 0xd3;        (* ADC (% rbx) (% r10) *)
-  0x4c; 0x11; 0xd9;        (* ADC (% rcx) (% r11) *)
-  0x4c; 0x11; 0xc2;        (* ADC (% rdx) (% r8) *)
-  0x48; 0x83; 0xd5; 0x00;  (* ADC (% rbp) (Imm8 (word 0)) *)
-  0x41; 0xbd; 0x00; 0x00; 0x00; 0x00;
-                           (* MOV (% r13d) (Imm32 (word 0)) *)
-  0x49; 0x83; 0xd5; 0xff;  (* ADC (% r13) (Imm8 (word 255)) *)
-  0x49; 0xb9; 0x01; 0x00; 0x00; 0x00; 0xff; 0xff; 0xff; 0xff;
-                           (* MOV (% r9) (Imm64 (word 18446744069414584321)) *)
-  0x4d; 0x21; 0xe9;        (* AND (% r9) (% r13) *)
-  0x45; 0x89; 0xea;        (* MOV (% r10d) (% r13d) *)
-  0x4d; 0x89; 0xeb;        (* MOV (% r11) (% r13) *)
-  0x49; 0xf7; 0xdb;        (* NEG (% r11) *)
-  0x4d; 0x29; 0xcf;        (* SUB (% r15) (% r9) *)
-  0x4c; 0x19; 0xd0;        (* SBB (% rax) (% r10) *)
-  0x4c; 0x19; 0xdb;        (* SBB (% rbx) (% r11) *)
-  0x48; 0x83; 0xd9; 0x00;  (* SBB (% rcx) (Imm8 (word 0)) *)
-  0x48; 0x83; 0xda; 0x00;  (* SBB (% rdx) (Imm8 (word 0)) *)
+  0x48; 0x29; 0xc3;        (* SUB (% rbx) (% rax) *)
+  0x4c; 0x19; 0xe0;        (* SBB (% rax) (% r12) *)
+  0x4d; 0x19; 0xec;        (* SBB (% r12) (% r13) *)
+  0x49; 0x19; 0xed;        (* SBB (% r13) (% rbp) *)
   0x48; 0x83; 0xdd; 0x00;  (* SBB (% rbp) (Imm8 (word 0)) *)
-  0x4c; 0x89; 0x3f;        (* MOV (Memop Quadword (%% (rdi,0))) (% r15) *)
-  0x48; 0x89; 0x47; 0x08;  (* MOV (Memop Quadword (%% (rdi,8))) (% rax) *)
-  0x48; 0x89; 0x5f; 0x10;  (* MOV (Memop Quadword (%% (rdi,16))) (% rbx) *)
-  0x48; 0x89; 0x4f; 0x18;  (* MOV (Memop Quadword (%% (rdi,24))) (% rcx) *)
-  0x48; 0x89; 0x57; 0x20;  (* MOV (Memop Quadword (%% (rdi,32))) (% rdx) *)
-  0x48; 0x89; 0x6f; 0x28;  (* MOV (Memop Quadword (%% (rdi,40))) (% rbp) *)
+  0x4d; 0x01; 0xdc;        (* ADD (% r12) (% r11) *)
+  0x49; 0x11; 0xf5;        (* ADC (% r13) (% rsi) *)
+  0x48; 0x83; 0xd5; 0x00;  (* ADC (% rbp) (Imm8 (word 0)) *)
+  0x48; 0x01; 0xc1;        (* ADD (% rcx) (% rax) *)
+  0x4c; 0x11; 0xe2;        (* ADC (% rdx) (% r12) *)
+  0x4d; 0x11; 0xe8;        (* ADC (% r8) (% r13) *)
+  0x49; 0x11; 0xe9;        (* ADC (% r9) (% rbp) *)
+  0x4d; 0x11; 0xf2;        (* ADC (% r10) (% r14) *)
+  0xbd; 0x00; 0x00; 0x00; 0x00;
+                           (* MOV (% ebp) (Imm32 (word 0)) *)
+  0x48; 0x83; 0xd5; 0x00;  (* ADC (% rbp) (Imm8 (word 0)) *)
+  0x48; 0x89; 0xee;        (* MOV (% rsi) (% rbp) *)
+  0x4c; 0x8b; 0x1c; 0x24;  (* MOV (% r11) (Memop Quadword (%% (rsp,0))) *)
+  0x4c; 0x8b; 0x64; 0x24; 0x08;
+                           (* MOV (% r12) (Memop Quadword (%% (rsp,8))) *)
+  0x4c; 0x8b; 0x6c; 0x24; 0x10;
+                           (* MOV (% r13) (Memop Quadword (%% (rsp,16))) *)
+  0x49; 0x89; 0xee;        (* MOV (% r14) (% rbp) *)
+  0x4d; 0x01; 0xc3;        (* ADD (% r11) (% r8) *)
+  0x4d; 0x11; 0xcc;        (* ADC (% r12) (% r9) *)
+  0x4d; 0x11; 0xd5;        (* ADC (% r13) (% r10) *)
+  0x4c; 0x11; 0xcb;        (* ADC (% rbx) (% r9) *)
+  0x4c; 0x11; 0xd1;        (* ADC (% rcx) (% r10) *)
+  0x49; 0x83; 0xd6; 0x00;  (* ADC (% r14) (Imm8 (word 0)) *)
+  0x4c; 0x89; 0xc0;        (* MOV (% rax) (% r8) *)
+  0x4c; 0x0f; 0xa4; 0xd5; 0x20;
+                           (* SHLD (% rbp) (% r10) (Imm8 (word 32)) *)
+  0x4d; 0x0f; 0xa4; 0xca; 0x20;
+                           (* SHLD (% r10) (% r9) (Imm8 (word 32)) *)
+  0x4d; 0x0f; 0xa4; 0xc1; 0x20;
+                           (* SHLD (% r9) (% r8) (Imm8 (word 32)) *)
+  0x48; 0xc1; 0xe0; 0x20;  (* SHL (% rax) (Imm8 (word 32)) *)
+  0x49; 0x29; 0xc3;        (* SUB (% r11) (% rax) *)
+  0x4c; 0x19; 0xc8;        (* SBB (% rax) (% r9) *)
+  0x4d; 0x19; 0xd1;        (* SBB (% r9) (% r10) *)
+  0x49; 0x19; 0xea;        (* SBB (% r10) (% rbp) *)
+  0x48; 0x83; 0xdd; 0x00;  (* SBB (% rbp) (Imm8 (word 0)) *)
+  0x4d; 0x01; 0xc1;        (* ADD (% r9) (% r8) *)
+  0x49; 0x11; 0xf2;        (* ADC (% r10) (% rsi) *)
+  0x48; 0x83; 0xd5; 0x00;  (* ADC (% rbp) (Imm8 (word 0)) *)
+  0x49; 0x01; 0xc4;        (* ADD (% r12) (% rax) *)
+  0x4d; 0x11; 0xcd;        (* ADC (% r13) (% r9) *)
+  0x4c; 0x11; 0xd3;        (* ADC (% rbx) (% r10) *)
+  0x48; 0x11; 0xe9;        (* ADC (% rcx) (% rbp) *)
+  0x4c; 0x11; 0xf2;        (* ADC (% rdx) (% r14) *)
+  0x48; 0xc7; 0xc0; 0xff; 0xff; 0xff; 0xff;
+                           (* MOV (% rax) (Imm32 (word 4294967295)) *)
+  0x48; 0x83; 0xd0; 0x00;  (* ADC (% rax) (Imm8 (word 0)) *)
+  0x41; 0x89; 0xc0;        (* MOV (% r8d) (% eax) *)
+  0x49; 0x89; 0xc1;        (* MOV (% r9) (% rax) *)
+  0x4d; 0x31; 0xc1;        (* XOR (% r9) (% r8) *)
+  0x4c; 0x8d; 0x14; 0x00;  (* LEA (% r10) (%%% (rax,0,rax)) *)
+  0x4d; 0x01; 0xc3;        (* ADD (% r11) (% r8) *)
+  0x4d; 0x11; 0xcc;        (* ADC (% r12) (% r9) *)
+  0x4d; 0x11; 0xd5;        (* ADC (% r13) (% r10) *)
+  0x48; 0x11; 0xc3;        (* ADC (% rbx) (% rax) *)
+  0x48; 0x11; 0xc1;        (* ADC (% rcx) (% rax) *)
+  0x48; 0x11; 0xc2;        (* ADC (% rdx) (% rax) *)
+  0x4c; 0x89; 0x1f;        (* MOV (Memop Quadword (%% (rdi,0))) (% r11) *)
+  0x4c; 0x89; 0x67; 0x08;  (* MOV (Memop Quadword (%% (rdi,8))) (% r12) *)
+  0x4c; 0x89; 0x6f; 0x10;  (* MOV (Memop Quadword (%% (rdi,16))) (% r13) *)
+  0x48; 0x89; 0x5f; 0x18;  (* MOV (Memop Quadword (%% (rdi,24))) (% rbx) *)
+  0x48; 0x89; 0x4f; 0x20;  (* MOV (Memop Quadword (%% (rdi,32))) (% rcx) *)
+  0x48; 0x89; 0x57; 0x28;  (* MOV (Memop Quadword (%% (rdi,40))) (% rdx) *)
   0x48; 0x83; 0xc4; 0x30;  (* ADD (% rsp) (Imm8 (word 48)) *)
   0x41; 0x5f;              (* POP (% r15) *)
   0x41; 0x5e;              (* POP (% r14) *)
@@ -5752,6 +6214,41 @@ let p384_jscalarmuldouble_VARIABLE_TIME_body :
   0x5b;                    (* POP (% rbx) *)
   0xc3                     (* RET *)
 ]];;
+
+(* generated by gen/offsets.py: offsets in the trimmed code *)
+let dmul_off_top = 426;;
+let dmul_off_found = 459;;
+let dmul_off_startg = 514;;
+let dmul_off_loop = 606;;
+let dmul_off_some = 657;;
+let dmul_off_gdigit = 826;;
+let dmul_off_done = 1020;;
+let dmul_off_fallback = 1067;;
+let dmul_off_recode16 = 1108;;
+let dmul_off_recode16_loop = 1148;;
+let dmul_off_jsm = 1280;;
+let dmul_off_fb = 23168;;
+let dmul_textsize = 42268;;
+
+(* ------------------------------------------------------------------------- *)
+(* The code: the main code and the local routine recode16 (listed in         *)
+(* p384_jscalarmuldouble_VARIABLE_TIME_main_body), then the copy of the      *)
+(* standard ABI code of p384_jscalarmul (the bytes of p384_jscalarmul_tmc),  *)
+(* padding, and the copy of the previous version of this function (listed in *)
+(* p384_jscalarmuldouble_VARIABLE_TIME_fb_body, whose table address is this  *)
+(* function's table).                                                        *)
+(* ------------------------------------------------------------------------- *)
+
+let dmul_jsm_bytes =
+  map (fun t -> Num.int_of_num(dest_numeral(rand t)))
+      (dest_list(rhs(concl p384_jscalarmul_tmc)));;
+
+let p384_jscalarmuldouble_VARIABLE_TIME_body :
+  'a. int list -> (int list -> 'a) -> (string * int -> 'a) -> 'a list =
+  fun prefix b ADDR ->
+    p384_jscalarmuldouble_VARIABLE_TIME_main_body prefix b ADDR @
+    [b(dmul_jsm_bytes @ dmul_pad_fb)] @
+    p384_jscalarmuldouble_VARIABLE_TIME_fb_body [] b ADDR;;
 
 let p384_jscalarmuldouble_VARIABLE_TIME_mc,
     (p384_jscalarmuldouble_VARIABLE_TIME_table_data::_) =
@@ -5768,6 +6265,36 @@ let p384_jscalarmuldouble_VARIABLE_TIME_tmc =
 let P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC =
   X86_MK_EXEC_RULE p384_jscalarmuldouble_VARIABLE_TIME_tmc;;
 
+(* ------------------------------------------------------------------------- *)
+(* The copy of the previous version as its own relocatable code, at offset   *)
+(* dmul_off_fb of the trimmed code, and the first 3072 bytes of the table,   *)
+(* which it uses (its definitions and proofs below are those of the previous *)
+(* version for this code).                                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let dmul_text,dmul_constants,dmul_rel =
+  load_elf_x86 (load_file "x86/p384/p384_jscalarmuldouble_VARIABLE_TIME.o");;
+
+let dmul_fb_off = dmul_off_fb + 4;;
+
+let p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc,_ =
+  let msn str = str ^ "_data" in
+  let constants = map (fun (name,y) -> (msn name,y)) dmul_constants in
+  let rel = filter (fun (_,(a,_,_)) ->
+                     dmul_fb_off <= a && a < dmul_fb_off + 0x4a98)
+                   dmul_rel in
+  let rel = map (fun (t,(a,name,c)) -> (t,(a - dmul_fb_off,msn name,c))) rel in
+  define_assert_relocs "p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc"
+    (term_of_relocs_x86 (Bytes.sub dmul_text dmul_fb_off 0x4a98,constants,rel))
+    (fun b ADDR -> p384_jscalarmuldouble_VARIABLE_TIME_fb_body [] b ADDR) [];;
+
+let p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data =
+  define_word_list "p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data"
+   (term_of_bytes (Bytes.sub (snd(hd dmul_constants)) 0 3072));;
+
+let P384_DMUL_FB_EXEC =
+  X86_MK_EXEC_RULE p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc;;
+
 (* ========================================================================= *)
 (* The local point operations of p384_jscalarmuldouble_VARIABLE_TIME with    *)
 (* their field multiplications and squarings as calls of the local copies:   *)
@@ -5776,14 +6303,11 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC =
 (* theorems of the local routines.                                           *)
 (* ========================================================================= *)
 
-let p384_jscalarmuldouble_VARIABLE_TIME_routines_mc =
-  let text,_,_ =
-    load_elf_x86
-     (load_file "x86/p384/p384_jscalarmuldouble_VARIABLE_TIME.o") in
-  define_word_list "p384_jscalarmuldouble_VARIABLE_TIME_routines_mc"
-   (term_of_bytes (Bytes.sub text 0xe60 (0x4a74 - 0xe60)));;
+let p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc =
+  define_word_list "p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc"
+   (term_of_bytes (Bytes.sub dmul_text (dmul_fb_off + 0xe5c) (0x4a9c - 0xe60)));;
 
-let dmcj_r = mk_dmc_routines p384_jscalarmuldouble_VARIABLE_TIME_routines_mc;;
+let dmcj_r = mk_dmc_routines p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc;;
 
 (* Definitions and lemmas copied verbatim from the library proofs. *)
 
@@ -5875,8 +6399,8 @@ let weierstrass_of_jacobian_p384_add = prove
 (* routines blob.                                                            *)
 (* ========================================================================= *)
 
-(* The calls of the local bignum_mul_p384 (blob offset 0x348e) and
-   bignum_sqr_p384 (0x38b3), with their frame-sharpened subroutine
+(* The calls of the local bignum_mul_p384 (blob offset 0x3512) and
+   bignum_sqr_p384 (0x3909), with their frame-sharpened subroutine
    theorems. *)
 
 let DMUL_MUL_SHARP =
@@ -5886,11 +6410,11 @@ let DMUL_MUL_SHARP =
 
 let DMCJ_MUL_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dmcj_r.dmc_mc,dmcj_r.dmc_exec,0x348e,bignum_mul_p384_tmc,DMUL_MUL_SHARP)
+   (dmcj_r.dmc_mc,dmcj_r.dmc_exec,0x3512,bignum_mul_p384_tmc,DMUL_MUL_SHARP)
   [`read RDI s`; `read RSI s`; `read RDX s`;
    `read(memory :> bytes(read RSI s,8 * 6)) s`;
    `read(memory :> bytes(read RDX s,8 * 6)) s`;
-   `pc + 0x348e`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
+   `pc + 0x3512`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 let DMCJ_SQR_TAC =
   let th =
@@ -5898,10 +6422,10 @@ let DMCJ_SQR_TAC =
     (X86_PROMOTE_RETURN_STACK_TAC bignum_sqr_p384_tmc
       BIGNUM_SQR_P384_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 96) in
   X86_SUBROUTINE_SIM_TAC
-   (dmcj_r.dmc_mc,dmcj_r.dmc_exec,0x38b3,bignum_sqr_p384_tmc,th)
+   (dmcj_r.dmc_mc,dmcj_r.dmc_exec,0x3909,bignum_sqr_p384_tmc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 6)) s`;
-   `pc + 0x38b3`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
+   `pc + 0x3909`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 let DMCJ_ACTIONS_TAC =
   DMC_ACTIONS_TAC dmcj_r.dmc_exec 104 DMCJ_MUL_TAC DMCJ_SQR_TAC;;
@@ -6891,14 +7415,14 @@ let DMCJ_MIXADD_TAC =
 let DMUL_LOCAL_JADD_CORRECT = time prove
  (`!p3 p1 t1 p2 t2 pc stackpointer returnaddress.
         ALL (nonoverlapping (word_sub stackpointer (word 560),560))
-            [(word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_routines_mc);
+            [(word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc);
              (p1,144); (p2,144)] /\
         ALL (nonoverlapping (p3,144))
-            [(word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_routines_mc);
+            [(word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc);
              (word_sub stackpointer (word 560),568)]
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    p384_jscalarmuldouble_VARIABLE_TIME_routines_mc /\
+                    p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc /\
                   read RIP s = word pc /\
                   read RSP s = stackpointer /\
                   read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -6922,14 +7446,14 @@ let DMUL_LOCAL_JADD_CORRECT = time prove
 let DMUL_LOCAL_JDOUBLE_CORRECT = time prove
  (`!p3 p1 t1 pc stackpointer returnaddress.
         ALL (nonoverlapping (word_sub stackpointer (word 512),512))
-            [(word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_routines_mc);
+            [(word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc);
              (p1,144)] /\
         ALL (nonoverlapping (p3,144))
-            [(word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_routines_mc);
+            [(word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc);
              (word_sub stackpointer (word 512),520)]
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    p384_jscalarmuldouble_VARIABLE_TIME_routines_mc /\
+                    p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc /\
                   read RIP s = word(pc + 0xa1f) /\
                   read RSP s = stackpointer /\
                   read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -6950,14 +7474,14 @@ let DMUL_LOCAL_JDOUBLE_CORRECT = time prove
 let DMUL_LOCAL_JMIXADD_STRONG_CORRECT = time prove
  (`!p3 p1 t1 p2 t2 pc stackpointer returnaddress.
         ALL (nonoverlapping (word_sub stackpointer (word 512),512))
-            [(word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_routines_mc);
+            [(word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc);
              (p1,144); (p2,96)] /\
         ALL (nonoverlapping (p3,144))
-            [(word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_routines_mc);
+            [(word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc);
              (word_sub stackpointer (word 512),520)]
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    p384_jscalarmuldouble_VARIABLE_TIME_routines_mc /\
+                    p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc /\
                   read RIP s = word(pc + 0x12ac) /\
                   read RSP s = stackpointer /\
                   read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -6998,12 +7522,12 @@ let DMUL_LOCAL_JMIXADD_STRONG_CORRECT = time prove
 let DMUL_LOCAL_RECODE_MEMSAFE = prove
  (`!out sc w k pc tables stackpointer returnaddress e.
         2 <= w /\ w <= 8 /\ k < 2 EXP 384 /\
-        nonoverlapping (out,385) (word pc,0x4a70) /\
+        nonoverlapping (out,385) (word pc,0x4a98) /\
         nonoverlapping (out,385) (sc,56) /\
         nonoverlapping (out,385) (stackpointer,8)
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                    (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                   read RIP s = word(pc + 0xaed) /\
                   read RSP s = stackpointer /\
                   read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -7020,17 +7544,17 @@ let DMUL_LOCAL_RECODE_MEMSAFE = prove
              (MAYCHANGE [RIP; RSP; RAX; RCX; RDX; R8; R9; R10; R11] ,,
               MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
               MAYCHANGE [memory :> bytes(out,385)])`,
-  DMC_RECODE_MEMSAFE_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC 0xaed);;
+  DMC_RECODE_MEMSAFE_TAC P384_DMUL_FB_EXEC 0xaed);;
 
 let DMUL_LOCAL_RECODE_CORRECT = prove
  (`!out sc w k pc tables stackpointer returnaddress.
         2 <= w /\ w <= 8 /\ k < 2 EXP 384 /\
-        nonoverlapping (out,385) (word pc,0x4a70) /\
+        nonoverlapping (out,385) (word pc,0x4a98) /\
         nonoverlapping (out,385) (sc,56) /\
         nonoverlapping (out,385) (stackpointer,8)
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                    (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                   read RIP s = word(pc + 0xaed) /\
                   read RSP s = stackpointer /\
                   read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -7053,7 +7577,7 @@ let DMUL_LOCAL_RECODE_CORRECT = prove
 (* ------------------------------------------------------------------------- *)
 
 let dm_tmc' =
-  SPECL [`pc:num`; `tables:num`] p384_jscalarmuldouble_VARIABLE_TIME_tmc;;
+  SPECL [`pc:num`; `tables:num`] p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc;;
 
 let LOCAL_JADD_TAC =
   let th =
@@ -7061,7 +7585,7 @@ let LOCAL_JADD_TAC =
       (REWRITE_RULE[bignum_triple_from_memory; bignum_pair_from_memory]
        DMUL_LOCAL_JADD_CORRECT) in
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P384_DMUL_FB_EXEC,
     0xe5c,dmcj_r.dmc_mc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 6)) s,
@@ -7079,7 +7603,7 @@ let LOCAL_JDOUBLE_TAC =
       (REWRITE_RULE[bignum_triple_from_memory; bignum_pair_from_memory]
        DMUL_LOCAL_JDOUBLE_CORRECT) in
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P384_DMUL_FB_EXEC,
     0xe5c,dmcj_r.dmc_mc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 6)) s,
@@ -7093,7 +7617,7 @@ let LOCAL_JMIXADD_STRONG_TAC =
       (REWRITE_RULE[bignum_triple_from_memory; bignum_pair_from_memory]
        DMUL_LOCAL_JMIXADD_STRONG_CORRECT) in
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P384_DMUL_FB_EXEC,
     0xe5c,dmcj_r.dmc_mc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 6)) s,
@@ -7110,7 +7634,7 @@ let LOCAL_INV_TAC =
     (X86_PROMOTE_RETURN_STACK_TAC bignum_inv_p384_tmc
       BIGNUM_INV_P384_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 384) in
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P384_DMUL_FB_EXEC,
     0x2936,bignum_inv_p384_tmc,th)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 6)) s`;
@@ -7118,12 +7642,12 @@ let LOCAL_INV_TAC =
 
 let LOCAL_MUL_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
-    0x42ea,bignum_mul_p384_tmc,DMUL_MUL_SHARP)
+   (dm_tmc',P384_DMUL_FB_EXEC,
+    0x436e,bignum_mul_p384_tmc,DMUL_MUL_SHARP)
   [`read RDI s`; `read RSI s`; `read RDX s`;
    `read(memory :> bytes(read RSI s,8 * 6)) s`;
    `read(memory :> bytes(read RDX s,8 * 6)) s`;
-   `pc + 0x42ea`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
+   `pc + 0x436e`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 (* Simulation of the local recoding and checked addition subroutines, and of
    the code segments proved separately, by their theorems stated for the same
@@ -7134,7 +7658,7 @@ let DMUL_LOCAL_SIM_TAC (execth,subth) ilist0 =
 
 let LOCAL_RECODE_TAC wtm ktm =
   let th = REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] DMUL_LOCAL_RECODE_CORRECT in
-  DMUL_LOCAL_SIM_TAC (P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,th)
+  DMUL_LOCAL_SIM_TAC (P384_DMUL_FB_EXEC,th)
    [`read RDI s`; `read RSI s`; wtm; ktm; `pc:num`; `tables:num`;
     `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
@@ -7149,11 +7673,11 @@ let DMUL_LOCAL_ADDCHK_CORRECT = prove
  (`!tab d idx tx ty x y z pc tables stackpointer returnaddress.
         idx < 32 /\
         (d = &(2 * idx + 1) \/ d = --(&(2 * idx + 1))) /\
-        nonoverlapping (stackpointer,1048) (word pc,0x4a70) /\
+        nonoverlapping (stackpointer,1048) (word pc,0x4a98) /\
         nonoverlapping (stackpointer,1048) (word_add tab (word(96 * idx)),96)
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                    (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                   read RIP s = word(pc + 0xb5f) /\
                   read RSP s = word_add stackpointer (word 560) /\
                   read (memory :>
@@ -7179,7 +7703,7 @@ let DMUL_LOCAL_ADDCHK_CORRECT = prove
              (MAYCHANGE [RIP; RSP; RAX; RCX; RDX; RSI; RDI; R8; R9; R10; R11] ,,
               MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
               MAYCHANGE [memory :> bytes(stackpointer,1048)])`,
-  DMC_ADDCHK_CORRECT_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC 560
+  DMC_ADDCHK_CORRECT_TAC P384_DMUL_FB_EXEC 560
    dmul_plain_representation
    (LOCAL_JMIXADD_STRONG_TAC,LOCAL_MUL_TAC,LOCAL_JDOUBLE_TAC));;
 
@@ -7189,7 +7713,7 @@ let LOCAL_ADDCHK_TAC dtm idxtm txtm tytm =
      (CONV_RULE(ONCE_DEPTH_CONV NUM_MULT_CONV)
        (REWRITE_RULE[bignum_triple_from_memory; PAIR_EQ]
          DMUL_LOCAL_ADDCHK_CORRECT)) in
-  DMUL_LOCAL_SIM_TAC (P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,th)
+  DMUL_LOCAL_SIM_TAC (P384_DMUL_FB_EXEC,th)
    [`read RDI s`; dtm; idxtm; txtm; tytm;
     `read(memory :> bytes(word_add (read RSP s) (word 8),8 * 6)) s`;
     `read(memory :> bytes(word_add (read RSP s) (word 56),8 * 6)) s`;
@@ -7271,12 +7795,12 @@ let DMUL_DIGIT_LOAD_TAC w k a n =
   ASM_REWRITE_TAC[] THEN
   DISCH_THEN(ASSUME_TAC o CONV_RULE(ONCE_DEPTH_CONV
     NORMALIZE_RELATIVE_ADDRESS_CONV)) THEN
-  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+1;n+2] THEN
+  X86_STEPS_TAC P384_DMUL_FB_EXEC [n+1;n+2] THEN
   FIRST_X_ASSUM(ASSUME_TAC o
     REWRITE_RULE[CONJUNCT1(MATCH_MP DMUL_DIGIT_LOAD bth)] o
     check (can (term_match [] (vsubst [s(n+2),`s:x86state`]
                                  `read ZF s <=> a`)) o concl)) THEN
-  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+3];;
+  X86_STEPS_TAC P384_DMUL_FB_EXEC [n+3];;
 
 (* For a nonzero digit, the sign extension in the next two instructions. *)
 
@@ -7285,7 +7809,7 @@ let DMUL_DIGIT_EXTEND_TAC w k n =
   let bth = prove(vsubst [w,`w:num`; k,`k:num`] `abs(wnaf_digit w k i) < &128`,
                   MATCH_MP_TAC DMUL_DIGIT_SMALL THEN
                   CONV_TAC NUM_REDUCE_CONV) in
-  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+1;n+2] THEN
+  X86_STEPS_TAC P384_DMUL_FB_EXEC [n+1;n+2] THEN
   FIRST_X_ASSUM(ASSUME_TAC o
     REWRITE_RULE[CONJUNCT2(MATCH_MP DMUL_DIGIT_LOAD bth)] o
     check (can (term_match [] (vsubst [s,`s:x86state`] `read RSI s = a`)) o
@@ -7313,14 +7837,14 @@ let DMUL_GPART_TAC n =
     `word_add stackpointer (word 4024):int64` n THEN
   ASM_CASES_TAC `wnaf_digit 7 m i = &0` THENL
    [RIP_REWRITE_TAC (n+3) [ASSUME `wnaf_digit 7 m i = &0`] THEN
-    X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+4] THEN
+    X86_STEPS_TAC P384_DMUL_FB_EXEC [n+4] THEN
     DMUL_LOOP_FINAL_TAC THEN DMUL_BODY_MATH_TAC;
     RIP_REWRITE_TAC (n+3) [ASSUME `~(wnaf_digit 7 m i = &0)`] THEN
     MP_TAC(SPECL [`7`; `m:num`; `i:num`] DMUL_DIGIT_ODD_CASES) THEN
     ASM_REWRITE_TAC[ARITH] THEN
     DISCH_THEN(X_CHOOSE_THEN `idx2:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
     DMUL_DIGIT_EXTEND_TAC `7` `m:num` (n+3) THEN
-    X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+6;n+7] THEN
+    X86_STEPS_TAC P384_DMUL_FB_EXEC [n+6;n+7] THEN
     MP_TAC(SPECL [`word tables:int64`; `3072`; `gtv:num`; `idx2:num`;
                   s(n+7)] DMUL_READ_TABLE_ENTRY) THEN
     ASM_REWRITE_TAC[] THEN
@@ -7337,7 +7861,7 @@ let DMUL_GPART_TAC n =
       ASSUME `wnaf_digit 7 m i = &(2 * idx2 + 1) \/
               wnaf_digit 7 m i = --(&(2 * idx2 + 1))`;
       ASSUME `dmul_plain_tabok G_384 32 gtv`] THEN
-    X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+9] THEN
+    X86_STEPS_TAC P384_DMUL_FB_EXEC [n+9] THEN
     DMUL_LOOP_FINAL_TAC THEN DMUL_BODY_MATH_TAC];;
 
 let DMUL_QPART_NONZERO_TAC =
@@ -7348,7 +7872,7 @@ let DMUL_QPART_NONZERO_TAC =
   SUBGOAL_THEN `idx1 < 32` ASSUME_TAC THENL
    [UNDISCH_TAC `idx1 < 8` THEN ARITH_TAC; ALL_TAC] THEN
   DMUL_DIGIT_EXTEND_TAC `5` `nq:num` 7 THEN
-  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (10--11) THEN
+  X86_STEPS_TAC P384_DMUL_FB_EXEC (10--11) THEN
   MP_TAC(SPECL [`word_add stackpointer (word 2200):int64`; `768`; `atv:num`;
                 `idx1:num`; `s11:x86state`] DMUL_READ_TABLE_ENTRY) THEN
   ASM_REWRITE_TAC[] THEN
@@ -7397,12 +7921,12 @@ let dmul_loopinv = `\i s.
 
 let DMUL_MAINLOOP_CORRECT = prove
  (`!(R:(int#int)option->bool) nq m gtv tables pc stackpointer.
-     nonoverlapping (stackpointer,4424) (word pc,0x4a70) /\
+     nonoverlapping (stackpointer,4424) (word pc,0x4a98) /\
      nonoverlapping (stackpointer,4424) (word tables,3072) /\
      nq < 2 EXP 384 /\ m < 2 EXP 384 /\ dmul_plain_tabok G_384 32 gtv
      ==> ensures x86
           (\s. bytes_loaded s (word pc)
-                 (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                 (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                read RIP s = word(pc + 0x9c8) /\
                read RSP s = word_add stackpointer (word 568) /\
                read RBX s = word tables /\
@@ -7453,7 +7977,7 @@ let DMUL_MAINLOOP_CORRECT = prove
      `word_sub (word (i + 1)) (word 1):int64 = word i`] THEN
     VAL_INT64_TAC `i:num` THEN
     DMUL_LOOP_GHOST_TAC THEN
-    X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
+    X86_STEPS_TAC P384_DMUL_FB_EXEC (1--3) THEN
     LOCAL_JDOUBLE_TAC 4 THEN
     DMUL_ABBREV_ACC_TAC 4 ["X2a";"Y2a";"Z2a"] THEN
     DMUL_FOLD_DOUBLE_TAC DMUL_PLAIN_INV_DOUBLE THEN
@@ -7467,13 +7991,13 @@ let DMUL_MAINLOOP_CORRECT = prove
     (*** Back edge ***)
 
     X_GEN_TAC `i:num` THEN STRIP_TAC THEN DMUL_LOOP_GHOST_TAC THEN
-    X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
+    X86_STEPS_TAC P384_DMUL_FB_EXEC [1] THEN
     DMUL_LOOP_FINAL_TAC;
 
     (*** Exit ***)
 
     DMUL_LOOP_GHOST_TAC THEN
-    X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
+    X86_STEPS_TAC P384_DMUL_FB_EXEC [1] THEN
     DMUL_LOOP_FINAL_TAC THEN
     X_GEN_TAC `Q:(int#int)option` THEN DISCH_TAC THEN
     FIRST_X_ASSUM(MP_TAC o SPEC `Q:(int#int)option`) THEN
@@ -7506,7 +8030,7 @@ let dmul_ptable_muls =
   [("iza0",3400); ("izb0",3448); ("ax0",2200); ("ay0",2248)];;
 
 let DMUL_PTABLE_SIM_TAC =
-  let EXEC = P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
+  let EXEC = P384_DMUL_FB_EXEC in
   X86_STEPS_TAC EXEC (1--3) THEN LOCAL_JDOUBLE_TAC 4 THEN
   DMUL_ABBREV_READS_TAC 4 ["dqx";"dqy";"dqz"] [712;760;808] THEN
   EVERY (map (fun k ->
@@ -7551,10 +8075,10 @@ let DMUL_PTABLE_FINAL_TAC =
 
 let DMUL_PTABLE_CORRECT = time prove
  (`!x y z pc tables stackpointer.
-     nonoverlapping (stackpointer,4424) (word pc,0x4a70)
+     nonoverlapping (stackpointer,4424) (word pc,0x4a98)
      ==> ensures x86
           (\s. bytes_loaded s (word pc)
-                 (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                 (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                read RIP s = word(pc + 0x25c) /\
                read RSP s = word_add stackpointer (word 568) /\
                bignum_triple_from_memory
@@ -7588,11 +8112,11 @@ let DMUL_PTABLE_CORRECT = time prove
 (* ------------------------------------------------------------------------- *)
 
 let DMUL_BYTES_LOADED_DATA =
-  DMUL_BYTES_LOADED_RULE p384_jscalarmuldouble_VARIABLE_TIME_table_data;;
+  DMUL_BYTES_LOADED_RULE p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data;;
 
 let DMUL_GTABLE_THM =
   DMUL_GTABLE_RULE dmul_plain_representation
-    p384_jscalarmuldouble_VARIABLE_TIME_table_data;;
+    p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data;;
 
 let DMUL_GTABLE_TABOK =
   DMUL_GTABLE_TABOK_RULE dmul_plain_representation DMUL_GTABLE_THM;;
@@ -7649,7 +8173,7 @@ let DMUL_OUTPUT_TAC n =
     `read (memory :> bytes(word_add stackpointer (word 616),8 * 6)) s`) THEN
   BIGNUM_LDIGITIZE_TAC "rz_" (vsubst [s,`s:x86state`]
     `read (memory :> bytes(word_add stackpointer (word 664),8 * 6)) s`) THEN
-  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC
+  X86_STEPS_TAC P384_DMUL_FB_EXEC
    ((n+1)--(n+36)) THEN
   ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
   CONV_TAC(ONCE_DEPTH_CONV BIGNUM_LEXPAND_CONV) THEN ASM_REWRITE_TAC[];;
@@ -7660,7 +8184,7 @@ let DMUL_OUTPUT_TAC n =
    z coordinate 1, and scalar 0. *)
 
 let DMUL_MAIN_BRANCH_TAC zcase =
-  let EXEC = P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
+  let EXEC = P384_DMUL_FB_EXEC in
   let nq = if zcase then `0` else `n:num` in
   let jx,jy,jz =
     if zcase then `gx:num`,`gy:num`,`1`
@@ -7724,7 +8248,7 @@ let DMUL_MAIN_BRANCH_TAC zcase =
     check (fun th -> is_forall(concl th) && free_in `atv:num` (concl th))) THEN
   DMUL_LOCAL_SIM_TAC (EXEC,DMUL_MAINLOOP_CORRECT)
    [rtm; nq; `m:num`;
-    `num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_table_data`;
+    `num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data`;
     `tables:num`; `pc:num`; `stackpointer:int64`] 130 THEN
   DMUL_OUTPUT_TAC 130 THEN
   (if zcase then
@@ -7738,19 +8262,19 @@ let DMUL_MAIN_BRANCH_TAC zcase =
 (* The main correctness theorem.                                             *)
 (* ------------------------------------------------------------------------- *)
 
-let P384_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT = time prove
+let P384_DMUL_FB_CORRECT = time prove
  (`!res scalar point bscalar n xyz m tables pc stackpointer.
      riprel32_within_bounds tables (pc + 0x1b) /\
      ALL (nonoverlapping (stackpointer,4424))
-         [(word pc,0x4a70); (word tables,3072); (res,144); (scalar,48);
+         [(word pc,0x4a98); (word tables,3072); (res,144); (scalar,48);
           (point,144); (bscalar,48)] /\
-     nonoverlapping (res,144) (word pc,0x4a70)
+     nonoverlapping (res,144) (word pc,0x4a98)
      ==> ensures x86
           (\s. bytes_loaded s (word pc)
-                 (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                 (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                read RIP s = word(pc + 0x11) /\
                bytes_loaded s (word tables)
-                 p384_jscalarmuldouble_VARIABLE_TIME_table_data /\
+                 p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data /\
                read RSP s = word_add stackpointer (word 568) /\
                C_ARGUMENTS [res; scalar; point; bscalar] s /\
                bignum_from_memory (scalar,6) s = n /\
@@ -7805,11 +8329,11 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT = time prove
 
   (*** The setup up to the test of the z coordinate ***)
 
-  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--2) THEN
+  X86_STEPS_TAC P384_DMUL_FB_EXEC (1--2) THEN
   FIRST_X_ASSUM(MP_TAC o
     check (can (term_match [] `read RBX s2 = a`) o concl)) THEN
   IMP_REWRITE_TAC[RIP_REL_ADDR_FOLD] THEN ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
-  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (3--23) THEN
+  X86_STEPS_TAC P384_DMUL_FB_EXEC (3--23) THEN
   FIRST_X_ASSUM(MP_TAC o
     check (can (term_match [] `read ZF s23 <=> a`) o concl)) THEN
   REWRITE_TAC[DMUL_OR6_EQ_0; ASSUME
@@ -7825,24 +8349,24 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT = time prove
 (* Correctness of the standard ABI version.                                  *)
 (* ------------------------------------------------------------------------- *)
 
-let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT =
+let P384_DMUL_FB_STANDARD_CORRECT =
  time prove
  (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
     riprel32_within_bounds tables (pc + 0x1b) /\
     ALL (nonoverlapping (word_sub stackpointer (word 4472),4472))
         [(word pc,
-          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables));
          (word tables,3072); (scalar,48); (point,144); (bscalar,48)] /\
     ALL (nonoverlapping (res,144))
         [(word pc,
-          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables));
          (word_sub stackpointer (word 4472),4480)]
     ==> ensures x86
          (\s. bytes_loaded s (word pc)
-                (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
               read RIP s = word pc /\
               bytes_loaded s (word tables)
-                p384_jscalarmuldouble_VARIABLE_TIME_table_data /\
+                p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data /\
               read RSP s = stackpointer /\
               read (memory :> bytes64 stackpointer) s = returnaddress /\
               C_ARGUMENTS [res; scalar; point; bscalar] s /\
@@ -7860,252 +8384,12 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT =
           MAYCHANGE [memory :> bytes(res,144);
                      memory :> bytes(word_sub stackpointer (word 4472),4472)])`,
   REWRITE_TAC[DMUL_BYTES_LOADED_DATA;
-              fst P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
-  X86_ADD_RETURN_STACK_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC
+              fst P384_DMUL_FB_EXEC] THEN
+  X86_ADD_RETURN_STACK_TAC P384_DMUL_FB_EXEC
    (REWRITE_RULE[DMUL_BYTES_LOADED_DATA;
-                 fst P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
-    P384_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT)
+                 fst P384_DMUL_FB_EXEC]
+    P384_DMUL_FB_CORRECT)
    `[RBX; RBP; R12; R13; R14; R15]` 4472);;
-
-(* Bridge equation relating the IBT mc to the trimmed mc, for ADD_IBT_RULE
-   on these relocatable (pc- and table-parametrized) mcs. *)
-
-let P384_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE = prove
- (`!pc tables.
-     p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables =
-     APPEND [word 0xf3:byte; word 0x0f; word 0x1e; word 0xfa]
-            (p384_jscalarmuldouble_VARIABLE_TIME_tmc (pc + 4) tables)`,
-  REPEAT GEN_TAC THEN
-  REWRITE_TAC[p384_jscalarmuldouble_VARIABLE_TIME_mc;
-              p384_jscalarmuldouble_VARIABLE_TIME_tmc; APPEND] THEN
-  REWRITE_TAC[GSYM INT_OF_NUM_ADD] THEN
-  REWRITE_TAC[INT_ARITH `(&pc + &4) + &27:int = &pc + &31`]);;
-
-let LENGTH_P384_JSCALARMULDOUBLE_VARIABLE_TIME_MC = prove
- (`!pc tables.
-     LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables) = 0x4a74`,
-  REWRITE_TAC[P384_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE;
-              LENGTH_APPEND; LENGTH;
-              fst P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
-  ARITH_TAC);;
-
-let P384_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_CORRECT = time prove
- (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
-    riprel32_within_bounds tables (pc + 0x1f) /\
-    ALL (nonoverlapping (word_sub stackpointer (word 4472),4472))
-        [(word pc,
-          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables));
-         (word tables,3072); (scalar,48); (point,144); (bscalar,48)] /\
-    ALL (nonoverlapping (res,144))
-        [(word pc,
-          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables));
-         (word_sub stackpointer (word 4472),4480)]
-    ==> ensures x86
-         (\s. bytes_loaded s (word pc)
-                (p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables) /\
-              read RIP s = word pc /\
-              bytes_loaded s (word tables)
-                p384_jscalarmuldouble_VARIABLE_TIME_table_data /\
-              read RSP s = stackpointer /\
-              read (memory :> bytes64 stackpointer) s = returnaddress /\
-              C_ARGUMENTS [res; scalar; point; bscalar] s /\
-              bignum_from_memory (scalar,6) s = n /\
-              bignum_triple_from_memory (point,6) s = xyz /\
-              bignum_from_memory (bscalar,6) s = m)
-         (\s. read RIP s = returnaddress /\
-              read RSP s = word_add stackpointer (word 8) /\
-              !P. P IN group_carrier p384_group /\ represents_plain_p384 P xyz
-                  ==> represents_plain_p384
-                       (group_mul p384_group (group_pow p384_group P n)
-                                             (group_pow p384_group G_384 m))
-                       (bignum_triple_from_memory(res,6) s))
-         (MAYCHANGE [RSP] ,, MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
-          MAYCHANGE [memory :> bytes(res,144);
-                     memory :> bytes(word_sub stackpointer (word 4472),4472)])`,
-  REWRITE_TAC[LENGTH_P384_JSCALARMULDOUBLE_VARIABLE_TIME_MC] THEN
-  MATCH_ACCEPT_TAC(ADD_IBT_RULE
-    ~bridge:(Some P384_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE)
-    (REWRITE_RULE[fst P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
-      P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT)));;
-
-(* ------------------------------------------------------------------------- *)
-(* Correctness of Windows ABI version.                                       *)
-(* ------------------------------------------------------------------------- *)
-
-(* The Windows entry prepends an ABI dispatcher to the standard ABI body:
-   it saves rdi and rsi, moves the arguments and calls the standard code
-   (which uses no SIMD registers). *)
-
-let p384_jscalarmuldouble_VARIABLE_TIME_windows_mc,_ =
-  define_assert_relocs_from_elf
-    "p384_jscalarmuldouble_VARIABLE_TIME_windows_mc"
-    "x86/p384/p384_jscalarmuldouble_VARIABLE_TIME.obj"
-    (fun b ADDR -> p384_jscalarmuldouble_VARIABLE_TIME_body
-       [0xf3; 0x0f; 0x1e; 0xfa;  (* ENDBR64 *)
-        0x57;                    (* PUSH (% rdi) *)
-        0x56;                    (* PUSH (% rsi) *)
-        0x48; 0x89; 0xcf;        (* MOV (% rdi) (% rcx) *)
-        0x48; 0x89; 0xd6;        (* MOV (% rsi) (% rdx) *)
-        0x4c; 0x89; 0xc2;        (* MOV (% rdx) (% r8) *)
-        0x4c; 0x89; 0xc9;        (* MOV (% rcx) (% r9) *)
-        0xe8; 0x03; 0x00; 0x00; 0x00;
-                                 (* CALL (Imm32 (word 3)) *)
-        0x5e;                    (* POP (% rsi) *)
-        0x5f;                    (* POP (% rdi) *)
-        0xc3]                    (* RET *)
-       b ADDR);;
-
-let p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc =
-  define_trimmed "p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc"
-                 p384_jscalarmuldouble_VARIABLE_TIME_windows_mc;;
-
-let WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC =
-  X86_MK_EXEC_RULE p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc;;
-
-let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_CORRECT =
- time prove
- (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
-    riprel32_within_bounds tables (pc + 0x31) /\
-    ALL (nonoverlapping (word_sub stackpointer (word 4496),4496))
-        [(word pc,
-          LENGTH
-           (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc pc tables));
-         (word tables,3072); (scalar,48); (point,144); (bscalar,48)] /\
-    ALL (nonoverlapping (res,144))
-        [(word pc,
-          LENGTH
-           (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc pc tables));
-         (word_sub stackpointer (word 4496),4504)]
-    ==> ensures x86
-         (\s. bytes_loaded s (word pc)
-                (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc
-                   pc tables) /\
-              read RIP s = word pc /\
-              bytes_loaded s (word tables)
-                p384_jscalarmuldouble_VARIABLE_TIME_table_data /\
-              read RSP s = stackpointer /\
-              read (memory :> bytes64 stackpointer) s = returnaddress /\
-              WINDOWS_C_ARGUMENTS [res; scalar; point; bscalar] s /\
-              bignum_from_memory (scalar,6) s = n /\
-              bignum_triple_from_memory (point,6) s = xyz /\
-              bignum_from_memory (bscalar,6) s = m)
-         (\s. read RIP s = returnaddress /\
-              read RSP s = word_add stackpointer (word 8) /\
-              !P. P IN group_carrier p384_group /\ represents_plain_p384 P xyz
-                  ==> represents_plain_p384
-                       (group_mul p384_group (group_pow p384_group P n)
-                                             (group_pow p384_group G_384 m))
-                       (bignum_triple_from_memory(res,6) s))
-         (MAYCHANGE [RSP] ,, WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
-          MAYCHANGE [memory :> bytes(res,144);
-                     memory :> bytes(word_sub stackpointer (word 4496),4496)])`,
-  let baseth =
-    X86_SIMD_SHARPEN_RULE
-     (REWRITE_RULE[DMUL_BYTES_LOADED_DATA]
-       P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT)
-     (REWRITE_TAC[fst P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
-      X86_ADD_RETURN_STACK_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC
-       (REWRITE_RULE[DMUL_BYTES_LOADED_DATA;
-                     fst P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
-        P384_JSCALARMULDOUBLE_VARIABLE_TIME_CORRECT)
-       `[RBX; RBP; R12; R13; R14; R15]` 4472) in
-  let subth =
-    CONV_RULE(ONCE_DEPTH_CONV NUM_MULT_CONV)
-     (REWRITE_RULE[bignum_triple_from_memory] baseth) in
-  REWRITE_TAC[DMUL_BYTES_LOADED_DATA;
-              fst WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
-  REPLICATE_TAC 9 GEN_TAC THEN WORD_FORALL_OFFSET_TAC 4496 THEN
-  REWRITE_TAC[ALL; WINDOWS_C_ARGUMENTS; SOME_FLAGS;
-              WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
-  REWRITE_TAC[NONOVERLAPPING_CLAUSES] THEN REPEAT STRIP_TAC THEN
-  ENSURES_PRESERVED_TAC "rsi_init" `RSI` THEN
-  ENSURES_PRESERVED_TAC "rdi_init" `RDI` THEN
-  REWRITE_TAC[bignum_triple_from_memory; WORD_RULE
-    `word(8 * 6) = word 48 /\ word(16 * 6) = word 96`] THEN
-  REWRITE_TAC(!simulation_precanon_thms) THEN ENSURES_INIT_TAC "s0" THEN
-  UNDISCH_THEN `read RSP s0 = word_add stackpointer (word 4496)`
-   (fun th -> SUBST_ALL_TAC th THEN ASSUME_TAC th) THEN
-  RULE_ASSUM_TAC
-   (CONV_RULE(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)) THEN
-  X86_STEPS_TAC WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--7) THEN
-  X86_SUBROUTINE_SIM_TAC
-   (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc,
-    WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
-    0x16,p384_jscalarmuldouble_VARIABLE_TIME_tmc,subth)
-   [`read RDI s`; `read RSI s`; `read RDX s`; `read RCX s`;
-    `read(memory :> bytes(read RSI s,8 * 6)) s`;
-    `read(memory :> bytes(read RDX s,8 * 6)) s,
-     read(memory :> bytes(word_add (read RDX s) (word 48),8 * 6)) s,
-     read(memory :> bytes(word_add (read RDX s) (word 96),8 * 6)) s`;
-    `read(memory :> bytes(read RCX s,8 * 6)) s`;
-    `tables:num`; `pc + 0x16`; `read RSP s`;
-    `read (memory :> bytes64 (read RSP s)) s`] 8 THEN
-  X86_STEPS_TAC WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (9--11) THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[]);;
-
-let P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE = prove
- (`!pc tables.
-     p384_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables =
-     APPEND [word 0xf3:byte; word 0x0f; word 0x1e; word 0xfa]
-            (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc (pc + 4)
-               tables)`,
-  REPEAT GEN_TAC THEN
-  REWRITE_TAC[p384_jscalarmuldouble_VARIABLE_TIME_windows_mc;
-              p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc; APPEND] THEN
-  REWRITE_TAC[GSYM INT_OF_NUM_ADD] THEN
-  REWRITE_TAC[INT_ARITH `(&pc + &4) + &49:int = &pc + &53`]);;
-
-let LENGTH_P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC = prove
- (`!pc tables.
-     LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables) =
-     0x4a8a`,
-  REWRITE_TAC[P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE;
-              LENGTH_APPEND; LENGTH;
-              fst WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
-  ARITH_TAC);;
-
-let P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_SUBROUTINE_CORRECT =
- time prove
- (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
-    riprel32_within_bounds tables (pc + 0x35) /\
-    ALL (nonoverlapping (word_sub stackpointer (word 4496),4496))
-        [(word pc,
-          LENGTH
-           (p384_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables));
-         (word tables,3072); (scalar,48); (point,144); (bscalar,48)] /\
-    ALL (nonoverlapping (res,144))
-        [(word pc,
-          LENGTH
-           (p384_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables));
-         (word_sub stackpointer (word 4496),4504)]
-    ==> ensures x86
-         (\s. bytes_loaded s (word pc)
-                (p384_jscalarmuldouble_VARIABLE_TIME_windows_mc
-                   pc tables) /\
-              read RIP s = word pc /\
-              bytes_loaded s (word tables)
-                p384_jscalarmuldouble_VARIABLE_TIME_table_data /\
-              read RSP s = stackpointer /\
-              read (memory :> bytes64 stackpointer) s = returnaddress /\
-              WINDOWS_C_ARGUMENTS [res; scalar; point; bscalar] s /\
-              bignum_from_memory (scalar,6) s = n /\
-              bignum_triple_from_memory (point,6) s = xyz /\
-              bignum_from_memory (bscalar,6) s = m)
-         (\s. read RIP s = returnaddress /\
-              read RSP s = word_add stackpointer (word 8) /\
-              !P. P IN group_carrier p384_group /\ represents_plain_p384 P xyz
-                  ==> represents_plain_p384
-                       (group_mul p384_group (group_pow p384_group P n)
-                                             (group_pow p384_group G_384 m))
-                       (bignum_triple_from_memory(res,6) s))
-         (MAYCHANGE [RSP] ,, WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
-          MAYCHANGE [memory :> bytes(res,144);
-                     memory :> bytes(word_sub stackpointer (word 4496),4496)])`,
-  REWRITE_TAC[LENGTH_P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC] THEN
-  MATCH_ACCEPT_TAC(ADD_IBT_RULE
-    ~bridge:(Some P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE)
-    (REWRITE_RULE[fst WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
-      P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_CORRECT)));;
 
 (* ========================================================================= *)
 (* Memory safety. The function is not constant-time, so as for the           *)
@@ -8137,23 +8421,23 @@ let DMUL_SQR_MS = DMUL_MEMSAFE_OF_SAFE
      DISCHARGE_SAFETY_PROPERTY_TAC));;
 
 let DMCJ_MS_CALLS =
-  [0x348e,bignum_mul_p384_tmc,
+  [0x3512,bignum_mul_p384_tmc,
    [`read RDI s`; `read RSI s`; `read RDX s`],DMUL_MUL_MS;
-   0x38b3,bignum_sqr_p384_tmc,
+   0x3909,bignum_sqr_p384_tmc,
    [`read RDI s`; `read RSI s`],DMUL_SQR_MS];;
 
 let DMUL_LOCAL_JADD_MEMSAFE = time prove
  (`!e p3 p1 p2 pc stackpointer returnaddress.
         ALL (nonoverlapping (word_sub stackpointer (word 560),560))
-        [word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_routines_mc;
+        [word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc;
          p1,144; p2,144] /\
         ALL (nonoverlapping (p3,144))
-        [word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_routines_mc;
+        [word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc;
          word_sub stackpointer (word 560),568]
         ==> ensures x86
             (\s.
                  bytes_loaded s (word pc)
-                   p384_jscalarmuldouble_VARIABLE_TIME_routines_mc /\
+                   p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc /\
                  read RIP s = word pc /\
                  read RSP s = stackpointer /\
                  read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -8180,15 +8464,15 @@ let DMUL_LOCAL_JADD_MEMSAFE = time prove
 let DMUL_LOCAL_JDOUBLE_MEMSAFE = time prove
  (`!e p3 p1 pc stackpointer returnaddress.
         ALL (nonoverlapping (word_sub stackpointer (word 512),512))
-        [word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_routines_mc;
+        [word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc;
          p1,144] /\
         ALL (nonoverlapping (p3,144))
-        [word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_routines_mc;
+        [word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc;
          word_sub stackpointer (word 512),520]
         ==> ensures x86
             (\s.
                  bytes_loaded s (word pc)
-                   p384_jscalarmuldouble_VARIABLE_TIME_routines_mc /\
+                   p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc /\
                  read RIP s = word(pc + 0xa1f) /\
                  read RSP s = stackpointer /\
                  read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -8214,15 +8498,15 @@ let DMUL_LOCAL_JDOUBLE_MEMSAFE = time prove
 let DMUL_LOCAL_JMIXADD_MEMSAFE = time prove
  (`!e p3 p1 p2 pc stackpointer returnaddress.
         ALL (nonoverlapping (word_sub stackpointer (word 512),512))
-        [word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_routines_mc;
+        [word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc;
          p1,144; p2,96] /\
         ALL (nonoverlapping (p3,144))
-        [word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_routines_mc;
+        [word pc,LENGTH p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc;
          word_sub stackpointer (word 512),520]
         ==> ensures x86
             (\s.
                  bytes_loaded s (word pc)
-                   p384_jscalarmuldouble_VARIABLE_TIME_routines_mc /\
+                   p384_jscalarmuldouble_VARIABLE_TIME_fb_routines_mc /\
                  read RIP s = word(pc + 0x12ac) /\
                  read RSP s = stackpointer /\
                  read (memory :> bytes64 stackpointer) s = returnaddress /\
@@ -8253,38 +8537,38 @@ let DMUL_LOCAL_JMIXADD_MEMSAFE = time prove
 
 let LOCAL_JADD_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P384_DMUL_FB_EXEC,
     0xe5c,dmcj_r.dmc_mc,DMUL_LOCAL_JADD_MEMSAFE)
   [`read events s`; `read RDI s`; `read RSI s`; `read RDX s`;
    `pc + 0xe5c`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 let LOCAL_JDOUBLE_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P384_DMUL_FB_EXEC,
     0xe5c,dmcj_r.dmc_mc,DMUL_LOCAL_JDOUBLE_MEMSAFE)
   [`read events s`; `read RDI s`; `read RSI s`;
    `pc + 0xe5c`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 let LOCAL_JMIXADD_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P384_DMUL_FB_EXEC,
     0xe5c,dmcj_r.dmc_mc,DMUL_LOCAL_JMIXADD_MEMSAFE)
   [`read events s`; `read RDI s`; `read RSI s`; `read RDX s`;
    `pc + 0xe5c`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 let LOCAL_INV_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+   (dm_tmc',P384_DMUL_FB_EXEC,
     0x2936,bignum_inv_p384_tmc,DMUL_INV_MS)
   [`read events s`; `read RDI s`; `read RSI s`;
    `pc + 0x2936`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 let LOCAL_MUL_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
-   (dm_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
-    0x42ea,bignum_mul_p384_tmc,DMUL_MUL_MS)
+   (dm_tmc',P384_DMUL_FB_EXEC,
+    0x436e,bignum_mul_p384_tmc,DMUL_MUL_MS)
   [`read events s`; `read RDI s`; `read RSI s`; `read RDX s`;
-   `pc + 0x42ea`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
+   `pc + 0x436e`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 
 (* The local subroutine theorems stated directly here are instantiated
    with `read events s`, whose addresses must first be normalized in the
@@ -8311,11 +8595,11 @@ let DMUL_LOCAL_ADDCHK_MEMSAFE = prove
  (`!tab d idx pc tables stackpointer returnaddress e.
         idx < 32 /\
         (d = &(2 * idx + 1) \/ d = --(&(2 * idx + 1))) /\
-        nonoverlapping (stackpointer,1048) (word pc,0x4a70) /\
+        nonoverlapping (stackpointer,1048) (word pc,0x4a98) /\
         nonoverlapping (stackpointer,1048) (word_add tab (word(96 * idx)),96)
         ==> ensures x86
              (\s. bytes_loaded s (word pc)
-                    (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                    (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                   read RIP s = word(pc + 0xb5f) /\
                   read RSP s = word_add stackpointer (word 560) /\
                   read (memory :>
@@ -8333,12 +8617,12 @@ let DMUL_LOCAL_ADDCHK_MEMSAFE = prove
              (MAYCHANGE [RIP; RSP; RAX; RCX; RDX; RSI; RDI; R8; R9; R10; R11] ,,
               MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
               MAYCHANGE [memory :> bytes(stackpointer,1048)])`,
-  DMC_ADDCHK_MEMSAFE_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC 560
+  DMC_ADDCHK_MEMSAFE_TAC P384_DMUL_FB_EXEC 560
    (LOCAL_JMIXADD_MS_TAC,LOCAL_MUL_MS_TAC,LOCAL_JDOUBLE_MS_TAC));;
 
 let LOCAL_ADDCHK_MS_TAC dtm idxtm =
   DMUL_LOCAL_MS_SIM_TAC
-   (P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,DMUL_LOCAL_ADDCHK_MEMSAFE)
+   (P384_DMUL_FB_EXEC,DMUL_LOCAL_ADDCHK_MEMSAFE)
    [`read RDI s`; dtm; idxtm; `pc:num`; `tables:num`; `stackpointer:int64`;
     `read (memory :> bytes64(read RSP s)) s`; `read events s`];;
 
@@ -8347,7 +8631,7 @@ let LOCAL_ADDCHK_MS_TAC dtm idxtm =
 (* ------------------------------------------------------------------------- *)
 
 let DMUL_PTABLE_MS_SIM_TAC =
-  let EXEC = P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
+  let EXEC = P384_DMUL_FB_EXEC in
   X86_STEPS_TAC EXEC (1--3) THEN LOCAL_JDOUBLE_MS_TAC 4 THEN
   EVERY (map (fun k ->
     X86_STEPS_TAC EXEC ((5*k)--(5*k+3)) THEN LOCAL_JADD_MS_TAC (5*k+4))
@@ -8362,10 +8646,10 @@ let DMUL_PTABLE_MS_SIM_TAC =
 
 let DMUL_PTABLE_MEMSAFE = time prove
  (`!pc tables stackpointer e.
-     nonoverlapping (stackpointer,4424) (word pc,0x4a70)
+     nonoverlapping (stackpointer,4424) (word pc,0x4a98)
      ==> ensures x86
           (\s. bytes_loaded s (word pc)
-                 (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                 (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                read RIP s = word(pc + 0x25c) /\
                read RSP s = word_add stackpointer (word 568) /\
                read events s = e)
@@ -8387,7 +8671,7 @@ let DMUL_PTABLE_MEMSAFE = time prove
 (* ------------------------------------------------------------------------- *)
 
 let DMUL_MS_GPART_TAC n =
-  let EXEC = P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
+  let EXEC = P384_DMUL_FB_EXEC in
   DMUL_DIGIT_LOAD_TAC `7` `m:num`
     `word_add stackpointer (word 4024):int64` n THEN
   ASM_CASES_TAC `wnaf_digit 7 m i = &0` THENL
@@ -8410,7 +8694,7 @@ let DMUL_MS_QPART_TAC =
   SUBGOAL_THEN `idx1 < 32` ASSUME_TAC THENL
    [UNDISCH_TAC `idx1 < 8` THEN ARITH_TAC; ALL_TAC] THEN
   DMUL_DIGIT_EXTEND_TAC `5` `nq:num` 7 THEN
-  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (10--11) THEN
+  X86_STEPS_TAC P384_DMUL_FB_EXEC (10--11) THEN
   LOCAL_ADDCHK_MS_TAC `wnaf_digit 5 nq i` `idx1:num` 12;;
 
 let dmul_ms_loopinv = `\i s.
@@ -8430,11 +8714,11 @@ let dmul_ms_loopinv = `\i s.
 
 let DMUL_MAINLOOP_MEMSAFE = time prove
  (`!nq m pc tables stackpointer e.
-     nonoverlapping (stackpointer,4424) (word pc,0x4a70) /\
+     nonoverlapping (stackpointer,4424) (word pc,0x4a98) /\
      nonoverlapping (stackpointer,4424) (word tables,3072)
      ==> ensures x86
           (\s. bytes_loaded s (word pc)
-                 (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                 (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                read RIP s = word(pc + 0x9c8) /\
                read RSP s = word_add stackpointer (word 568) /\
                read RBX s = word tables /\
@@ -8472,7 +8756,7 @@ let DMUL_MAINLOOP_MEMSAFE = time prove
      `word_sub (word (i + 1)) (word 1):int64 = word i`] THEN
     VAL_INT64_TAC `i:num` THEN
     ENSURES_INIT_TAC "s0" THEN DMUL_STRIP_EVENTS_TAC THEN
-    X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--3) THEN
+    X86_STEPS_TAC P384_DMUL_FB_EXEC (1--3) THEN
     LOCAL_JDOUBLE_MS_TAC 4 THEN
     DMUL_DIGIT_LOAD_TAC `5` `nq:num`
       `word_add stackpointer (word 3624):int64` 4 THEN
@@ -8485,13 +8769,13 @@ let DMUL_MAINLOOP_MEMSAFE = time prove
 
     X_GEN_TAC `i:num` THEN STRIP_TAC THEN
     ENSURES_INIT_TAC "s0" THEN DMUL_STRIP_EVENTS_TAC THEN
-    X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
+    X86_STEPS_TAC P384_DMUL_FB_EXEC [1] THEN
     ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN DMUL_MEMSAFE_CONJ_TAC;
 
     (*** Exit ***)
 
     ENSURES_INIT_TAC "s0" THEN DMUL_STRIP_EVENTS_TAC THEN
-    X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [1] THEN
+    X86_STEPS_TAC P384_DMUL_FB_EXEC [1] THEN
     ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
     DMUL_MEMSAFE_CONJ_TAC]);;
 
@@ -8501,13 +8785,13 @@ let DMUL_MAINLOOP_MEMSAFE = time prove
 
 let LOCAL_RECODE_MS_TAC wtm ktm =
   let th = REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] DMUL_LOCAL_RECODE_MEMSAFE in
-  DMUL_LOCAL_MS_SIM_TAC (P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,th)
+  DMUL_LOCAL_MS_SIM_TAC (P384_DMUL_FB_EXEC,th)
    [`read RDI s`; `read RSI s`; wtm; ktm; `pc:num`; `tables:num`;
     `read RSP s`; `read (memory :> bytes64(read RSP s)) s`;
     `read events s`];;
 
 let DMUL_MS_MAIN_BRANCH_TAC zcase =
-  let EXEC = P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC in
+  let EXEC = P384_DMUL_FB_EXEC in
   let nq = if zcase then `0` else `n:num` in
   (if zcase then
      FIRST_X_ASSUM(ASSUME_TAC o
@@ -8543,19 +8827,19 @@ let DMUL_MS_MAIN_BRANCH_TAC zcase =
   X86_STEPS_TAC EXEC (131--166) THEN
   DMUL_MS_FINAL_TAC;;
 
-let P384_JSCALARMULDOUBLE_VARIABLE_TIME_MEMSAFE = time prove
+let P384_DMUL_FB_MEMSAFE = time prove
  (`!e res scalar point bscalar tables pc stackpointer.
      riprel32_within_bounds tables (pc + 0x1b) /\
      ALL (nonoverlapping (stackpointer,4424))
-         [(word pc,0x4a70); (word tables,3072); (res,144); (scalar,48);
+         [(word pc,0x4a98); (word tables,3072); (res,144); (scalar,48);
           (point,144); (bscalar,48)] /\
-     nonoverlapping (res,144) (word pc,0x4a70)
+     nonoverlapping (res,144) (word pc,0x4a98)
      ==> ensures x86
           (\s. bytes_loaded s (word pc)
-                 (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                 (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
                read RIP s = word(pc + 0x11) /\
                bytes_loaded s (word tables)
-                 p384_jscalarmuldouble_VARIABLE_TIME_table_data /\
+                 p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data /\
                read RSP s = word_add stackpointer (word 568) /\
                C_ARGUMENTS [res; scalar; point; bscalar] s /\
                read events s = e)
@@ -8590,11 +8874,11 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_MEMSAFE = time prove
    `read (memory :> bytes(word_add point (word 96),8 * 6)) s0` THEN
   BIGNUM_LDIGITIZE_TAC "n_" `read (memory :> bytes(scalar,8 * 6)) s0` THEN
   BIGNUM_LDIGITIZE_TAC "m_" `read (memory :> bytes(bscalar,8 * 6)) s0` THEN
-  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--2) THEN
+  X86_STEPS_TAC P384_DMUL_FB_EXEC (1--2) THEN
   FIRST_X_ASSUM(MP_TAC o
     check (can (term_match [] `read RBX s2 = a`) o concl)) THEN
   IMP_REWRITE_TAC[RIP_REL_ADDR_FOLD] THEN ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
-  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (3--23) THEN
+  X86_STEPS_TAC P384_DMUL_FB_EXEC (3--23) THEN
   FIRST_X_ASSUM(MP_TAC o
     check (can (term_match [] `read ZF s23 <=> a`) o concl)) THEN
   REWRITE_TAC[DMUL_OR6_EQ_0; ASSUME
@@ -8626,7 +8910,7 @@ let DMUL_CALLEE_SAVED_TAC =
 
 let DMUL_NOIBT_SAFE_TAC =
   REWRITE_TAC[DMUL_BYTES_LOADED_DATA;
-              fst P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
+              fst P384_DMUL_FB_EXEC] THEN
   REWRITE_TAC[MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
   MAP_EVERY X_GEN_TAC
    [`e:(uarch_event)list`; `res:int64`; `scalar:int64`; `point:int64`;
@@ -8638,10 +8922,10 @@ let DMUL_NOIBT_SAFE_TAC =
   DISCH_THEN(REPEAT_TCL CONJUNCTS_THEN ASSUME_TAC) THEN
   DMUL_CALLEE_SAVED_TAC THEN
   REWRITE_TAC(!simulation_precanon_thms) THEN ENSURES_INIT_TAC "s0" THEN
-  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--7) THEN
+  X86_STEPS_TAC P384_DMUL_FB_EXEC (1--7) THEN
   DMUL_SPEC_EVENTS_TAC 7
    (REWRITE_RULE[DMUL_BYTES_LOADED_DATA]
-      P384_JSCALARMULDOUBLE_VARIABLE_TIME_MEMSAFE)
+      P384_DMUL_FB_MEMSAFE)
    [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`;
     `tables:num`; `pc:num`; `stackpointer:int64`] THEN
   REWRITE_TAC[NONOVERLAPPING_CLAUSES; ALLPAIRS; ALL; C_ARGUMENTS] THEN
@@ -8652,29 +8936,29 @@ let DMUL_NOIBT_SAFE_TAC =
     ALL_TAC]) THEN
   CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)) THEN
   ASM_REWRITE_TAC[] THEN
-  X86_BIGSTEP_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC "s8" THEN
+  X86_BIGSTEP_TAC P384_DMUL_FB_EXEC "s8" THEN
   REWRITE_TAC(!simulation_precanon_thms) THEN
-  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (9--16) THEN
+  X86_STEPS_TAC P384_DMUL_FB_EXEC (9--16) THEN
   ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
   DMUL_DISCHARGE_MEMSAFE_TAC;;
 
-let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_SAFE = time prove
+let P384_DMUL_FB_STANDARD_SAFE = time prove
  (`forall e res scalar point bscalar tables pc stackpointer returnaddress.
     riprel32_within_bounds tables (pc + 0x1b) /\
     ALL (nonoverlapping (word_sub stackpointer (word 4472),4472))
         [(word pc,
-          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables));
          (word tables,3072); (scalar,48); (point,144); (bscalar,48)] /\
     ALL (nonoverlapping (res,144))
         [(word pc,
-          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables));
          (word_sub stackpointer (word 4472),4480)]
     ==> ensures x86
          (\s. bytes_loaded s (word pc)
-                (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                (p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc pc tables) /\
               read RIP s = word pc /\
               bytes_loaded s (word tables)
-                p384_jscalarmuldouble_VARIABLE_TIME_table_data /\
+                p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data /\
               read RSP s = stackpointer /\
               read (memory :> bytes64 stackpointer) s = returnaddress /\
               C_ARGUMENTS [res; scalar; point; bscalar] s /\
@@ -8692,17 +8976,2719 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_SAFE = time prove
                      memory :> bytes(word_sub stackpointer (word 4472),4472)])`,
   DMUL_NOIBT_SAFE_TAC);;
 
-let P384_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_SAFE = time prove
- (`forall e res scalar point bscalar tables pc stackpointer returnaddress.
-    riprel32_within_bounds tables (pc + 0x1f) /\
-    ALL (nonoverlapping (word_sub stackpointer (word 4472),4472))
+(* ------------------------------------------------------------------------- *)
+(* The main code: the fallback, the frame, the recoding of the scalars,      *)
+(* the digits, the calls of the routines of the copy of p384_jscalarmul.     *)
+(* ------------------------------------------------------------------------- *)
+
+(* ------------------------------------------------------------------------- *)
+(* The fallback: the copy of the previous version entered by a jump with the *)
+(* original arguments, after the frame is released and the callee-saved     *)
+(* registers restored.                                                       *)
+(* ------------------------------------------------------------------------- *)
+
+(* The standard ABI theorem of the copy with a SIMD-free frame. *)
+
+let DMULC_FB_SHARP =
+  X86_SIMD_SHARPEN_RULE
+   (REWRITE_RULE[DMUL_BYTES_LOADED_DATA] P384_DMUL_FB_STANDARD_CORRECT)
+   (REWRITE_TAC[fst P384_DMUL_FB_EXEC] THEN
+    X86_ADD_RETURN_STACK_TAC P384_DMUL_FB_EXEC
+     (REWRITE_RULE[DMUL_BYTES_LOADED_DATA; fst P384_DMUL_FB_EXEC]
+      P384_DMUL_FB_CORRECT)
+     `[RBX; RBP; R12; R13; R14; R15]` 4472);;
+
+(* The table of the copy is the first 3072 bytes of the table. *)
+
+let DMULC_TABLE_PREFIX = prove
+ (`?rest. p384_jscalarmuldouble_VARIABLE_TIME_table_data =
+          APPEND p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data rest`,
+  REWRITE_TAC[p384_jscalarmuldouble_VARIABLE_TIME_table_data;
+              p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data] THEN
+  CONV_TAC BYTELIST_SUBLIST_CONV);;
+
+let DMULC_FB_TABLE_LOADED = prove
+ (`!s t. bytes_loaded s t p384_jscalarmuldouble_VARIABLE_TIME_table_data
+         ==> read (memory :> bytes(t,3072)) s =
+             num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data`,
+  REPEAT GEN_TAC THEN
+  X_CHOOSE_THEN `rest:byte list` SUBST1_TAC DMULC_TABLE_PREFIX THEN
+  REWRITE_TAC[bytes_loaded_append; GSYM DMUL_BYTES_LOADED_DATA] THEN
+  SIMP_TAC[]);;
+
+(* The bytes_loaded fact of the copy of the previous version, from that of
+   the whole code. *)
+
+let DMULC_FB_LOADED =
+  BYTES_LOADED_SUBPROGRAM_RULE
+   (SPECL [`pc:num`; `tables:num`] p384_jscalarmuldouble_VARIABLE_TIME_tmc)
+   (GEN `pc:num`
+     (SPECL [`pc:num`; `tables:num`]
+            p384_jscalarmuldouble_VARIABLE_TIME_fb_tmc))
+   dmul_off_fb;;
+
+(* ------------------------------------------------------------------------- *)
+(* The frame of the main code. In the lemmas below, stackpointer is the      *)
+(* bottom of the stack region used by the function (7360 bytes below the    *)
+(* return address): the callees of the main code use the 600 bytes above    *)
+(* it, the main code's frame starts at stackpointer + 600 (RSP after the     *)
+(* allocation), with the argument pointers at + 600 .. + 624, the scale F,   *)
+(* F^2, 2 F^3, -2 F^3 at + 632 .. + 776, the state (X, N, Z, L, G) at        *)
+(* + 824, the entry area at + 1064, the table of P at + 1160 and its         *)
+(* temporaries at + 4232 (then the digits at + 4232 and + 5008 and the       *)
+(* scalars at + 5784 and + 5840); the six callee-saved registers pushed at   *)
+(* entry are at + 7312 (rbx) .. + 7352 (r15) and the return address at       *)
+(* + 7360.                                                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_hyps =
+ "ALL (nonoverlapping (stackpointer,7360))
+      [(word pc,42264); (word tables,24576);
+       (scalar,48); (point,144); (bscalar,48)] /\\
+  ALL (nonoverlapping (res,144)) [(word pc,42264); (stackpointer,7368)] /\\
+  riprel32_within_bounds tables (pc + 23195)";;
+
+(* The facts kept throughout the main code: the code and the table, the
+   frame, the saved registers and arguments, and the inputs (for the
+   fallback). *)
+
+let dmulc_frame =
+ "bytes_loaded s (word pc)
+    (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\\
+  read (memory :> bytes(word tables,24576)) s =
+  num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_table_data /\\
+  read (memory :> bytes(word tables,3072)) s =
+  num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data /\\
+  read RSP s = word_add stackpointer (word 600) /\\
+  read (memory :> bytes64 (word_add stackpointer (word 600))) s = res /\\
+  read (memory :> bytes64 (word_add stackpointer (word 608))) s = scalar /\\
+  read (memory :> bytes64 (word_add stackpointer (word 616))) s = point /\\
+  read (memory :> bytes64 (word_add stackpointer (word 624))) s = bscalar /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7312))) s = rbx0 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7320))) s = rbp0 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7328))) s = r120 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7336))) s = r130 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7344))) s = r140 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7352))) s = r150 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7360))) s =
+  returnaddress /\\
+  bignum_from_memory (scalar,6) s = n /\\
+  bignum_from_memory (point,6) s = x /\\
+  bignum_from_memory (word_add point (word 48),6) s = y /\\
+  bignum_from_memory (word_add point (word 96),6) s = z /\\
+  bignum_from_memory (bscalar,6) s = m";;
+
+(* The facts set up before the chain: the table pointer, the digits, the
+   table of P (the number ta), F and its powers with their congruences, and
+   for the point P the table entries as multiples of P at the scale F. *)
+
+let dmulc_setup =
+ "read R15 s = word tables /\\
+  read (memory :> bytes(word_add stackpointer (word 4232),770)) s =
+  wnaf_words 7 n 385 /\\
+  read (memory :> bytes(word_add stackpointer (word 5008),770)) s =
+  wnaf_words 10 m 385 /\\
+  read (memory :> bytes(word_add stackpointer (word 1160),3072)) s = ta /\\
+  bignum_from_memory (word_add stackpointer (word 632),6) s = f /\\
+  bignum_from_memory (word_add stackpointer (word 680),6) s = f2 /\\
+  bignum_from_memory (word_add stackpointer (word 728),6) s = f3x2 /\\
+  bignum_from_memory (word_add stackpointer (word 776),6) s = nf3x2 /\\
+  n < 2 EXP 384 /\\ m < 2 EXP 384 /\\
+  (!e. e < 32 ==> jsm_ent_x ta e < p_384 /\\ jsm_ent_n ta e < p_384) /\\
+  (&f2 == &f pow 2) (mod &p_384) /\\
+  (&f3x2 == &2 * &f pow 3) (mod &p_384) /\\
+  (&nf3x2 == --(&2 * &f pow 3)) (mod &p_384) /\\
+  (!P. P IN group_carrier p384_group /\\ represents_plain_p384 P (x,y,z)
+       ==> ~((&f == &0) (mod &p_384)) /\\
+           !e. e < 32
+               ==> jsm_pt (&f) (group_zpow p384_group P (&(2 * e + 1)))
+                           (&(jsm_ent_x ta e),&(jsm_ent_n ta e)))";;
+
+(* The state (X, N, Z, L, G) at + 824. *)
+
+let dmulc_state =
+ "bignum_from_memory (word_add stackpointer (word 824),6) s = xs /\\
+  bignum_from_memory (word_add stackpointer (word 872),6) s = ns /\\
+  bignum_from_memory (word_add stackpointer (word 920),6) s = zs /\\
+  bignum_from_memory (word_add stackpointer (word 968),6) s = ls /\\
+  bignum_from_memory (word_add stackpointer (word 1016),6) s = gs /\\
+  xs < p_384 /\\ ns < p_384";;
+
+(* The exponent (of G_384) of the accumulator after position i, for
+   P = G_384^kp. *)
+
+let dmulc_exp i = "(kp * wnaf_top 7 n " ^ i ^ " + wnaf_top 10 m " ^ i ^ ")";;
+
+let dmulc_final =
+ "read RIP s = returnaddress /\\
+  read RSP s = word_add stackpointer (word 7368) /\\
+  read RBX s = rbx0 /\\ read RBP s = rbp0 /\\ read R12 s = r120 /\\
+  read R13 s = r130 /\\ read R14 s = r140 /\\ read R15 s = r150 /\\
+  (!P. P IN group_carrier p384_group /\\ represents_plain_p384 P (x,y,z)
+       ==> represents_plain_p384
+            (group_mul p384_group (group_pow p384_group P n)
+                                  (group_pow p384_group G_384 m))
+            (bignum_triple_from_memory(res,6) s))";;
+
+let dmulc_cframe =
+ "MAYCHANGE [RIP; RSP; RAX; RCX; RDX; RSI; RDI; R8; R9; R10; R11] ,,
+  MAYCHANGE [RBX; RBP; R12; R13; R14; R15] ,,
+  MAYCHANGE [CF; PF; AF; ZF; SF; OF] ,, MAYCHANGE [events] ,,
+  MAYCHANGE [memory :> bytes(res,144); memory :> bytes(stackpointer,7360)]";;
+
+let dmulc_vars =
+ "res scalar point bscalar n x y z m tables pc stackpointer returnaddress
+  rbx0 rbp0 r120 r130 r140 r150";;
+
+(* The goal: from the precondition pre (with the extra variables vs), the
+   final postcondition under the frame. *)
+
+let dmulc_goal vs pre =
+  parse_term
+   ("!" ^ dmulc_vars ^ " " ^ vs ^ ".\n" ^ dmulc_hyps ^
+    "\n==> ensures x86 (\\s. " ^
+    pre ^ ")\n (\\s. " ^ dmulc_final ^ ")\n (" ^ dmulc_cframe ^ ")");;
+
+(* A goal with extra variables vs, extra hypotheses hyps (starting with
+   " /\\ ") and precondition pre. *)
+
+let dmulc_mk vs hyps pre =
+  parse_term
+   ("!" ^ dmulc_vars ^ " " ^ vs ^ ".\n" ^ dmulc_hyps ^ hyps ^
+    "\n==> ensures x86 (\\s. " ^ pre ^ ")\n (\\s. " ^ dmulc_final ^
+    ")\n (" ^ dmulc_cframe ^ ")");;
+
+let dmulc_setup_vars = "ta f f2 f3x2 nf3x2";;
+let dmulc_state_vars = "c xs ns zs ls gs";;
+
+(* The loop head, after position i (r12 = i), with the state of
+   (-1)^c * G_384^(kp * T_n(i) + T_m(i)). *)
+
+let dmulc_loop_tm =
+  dmulc_mk (dmulc_setup_vars ^ " " ^ dmulc_state_vars) " /\\ c <= 1"
+   (dmulc_frame ^ " /\\\n" ^ dmulc_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + 606) /\\ read R12 s = word i /\\
+     read R13 s = word c /\\\n" ^ dmulc_state ^ " /\\
+     (!P kp. P IN group_carrier p384_group /\\
+             represents_plain_p384 P (x,y,z) /\\
+             P = group_zpow p384_group G_384 kp
+             ==> jsm_state (&f)
+                  (group_zpow p384_group G_384
+                    ((-- &1) pow c * " ^ dmulc_exp "i" ^ "))
+                  (&xs,&ns,&zs,&ls,&gs))");;
+
+(* The digit of bscalar at position i (r12 = i), the state of (-1)^c *
+   G_384^(2 * E(i+1) + kp * d) with d the digit of scalar at i, in the form
+   (X, N, Z) at least, and with L, G if the digit of bscalar is zero. *)
+
+let dmulc_gdigit_tm =
+  let pt = "group_zpow p384_group G_384
+                    ((-- &1) pow c * (&2 * " ^ dmulc_exp "(i + 1)" ^
+                    " + kp * wnaf_digit 7 n i))" in
+  dmulc_mk (dmulc_setup_vars ^ " " ^ dmulc_state_vars) " /\\ c <= 1"
+   (dmulc_frame ^ " /\\\n" ^ dmulc_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + 826) /\\ read R12 s = word i /\\
+     read R13 s = word c /\\\n" ^ dmulc_state ^ " /\\
+     (!P kp. P IN group_carrier p384_group /\\
+             represents_plain_p384 P (x,y,z) /\\
+             P = group_zpow p384_group G_384 kp
+             ==> jsm_pt (&f * &zs) (" ^ pt ^ ") (&xs,&ns) /\\
+                 (wnaf_digit 10 m i = &0
+                  ==> jsm_state (&f) (" ^ pt ^ ") (&xs,&ns,&zs,&ls,&gs)))");;
+
+(* The digits above position t zero (t <= 384). *)
+
+let dmulc_top_hyps t =
+  " /\\ " ^ t ^ " <= 384 /\\
+   (!i. " ^ t ^ " < i /\\ i <= 384
+        ==> wnaf_digit 7 n i = &0 /\\ wnaf_digit 10 m i = &0)";;
+
+(* The start at the top position t (r12 = t, a digit nonzero at t). *)
+
+let dmulc_start_tm =
+  dmulc_mk dmulc_setup_vars
+   (dmulc_top_hyps "t" ^
+    " /\\ ~(wnaf_digit 7 n t = &0 /\\ wnaf_digit 10 m t = &0)")
+   (dmulc_frame ^ " /\\\n" ^ dmulc_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + 459) /\\ read R12 s = word t");;
+
+(* The search for the top position, at position j (r12 = j). *)
+
+let dmulc_search_tm =
+  dmulc_mk dmulc_setup_vars (dmulc_top_hyps "j")
+   (dmulc_frame ^ " /\\\n" ^ dmulc_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + 426) /\\ read R12 s = word j");;
+
+(* The fallback exit: from the fallback label of the main code, the 12
+   instructions that release the frame and restore the arguments and the
+   callee-saved registers, then the copy of the previous version. *)
+
+let dmulc_fbexit_goal =
+  dmulc_goal "" (dmulc_frame ^ " /\\ read RIP s = word(pc + 1067)");;
+
+let DMULC_FALLBACK_EXIT = prove
+ (dmulc_fbexit_goal,
+  MAP_EVERY X_GEN_TAC
+   [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`; `n:num`;
+    `x:num`; `y:num`; `z:num`; `m:num`; `tables:num`; `pc:num`;
+    `stackpointer:int64`; `returnaddress:int64`; `rbx0:int64`; `rbp0:int64`;
+    `r120:int64`; `r130:int64`; `r140:int64`; `r150:int64`] THEN
+  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN STRIP_TAC THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN ENSURES_INIT_TAC "s0" THEN
+  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--12) THEN
+  MP_TAC(SPECL [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`;
+                `n:num`; `x:num,y:num,z:num`; `m:num`; `tables:num`;
+                `pc + 23168`; `word_add stackpointer (word 7360):int64`;
+                `returnaddress:int64`] DMULC_FB_SHARP) THEN
+  REWRITE_TAC[fst P384_DMUL_FB_EXEC; ALL; NONOVERLAPPING_CLAUSES] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  REWRITE_TAC[ARITH_RULE `(pc + 23168) + 27 = pc + 23195`] THEN
+  ANTS_TAC THENL
+   [ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN NONOVERLAPPING_TAC;
+    ALL_TAC] THEN
+  X86_BIGSTEP_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC "s13" THENL
+   [REWRITE_TAC[C_ARGUMENTS; PAIR_EQ; bignum_triple_from_memory;
+                BIGNUM_FROM_MEMORY_BYTES;
+                WORD_RULE `word(8 * 6) = word 48 /\
+                           word(16 * 6) = word 96`] THEN
+    ASM_REWRITE_TAC[] THEN
+    FIRST_X_ASSUM(MATCH_ACCEPT_TAC o MATCH_MP DMULC_FB_LOADED);
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[bignum_triple_from_memory; BIGNUM_FROM_MEMORY_BYTES] THEN
+    ASM_REWRITE_TAC[]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The local recoding routine with 16-bit digit stores (the routine of the   *)
+(* previous version with mov [rdi+2*r11],dx for mov [rdi+r11],dl), for       *)
+(* widths up to 15. The lemmas are those of the byte version with the bound  *)
+(* on w raised.                                                              *)
+(* ------------------------------------------------------------------------- *)
+
+let DMULC_RECODE_INIT = prove
+ (`!w. w < 16
+       ==> 2 <= w
+       ==> word_zx (word_sub (word_zx (word_zx (word_zx (word w:int64):int32)
+                                                :int64):int32)
+                              (word 1)):int64 = word(w - 1) /\
+           word_shl (word 1:int64)
+             (val (word (val (word_zx (word_sub (word_zx (word_zx (word_zx
+                (word w:int64):int32):int64):int32) (word 1)):int64) MOD 256)
+                :byte) MOD 64) =
+           word(2 EXP (w - 1)) /\
+           word_sub (word_shl (word 1:int64)
+             (val (word (val (word_zx (word_zx (word w:int64):int32):int64)
+                         MOD 256):byte) MOD 64)) (word 1) =
+           word(2 EXP w - 1)`,
+  CONV_TAC EXPAND_CASES_CONV THEN
+  CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV));;
+
+let DMULC_RECODE_WIN = prove
+ (`!w k i.
+        2 <= w /\ w <= 15 /\ i < 385
+        ==> word_add
+             (if bit 0 (word_ushr (word (wnaf_win w k i):int64) 0)
+              then word_and (word (wnaf_win w k i)) (word (2 EXP (w - 1)))
+              else word_ushr (word (wnaf_win w k i)) 1)
+             (word_and
+               (word_neg
+                (word_zx (word_and
+                  (word_zx (word_ushr
+                             (word (bigdigit k ((i + w) DIV 64)):int64)
+                             (val (word ((i + w) MOD 256):byte) MOD 64)):int32)
+                  (word 1)):int64))
+               (word (2 EXP (w - 1)))) =
+            word (wnaf_win w k (i + 1)):int64`,
+  REPEAT STRIP_TAC THEN
+  REWRITE_TAC[DMUL_RECODE_BIT; WORD_AND_MASK; WORD_USHR_ZERO;
+              BIT_LSB_WORD] THEN
+  REWRITE_TAC[GSYM ADD1; wnaf_win; GSYM BITVAL_ODD] THEN
+  MP_TAC(SPECL [`w:num`; `k:num`; `i:num`] WNAF_WIN_BOUND) THEN
+  MP_TAC(SPECL [`w:num`; `k:num`; `i:num`] WNAF_WIN_ODD_LT) THEN
+  ASM_REWRITE_TAC[] THEN
+  ASM_CASES_TAC `ODD(wnaf_win w k i)` THEN ASM_REWRITE_TAC[] THEN
+  REPEAT DISCH_TAC THENL
+   [ASM_SIMP_TAC[DMUL_WORD_AND_POW2_WIN; ARITH_RULE `2 <= w ==> 1 <= w`;
+                 ARITH_RULE `w <= 15 ==> w <= 64`];
+    SUBGOAL_THEN `wnaf_win w k i < 2 EXP 64` ASSUME_TAC THENL
+     [TRANS_TAC LET_TRANS `2 EXP w` THEN ASM_REWRITE_TAC[LT_EXP] THEN
+      ASM_ARITH_TAC;
+      ASM_SIMP_TAC[DMUL_WORD_USHR_WORD_SMALL; EXP_1]]] THEN
+  ASM_CASES_TAC `ODD(k DIV 2 EXP (i + w))` THEN
+  ASM_REWRITE_TAC[BITVAL_CLAUSES; MULT_CLAUSES; ADD_CLAUSES; WORD_ADD_0] THEN
+  REWRITE_TAC[WORD_ADD]);;
+
+let DMULC_RECODE_DIGIT = prove
+ (`!w k i.
+        2 <= w /\ w <= 15
+        ==> (if ~bit 0 (word_ushr (word (wnaf_win w k i):int64) 0) then word 0
+             else word_add
+                   (word_neg
+                     (word_add
+                       (word_and (word (wnaf_win w k i))
+                                 (word (2 EXP (w - 1))))
+                       (word (val (word_and (word (wnaf_win w k i))
+                                            (word (2 EXP (w - 1))):int64)))))
+                   (word (wnaf_win w k i))) =
+            iword(wnaf_digit w k i):int64`,
+  REPEAT STRIP_TAC THEN
+  REWRITE_TAC[WORD_USHR_ZERO; BIT_LSB_WORD; wnaf_digit] THEN
+  ASM_CASES_TAC `ODD(wnaf_win w k i)` THEN
+  ASM_REWRITE_TAC[GSYM WORD_IWORD] THEN
+  MP_TAC(SPECL [`w:num`; `k:num`; `i:num`] WNAF_WIN_ODD_LT) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  ASM_SIMP_TAC[DMUL_WORD_AND_POW2_WIN; ARITH_RULE `2 <= w ==> 1 <= w`;
+               ARITH_RULE `w <= 15 ==> w <= 64`] THEN
+  REWRITE_TAC[WORD_VAL] THEN
+  COND_CASES_TAC THEN ASM_REWRITE_TAC[] THENL
+   [REWRITE_TAC[GSYM WORD_ADD; GSYM MULT_2; GSYM(CONJUNCT2 EXP)] THEN
+    ASM_SIMP_TAC[ARITH_RULE `2 <= w ==> SUC(w - 1) = w`] THEN
+    REWRITE_TAC[WORD_RULE `word_add (word_neg x) y = word_sub y x`] THEN
+    REWRITE_TAC[INT_OF_NUM_POW; IWORD_INT_SUB; GSYM WORD_IWORD];
+    REWRITE_TAC[WORD_ADD_0; WORD_NEG_0; GSYM WORD_IWORD]]);;
+
+let DMULC_READ_MEMORY_BYTES_BYTES16 = prove
+ (`!(a:int64) s.
+      read (memory :> bytes(a,2)) s = val(read (memory :> bytes16 a) s)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[bytes16; READ_COMPONENT_COMPOSE; asword; through; read] THEN
+  REWRITE_TAC[VAL_WORD; DIMINDEX_16] THEN CONV_TAC SYM_CONV THEN
+  MATCH_MP_TAC MOD_LT THEN
+  MP_TAC(ISPECL [`a:int64`; `2`; `read memory s`] READ_BYTES_BOUND) THEN
+  CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[]);;
+
+let DMULC_READ_MEMORY_BYTES_STEP2 = prove
+ (`!a i s. read (memory :> bytes(a,2 * (i + 1))) s =
+           read (memory :> bytes(a,2 * i)) s +
+           2 EXP (16 * i) *
+           val(read (memory :> bytes16 (word_add a (word(2 * i)))) s)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[ARITH_RULE `2 * (i + 1) = 2 * i + 2`;
+              ARITH_RULE `16 * i = 8 * (2 * i)`] THEN
+  REWRITE_TAC[GSYM DMULC_READ_MEMORY_BYTES_BYTES16] THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE; READ_BYTES_COMBINE]);;
+
+(* The proof of DMULC_RECODE16_MEMSAFE, for the subroutine at pc + entry
+   of the code with execution theorem exec (after DMC_RECODE_MEMSAFE_TAC). *)
+
+let DMC_RECODE16_MEMSAFE_TAC exec entry =
+  let pcplus n = mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral n) in
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN REPEAT STRIP_TAC THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  ENSURES_WHILE_PUP_TAC `385` (pcplus(entry + 0x28)) (pcplus(entry + 0x70))
+   `\i s. (read RDI s = out /\ read RSI s = sc /\ read R8 s = word w /\
+           read R9 s = word 0 /\ read R10 s = word(2 EXP (w - 1)) /\
+           read RAX s = word(wnaf_win w k i) /\ read R11 s = word i /\
+           read RSP s = stackpointer /\
+           read (memory :> bytes64 stackpointer) s = returnaddress /\
+           read (memory :> bytes(sc,56)) s = k /\
+           read (memory :> bytes(out,2 * i)) s = wnaf_words w k i /\
+           (exists ea. read events s = APPEND ea e /\
+                       memaccess_inbounds ea [sc,56; out,770; stackpointer,8]
+                                             [out,770])) /\
+          (read ZF s <=> i = 385)` THEN
+  REPEAT CONJ_TAC THENL
+   [ARITH_TAC;
+
+    (*** Initialization ***)
+
+    ENSURES_INIT_TAC "s0" THEN
+    SUBGOAL_THEN `read (memory :> bytes64 sc) s0 = word(bigdigit k 0)`
+    ASSUME_TAC THENL
+     [EXPAND_TAC "k" THEN
+      REWRITE_TAC[ARITH_RULE `56 = 8 * 7`; GSYM BIGNUM_FROM_MEMORY_BYTES] THEN
+      REWRITE_TAC[BIGDIGIT_BIGNUM_FROM_MEMORY] THEN
+      CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[WORD_ADD_0; WORD_VAL];
+      ALL_TAC] THEN
+    X86_STEPS_TAC exec (1--12) THEN
+    ENSURES_FINAL_STATE_TAC THEN
+    ASM_REWRITE_TAC[MULT_CLAUSES; READ_MEMORY_BYTES_TRIVIAL] THEN
+    DMUL_MEMSAFE_CONJ_TAC THEN
+    MP_TAC(SPEC `w:num` DMULC_RECODE_INIT) THEN
+    ASM_REWRITE_TAC[ARITH_RULE `w < 16 <=> w <= 15`] THEN
+    DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
+    REWRITE_TAC[WORD_AND_MASK_WORD; wnaf_win; VAL_WORD_BIGDIGIT] THEN
+    REWRITE_TAC[wnaf_words; bigdigit; MULT_CLAUSES; EXP; DIV_1] THEN
+    ASM_SIMP_TAC[MOD_MOD_EXP_MIN; ARITH_RULE `w <= 15 ==> MIN 64 w = w`];
+
+    (*** Loop body ***)
+
+    X_GEN_TAC `i:num` THEN STRIP_TAC THEN
+    VAL_INT64_TAC `i:num` THEN VAL_INT64_TAC `w:num` THEN
+    REWRITE_TAC[DMULC_READ_MEMORY_BYTES_STEP2] THEN
+    ENSURES_INIT_TAC "s0" THEN DMUL_STRIP_EVENTS_TAC THEN
+    X86_STEPS_TAC exec (1--12) THEN
+    RULE_ASSUM_TAC(REWRITE_RULE[MULT_CLAUSES]) THEN
+    SUBGOAL_THEN `read RDX s12:int64 = word((i + w) DIV 64)` MP_TAC THENL
+     [ASM_REWRITE_TAC[GSYM WORD_ADD] THEN
+      ASM_SIMP_TAC[DMUL_WORD_USHR_WORD_SMALL;
+                   ARITH_RULE `i < 385 /\ w <= 15 ==> i + w < 2 EXP 64`] THEN
+      CONV_TAC NUM_REDUCE_CONV;
+      FIRST_X_ASSUM(K ALL_TAC o check
+       (can (term_match [] `read RDX s12 = a`) o concl)) THEN
+      DISCH_TAC] THEN
+    SUBGOAL_THEN `val(word((i + w) DIV 64):int64) = (i + w) DIV 64`
+    ASSUME_TAC THENL
+     [MATCH_MP_TAC VAL_WORD_EQ THEN REWRITE_TAC[DIMINDEX_64] THEN
+      UNDISCH_TAC `i < 385` THEN UNDISCH_TAC `w <= 15` THEN ARITH_TAC;
+      ALL_TAC] THEN
+    SUBGOAL_THEN `(i + w) DIV 64 < 7` ASSUME_TAC THENL
+     [UNDISCH_TAC `i < 385` THEN UNDISCH_TAC `w <= 15` THEN ARITH_TAC;
+      ALL_TAC] THEN
+    SUBGOAL_THEN
+     `read (memory :> bytes64 (word_add sc (word(8 * ((i + w) DIV 64))))) s12 =
+      word(bigdigit k ((i + w) DIV 64))`
+    ASSUME_TAC THENL
+     [EXPAND_TAC "k" THEN
+      REWRITE_TAC[ARITH_RULE `56 = 8 * 7`; GSYM BIGNUM_FROM_MEMORY_BYTES] THEN
+      REWRITE_TAC[BIGDIGIT_BIGNUM_FROM_MEMORY] THEN
+      ASM_SIMP_TAC[ARITH_RULE `i < 385 /\ w <= 15 ==> (i + w) DIV 64 < 7`] THEN
+      REWRITE_TAC[WORD_VAL];
+      ALL_TAC] THEN
+    SUBGOAL_THEN `read RCX s12:int64 = word(i + w)` MP_TAC THENL
+     [ASM_REWRITE_TAC[GSYM WORD_ADD];
+      FIRST_X_ASSUM(K ALL_TAC o check
+       (can (term_match [] `read RCX s12 = a`) o concl)) THEN
+      DISCH_TAC] THEN
+    SUBGOAL_THEN `val(word(i + w):int64) = i + w` ASSUME_TAC THENL
+     [MATCH_MP_TAC VAL_WORD_EQ THEN REWRITE_TAC[DIMINDEX_64] THEN
+      UNDISCH_TAC `i < 385` THEN UNDISCH_TAC `w <= 15` THEN ARITH_TAC;
+      ALL_TAC] THEN
+    X86_STEPS_TAC exec (13--20) THEN
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+    DMUL_MEMSAFE_CONJ_TAC THEN
+    ASM_SIMP_TAC[DMULC_RECODE_WIN; DMULC_RECODE_DIGIT; DMUL_ZF_385] THEN
+    REWRITE_TAC[GSYM WORD_ADD; GSYM ADD1; wnaf_words] THEN
+    REWRITE_TAC[VAL_WORD_ZX_GEN; VAL_WORD; DIMINDEX_16; DIMINDEX_32;
+                DIMINDEX_64; MOD_MOD_EXP_MIN; MOD_MOD_REFL] THEN
+    CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[MOD_MOD_REFL];
+
+    (*** Back edge ***)
+
+    X_GEN_TAC `i:num` THEN STRIP_TAC THEN
+    ASM_SIMP_TAC[LT_IMP_NE] THEN
+    ENSURES_INIT_TAC "s0" THEN DMUL_STRIP_EVENTS_TAC THEN
+    X86_STEPS_TAC exec [1] THEN
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+    DMUL_MEMSAFE_CONJ_TAC;
+
+    (*** Exit and return ***)
+
+    REWRITE_TAC[ARITH_RULE `2 * 385 = 770`] THEN
+    ENSURES_INIT_TAC "s0" THEN DMUL_STRIP_EVENTS_TAC THEN
+    X86_STEPS_TAC exec (1--2) THEN
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+    DMUL_MEMSAFE_CONJ_TAC];;
+
+let DMULC_RECODE16_MEMSAFE = prove
+ (`!out sc w k pc tables stackpointer returnaddress e.
+        2 <= w /\ w <= 15 /\ k < 2 EXP 384 /\
+        nonoverlapping (out,770) (word pc,42264) /\
+        nonoverlapping (out,770) (sc,56) /\
+        nonoverlapping (out,770) (stackpointer,8)
+        ==> ensures x86
+             (\s. bytes_loaded s (word pc)
+                    (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                  read RIP s = word(pc + 1108) /\
+                  read RSP s = stackpointer /\
+                  read (memory :> bytes64 stackpointer) s = returnaddress /\
+                  read RDI s = out /\ read RSI s = sc /\ read RDX s = word w /\
+                  bignum_from_memory (sc,7) s = k /\
+                  read events s = e)
+             (\s. read RIP s = returnaddress /\
+                  read RSP s = word_add stackpointer (word 8) /\
+                  read (memory :> bytes(out,770)) s = wnaf_words w k 385 /\
+                  exists e2.
+                    read events s = APPEND e2 e /\
+                    memaccess_inbounds e2 [sc,56; out,770; stackpointer,8]
+                                          [out,770])
+             (MAYCHANGE [RIP; RSP; RAX; RCX; RDX; R8; R9; R10; R11] ,,
+              MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+              MAYCHANGE [memory :> bytes(out,770)])`,
+  DMC_RECODE16_MEMSAFE_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC 1108);;
+
+let DMULC_RECODE16_CORRECT = prove
+ (`!out sc w k pc tables stackpointer returnaddress.
+        2 <= w /\ w <= 15 /\ k < 2 EXP 384 /\
+        nonoverlapping (out,770) (word pc,42264) /\
+        nonoverlapping (out,770) (sc,56) /\
+        nonoverlapping (out,770) (stackpointer,8)
+        ==> ensures x86
+             (\s. bytes_loaded s (word pc)
+                    (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+                  read RIP s = word(pc + 1108) /\
+                  read RSP s = stackpointer /\
+                  read (memory :> bytes64 stackpointer) s = returnaddress /\
+                  read RDI s = out /\ read RSI s = sc /\ read RDX s = word w /\
+                  bignum_from_memory (sc,7) s = k)
+             (\s. read RIP s = returnaddress /\
+                  read RSP s = word_add stackpointer (word 8) /\
+                  read (memory :> bytes(out,770)) s = wnaf_words w k 385)
+             (MAYCHANGE [RIP; RSP; RAX; RCX; RDX; R8; R9; R10; R11] ,,
+              MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
+              MAYCHANGE [memory :> bytes(out,770)])`,
+  DMC_RECODE_CORRECT_TAC DMULC_RECODE16_MEMSAFE);;
+
+(* ------------------------------------------------------------------------- *)
+(* Reading the 16-bit digits.                                                *)
+(* ------------------------------------------------------------------------- *)
+
+let DMULC_READ_WNAF_WORD = prove
+ (`!a w k j s.
+     read (memory :> bytes(a,770)) s = wnaf_words w k 385 /\ j < 385
+     ==> read (memory :> bytes16 (word_add a (word(2 * j)))) s =
+         word_zx(iword(wnaf_digit w k j):int64)`,
+  REPEAT STRIP_TAC THEN ONCE_REWRITE_TAC[GSYM VAL_EQ] THEN
+  REWRITE_TAC[GSYM DMULC_READ_MEMORY_BYTES_BYTES16] THEN
+  FIRST_ASSUM(fun th -> REWRITE_TAC[GSYM(MATCH_MP WNAF_WORDS_DIGIT th)]) THEN
+  FIRST_X_ASSUM(SUBST1_TAC o SYM) THEN
+  REWRITE_TAC[READ_COMPONENT_COMPOSE] THEN
+  REWRITE_TAC[ARITH_RULE `16 * j = 8 * (2 * j)`; READ_BYTES_DIV;
+              ARITH_RULE `65536 = 2 EXP (8 * 2)`] THEN
+  REWRITE_TAC[READ_BYTES_MOD] THEN
+  AP_THM_TAC THEN REPEAT AP_TERM_TAC THEN ASM_ARITH_TAC);;
+
+(* The digit word at index i of the arrays at stackpointer + 600 + disp (the
+   frame at stackpointer + 600, the array at disp in it), with the address in
+   the form of the simulation of [rsp+2*r12+disp]. *)
+
+let DMULC_DIGIT_ADDR = prove
+ (`!sp:int64 b i d.
+     b = 600 + d
+     ==> word_add (word_add sp (word b)) (word (2 * i)) =
+         word_add sp (word (600 + 2 * i + d))`,
+  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THEN
+  AP_TERM_TAC THEN AP_TERM_TAC THEN ARITH_TAC);;
+
+let DMULC_DIGIT_FACT_TAC n itm disp w k =
+  let s = mk_var("s"^string_of_int n,`:x86state`) in
+  let base = mk_small_numeral(600 + disp) and dn = mk_small_numeral disp in
+  let a = mk_comb(`word_add stackpointer:int64->int64`,
+                  mk_comb(`word:num->int64`,base)) in
+  let addth = MP (SPECL [`stackpointer:int64`; base; itm; dn] DMULC_DIGIT_ADDR)
+                (EQT_ELIM(NUM_REDUCE_CONV
+                  (mk_eq(base,mk_binop `(+):num->num->num` `600` dn)))) in
+  MP_TAC(SPECL [a; w; k; itm; s] DMULC_READ_WNAF_WORD) THEN
+  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[addth] THEN DISCH_TAC;;
+
+let DMULC_DIGITS_FACTS_TAC n itm =
+  DMULC_DIGIT_FACT_TAC n itm 3632 `7` `n:num` THEN
+  DMULC_DIGIT_FACT_TAC n itm 4408 `10` `m:num`;;
+
+(* The digits are small: below 2^15 in absolute value. *)
+
+let DMULC_DIGIT_SMALL = prove
+ (`!w k j. 2 <= w /\ w <= 15 ==> abs(wnaf_digit w k j) < &32768`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`w:num`; `k:num`; `j:num`] WNAF_DIGIT_BOUND) THEN
+  ASM_REWRITE_TAC[] THEN MATCH_MP_TAC(INT_ARITH
+   `b <= &32768 ==> a < b ==> a:int < &32768`) THEN
+  REWRITE_TAC[INT_OF_NUM_POW; INT_OF_NUM_LE] THEN
+  TRANS_TAC LE_TRANS `2 EXP 15` THEN CONJ_TAC THENL
+   [REWRITE_TAC[LE_EXP] THEN ASM_ARITH_TAC; CONV_TAC NUM_REDUCE_CONV]);;
+
+let DMULC_DIGIT_ODD_CASES = prove
+ (`!w k j. 2 <= w /\ ~(wnaf_digit w k j = &0)
+           ==> ?idx. idx < 2 EXP (w - 2) /\
+                     (wnaf_digit w k j = &(2 * idx + 1) \/
+                      wnaf_digit w k j = --(&(2 * idx + 1)))`,
+  MESON_TAC[WNAF_DIGIT_CASES]);;
+
+(* The digit word as loaded by movzx (zero-extended twice) and by movsx. *)
+
+let DMULC_WORD16_IWORD = prove
+ (`!d. abs d < &32768 ==> word_zx(iword d:int64):int16 = iword d`,
+  REPEAT STRIP_TAC THEN
+  REWRITE_TAC[word_zx; WORD_IWORD; IWORD_EQ; DIMINDEX_16] THEN
+  MP_TAC(ISPEC `d:int` (INST_TYPE [`:64`,`:N`] VAL_IWORD_CONG)) THEN
+  REWRITE_TAC[DIMINDEX_64] THEN
+  MATCH_MP_TAC(INTEGER_RULE
+   `(m:int) divides n ==> (a == b) (mod n) ==> (a == b) (mod m)`) THEN
+  REWRITE_TAC[GSYM(NUM_REDUCE_CONV `16 + 48`); INT_POW_ADD] THEN
+  CONV_TAC INTEGER_RULE);;
+
+let DMULC_DIGIT_ZX_ZERO = prove
+ (`!d. abs d < &32768
+       ==> (val(word_zx(word_zx(word_zx(word_zx(iword d:int64):int16):int32)
+                :int64):int32) = 0 <=> d = &0)`,
+  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[DMULC_WORD16_IWORD] THEN
+  REWRITE_TAC[VAL_WORD_ZX_GEN; DIMINDEX_16; DIMINDEX_32; DIMINDEX_64] THEN
+  MP_TAC(ISPEC `iword d:int16` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_16] THEN
+  SIMP_TAC[MOD_LT;
+           ARITH_RULE `n < 2 EXP 16 ==> n < 2 EXP 32 /\ n < 2 EXP 64`] THEN
+  DISCH_TAC THEN REWRITE_TAC[VAL_EQ_0; GSYM IVAL_EQ_0] THEN
+  MATCH_MP_TAC(INT_ARITH `x:int = d ==> (x = &0 <=> d = &0)`) THEN
+  MATCH_MP_TAC IVAL_IWORD THEN REWRITE_TAC[DIMINDEX_16] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN ASM_INT_ARITH_TAC);;
+
+let DMULC_DIGIT_SX = prove
+ (`!d. abs d < &32768
+       ==> word_sx(word_zx(iword d:int64):int16):int32 = iword d`,
+  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[DMULC_WORD16_IWORD] THEN
+  REWRITE_TAC[word_sx] THEN AP_TERM_TAC THEN
+  MATCH_MP_TAC IVAL_IWORD THEN REWRITE_TAC[DIMINDEX_16] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN ASM_INT_ARITH_TAC);;
+
+let DMULC_DIGITS_OR_ZERO = prove
+ (`!dp dg.
+     abs dp < &32768 /\ abs dg < &32768
+     ==> (val(word_or
+               (word_zx(word_zx(word_zx(word_zx(iword dp:int64):int16):int32)
+                  :int64):int32)
+               (word_zx(word_zx(word_zx(word_zx(iword dg:int64):int16):int32)
+                  :int64):int32)) = 0 <=>
+          dp = &0 /\ dg = &0)`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[VAL_EQ_0; WORD_OR_EQ_0] THEN
+  REWRITE_TAC[GSYM VAL_EQ_0] THEN ASM_SIMP_TAC[DMULC_DIGIT_ZX_ZERO]);;
+
+let DMULC_ZX32_ZX = prove
+ (`!x:int32. word_zx(word_zx x:int64):int32 = x`,
+  CONV_TAC WORD_BLAST);;
+
+let DMULC_DIGIT32_ZERO = prove
+ (`!d. abs d < &32768 ==> (val(iword d:int32) = 0 <=> d = &0)`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[VAL_EQ_0; GSYM IVAL_EQ_0] THEN
+  MATCH_MP_TAC(INT_ARITH `x:int = d ==> (x = &0 <=> d = &0)`) THEN
+  MATCH_MP_TAC IVAL_IWORD THEN REWRITE_TAC[DIMINDEX_32] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN ASM_INT_ARITH_TAC);;
+
+(* The parity register after xor r13d,1 *)
+
+let DMULC_XOR1 = prove
+ (`!c. c <= 1
+       ==> word_zx(word_xor (word_zx (word c:int64):int32) (word 1)):int64 =
+                  word(1 - c)`,
+  GEN_TAC THEN DISCH_THEN(DISJ_CASES_THEN SUBST1_TAC o MATCH_MP (ARITH_RULE
+   `c <= 1 ==> c = 0 \/ c = 1`)) THEN
+  CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN CONV_TAC NUM_REDUCE_CONV);;
+
+(* The entry offset 96 * e for the digit d = +/-(2e+1), as computed by
+   mov eax,r14d; neg eax; cmovs eax,r14d; sub eax,1; imul eax,eax,48 (with
+   the zero-extensions collapsed by DMULC_ZX32_ZX). *)
+
+let DMULC_IVAL_IWORD32 = prove
+ (`!d. abs d < &32768 ==> ival(iword d:int32) = d`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC IVAL_IWORD THEN
+  REWRITE_TAC[DIMINDEX_32] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  ASM_INT_ARITH_TAC);;
+
+let DMULC_ABS32 = prove
+ (`!d. abs d < &32768
+       ==> (if ival(word_neg(iword d:int32)) < &0 then iword d:int32
+            else word_neg(iword d:int32)) = iword(abs d):int32`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[GSYM IWORD_INT_NEG] THEN
+  SUBGOAL_THEN `abs(--d:int) < &32768` ASSUME_TAC THENL
+   [ASM_INT_ARITH_TAC; ASM_SIMP_TAC[DMULC_IVAL_IWORD32]] THEN
+  COND_CASES_TAC THEN AP_TERM_TAC THEN ASM_INT_ARITH_TAC);;
+
+let DMULC_OFFSET48 = prove
+ (`!d e. (d = &(2 * e + 1) \/ d = --(&(2 * e + 1))) /\ e < 256
+         ==> word_zx(word_mul
+               (word_sub (if ival(word_neg(iword d:int32)) < &0
+                          then iword d:int32
+                          else word_neg(iword d:int32)) (word 1))
+               (word 48)):int64 =
+             word(96 * e)`,
+  REPEAT GEN_TAC THEN DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC ASSUME_TAC) THEN
+  SUBGOAL_THEN `abs d = &(2 * e + 1):int /\ abs d < &32768`
+  STRIP_ASSUME_TAC THENL
+   [FIRST_X_ASSUM(DISJ_CASES_THEN SUBST1_TAC) THEN
+    REWRITE_TAC[INT_ABS_NEG; INT_ABS_NUM; INT_OF_NUM_LT] THEN ASM_ARITH_TAC;
+    ASM_SIMP_TAC[DMULC_ABS32]] THEN
+  REWRITE_TAC[WORD_IWORD] THEN REWRITE_TAC[GSYM IWORD_INT_SUB] THEN
+  REWRITE_TAC[GSYM IWORD_INT_MUL] THEN
+  REWRITE_TAC[prove(`(&(2 * e + 1) - &1) * &48:int = &(96 * e)`,
+                    REWRITE_TAC[GSYM INT_OF_NUM_CLAUSES] THEN
+                    INT_ARITH_TAC)] THEN
+  REWRITE_TAC[GSYM WORD_IWORD] THEN
+  REWRITE_TAC[GSYM VAL_EQ; VAL_WORD_ZX_GEN; VAL_WORD; DIMINDEX_32;
+              DIMINDEX_64] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN
+  SUBGOAL_THEN `96 * e < 4294967296` ASSUME_TAC THENL
+   [ASM_ARITH_TAC; ASM_SIMP_TAC[MOD_LT]] THEN
+  ASM_SIMP_TAC[ARITH_RULE `x < 4294967296 ==> x < 18446744073709551616`;
+               MOD_LT]);;
+
+(* The sign flag (d < 0) XOR (c = 1) of shr r,31; xor r,r13d. *)
+
+let DMULC_USHR31 = prove
+ (`!d. abs d < &32768
+       ==> word_ushr (iword d:int32) 31 = word(bitval(d < &0))`,
+  REPEAT STRIP_TAC THEN
+  SUBGOAL_THEN `d < &0 <=> ival(iword d:int32) < &0` SUBST1_TAC THENL
+   [ASM_SIMP_TAC[DMULC_IVAL_IWORD32]; ALL_TAC] THEN
+  SPEC_TAC(`iword d:int32`,`x:int32`) THEN
+  REWRITE_TAC[GSYM MSB_IVAL; DIMINDEX_32] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  CONV_TAC WORD_BLAST);;
+
+let DMULC_SIGNFLAG = prove
+ (`!d c. abs d < &32768 /\ c <= 1
+         ==> word_xor (word_ushr (iword d:int32) 31) (word_zx (word c:int64)) =
+             word(bitval(~(d < &0 <=> c = 1)))`,
+  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[DMULC_USHR31] THEN
+  FIRST_X_ASSUM(DISJ_CASES_THEN SUBST1_TAC o MATCH_MP (ARITH_RULE
+   `c <= 1 ==> c = 0 \/ c = 1`)) THEN
+  ASM_CASES_TAC `d:int < &0` THEN ASM_REWRITE_TAC[BITVAL_CLAUSES; ARITH_EQ] THEN
+  CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV));;
+
+let DMULC_ZX_BITVAL = prove
+ (`!b. word_zx(word(bitval b):int32):int64 = word(bitval b)`,
+  GEN_TAC THEN BOOL_CASES_TAC `b:bool` THEN
+  REWRITE_TAC[BITVAL_CLAUSES] THEN CONV_TAC WORD_REDUCE_CONV);;
+
+let DMULC_WORD_ADD_ADD = prove
+ (`!(a:int64) b c.
+      word_add (word_add a (word b)) (word c) = word_add a (word (b + c))`,
+  REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD]);;
+
+(* ------------------------------------------------------------------------- *)
+(* Calls of the routines of the copy of p384_jscalarmul from the main code:  *)
+(* its routines blob is at offset dmul_off_jsm + jsm_blob0 - 4 of the code;  *)
+(* the routines are simulated by their theorems on the blob (instantiated at *)
+(* the blob's address) and the field operations by the sharpened theorems    *)
+(* of the library code (at the blob address plus their offsets).             *)
+(* ------------------------------------------------------------------------- *)
+
+let dmul_blob = dmul_off_jsm + jsm_blob0 - 4;;
+
+let dmul_tmc' =
+  SPECL [`pc:num`; `tables:num`] p384_jscalarmuldouble_VARIABLE_TIME_tmc;;
+
+let dmul_rd r =
+  mk_comb(mk_comb(`read:(x86state,int64)component->x86state->int64`,r),
+          `s:x86state`);;
+
+let dmul_tail off =
+  [mk_binop `(+):num->num->num` `pc:num` (mk_small_numeral off);
+   `read RSP s`; `read (memory :> bytes64 (read RSP s)) s`];;
+
+(* The bytes_loaded facts of the blob and of the copy of the previous version,
+   from that of the whole code. *)
+
+let DMULC_BLOB_LOADED =
+  BYTES_LOADED_SUBPROGRAM_RULE dmul_tmc' p384_jscalarmul_routines_mc dmul_blob;;
+
+(* A call of a routine of the blob: the call instruction is stepped, then the
+   routine's theorem th is instantiated (with the ilist terms evaluated in
+   the state before the call) and applied. *)
+
+let DMULC_RCALL_TAC th ilist =
+  JSM_GCALL_TAC (dmul_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,dmul_blob,
+                 p384_jscalarmul_routines_mc) th (ilist @ dmul_tail dmul_blob);;
+
+(* A call of a field operation op (mul, sqr, add, neg, optneg) of the blob. *)
+
+let DMULC_FCALL_TAC op (asl,w) =
+  let n = jsm_state_num (asl,w) in
+  let off,submc,subth,nargs = jsm_callee op in
+  (X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC [n+1] THEN
+   X86_SUBROUTINE_SIM_TAC
+     (dmul_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,dmul_blob + off,
+      submc,subth)
+     (jsm_ilist op (dmul_blob + off)) (n+2)) (asl,w);;
+
+(* ------------------------------------------------------------------------- *)
+(* Helpers for the chain lemmas.                                             *)
+(* ------------------------------------------------------------------------- *)
+
+let DMULC_EXEC = P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC;;
+
+let dmulc_main_vars =
+  [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`; `n:num`;
+   `x:num`; `y:num`; `z:num`; `m:num`; `tables:num`; `pc:num`;
+   `stackpointer:int64`; `returnaddress:int64`; `rbx0:int64`; `rbp0:int64`;
+   `r120:int64`; `r130:int64`; `r140:int64`; `r150:int64`];;
+
+let dmulc_svars = [`ta:num`; `f:num`; `f2:num`; `f3x2:num`; `nf3x2:num`];;
+let dmulc_stvars = [`c:num`; `xs:num`; `ns:num`; `zs:num`; `ls:num`; `gs:num`];;
+
+let DMULC_INTRO_TAC vs =
+  MAP_EVERY X_GEN_TAC (dmulc_main_vars @ vs) THEN
+  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN STRIP_TAC THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES];;
+
+(* Rewrite the assumption matching pat (at its state) with ths, keeping it a
+   plain assumption (the simulation needs that for the RIP). *)
+
+let DMULC_ASM_TAC pat ths =
+  FIRST_X_ASSUM(MP_TAC o check (can (term_match [] pat) o concl)) THEN
+  ASM_SIMP_TAC ths THEN DISCH_TAC;;
+
+let dmulc_rip n = vsubst [mk_var("s"^string_of_int n,`:x86state`),`s:x86state`]
+                   `read RIP s = a`;;
+let dmulc_reg r n =
+  vsubst [mk_var("s"^string_of_int n,`:x86state`),`s:x86state`]
+   (mk_eq(mk_comb(mk_comb(
+      `read:(x86state,int64)component->x86state->int64`,r),`s:x86state`),
+      `a:int64`));;
+
+let DMULC_RIP_TAC n ths = DMULC_ASM_TAC (dmulc_rip n) ths;;
+let DMULC_REG_TAC r n ths = DMULC_ASM_TAC (dmulc_reg r n) ths;;
+
+(* The 6-word reads of the state slots at s_n, as terms. *)
+
+let dmulc_slot n off =
+  vsubst [mk_var("s"^string_of_int n,`:x86state`),`s:x86state`;
+          mk_small_numeral off,`k:num`]
+   `read (memory :> bytes (word_add stackpointer (word k),8 * 6)) s`;;
+
+let dmulc_state_terms n = map (dmulc_slot n) [824;872;920;968;1016];;
+
+(* The abs bounds of the two digits at position i. *)
+
+let DMULC_DIGIT_BOUNDS_TAC itm =
+  SUBGOAL_THEN
+   (subst [itm,`i:num`]
+     `abs(wnaf_digit 7 n i) < &32768 /\ abs(wnaf_digit 10 m i) < &32768`)
+  STRIP_ASSUME_TAC THENL
+   [CONJ_TAC THEN MATCH_MP_TAC DMULC_DIGIT_SMALL THEN CONV_TAC NUM_REDUCE_CONV;
+    ALL_TAC];;
+
+(* ------------------------------------------------------------------------- *)
+(* The static table: entry i (i < 256) is (2 * i + 1) * G_384 in affine      *)
+(* coordinates.                                                              *)
+(* ------------------------------------------------------------------------- *)
+
+let DMULC_BYTES_LOADED_DATA =
+  DMUL_BYTES_LOADED_RULE p384_jscalarmuldouble_VARIABLE_TIME_table_data;;
+
+let DMULC_GTABLE_THM = prove
+ (`!wpc s. read (memory :> bytes(wpc,24576)) s =
+           num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_table_data
+           ==> !i. i < 256
+                   ==> represents2_plain_p384
+                        (group_pow p384_group G_384 (2 * i + 1))
+                        (bignum_from_memory (word_add wpc (word(96 * i)),6) s,
+                         bignum_from_memory
+                          (word_add wpc (word(96 * i + 48)),6) s)`,
+  DMUL_GTABLE_TAC DMULC_GTABLE_POINTS DMULC_BYTES_LOADED_DATA
+    p384_jscalarmuldouble_VARIABLE_TIME_table_data);;
+
+let DMULC_GTABLE_TABOK = prove
+ (`!wpc s. read (memory :> bytes(wpc,24576)) s =
+           num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_table_data
+           ==> dmul_plain_tabok G_384 256
+                (num_of_bytelist
+                  p384_jscalarmuldouble_VARIABLE_TIME_table_data)`,
+  REPEAT GEN_TAC THEN DISCH_TAC THEN FIRST_ASSUM(SUBST1_TAC o SYM) THEN
+  REWRITE_TAC[ARITH_RULE `24576 = 96 * 256`] THEN
+  MATCH_MP_TAC DMUL_PLAIN_TABOK_MEMORY THEN MATCH_MP_TAC DMULC_GTABLE_THM THEN
+  FIRST_ASSUM ACCEPT_TAC);;
+
+(* The entry j of the static table in a state where it is loaded. *)
+
+let DMULC_GENTRY_TAC =
+  FIRST_ASSUM(MP_TAC o SPEC `j:num` o REWRITE_RULE[dmul_plain_tabok] o
+              MATCH_MP DMULC_GTABLE_TABOK) THEN
+  ASM_REWRITE_TAC[];;
+
+(* ------------------------------------------------------------------------- *)
+(* Tactics and small lemmas for the chain lemmas below: the end of a lemma   *)
+(* (its final state), the jump to another lemma, the zero test of z after an *)
+(* addition, the abbreviation of the state, and the routine calls.           *)
+(* ------------------------------------------------------------------------- *)
+
+let DMULC_FINISH_TAC =
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[bignum_triple_from_memory; BIGNUM_FROM_MEMORY_BYTES] THEN
+  ASM_REWRITE_TAC[];;
+
+(* Jump at state n to the lemma th (a dmulc goal) instantiated with the
+   extra terms vs: its hypotheses are discharged, the part of its
+   precondition not following from the assumptions is left to ptac. *)
+
+let DMULC_JUMP_TAC th vs n ptac =
+  MP_TAC(SPECL (dmulc_main_vars @ vs) th) THEN
+  REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES; BIGNUM_FROM_MEMORY_BYTES;
+              ARITH_RULE `1 - c <= 1`; LE_0] THEN
+  ASM_REWRITE_TAC[] THEN
+  X86_BIGSTEP_TAC DMULC_EXEC ("s"^string_of_int(n+1)) THEN
+  (fun (asl,w) ->
+     if (try fst(dest_const(fst(strip_comb w))) = "eventually"
+         with Failure _ -> false)
+     then DMULC_FINISH_TAC (asl,w) else ptac (asl,w));;
+
+(* The zero test of z (at + 920) after an addition, from state n: the words
+   of z are digitized, the 7 instructions stepped, and the RIP rewritten so
+   that the test is z = 0 (z the abbreviation of the 6-word read). *)
+
+let DMULC_ZTEST_TAC n =
+  let sv = mk_var("s"^string_of_int n,`:x86state`) in
+  BIGNUM_LDIGITIZE_TAC "zz_"
+   (vsubst [sv,`s:x86state`]
+     `read (memory :> bytes (word_add stackpointer (word 920),8 * 6)) s`) THEN
+  X86_STEPS_TAC DMULC_EXEC ((n+1)--(n+7)) THEN
+  DMULC_RIP_TAC (n+7) [DMUL_OR6_EQ_0];;
+
+(* After the zero test, the 6-word read of z at state n as the variable zv
+   again. *)
+
+let DMULC_ZRESTORE_TAC n zv =
+  let sv = mk_var("s"^string_of_int n,`:x86state`) in
+  let tm = vsubst [sv,`s:x86state`]
+    `read (memory :> bytes (word_add stackpointer (word 920),8 * 6)) s` in
+  SUBGOAL_THEN (mk_eq(tm,zv)) ASSUME_TAC THENL
+   [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN ASM_REWRITE_TAC[]; ALL_TAC];;
+
+(* Abbreviations of the 6-word reads at the offsets (name, offset) l, and of
+   the state (X, N, Z, L, G) with the names xs, ... followed by sfx. *)
+
+let DMULC_ABBREVS_TAC n l =
+  let sv = mk_var("s"^string_of_int n,`:x86state`) in
+  MAP_EVERY (fun (nm,k) ->
+    ABBREV_TAC(mk_eq(mk_var(nm,`:num`),
+      vsubst [sv,`s:x86state`; mk_small_numeral k,`k:num`]
+       `read (memory :> bytes (word_add stackpointer (word k),8 * 6)) s`))) l;;
+
+let DMULC_STATE_ABBREV_TAC n sfx =
+  DMULC_ABBREVS_TAC n
+   (map (fun (a,k) -> (a^sfx,k))
+        [("xs",824);("ns",872);("zs",920);("ls",968);("gs",1016)]);;
+
+(* The routines of the chain and their arguments. *)
+
+let DMULC_DBLTAN_TH =
+  REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] P384_JSCALARMUL_DBLTAN;;
+
+let DMULC_DBL_TH = REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] P384_JSCALARMUL_DBL;;
+
+let DMULC_MADD_TH =
+  REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] P384_JSCALARMUL_MADD;;
+
+let DMULC_END_TH = REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] P384_JSCALARMUL_END;;
+
+let dmulc_st_ilist =
+  [dmul_rd `RDI`] @
+  map (fun k -> jsm_mrd (dmul_rd `RDI`) k 48) [0;48;96;144;192];;
+
+let dmulc_madd_ilist =
+  [dmul_rd `RDI`; dmul_rd `RSI`; dmul_rd `RDX`;
+   jsm_mrd (dmul_rd `RDI`) 0 48; jsm_mrd (dmul_rd `RDI`) 48 48;
+   jsm_mrd (dmul_rd `RDI`) 96 48; jsm_mrd (dmul_rd `RSI`) 0 48;
+   jsm_mrd (dmul_rd `RDX`) 0 48];;
+
+let dmulc_end_ilist =
+  [dmul_rd `RDI`; dmul_rd `RSI`; dmul_rd `RDX`; dmul_rd `RCX`;
+   jsm_mrd (dmul_rd `RSI`) 0 48; jsm_mrd (dmul_rd `RSI`) 48 48;
+   jsm_mrd (dmul_rd `RSI`) 96 48; jsm_mrd (dmul_rd `RDX`) 0 48];;
+
+(* The bounds of the entry e of the table of P. *)
+
+let DMULC_PENT_BOUNDS_TAC =
+  SUBGOAL_THEN `jsm_ent_x ta e < p_384 /\ jsm_ent_n ta e < p_384`
+  STRIP_ASSUME_TAC THENL
+   [FIRST_ASSUM(MATCH_MP_TAC o check (fun th -> is_forall(concl th) &&
+      can (find_term ((=) `jsm_ent_x`)) (concl th) &&
+      (try type_of(fst(dest_forall(concl th))) = `:num`
+       with Failure _ -> false))) THEN
+    ASM_REWRITE_TAC[];
+    ALL_TAC];;
+
+(* Word facts of the loop. *)
+
+let DMULC_WORD_SUB1 = prove
+ (`!i. word_sub (word(i + 1)) (word 1):int64 = word i`,
+  REWRITE_TAC[WORD_ADD] THEN CONV_TAC WORD_RULE);;
+
+let DMULC_PTAB_ADDR = prove
+ (`!(sp:int64) x. word_add (word_add sp (word 600)) (word (x + 560)) =
+                  word_add sp (word (1160 + x))`,
+  REWRITE_TAC[WORD_ADD] THEN CONV_TAC WORD_RULE);;
+
+let DMULC_NEG_BITVAL_EQ_0 = prove
+ (`!b. word_neg(word(bitval b)):int64 = word 0 <=> ~b`,
+  GEN_TAC THEN BOOL_CASES_TAC `b:bool` THEN REWRITE_TAC[BITVAL_CLAUSES] THEN
+  CONV_TAC WORD_REDUCE_CONV);;
+
+let DMULC_NEGM_EQ = prove
+ (`!c. c <= 1
+       ==> (word_sub (word c) (word 1):int64 = word 18446744073709551615 <=>
+            c = 0)`,
+  GEN_TAC THEN DISCH_THEN(DISJ_CASES_THEN SUBST1_TAC o MATCH_MP
+   (ARITH_RULE `c <= 1 ==> c = 0 \/ c = 1`)) THEN
+  CONV_TAC WORD_REDUCE_CONV THEN CONV_TAC NUM_REDUCE_CONV);;
+
+(* The entry offset 96 * e for a positive digit 2e+1 as computed by lea
+   eax,[r14-1]; imul eax,eax,48 (r14 the zero-extended 32-bit digit). *)
+
+let DMULC_OFFSET48_POS = prove
+ (`!e. e < 256
+       ==> word_zx (word_mul (word_zx (word_zx (word_sx (word_add
+              (word_zx (iword (&(2 * e + 1)):int32):int64)
+              (word 18446744073709551615)):int32):int64):int32)
+             (word 48)):int64 =
+           word(96 * e)`,
+  REWRITE_TAC[GSYM WORD_IWORD] THEN
+  CONV_TAC EXPAND_CASES_CONV THEN
+  CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN REWRITE_TAC[]);;
+
+let DMULC_START_TH =
+  REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] P384_JSCALARMUL_START;;
+
+let dmulc_start_ilist =
+  [dmul_rd `RDI`; dmul_rd `RSI`; dmul_rd `RDX`;
+   jsm_mrd (dmul_rd `RSI`) 0 48; jsm_mrd (dmul_rd `RSI`) 48 48;
+   jsm_mrd (dmul_rd `RDX`) 0 48];;
+
+(* The entry e of the table of P for the point P, from the setup. *)
+
+let DMULC_SETUP_PT_TAC =
+  FIRST_X_ASSUM(MP_TAC o SPEC `P:(int#int)option` o
+    check (fun th -> is_forall(concl th) &&
+      can (find_term ((=) `jsm_ent_x`)) (concl th) &&
+      (try type_of(fst(dest_forall(concl th))) = `:(int#int)option`
+       with Failure _ -> false))) THEN
+  ASM_REWRITE_TAC[] THEN
+  DISCH_THEN(MP_TAC o SPEC `e:num` o CONJUNCT2) THEN
+  ASM_REWRITE_TAC[];;
+
+(* The 6-word reads at the addresses a of l at state n as the variables v
+   (after they were digitized). *)
+
+let DMULC_RESTORE_TAC n l =
+  let sv = mk_var("s"^string_of_int n,`:x86state`) in
+  MAP_EVERY (fun (a,v) ->
+    let tm = subst [sv,`s:x86state`; a,`a:int64`]
+      `read (memory :> bytes (a,8 * 6)) s` in
+    SUBGOAL_THEN (mk_eq(tm,v)) ASSUME_TAC THENL
+     [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN ASM_REWRITE_TAC[];
+      ALL_TAC]) l;;
+
+(* ------------------------------------------------------------------------- *)
+(* The digit of bscalar at position i (label gdigit): a zero digit goes to  *)
+(* the loop head; otherwise the scaled entry is added; z = 0 goes to the     *)
+(* fallback.                                                                 *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_gdigit_goal =
+  mk_forall(`i:num`,mk_imp(mk_conj(`i <= 384`,dmulc_loop_tm),dmulc_gdigit_tm));;
+
+let DMULC_GDIGIT = prove
+ (dmulc_gdigit_goal,
+  GEN_TAC THEN DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC (LABEL_TAC "loop")) THEN
+  DMULC_INTRO_TAC (dmulc_svars @ dmulc_stvars) THEN ENSURES_INIT_TAC "s0" THEN
+  VAL_INT64_TAC `i:num` THEN DMULC_DIGITS_FACTS_TAC 0 `i:num` THEN
+  DMULC_DIGIT_BOUNDS_TAC `i:num` THEN
+  X86_STEPS_TAC DMULC_EXEC (1--3) THEN
+  DMULC_REG_TAC `R14` 3 [DMULC_DIGIT_SX] THEN
+  DMULC_RIP_TAC 3 [DMULC_DIGIT_SX; DMULC_ZX32_ZX; DMULC_DIGIT32_ZERO] THEN
+  ASM_CASES_TAC `wnaf_digit 10 m i = &0` THEN DMULC_RIP_TAC 3 [] THENL
+   [(*** A zero digit: to the loop head ***)
+    REMOVE_THEN "loop" (fun th ->
+      DMULC_JUMP_TAC th (dmulc_svars @ [`c:num`] @ dmulc_state_terms 3) 3
+       (REPEAT GEN_TAC THEN STRIP_TAC THEN
+        FIRST_X_ASSUM(MP_TAC o SPECL [`P:(int#int)option`; `kp:int`] o
+          check (fun th -> is_forall(concl th) &&
+                   can (find_term ((=) `wnaf_digit 10 m i`)) (concl th))) THEN
+        ASM_REWRITE_TAC[] THEN DISCH_THEN(MP_TAC o CONJUNCT2) THEN
+        MATCH_MP_TAC EQ_IMP THEN
+        AP_THM_TAC THEN AP_TERM_TAC THEN AP_TERM_TAC THEN AP_TERM_TAC THEN
+        ASM_SIMP_TAC[DMULC_EXP_STEP] THEN INT_ARITH_TAC));
+    ALL_TAC] THEN
+
+  (*** A nonzero digit +/-(2j+1): the entry offset and sign ***)
+
+  MP_TAC(SPECL [`10`; `m:num`; `i:num`] DMULC_DIGIT_ODD_CASES) THEN
+  ASM_REWRITE_TAC[ARITH] THEN
+  DISCH_THEN(X_CHOOSE_THEN `j:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+  X86_STEPS_TAC DMULC_EXEC (4--12) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[DMULC_ZX32_ZX]) THEN
+  SUBGOAL_THEN `96 * j < 2 EXP 64` ASSUME_TAC THENL
+   [UNDISCH_TAC `j < 256` THEN ARITH_TAC; ALL_TAC] THEN
+  DMULC_REG_TAC `RAX` 12 [DMULC_OFFSET48] THEN
+  DMULC_REG_TAC `RBX` 12
+   [DMULC_OFFSET48; VAL_WORD; DIMINDEX_64; MULT_CLAUSES] THEN
+  DMULC_REG_TAC `RBX` 12 [MOD_LT] THEN
+  DMULC_REG_TAC `RBP` 12 [DMULC_SIGNFLAG; DMULC_ZX_BITVAL] THEN
+
+  (*** The entry (gx, gy) of the static table ***)
+
+  MP_TAC(SPECL [`word tables:int64`; `24576`;
+                `num_of_bytelist
+                  p384_jscalarmuldouble_VARIABLE_TIME_table_data`;
+                `j:num`; `s12:x86state`] DMUL_READ_TABLE_ENTRY) THEN
+  ASM_REWRITE_TAC[] THEN
+  ANTS_TAC THENL [UNDISCH_TAC `j < 256` THEN ARITH_TAC; ALL_TAC] THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN STRIP_TAC THEN
+  ABBREV_TAC
+   `gx = (num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_table_data DIV
+          2 EXP (768 * j)) MOD 2 EXP 384` THEN
+  ABBREV_TAC
+   `gy = (num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_table_data DIV
+          2 EXP (768 * j + 384)) MOD 2 EXP 384` THEN
+
+  (*** x F^2 and 2y (+/- F^3), the sign split before the pointer select ***)
+
+  X86_STEPS_TAC DMULC_EXEC (13--15) THEN DMULC_FCALL_TAC "mul" THEN
+  X86_STEPS_TAC DMULC_EXEC (18--23) THEN
+  DMULC_REG_TAC `RSI` 23 [DMULC_WORD_ADD_ADD] THEN
+  DMULC_REG_TAC `RDX` 23 [VAL_WORD_BITVAL; BITVAL_EQ_0] THEN
+  ASM_CASES_TAC `~(wnaf_digit 10 m i < &0 <=> c = 1)` THEN
+  DMULC_REG_TAC `RDX` 23 [] THEN
+  DMULC_FCALL_TAC "mul" THEN
+
+  (*** The mixed addition, the parity, the zero test ***)
+
+  X86_STEPS_TAC DMULC_EXEC (26--28) THEN
+  DMULC_RCALL_TAC DMULC_MADD_TH dmulc_madd_ilist THEN
+  DMULC_STATE_ABBREV_TAC 30 "'" THEN
+  X86_STEPS_TAC DMULC_EXEC [31] THEN
+  DMULC_REG_TAC `R13` 31 [DMULC_XOR1] THEN
+  DMULC_ZTEST_TAC 31 THEN
+  (ASM_CASES_TAC `zs' = 0` THEN DMULC_RIP_TAC 38 [] THENL
+   [(*** z = 0: the fallback ***)
+    DMULC_JUMP_TAC DMULC_FALLBACK_EXIT [] 38 ALL_TAC;
+
+    (*** to the loop head ***)
+
+    X86_STEPS_TAC DMULC_EXEC [39] THEN DMULC_ZRESTORE_TAC 39 `zs':num` THEN
+    REMOVE_THEN "loop" (fun th ->
+      DMULC_JUMP_TAC th
+       (dmulc_svars @ [`1 - c`; `xs':num`; `ns':num`; `zs':num`; `ls':num`;
+                       `gs':num`]) 39
+       (REPEAT GEN_TAC THEN STRIP_TAC THEN
+        MATCH_MP_TAC DMULC_GADD_MATH THEN
+        MAP_EVERY EXISTS_TAC
+         [`f2:num`; `f3x2:num`; `nf3x2:num`; `j:num`; `gx:num`; `gy:num`;
+          `xs:num`; `ns:num`; `zs:num`] THEN
+        ASM_REWRITE_TAC[] THEN ASM_SIMP_TAC[JSM_NUM_CONG_ZERO] THEN
+        DMULC_GENTRY_TAC))]));;
+
+(* ------------------------------------------------------------------------- *)
+(* The loop head after position i (label loop), by induction on i: for i = 0 *)
+(* the end; otherwise position i - 1, with dbltan if both digits are zero,   *)
+(* else dbl, then the addition for a nonzero digit of scalar (z = 0 going to *)
+(* the fallback) and the digit of bscalar (DMULC_GDIGIT).                    *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_loop_goal = mk_forall(`i:num`,mk_imp(`i <= 384`,dmulc_loop_tm));;
+
+let DMULC_LOOP = prove
+ (dmulc_loop_goal,
+  INDUCT_TAC THENL
+   [(*** Position 0 done: the end ***)
+
+    DISCH_TAC THEN DMULC_INTRO_TAC (dmulc_svars @ dmulc_stvars) THEN
+    ENSURES_INIT_TAC "s0" THEN
+    X86_STEPS_TAC DMULC_EXEC (1--7) THEN
+    DMULC_RCALL_TAC DMULC_END_TH dmulc_end_ilist THEN
+    X86_STEPS_TAC DMULC_EXEC (10--17) THEN
+    ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+    X_GEN_TAC `P:(int#int)option` THEN STRIP_TAC THEN
+    MP_TAC(SPEC `P:(int#int)option` DMULC_CYCLIC) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(X_CHOOSE_TAC `kp:int`) THEN
+    REWRITE_TAC[bignum_triple_from_memory; BIGNUM_FROM_MEMORY_BYTES;
+                WORD_RULE `word(8 * 6):int64 = word 48 /\
+                           word(16 * 6):int64 = word 96`] THEN
+    ASM_REWRITE_TAC[] THEN
+    MATCH_MP_TAC DMULC_FINAL THEN
+    MAP_EVERY EXISTS_TAC
+     [`f:num`; `kp:int`; `c:num`; `ns:num`; `zs:num`; `ls:num`; `gs:num`] THEN
+    ASM_SIMP_TAC[DMULC_NEGM_EQ; GROUP_ZPOW; GENERATOR_IN_GROUP_CARRIER_384];
+
+    (*** Position i + 1 done: position i ***)
+
+    REWRITE_TAC[ADD1] THEN
+    POP_ASSUM(fun ih -> DISCH_THEN(fun hle ->
+      let hi = MP (ARITH_RULE `i + 1 <= 384 ==> i <= 384`) hle in
+      ASSUME_TAC hi THEN ASSUME_TAC hle THEN
+      LABEL_TAC "loop" (MP ih hi) THEN
+      LABEL_TAC "gdigit" (MP (SPEC `i:num` DMULC_GDIGIT) (CONJ hi (MP ih hi)))))
+    THEN
+    DMULC_INTRO_TAC (dmulc_svars @ dmulc_stvars) THEN ENSURES_INIT_TAC "s0" THEN
+    VAL_INT64_TAC `i + 1` THEN X86_STEPS_TAC DMULC_EXEC (1--2) THEN
+    DMULC_REG_TAC `R12` 2 [DMULC_WORD_SUB1] THEN
+    DMULC_RIP_TAC 2 [ARITH_RULE `~(i + 1 < 1)`] THEN
+    VAL_INT64_TAC `i:num` THEN DMULC_DIGITS_FACTS_TAC 2 `i:num` THEN
+    DMULC_DIGIT_BOUNDS_TAC `i:num` THEN
+    X86_STEPS_TAC DMULC_EXEC (3--6) THEN
+    DMULC_RIP_TAC 6 [DMULC_DIGITS_OR_ZERO] THEN
+    ASM_CASES_TAC `wnaf_digit 7 n i = &0 /\ wnaf_digit 10 m i = &0` THEN
+    DMULC_RIP_TAC 6 [] THENL
+     [(*** Both digits zero: the doubling with the tangent ***)
+
+      FIRST_X_ASSUM(CONJUNCTS_THEN ASSUME_TAC) THEN
+      X86_STEPS_TAC DMULC_EXEC [7] THEN
+      DMULC_RCALL_TAC DMULC_DBLTAN_TH dmulc_st_ilist THEN
+      DMULC_STATE_ABBREV_TAC 9 "'" THEN
+      X86_STEPS_TAC DMULC_EXEC (10--11) THEN
+      DMULC_REG_TAC `R13` 11 [DMULC_XOR1] THEN
+      REMOVE_THEN "loop" (fun th ->
+        DMULC_JUMP_TAC th
+         (dmulc_svars @ [`1 - c`; `xs':num`; `ns':num`; `zs':num`;
+                         `ls':num`; `gs':num`]) 11
+         (REPEAT GEN_TAC THEN STRIP_TAC THEN
+          MATCH_MP_TAC DMULC_STEP_DBLTAN THEN
+          MAP_EVERY EXISTS_TAC
+           [`&xs:int`; `&ns:int`; `&zs:int`; `&ls:int`; `&gs:int`] THEN
+          ASM_REWRITE_TAC[] THEN ASM_SIMP_TAC[]));
+      ALL_TAC] THEN
+
+    (*** Some digit nonzero: the doubling without the tangent ***)
+
+    X86_STEPS_TAC DMULC_EXEC [7] THEN
+    DMULC_RCALL_TAC DMULC_DBL_TH dmulc_st_ilist THEN
+    DMULC_ABBREVS_TAC 9 [("xs'",824);("ns'",872);("zs'",920)] THEN
+    X86_STEPS_TAC DMULC_EXEC (10--13) THEN
+    DMULC_REG_TAC `R13` 13 [DMULC_XOR1] THEN
+    DMULC_REG_TAC `R14` 13 [DMULC_DIGIT_SX] THEN
+    DMULC_RIP_TAC 13 [DMULC_DIGIT_SX; DMULC_ZX32_ZX; DMULC_DIGIT32_ZERO] THEN
+    ASM_CASES_TAC `wnaf_digit 7 n i = &0` THEN DMULC_RIP_TAC 13 [] THENL
+     [(*** The digit of scalar zero: to the digit of bscalar ***)
+
+      REMOVE_THEN "gdigit" (fun th ->
+        DMULC_JUMP_TAC th
+         (dmulc_svars @ [`1 - c`; `xs':num`; `ns':num`; `zs':num`] @
+          map (dmulc_slot 13) [968;1016]) 13
+         (REPEAT GEN_TAC THEN STRIP_TAC THEN
+          REWRITE_TAC[INT_MUL_RZERO; INT_ADD_RID] THEN CONJ_TAC THENL
+           [MATCH_MP_TAC DMULC_STEP_DBL THEN
+            MAP_EVERY EXISTS_TAC
+             [`&xs:int`; `&ns:int`; `&zs:int`; `&ls:int`; `&gs:int`] THEN
+            ASM_REWRITE_TAC[] THEN ASM_SIMP_TAC[];
+            DISCH_TAC THEN
+            UNDISCH_TAC
+             `~(wnaf_digit 7 n i = &0 /\ wnaf_digit 10 m i = &0)` THEN
+            ASM_REWRITE_TAC[]]));
+      ALL_TAC] THEN
+
+    (*** A nonzero digit +/-(2e+1) of scalar: the entry and its sign ***)
+
+    MP_TAC(SPECL [`7`; `n:num`; `i:num`] DMULC_DIGIT_ODD_CASES) THEN
+    ASM_REWRITE_TAC[ARITH] THEN
+    DISCH_THEN(X_CHOOSE_THEN `e:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+    X86_STEPS_TAC DMULC_EXEC (14--25) THEN
+    RULE_ASSUM_TAC(REWRITE_RULE[DMULC_ZX32_ZX]) THEN
+    SUBGOAL_THEN `96 * e < 2 EXP 64 /\ e < 256` STRIP_ASSUME_TAC THENL
+     [UNDISCH_TAC `e < 32` THEN ARITH_TAC; ALL_TAC] THEN
+    DMULC_REG_TAC `RBX` 25
+     [DMULC_OFFSET48; VAL_WORD; DIMINDEX_64; MULT_CLAUSES] THEN
+    DMULC_REG_TAC `RBX` 25 [MOD_LT; DMULC_PTAB_ADDR] THEN
+    DMULC_REG_TAC `RDX` 25
+     [DMULC_OFFSET48; VAL_WORD; DIMINDEX_64; MULT_CLAUSES] THEN
+    DMULC_REG_TAC `RDX` 25
+     [MOD_LT; DMULC_PTAB_ADDR; DMULC_WORD_ADD_ADD; ADD_ASSOC] THEN
+    DMULC_REG_TAC `RDX` 25
+     [ARITH_RULE `((600 + x) + 560) + 48 = (1160 + x) + 48`] THEN
+    DMULC_REG_TAC `RSI` 25
+     [DMULC_SIGNFLAG; DMULC_ZX_BITVAL; ARITH_RULE `1 - c <= 1`] THEN
+    MP_TAC(SPECL [`word_add stackpointer (word 1160):int64`; `3072`; `ta:num`;
+                  `e:num`; `s25:x86state`] DMUL_READ_TABLE_ENTRY) THEN
+    ASM_REWRITE_TAC[] THEN
+    ANTS_TAC THENL [UNDISCH_TAC `e < 32` THEN ARITH_TAC; ALL_TAC] THEN
+    REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES; DMULC_WORD_ADD_ADD; ADD_ASSOC] THEN
+    REWRITE_TAC[GSYM jsm_ent_x; GSYM jsm_ent_n] THEN STRIP_TAC THEN
+
+    (*** The 2y of the entry, negated if needed; the addition; the test ***)
+
+    DMULC_FCALL_TAC "optneg" THEN
+    DMULC_PENT_BOUNDS_TAC THEN
+    DMULC_ASM_TAC `jsm_ent_n ta e < p_384 ==> a` [] THEN
+    X86_STEPS_TAC DMULC_EXEC (28--30) THEN
+    DMULC_RCALL_TAC DMULC_MADD_TH dmulc_madd_ilist THEN
+    DMULC_STATE_ABBREV_TAC 32 "''" THEN
+    X86_STEPS_TAC DMULC_EXEC [33] THEN
+    DMULC_REG_TAC `R13` 33 [DMULC_XOR1; ARITH_RULE `1 - c <= 1`;
+                            ARITH_RULE `c <= 1 ==> 1 - (1 - c) = c`] THEN
+    DMULC_ZTEST_TAC 33 THEN
+    ASM_CASES_TAC `zs'' = 0` THEN DMULC_RIP_TAC 40 [] THENL
+     [DMULC_JUMP_TAC DMULC_FALLBACK_EXIT [] 40 ALL_TAC;
+      ALL_TAC] THEN
+
+    (*** To the digit of bscalar ***)
+
+    DMULC_ZRESTORE_TAC 40 `zs'':num` THEN
+    REMOVE_THEN "gdigit" (fun th ->
+      DMULC_JUMP_TAC th
+       (dmulc_svars @ [`c:num`; `xs'':num`; `ns'':num`; `zs'':num`;
+                       `ls'':num`; `gs'':num`]) 40
+       (REPEAT GEN_TAC THEN STRIP_TAC THEN
+        SUBGOAL_THEN
+         `jsm_state (&f)
+           (group_zpow p384_group G_384
+             ((-- &1) pow (1 - (1 - c)) *
+              (&2 * (kp * wnaf_top 7 n (i + 1) + wnaf_top 10 m (i + 1)) +
+               kp * wnaf_digit 7 n i)))
+           (&xs'',&ns'',&zs'',&ls'',&gs'')`
+        MP_TAC THENL
+         [MATCH_MP_TAC DMULC_PADD_MATH THEN
+          MAP_EVERY EXISTS_TAC
+           [`P:(int#int)option`; `e:num`; `xs':num`; `ns':num`; `zs':num`;
+            `jsm_ent_x ta e`; `jsm_ent_n ta e`;
+            `word_neg (word (bitval
+               (~(wnaf_digit 7 n i < &0 <=> 1 - c = 1)))):int64`] THEN
+          ASM_REWRITE_TAC[ARITH_RULE `1 - c <= 1`; DMULC_NEG_BITVAL_EQ_0] THEN
+          ASM_SIMP_TAC[JSM_NUM_CONG_ZERO] THEN
+          CONJ_TAC THENL
+           [FIRST_X_ASSUM(MP_TAC o SPEC `P:(int#int)option` o
+              check (fun th -> is_forall(concl th) &&
+                can (find_term ((=) `jsm_ent_x`)) (concl th) &&
+                (try type_of(fst(dest_forall(concl th))) =
+                     `:(int#int)option`
+                 with Failure _ -> false))) THEN
+            ASM_REWRITE_TAC[] THEN
+            DISCH_THEN(MP_TAC o SPEC `e:num` o CONJUNCT2) THEN
+            ASM_REWRITE_TAC[];
+            MATCH_MP_TAC DMULC_STEP_DBL THEN
+            MAP_EVERY EXISTS_TAC
+             [`&xs:int`; `&ns:int`; `&zs:int`; `&ls:int`; `&gs:int`] THEN
+            ASM_REWRITE_TAC[] THEN ASM_SIMP_TAC[]];
+          ASM_SIMP_TAC[ARITH_RULE `c <= 1 ==> 1 - (1 - c) = c`] THEN
+          SIMP_TAC[jsm_state]]))]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The start at the top position t (label found): the state of the entry of *)
+(* the digit of scalar if that is nonzero (then to the digit of bscalar at t, *)
+(* DMULC_GDIGIT), otherwise of the scaled entry of the digit of bscalar      *)
+(* (then to the loop head, DMULC_LOOP). The top digits are positive.        *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_start_goal = mk_forall(`t:num`,dmulc_start_tm);;
+
+let DMULC_START = prove
+ (dmulc_start_goal,
+  GEN_TAC THEN DMULC_INTRO_TAC dmulc_svars THEN ENSURES_INIT_TAC "s0" THEN
+  VAL_INT64_TAC `t:num` THEN DMULC_DIGITS_FACTS_TAC 0 `t:num` THEN
+  DMULC_DIGIT_BOUNDS_TAC `t:num` THEN
+  X86_STEPS_TAC DMULC_EXEC (1--4) THEN
+  DMULC_REG_TAC `R14` 4 [DMULC_DIGIT_SX] THEN
+  DMULC_RIP_TAC 4 [DMULC_DIGIT_SX; DMULC_ZX32_ZX; DMULC_DIGIT32_ZERO] THEN
+  ASM_CASES_TAC `wnaf_digit 7 n t = &0` THEN DMULC_RIP_TAC 4 [] THENL
+   [(*** The digit of scalar zero: the digit 2j+1 of bscalar ***)
+
+    SUBGOAL_THEN `&0 < wnaf_digit 10 m t` ASSUME_TAC THENL
+     [MATCH_MP_TAC WNAF_TOP_DIGIT_POS THEN ASM_SIMP_TAC[ARITH] THEN
+      UNDISCH_TAC `~(wnaf_digit 7 n t = &0 /\ wnaf_digit 10 m t = &0)` THEN
+      ASM_REWRITE_TAC[];
+      ALL_TAC] THEN
+    MP_TAC(SPECL [`10`; `m:num`; `t:num`] DMULC_DIGIT_ODD_CASES) THEN
+    ANTS_TAC THENL
+     [CONV_TAC NUM_REDUCE_CONV THEN ASM_INT_ARITH_TAC; ALL_TAC] THEN
+    CONV_TAC NUM_REDUCE_CONV THEN
+    DISCH_THEN(X_CHOOSE_THEN `j:num` STRIP_ASSUME_TAC) THENL
+     [ALL_TAC;
+      UNDISCH_TAC `&0 < wnaf_digit 10 m t` THEN ASM_REWRITE_TAC[] THEN
+      INT_ARITH_TAC] THEN
+    X86_STEPS_TAC DMULC_EXEC (5--8) THEN
+    SUBGOAL_THEN
+     `abs(&(2 * j + 1):int) < &32768 /\ j < 256 /\ 96 * j < 2 EXP 64`
+    STRIP_ASSUME_TAC THENL
+     [REWRITE_TAC[INT_ABS_NUM; INT_OF_NUM_LT] THEN
+      UNDISCH_TAC `j < 256` THEN ARITH_TAC;
+      ALL_TAC] THEN
+    DMULC_REG_TAC `R14` 8 [DMULC_DIGIT_SX] THEN
+    DMULC_REG_TAC `RAX` 8 [DMULC_DIGIT_SX; DMULC_OFFSET48_POS] THEN
+    DMULC_REG_TAC `RBX` 8 [DMULC_DIGIT_SX; DMULC_OFFSET48_POS] THEN
+    DMULC_REG_TAC `RBX` 8 [VAL_WORD; DIMINDEX_64; MULT_CLAUSES] THEN
+    DMULC_REG_TAC `RBX` 8 [MOD_LT] THEN
+    MP_TAC(SPECL [`word tables:int64`; `24576`;
+                  `num_of_bytelist
+                    p384_jscalarmuldouble_VARIABLE_TIME_table_data`;
+                  `j:num`; `s8:x86state`] DMUL_READ_TABLE_ENTRY) THEN
+    ASM_REWRITE_TAC[] THEN
+    ANTS_TAC THENL [UNDISCH_TAC `j < 256` THEN ARITH_TAC; ALL_TAC] THEN
+    REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN STRIP_TAC THEN
+    ABBREV_TAC
+     `gx = (num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_table_data DIV
+            2 EXP (768 * j)) MOD 2 EXP 384` THEN
+    ABBREV_TAC
+     `gy = (num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_table_data DIV
+            2 EXP (768 * j + 384)) MOD 2 EXP 384` THEN
+    X86_STEPS_TAC DMULC_EXEC (9--11) THEN DMULC_FCALL_TAC "mul" THEN
+    X86_STEPS_TAC DMULC_EXEC (14--16) THEN
+    DMULC_REG_TAC `RSI` 16 [DMULC_WORD_ADD_ADD] THEN
+    DMULC_FCALL_TAC "mul" THEN
+    X86_STEPS_TAC DMULC_EXEC (19--21) THEN
+    SUBGOAL_THEN `(gx * f2) MOD p_384 < p_384 /\ (gy * f3x2) MOD p_384 < p_384`
+    STRIP_ASSUME_TAC THENL
+     [REWRITE_TAC[MOD_LT_EQ; p_384] THEN CONV_TAC NUM_REDUCE_CONV; ALL_TAC] THEN
+    DMULC_RCALL_TAC DMULC_START_TH dmulc_start_ilist THEN
+    DMULC_ABBREVS_TAC 23 [("ls'",968);("gs'",1016)] THEN
+    MP_TAC(SPEC `t:num` DMULC_LOOP) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(fun th -> DMULC_JUMP_TAC th
+      (dmulc_svars @ [`0`; `(gx * f2) MOD p_384`; `(gy * f3x2) MOD p_384`;
+                      `1`; `ls':num`; `gs':num`]) 23
+      (REPEAT GEN_TAC THEN STRIP_TAC THEN
+       MATCH_MP_TAC DMULC_START_G_MATH THEN
+       MAP_EVERY EXISTS_TAC [`nf3x2:num`; `j:num`] THEN
+       ASM_REWRITE_TAC[] THEN CONJ_TAC THENL
+        [DMULC_GENTRY_TAC;
+         FIRST_X_ASSUM(MP_TAC o SPEC `P:(int#int)option` o
+           check (fun th -> is_forall(concl th) &&
+             can (find_term ((=) `jsm_ent_x`)) (concl th) &&
+             (try type_of(fst(dest_forall(concl th))) = `:(int#int)option`
+              with Failure _ -> false))) THEN
+         ASM_SIMP_TAC[]]));
+
+    (*** The digit 2e+1 of scalar ***)
+
+    SUBGOAL_THEN `&0 < wnaf_digit 7 n t` ASSUME_TAC THENL
+     [MATCH_MP_TAC WNAF_TOP_DIGIT_POS THEN ASM_SIMP_TAC[ARITH]; ALL_TAC] THEN
+    MP_TAC(SPECL [`7`; `n:num`; `t:num`] DMULC_DIGIT_ODD_CASES) THEN
+    ASM_REWRITE_TAC[ARITH] THEN
+    DISCH_THEN(X_CHOOSE_THEN `e:num` STRIP_ASSUME_TAC) THENL
+     [ALL_TAC;
+      UNDISCH_TAC `&0 < wnaf_digit 7 n t` THEN ASM_REWRITE_TAC[] THEN
+      INT_ARITH_TAC] THEN
+    X86_STEPS_TAC DMULC_EXEC (5--9) THEN
+    SUBGOAL_THEN `96 * e < 2 EXP 64 /\ e < 256` STRIP_ASSUME_TAC THENL
+     [UNDISCH_TAC `e < 32` THEN ARITH_TAC; ALL_TAC] THEN
+    DMULC_REG_TAC `RSI` 9
+     [DMULC_OFFSET48_POS; VAL_WORD; DIMINDEX_64; MULT_CLAUSES] THEN
+    DMULC_REG_TAC `RSI` 9 [MOD_LT; DMULC_PTAB_ADDR] THEN
+    MP_TAC(SPECL [`word_add stackpointer (word 1160):int64`; `s9:x86state`;
+                  `ta:num`; `e:num`] JSM_ENT_READ) THEN
+    ASM_REWRITE_TAC[DMULC_WORD_ADD_ADD; ADD_ASSOC] THEN STRIP_TAC THEN
+    DMULC_PENT_BOUNDS_TAC THEN
+    DMULC_RCALL_TAC DMULC_START_TH dmulc_start_ilist THEN
+    DMULC_ABBREVS_TAC 11 [("ls'",968);("gs'",1016)] THEN
+    X86_STEPS_TAC DMULC_EXEC [12] THEN
+    MP_TAC(SPEC `t:num` DMULC_LOOP) THEN ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+    FIRST_ASSUM(fun lth -> MP_TAC(MP (SPEC `t:num` DMULC_GDIGIT)
+                                     (CONJ (ASSUME `t <= 384`) lth))) THEN
+    DISCH_THEN(fun th -> DMULC_JUMP_TAC th
+      (dmulc_svars @ [`0`; `jsm_ent_x ta e`; `jsm_ent_n ta e`; `1`;
+                      `ls':num`; `gs':num`]) 12
+      (REPEAT GEN_TAC THEN STRIP_TAC THEN
+       SUBGOAL_THEN
+        `jsm_state (&f)
+          (group_zpow p384_group G_384
+            ((-- &1) pow 0 *
+             (&2 * (kp * wnaf_top 7 n (t + 1) + wnaf_top 10 m (t + 1)) +
+              kp * wnaf_digit 7 n t)))
+          (&(jsm_ent_x ta e),&(jsm_ent_n ta e),&1,&ls',&gs')`
+       MP_TAC THENL
+        [MATCH_MP_TAC DMULC_START_P_MATH THEN
+         MAP_EVERY EXISTS_TAC [`P:(int#int)option`; `e:num`] THEN
+         ASM_REWRITE_TAC[] THEN DMULC_SETUP_PT_TAC;
+         ASM_REWRITE_TAC[] THEN SIMP_TAC[jsm_state]]))]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The search for the top position (label top), by induction on j: a        *)
+(* nonzero digit at j goes to the start; otherwise j - 1 is searched, and    *)
+(* below position 0 (both scalars zero) the fallback is used.                *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_search_goal = mk_forall(`j:num`,dmulc_search_tm);;
+
+let DMULC_SEARCH_HEAD_TAC jtm =
+  DMULC_INTRO_TAC dmulc_svars THEN ENSURES_INIT_TAC "s0" THEN
+  VAL_INT64_TAC jtm THEN DMULC_DIGITS_FACTS_TAC 0 jtm THEN
+  (if is_numeral jtm then
+     RULE_ASSUM_TAC(fun th ->
+       if can (find_term ((=) `bytes16`)) (concl th)
+       then CONV_RULE(ONCE_DEPTH_CONV NUM_REDUCE_CONV) th else th)
+   else ALL_TAC) THEN
+  DMULC_DIGIT_BOUNDS_TAC jtm THEN
+  X86_STEPS_TAC DMULC_EXEC (1--4) THEN
+  DMULC_RIP_TAC 4 [DMULC_DIGITS_OR_ZERO] THEN
+  ASM_CASES_TAC
+   (subst [jtm,`j:num`]
+     `wnaf_digit 7 n j = &0 /\ wnaf_digit 10 m j = &0`) THEN
+  DMULC_RIP_TAC 4 [];;
+
+let DMULC_SEARCH = prove
+ (dmulc_search_goal,
+  INDUCT_TAC THENL
+   [(*** Position 0 ***)
+
+    DMULC_SEARCH_HEAD_TAC `0` THENL
+     [X86_STEPS_TAC DMULC_EXEC (5--7) THEN
+      DMULC_JUMP_TAC DMULC_FALLBACK_EXIT [] 7 ALL_TAC;
+      DMULC_JUMP_TAC (SPEC `0` DMULC_START) dmulc_svars 4 ALL_TAC];
+
+    (*** Position j + 1 ***)
+
+    REWRITE_TAC[ADD1] THEN
+    POP_ASSUM(LABEL_TAC "search") THEN
+    DMULC_SEARCH_HEAD_TAC `j + 1` THENL
+     [X86_STEPS_TAC DMULC_EXEC (5--6) THEN
+      DMULC_REG_TAC `R12` 6 [DMULC_WORD_SUB1] THEN
+      DMULC_RIP_TAC 6 [ARITH_RULE `1 <= j + 1`] THEN
+      SUBGOAL_THEN
+       `j <= 384 /\
+        (!i. j < i /\ i <= 384
+             ==> wnaf_digit 7 n i = &0 /\ wnaf_digit 10 m i = &0)`
+      STRIP_ASSUME_TAC THENL
+       [CONJ_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+        X_GEN_TAC `i:num` THEN STRIP_TAC THEN
+        ASM_CASES_TAC `i = j + 1` THEN ASM_REWRITE_TAC[] THEN
+        FIRST_X_ASSUM MATCH_MP_TAC THEN ASM_ARITH_TAC;
+        ALL_TAC] THEN
+      REMOVE_THEN "search" (fun th ->
+        DMULC_JUMP_TAC th dmulc_svars 6 ALL_TAC);
+      DMULC_JUMP_TAC (SPEC `j + 1` DMULC_START) dmulc_svars 4 ALL_TAC]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The main code from the entry: the frame, the test of the point at        *)
+(* infinity, the table of P at the scale F and F's powers, the recoding of   *)
+(* the scalars, then the search (DMULC_SEARCH).                              *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_entry_pre =
+ "bytes_loaded s (word pc)
+    (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\\
+  bytes_loaded s (word tables)
+    p384_jscalarmuldouble_VARIABLE_TIME_table_data /\\
+  read RIP s = word pc /\\
+  read RSP s = word_add stackpointer (word 7360) /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7360))) s =
+  returnaddress /\\
+  C_ARGUMENTS [res; scalar; point; bscalar] s /\\
+  read RBX s = rbx0 /\\ read RBP s = rbp0 /\\ read R12 s = r120 /\\
+  read R13 s = r130 /\\ read R14 s = r140 /\\ read R15 s = r150 /\\
+  bignum_from_memory (scalar,6) s = n /\\
+  bignum_from_memory (point,6) s = x /\\
+  bignum_from_memory (word_add point (word 48),6) s = y /\\
+  bignum_from_memory (word_add point (word 96),6) s = z /\\
+  bignum_from_memory (bscalar,6) s = m";;
+
+let dmulc_main_goal =
+  dmulc_mk "" " /\\ riprel32_within_bounds tables (pc + 43)" dmulc_entry_pre;;
+
+
+let dmulc_inputs_restore =
+  [`word_add point (word 96):int64`,`z:num`; `scalar:int64`,`n:num`;
+   `bscalar:int64`,`m:num`];;
+
+let DMULC_TABLE_TH =
+  REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] P384_JSCALARMUL_TABLE;;
+
+let dmulc_table_ilist =
+  [dmul_rd `RDI`; dmul_rd `RSI`; dmul_rd `RDX`; dmul_rd `RCX`;
+   jsm_mrd (dmul_rd `RSI`) 0 48; jsm_mrd (dmul_rd `RSI`) 48 48;
+   jsm_mrd (dmul_rd `RSI`) 96 48];;
+
+(* A call of the local recoding routine, the state after the call
+   instruction being s(n-1). *)
+
+let DMULC_RECODE16_TH =
+  REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] DMULC_RECODE16_CORRECT;;
+
+let DMULC_RECODE16_TAC wtm ktm n =
+  X86_SUBROUTINE_SIM_TAC
+   (dmul_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,0,dmul_tmc',
+    DMULC_RECODE16_TH)
+   [`read RDI s`; `read RSI s`; wtm; ktm; `pc:num`; `tables:num`;
+    `read RSP s`; `read (memory :> bytes64(read RSP s)) s`] n;;
+
+let DMULC_MAIN = prove
+ (dmulc_main_goal,
+  MAP_EVERY X_GEN_TAC dmulc_main_vars THEN
+  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES; C_ARGUMENTS] THEN
+  STRIP_TAC THEN
+  BIGNUM_TERMRANGE_TAC `6` `n:num` THEN BIGNUM_TERMRANGE_TAC `6` `m:num` THEN
+  SUBGOAL_THEN `n < 2 EXP 384 /\ m < 2 EXP 384` STRIP_ASSUME_TAC THENL
+   [ASM_REWRITE_TAC[ARITH_RULE `384 = 64 * 6`]; ALL_TAC] THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN
+  ENSURES_INIT_TAC "s0" THEN
+  FIRST_ASSUM(ASSUME_TAC o MATCH_MP DMULC_FB_TABLE_LOADED) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[DMULC_BYTES_LOADED_DATA]) THEN
+  BIGNUM_LDIGITIZE_TAC "z_"
+   `read (memory :> bytes (word_add point (word 96),8 * 6)) s0` THEN
+  BIGNUM_LDIGITIZE_TAC "n_" `read (memory :> bytes (scalar,8 * 6)) s0` THEN
+  BIGNUM_LDIGITIZE_TAC "m_" `read (memory :> bytes (bscalar,8 * 6)) s0` THEN
+
+  (*** The frame, the table pointer, the test of z ***)
+
+  X86_STEPS_TAC DMULC_EXEC (1--12) THEN
+  FIRST_X_ASSUM(MP_TAC o
+    check (can (term_match [] `read R15 s12 = a`) o concl)) THEN
+  IMP_REWRITE_TAC[RIP_REL_ADDR_FOLD] THEN ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  X86_STEPS_TAC DMULC_EXEC (13--19) THEN DMULC_RIP_TAC 19 [DMUL_OR6_EQ_0] THEN
+  DMULC_RESTORE_TAC 19 dmulc_inputs_restore THEN
+  (ASM_CASES_TAC `z = 0` THEN DMULC_RIP_TAC 19 [] THENL
+    [DMULC_JUMP_TAC DMULC_FALLBACK_EXIT [] 19 ALL_TAC; ALL_TAC]) THEN
+
+  (*** The table of P at the scale f ***)
+
+  X86_STEPS_TAC DMULC_EXEC (20--23) THEN
+  DMULC_RCALL_TAC DMULC_TABLE_TH dmulc_table_ilist THEN
+  ABBREV_TAC
+   `TA = read (memory :> bytes (word_add stackpointer (word 1160),3072))
+              s25` THEN
+  ABBREV_TAC
+   `f = read (memory :> bytes (word_add stackpointer (word 632),8 * 6))
+             s25` THEN
+  JSM_ENT_FACTS_TAC `word_add stackpointer (word 1160):int64`
+                    `s25:x86state` THEN
+  JSM_TABLE_POST_TAC THEN
+  SUBGOAL_THEN `!e. e < 32 ==> jsm_ent_x TA e < p_384 /\ jsm_ent_n TA e < p_384`
+  ASSUME_TAC THENL
+   [CONV_TAC EXPAND_CASES_CONV THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  FIRST_ASSUM(fun th ->
+    if can (find_term ((=) `p384_jsm_table`)) (concl th) && is_eq(concl th)
+    then ASSUME_TAC(MP (SPECL [`x:num`; `y:num`; `z:num`; `TA:num`; `f:num`]
+                              DMULC_TABLE_MATH)
+                       (CONJ (ASSUME `~(z = 0)`) th))
+    else NO_TAC) THEN
+
+  (*** F^2, F^3, 2 * F^3 and -2 * F^3 ***)
+
+  X86_STEPS_TAC DMULC_EXEC (26--27) THEN DMULC_FCALL_TAC "sqr" THEN
+  ABBREV_TAC `f2 = f EXP 2 MOD p_384` THEN
+  X86_STEPS_TAC DMULC_EXEC (30--32) THEN DMULC_FCALL_TAC "mul" THEN
+  SUBGOAL_THEN `(f2 * f) MOD p_384 < p_384` ASSUME_TAC THENL
+   [REWRITE_TAC[MOD_LT_EQ; p_384] THEN CONV_TAC NUM_REDUCE_CONV; ALL_TAC] THEN
+  ABBREV_TAC `f3 = (f2 * f) MOD p_384` THEN
+  X86_STEPS_TAC DMULC_EXEC (35--37) THEN DMULC_FCALL_TAC "add" THEN
+  SUBGOAL_THEN `(f3 + f3) MOD p_384 < p_384` ASSUME_TAC THENL
+   [REWRITE_TAC[MOD_LT_EQ; p_384] THEN CONV_TAC NUM_REDUCE_CONV; ALL_TAC] THEN
+  ABBREV_TAC `f3x2 = (f3 + f3) MOD p_384` THEN
+  X86_STEPS_TAC DMULC_EXEC (40--41) THEN DMULC_FCALL_TAC "neg" THEN
+  DMULC_ASM_TAC `f3x2 <= p_384 ==> a` [LT_IMP_LE] THEN
+  ABBREV_TAC `nf3x2 = (p_384 - f3x2) MOD p_384` THEN
+  SUBGOAL_THEN `(&f2 == &f pow 2) (mod &p_384) /\
+                (&f3 == &f2 * &f) (mod &p_384) /\
+                (&f3x2 == &f3 + &f3) (mod &p_384) /\
+                (&nf3x2 == -- &f3x2) (mod &p_384)` STRIP_ASSUME_TAC THENL
+   [REPEAT CONJ_TAC THENL
+     [UNDISCH_TAC `f EXP 2 MOD p_384 = f2` THEN
+      DISCH_THEN(SUBST1_TAC o SYM) THEN
+      REWRITE_TAC[GSYM INT_OF_NUM_REM; GSYM INT_OF_NUM_POW; INT_CONG_LREM;
+                  INT_CONG_REFL];
+      UNDISCH_TAC `(f2 * f) MOD p_384 = f3` THEN
+      DISCH_THEN(SUBST1_TAC o SYM) THEN
+      REWRITE_TAC[GSYM INT_OF_NUM_REM; GSYM INT_OF_NUM_MUL; INT_CONG_LREM;
+                  INT_CONG_REFL];
+      UNDISCH_TAC `(f3 + f3) MOD p_384 = f3x2` THEN
+      DISCH_THEN(SUBST1_TAC o SYM) THEN
+      REWRITE_TAC[GSYM INT_OF_NUM_REM; GSYM INT_OF_NUM_ADD; INT_CONG_LREM;
+                  INT_CONG_REFL];
+      UNDISCH_TAC `(p_384 - f3x2) MOD p_384 = nf3x2` THEN
+      DISCH_THEN(SUBST1_TAC o SYM) THEN
+      ASM_SIMP_TAC[GSYM INT_OF_NUM_REM; GSYM INT_OF_NUM_SUB; LT_IMP_LE;
+                   INT_CONG_LREM] THEN
+      CONV_TAC INTEGER_RULE];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `(&f3x2 == &2 * &f pow 3) (mod &p_384) /\
+                (&nf3x2 == --(&2 * &f pow 3)) (mod &p_384)`
+  STRIP_ASSUME_TAC THENL
+   [REPEAT(FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      can (term_match [] `(a:int == b) (mod &p_384)`) (concl th) &&
+      not (can (find_term ((=) `jsm_ent_x`)) (concl th))))) THEN
+    CONV_TAC INTEGER_RULE;
+    ALL_TAC] THEN
+
+  (*** The scalars copied to 7 words and recoded ***)
+
+  X86_STEPS_TAC DMULC_EXEC (44--75) THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes(word_add stackpointer (word 5784),8 * 7)) s75 = n`
+  ASSUME_TAC THENL
+   [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN
+    ASM_REWRITE_TAC[DMUL_WORDLIST7_0];
+    ALL_TAC] THEN
+  X86_STEPS_TAC DMULC_EXEC [76] THEN DMULC_RECODE16_TAC `7` `n:num` 77 THEN
+  X86_STEPS_TAC DMULC_EXEC (78--80) THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes(word_add stackpointer (word 5840),8 * 7)) s80 = m`
+  ASSUME_TAC THENL
+   [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN
+    ASM_REWRITE_TAC[DMUL_WORDLIST7_0];
+    ALL_TAC] THEN
+  X86_STEPS_TAC DMULC_EXEC [81] THEN DMULC_RECODE16_TAC `10` `m:num` 82 THEN
+
+  (*** The search from position 384 ***)
+
+  X86_STEPS_TAC DMULC_EXEC [83] THEN
+  DMULC_RESTORE_TAC 83 dmulc_inputs_restore THEN
+  SUBGOAL_THEN `384 <= 384 /\
+                (!i. 384 < i /\ i <= 384
+                     ==> wnaf_digit 7 n i = &0 /\ wnaf_digit 10 m i = &0)`
+  STRIP_ASSUME_TAC THENL
+   [CONJ_TAC THENL [ARITH_TAC; ALL_TAC] THEN
+    GEN_TAC THEN DISCH_THEN(MP_TAC o MATCH_MP
+     (ARITH_RULE `384 < i /\ i <= 384 ==> F`)) THEN REWRITE_TAC[];
+    ALL_TAC] THEN
+  DMULC_JUMP_TAC (SPEC `384` DMULC_SEARCH)
+   [`TA:num`; `f:num`; `f2:num`; `f3x2:num`; `nf3x2:num`] 83 ALL_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* Correctness of the standard ABI version.                                  *)
+(* ------------------------------------------------------------------------- *)
+
+(* The subroutine form of DMULC_MAIN: the callee-saved registers are
+   preserved, the frame is subsumed. *)
+
+let DMULC_NOIBT_TAC =
+  REWRITE_TAC[FORALL_PAIR_THM;
+              fst P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
+  MAP_EVERY X_GEN_TAC
+   [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`; `n:num`;
+    `x:num`; `y:num`; `z:num`; `m:num`; `tables:num`; `pc:num`] THEN
+  WORD_FORALL_OFFSET_TAC 7360 THEN
+  MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `returnaddress:int64`] THEN
+  REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES; SOME_FLAGS;
+              MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN STRIP_TAC THEN
+  ENSURES_PRESERVED_TAC "rbx_init" `RBX` THEN
+  ENSURES_PRESERVED_TAC "rbp_init" `RBP` THEN
+  ENSURES_PRESERVED_TAC "r12_init" `R12` THEN
+  ENSURES_PRESERVED_TAC "r13_init" `R13` THEN
+  ENSURES_PRESERVED_TAC "r14_init" `R14` THEN
+  ENSURES_PRESERVED_TAC "r15_init" `R15` THEN
+  MP_TAC(SPECL
+   [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`; `n:num`;
+    `x:num`; `y:num`; `z:num`; `m:num`; `tables:num`; `pc:num`;
+    `stackpointer:int64`; `returnaddress:int64`; `rbx_init:int64`;
+    `rbp_init:int64`; `r12_init:int64`; `r13_init:int64`; `r14_init:int64`;
+    `r15_init:int64`] DMULC_MAIN) THEN
+  ASM_REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES] THEN
+  DISCH_THEN(fun th ->
+    MATCH_MP_TAC ENSURES_FRAME_SUBSUMED THEN
+    EXISTS_TAC (rand(concl th)) THEN CONJ_TAC THENL
+     [SUBSUMED_MAYCHANGE_TAC;
+      MATCH_MP_TAC ENSURES_PREPOSTCONDITION_THM THEN
+      MAP_EVERY EXISTS_TAC
+       [rand(rator(rator(concl th))); rand(rator(concl th))] THEN
+      REWRITE_TAC[th]]) THEN
+  CONJ_TAC THEN GEN_TAC THEN
+  REWRITE_TAC[C_ARGUMENTS; bignum_triple_from_memory; PAIR_EQ;
+              WORD_RULE `word(8 * 6):int64 = word 48 /\
+                         word(16 * 6):int64 = word 96`] THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[];;
+
+let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT =
+ time prove
+ (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
+    riprel32_within_bounds tables (pc + 43) /\
+    riprel32_within_bounds tables (pc + 23195) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 7360),7360))
+        [(word pc,
+          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+         (word tables,24576); (scalar,48); (point,144); (bscalar,48)] /\
+    ALL (nonoverlapping (res,144))
+        [(word pc,
+          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+         (word_sub stackpointer (word 7360),7368)]
+    ==> ensures x86
+         (\s. bytes_loaded s (word pc)
+                (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+              read RIP s = word pc /\
+              bytes_loaded s (word tables)
+                p384_jscalarmuldouble_VARIABLE_TIME_table_data /\
+              read RSP s = stackpointer /\
+              read (memory :> bytes64 stackpointer) s = returnaddress /\
+              C_ARGUMENTS [res; scalar; point; bscalar] s /\
+              bignum_from_memory (scalar,6) s = n /\
+              bignum_triple_from_memory (point,6) s = xyz /\
+              bignum_from_memory (bscalar,6) s = m)
+         (\s. read RIP s = returnaddress /\
+              read RSP s = word_add stackpointer (word 8) /\
+              !P. P IN group_carrier p384_group /\ represents_plain_p384 P xyz
+                  ==> represents_plain_p384
+                       (group_mul p384_group (group_pow p384_group P n)
+                                             (group_pow p384_group G_384 m))
+                       (bignum_triple_from_memory(res,6) s))
+         (MAYCHANGE [RSP] ,, MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+          MAYCHANGE [memory :> bytes(res,144);
+                     memory :> bytes(word_sub stackpointer (word 7360),7360)])`,
+  DMULC_NOIBT_TAC);;
+
+(* Bridge equation relating the IBT mc to the trimmed mc, for ADD_IBT_RULE
+   on these relocatable (pc- and table-parametrized) mcs. *)
+
+let P384_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE = prove
+ (`!pc tables.
+     p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables =
+     APPEND [word 0xf3:byte; word 0x0f; word 0x1e; word 0xfa]
+            (p384_jscalarmuldouble_VARIABLE_TIME_tmc (pc + 4) tables)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[p384_jscalarmuldouble_VARIABLE_TIME_mc;
+              p384_jscalarmuldouble_VARIABLE_TIME_tmc; APPEND] THEN
+  REWRITE_TAC[GSYM INT_OF_NUM_ADD] THEN
+  REWRITE_TAC[INT_ARITH `(&pc + &4) + &43:int = &pc + &47 /\
+                         (&pc + &4) + &23195:int = &pc + &23199`]);;
+
+let LENGTH_P384_JSCALARMULDOUBLE_VARIABLE_TIME_MC = prove
+ (`!pc tables.
+     LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables) = 42268`,
+  REWRITE_TAC[P384_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE;
+              LENGTH_APPEND; LENGTH;
+              fst P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
+  ARITH_TAC);;
+
+let P384_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_CORRECT = time prove
+ (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
+    riprel32_within_bounds tables (pc + 47) /\
+    riprel32_within_bounds tables (pc + 23199) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 7360),7360))
         [(word pc,
           LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables));
-         (word tables,3072); (scalar,48); (point,144); (bscalar,48)] /\
+         (word tables,24576); (scalar,48); (point,144); (bscalar,48)] /\
     ALL (nonoverlapping (res,144))
         [(word pc,
           LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables));
-         (word_sub stackpointer (word 4472),4480)]
+         (word_sub stackpointer (word 7360),7368)]
+    ==> ensures x86
+         (\s. bytes_loaded s (word pc)
+                (p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables) /\
+              read RIP s = word pc /\
+              bytes_loaded s (word tables)
+                p384_jscalarmuldouble_VARIABLE_TIME_table_data /\
+              read RSP s = stackpointer /\
+              read (memory :> bytes64 stackpointer) s = returnaddress /\
+              C_ARGUMENTS [res; scalar; point; bscalar] s /\
+              bignum_from_memory (scalar,6) s = n /\
+              bignum_triple_from_memory (point,6) s = xyz /\
+              bignum_from_memory (bscalar,6) s = m)
+         (\s. read RIP s = returnaddress /\
+              read RSP s = word_add stackpointer (word 8) /\
+              !P. P IN group_carrier p384_group /\ represents_plain_p384 P xyz
+                  ==> represents_plain_p384
+                       (group_mul p384_group (group_pow p384_group P n)
+                                             (group_pow p384_group G_384 m))
+                       (bignum_triple_from_memory(res,6) s))
+         (MAYCHANGE [RSP] ,, MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+          MAYCHANGE [memory :> bytes(res,144);
+                     memory :> bytes(word_sub stackpointer (word 7360),7360)])`,
+  REWRITE_TAC[LENGTH_P384_JSCALARMULDOUBLE_VARIABLE_TIME_MC] THEN
+  MATCH_ACCEPT_TAC(ADD_IBT_RULE
+    ~bridge:(Some P384_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE)
+    (REWRITE_RULE[fst P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
+      P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT)));;
+
+(* ------------------------------------------------------------------------- *)
+(* Correctness of Windows ABI version.                                       *)
+(* ------------------------------------------------------------------------- *)
+
+(* The Windows entry prepends an ABI dispatcher to the standard ABI body:
+   it saves rdi and rsi, moves the arguments and calls the standard code
+   (which uses no SIMD registers), which follows after padding at offset 64
+   of the trimmed code. *)
+
+let p384_jscalarmuldouble_VARIABLE_TIME_windows_mc,_ =
+  define_assert_relocs_from_elf
+    "p384_jscalarmuldouble_VARIABLE_TIME_windows_mc"
+    "x86/p384/p384_jscalarmuldouble_VARIABLE_TIME.obj"
+    (fun b ADDR -> p384_jscalarmuldouble_VARIABLE_TIME_body
+       dmul_windows_prefix b ADDR);;
+
+let p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc =
+  define_trimmed "p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc"
+                 p384_jscalarmuldouble_VARIABLE_TIME_windows_mc;;
+
+let WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC =
+  X86_MK_EXEC_RULE p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc;;
+
+let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_CORRECT =
+ time prove
+ (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
+    riprel32_within_bounds tables (pc + 107) /\
+    riprel32_within_bounds tables (pc + 23259) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 7384),7384))
+        [(word pc,
+          LENGTH
+           (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc pc tables));
+         (word tables,24576); (scalar,48); (point,144); (bscalar,48)] /\
+    ALL (nonoverlapping (res,144))
+        [(word pc,
+          LENGTH
+           (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc pc tables));
+         (word_sub stackpointer (word 7384),7392)]
+    ==> ensures x86
+         (\s. bytes_loaded s (word pc)
+                (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc
+                   pc tables) /\
+              read RIP s = word pc /\
+              bytes_loaded s (word tables)
+                p384_jscalarmuldouble_VARIABLE_TIME_table_data /\
+              read RSP s = stackpointer /\
+              read (memory :> bytes64 stackpointer) s = returnaddress /\
+              WINDOWS_C_ARGUMENTS [res; scalar; point; bscalar] s /\
+              bignum_from_memory (scalar,6) s = n /\
+              bignum_triple_from_memory (point,6) s = xyz /\
+              bignum_from_memory (bscalar,6) s = m)
+         (\s. read RIP s = returnaddress /\
+              read RSP s = word_add stackpointer (word 8) /\
+              !P. P IN group_carrier p384_group /\ represents_plain_p384 P xyz
+                  ==> represents_plain_p384
+                       (group_mul p384_group (group_pow p384_group P n)
+                                             (group_pow p384_group G_384 m))
+                       (bignum_triple_from_memory(res,6) s))
+         (MAYCHANGE [RSP] ,,
+          WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+          MAYCHANGE [memory :> bytes(res,144);
+                     memory :> bytes(word_sub stackpointer (word 7384),7384)])`,
+  let baseth =
+    X86_SIMD_SHARPEN_RULE
+     P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_CORRECT
+     DMULC_NOIBT_TAC in
+  let subth =
+    CONV_RULE(ONCE_DEPTH_CONV NUM_MULT_CONV)
+     (REWRITE_RULE[bignum_triple_from_memory; DMULC_BYTES_LOADED_DATA]
+       baseth) in
+  REWRITE_TAC[DMULC_BYTES_LOADED_DATA;
+              fst WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
+  REPLICATE_TAC 9 GEN_TAC THEN WORD_FORALL_OFFSET_TAC 7384 THEN
+  REWRITE_TAC[ALL; WINDOWS_C_ARGUMENTS; SOME_FLAGS;
+              WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN
+  REWRITE_TAC[NONOVERLAPPING_CLAUSES] THEN REPEAT STRIP_TAC THEN
+  ENSURES_PRESERVED_TAC "rsi_init" `RSI` THEN
+  ENSURES_PRESERVED_TAC "rdi_init" `RDI` THEN
+  REWRITE_TAC[bignum_triple_from_memory; WORD_RULE
+    `word(8 * 6) = word 48 /\ word(16 * 6) = word 96`] THEN
+  REWRITE_TAC(!simulation_precanon_thms) THEN ENSURES_INIT_TAC "s0" THEN
+  UNDISCH_THEN `read RSP s0 = word_add stackpointer (word 7384)`
+   (fun th -> SUBST_ALL_TAC th THEN ASSUME_TAC th) THEN
+  RULE_ASSUM_TAC
+   (CONV_RULE(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)) THEN
+  X86_STEPS_TAC WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--7) THEN
+  X86_SUBROUTINE_SIM_TAC
+   (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc,
+    WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,
+    64,p384_jscalarmuldouble_VARIABLE_TIME_tmc,subth)
+   [`read RDI s`; `read RSI s`; `read RDX s`; `read RCX s`;
+    `read(memory :> bytes(read RSI s,8 * 6)) s`;
+    `read(memory :> bytes(read RDX s,8 * 6)) s,
+     read(memory :> bytes(word_add (read RDX s) (word 48),8 * 6)) s,
+     read(memory :> bytes(word_add (read RDX s) (word 96),8 * 6)) s`;
+    `read(memory :> bytes(read RCX s,8 * 6)) s`;
+    `tables:num`; `pc + 64`; `read RSP s`;
+    `read (memory :> bytes64 (read RSP s)) s`] 8 THEN
+  X86_STEPS_TAC WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (9--11) THEN
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[]);;
+
+let P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE = prove
+ (`!pc tables.
+     p384_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables =
+     APPEND [word 0xf3:byte; word 0x0f; word 0x1e; word 0xfa]
+            (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc (pc + 4)
+               tables)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[p384_jscalarmuldouble_VARIABLE_TIME_windows_mc;
+              p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc; APPEND] THEN
+  REWRITE_TAC[GSYM INT_OF_NUM_ADD] THEN
+  REWRITE_TAC[INT_ARITH `(&pc + &4) + &107:int = &pc + &111 /\
+                         (&pc + &4) + &23259:int = &pc + &23263`]);;
+
+let LENGTH_P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC = prove
+ (`!pc tables.
+     LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables) =
+     42332`,
+  REWRITE_TAC[P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE;
+              LENGTH_APPEND; LENGTH;
+              fst WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
+  ARITH_TAC);;
+
+let P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_SUBROUTINE_CORRECT =
+ time prove
+ (`!res scalar point bscalar n xyz m tables pc stackpointer returnaddress.
+    riprel32_within_bounds tables (pc + 111) /\
+    riprel32_within_bounds tables (pc + 23263) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 7384),7384))
+        [(word pc,
+          LENGTH
+           (p384_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables));
+         (word tables,24576); (scalar,48); (point,144); (bscalar,48)] /\
+    ALL (nonoverlapping (res,144))
+        [(word pc,
+          LENGTH
+           (p384_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables));
+         (word_sub stackpointer (word 7384),7392)]
+    ==> ensures x86
+         (\s. bytes_loaded s (word pc)
+                (p384_jscalarmuldouble_VARIABLE_TIME_windows_mc
+                   pc tables) /\
+              read RIP s = word pc /\
+              bytes_loaded s (word tables)
+                p384_jscalarmuldouble_VARIABLE_TIME_table_data /\
+              read RSP s = stackpointer /\
+              read (memory :> bytes64 stackpointer) s = returnaddress /\
+              WINDOWS_C_ARGUMENTS [res; scalar; point; bscalar] s /\
+              bignum_from_memory (scalar,6) s = n /\
+              bignum_triple_from_memory (point,6) s = xyz /\
+              bignum_from_memory (bscalar,6) s = m)
+         (\s. read RIP s = returnaddress /\
+              read RSP s = word_add stackpointer (word 8) /\
+              !P. P IN group_carrier p384_group /\ represents_plain_p384 P xyz
+                  ==> represents_plain_p384
+                       (group_mul p384_group (group_pow p384_group P n)
+                                             (group_pow p384_group G_384 m))
+                       (bignum_triple_from_memory(res,6) s))
+         (MAYCHANGE [RSP] ,,
+          WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+          MAYCHANGE [memory :> bytes(res,144);
+                     memory :> bytes(word_sub stackpointer (word 7384),7384)])`,
+  REWRITE_TAC[LENGTH_P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC] THEN
+  MATCH_ACCEPT_TAC(ADD_IBT_RULE
+    ~bridge:(Some P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE)
+    (REWRITE_RULE[fst WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC]
+      P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_CORRECT)));;
+
+(* ------------------------------------------------------------------------- *)
+(* Memory safety of the main code: the lemmas of the chain again, with the   *)
+(* event trace in place of the values. Their goals: from the precondition    *)
+(* pre with the trace e, the return with the callee-saved registers restored *)
+(* and the trace extended by accesses within the regions.                    *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_ms_frame =
+ "bytes_loaded s (word pc)
+    (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\\
+  read (memory :> bytes(word tables,24576)) s =
+  num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_table_data /\\
+  read (memory :> bytes(word tables,3072)) s =
+  num_of_bytelist p384_jscalarmuldouble_VARIABLE_TIME_fb_table_data /\\
+  read RSP s = word_add stackpointer (word 600) /\\
+  read (memory :> bytes64 (word_add stackpointer (word 600))) s = res /\\
+  read (memory :> bytes64 (word_add stackpointer (word 608))) s = scalar /\\
+  read (memory :> bytes64 (word_add stackpointer (word 616))) s = point /\\
+  read (memory :> bytes64 (word_add stackpointer (word 624))) s = bscalar /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7312))) s = rbx0 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7320))) s = rbp0 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7328))) s = r120 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7336))) s = r130 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7344))) s = r140 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7352))) s = r150 /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7360))) s =
+  returnaddress /\\
+  read events s = e";;
+
+let dmulc_ms_setup =
+ "read R15 s = word tables /\\
+  read (memory :> bytes(word_add stackpointer (word 4232),770)) s =
+  wnaf_words 7 n 385 /\\
+  read (memory :> bytes(word_add stackpointer (word 5008),770)) s =
+  wnaf_words 10 m 385 /\\
+  n < 2 EXP 384 /\\ m < 2 EXP 384";;
+
+let dmulc_ms_final =
+ "read RIP s = returnaddress /\\
+  read RSP s = word_add stackpointer (word 7368) /\\
+  read RBX s = rbx0 /\\ read RBP s = rbp0 /\\ read R12 s = r120 /\\
+  read R13 s = r130 /\\ read R14 s = r140 /\\ read R15 s = r150 /\\
+  (exists e2.
+     read events s = APPEND e2 e /\\
+     memaccess_inbounds e2
+      [scalar,48; point,144; bscalar,48; res,144; stackpointer,7368;
+       word tables,24576]
+      [res,144; stackpointer,7360])";;
+
+let dmulc_ms_vars =
+ "res scalar point bscalar (n:num) (m:num) tables pc stackpointer returnaddress
+  rbx0 rbp0 r120 r130 r140 r150";;
+
+let dmulc_ms_main_vars =
+  [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`; `n:num`;
+   `m:num`; `tables:num`; `pc:num`; `stackpointer:int64`;
+   `returnaddress:int64`; `rbx0:int64`; `rbp0:int64`; `r120:int64`;
+   `r130:int64`; `r140:int64`; `r150:int64`];;
+
+(* A goal with extra variables vs (then the trace e), extra hypotheses hyps
+   (starting with " /\\ ") and precondition pre. *)
+
+let dmulc_ms_mk vs hyps pre =
+  parse_term
+   ("!" ^ dmulc_ms_vars ^ " " ^ vs ^ " e.\n" ^ dmulc_hyps ^ hyps ^
+    "\n==> ensures x86 (\\s. " ^ pre ^ ")\n (\\s. " ^ dmulc_ms_final ^
+    ")\n (" ^ dmulc_cframe ^ ")");;
+
+let DMULC_MS_INTRO_TAC vs =
+  MAP_EVERY X_GEN_TAC (dmulc_ms_main_vars @ vs @ [`e:(uarch_event)list`]) THEN
+  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN STRIP_TAC THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES];;
+
+(* The trace at state n, from the assumptions. *)
+
+let dmulc_ms_trace n asl =
+  let sv = mk_var("s"^string_of_int n,`:x86state`) in
+  rhs(concl(snd(find (fun (_,th) -> let c = concl th in
+     is_eq c && lhs c = mk_comb(`read events`,sv)) asl)));;
+
+let DMULC_MS_FINISH_TAC =
+  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
+  DMUL_DISCHARGE_MEMSAFE_TAC;;
+
+(* Jump at state n to the memory-safety lemma th, instantiated with the
+   extra terms vs and the trace at state n. *)
+
+let DMULC_MS_JUMP_TAC th vs n (asl,w) =
+  let etm = dmulc_ms_trace n asl in
+  (MP_TAC(SPECL (dmulc_ms_main_vars @ vs @ [etm]) th) THEN
+   REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES; BIGNUM_FROM_MEMORY_BYTES;
+               ARITH_RULE `1 - c <= 1`; LE_0] THEN
+   ASM_REWRITE_TAC[] THEN
+   X86_BIGSTEP_TAC DMULC_EXEC ("s"^string_of_int(n+1)) THEN
+   (fun (asl,w) ->
+      if (try fst(dest_const(fst(strip_comb w))) = "eventually"
+          with Failure _ -> false)
+      then DMULC_MS_FINISH_TAC (asl,w) else ALL_TAC (asl,w))) (asl,w);;
+
+(* The calls: a routine of the blob or a field operation by its memory-
+   safety theorem. *)
+
+let DMULC_MS_RCALL_TAC th args (asl,w) =
+  let n = jsm_state_num (asl,w) in
+  (X86_STEPS_TAC DMULC_EXEC [n+1] THEN DMUL_NORMALIZE_EVENTS_TAC (n+1) THEN
+   X86_SUBROUTINE_SIM_TAC
+    (dmul_tmc',DMULC_EXEC,dmul_blob,p384_jscalarmul_routines_mc,th)
+    ([`read events s`] @ args @ dmul_tail dmul_blob) (n+2)) (asl,w);;
+
+let DMULC_MS_MUL = DMUL_MEMSAFE_OF_SAFE JSM_MUL_SAFE_TH;;
+let DMULC_MS_SQR = DMUL_MEMSAFE_OF_SAFE JSM_SQR_SAFE_TH;;
+let DMULC_MS_ADD = DMUL_MEMSAFE_OF_SAFE JSM_ADD_SAFE_TH;;
+let DMULC_MS_NEG = DMUL_MEMSAFE_OF_SAFE JSM_NEG_SAFE_TH;;
+let DMULC_MS_OPTNEG = DMUL_MEMSAFE_OF_SAFE JSM_OPTNEG_SAFE_TH;;
+
+let dmulc_ms_callee op =
+  match op with
+    "mul" -> jsm_rel_mul,bignum_mul_p384_tmc,DMULC_MS_MUL,3
+  | "sqr" -> jsm_rel_sqr,bignum_sqr_p384_tmc,DMULC_MS_SQR,2
+  | "add" -> jsm_rel_add,bignum_add_p384_tmc,DMULC_MS_ADD,3
+  | "neg" -> jsm_rel_neg,bignum_neg_p384_tmc,DMULC_MS_NEG,2
+  | "optneg" -> jsm_rel_optneg,bignum_optneg_p384_tmc,DMULC_MS_OPTNEG,3
+  | _ -> failwith "dmulc_ms_callee";;
+
+let DMULC_MS_FCALL_TAC op (asl,w) =
+  let n = jsm_state_num (asl,w) in
+  let off,submc,subth,nargs = dmulc_ms_callee op in
+  let regs = map dmul_rd (fst(chop_list nargs [`RDI`; `RSI`; `RDX`])) in
+  (X86_STEPS_TAC DMULC_EXEC [n+1] THEN DMUL_NORMALIZE_EVENTS_TAC (n+1) THEN
+   X86_SUBROUTINE_SIM_TAC
+    (dmul_tmc',DMULC_EXEC,dmul_blob + off,submc,subth)
+    ([`read events s`] @ regs @ dmul_tail (dmul_blob + off)) (n+2)) (asl,w);;
+
+let DMULC_MS_DBLTAN = DMUL_MEMSAFE_OF_SAFE P384_JSCALARMUL_DBLTAN_SAFE;;
+let DMULC_MS_DBL = DMUL_MEMSAFE_OF_SAFE P384_JSCALARMUL_DBL_SAFE;;
+let DMULC_MS_MADD = DMUL_MEMSAFE_OF_SAFE P384_JSCALARMUL_MADD_SAFE;;
+let DMULC_MS_START = DMUL_MEMSAFE_OF_SAFE P384_JSCALARMUL_START_SAFE;;
+let DMULC_MS_END = DMUL_MEMSAFE_OF_SAFE P384_JSCALARMUL_END_SAFE;;
+let DMULC_MS_TABLE = DMUL_MEMSAFE_OF_SAFE P384_JSCALARMUL_TABLE_SAFE;;
+
+(* The fallback copy's memory safety with a SIMD-free frame. *)
+
+let DMULC_FB_SAFE_SHARP =
+  X86_SIMD_SHARPEN_RULE
+   (REWRITE_RULE[DMUL_BYTES_LOADED_DATA] P384_DMUL_FB_STANDARD_SAFE)
+   DMUL_NOIBT_SAFE_TAC;;
+
+(* ------------------------------------------------------------------------- *)
+(* The fallback exit.                                                        *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_fbexit_ms_goal =
+  dmulc_ms_mk "" "" (dmulc_ms_frame ^ " /\\ read RIP s = word(pc + 1067)");;
+
+let DMULC_FALLBACK_EXIT_MS = prove
+ (dmulc_fbexit_ms_goal,
+  DMULC_MS_INTRO_TAC [] THEN ENSURES_INIT_TAC "s0" THEN
+  X86_STEPS_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--12) THEN
+  W(fun (asl,w) ->
+    MP_TAC(SPECL [dmulc_ms_trace 12 asl; `res:int64`; `scalar:int64`;
+                  `point:int64`; `bscalar:int64`; `tables:num`;
+                  `pc + 23168`; `word_add stackpointer (word 7360):int64`;
+                  `returnaddress:int64`] DMULC_FB_SAFE_SHARP)) THEN
+  REWRITE_TAC[fst P384_DMUL_FB_EXEC; ALL; NONOVERLAPPING_CLAUSES] THEN
+  CONV_TAC(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV) THEN
+  REWRITE_TAC[ARITH_RULE `(pc + 23168) + 27 = pc + 23195`] THEN
+  ANTS_TAC THENL
+   [ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN NONOVERLAPPING_TAC;
+    ALL_TAC] THEN
+  X86_BIGSTEP_TAC P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC "s13" THENL
+   [REWRITE_TAC[C_ARGUMENTS] THEN ASM_REWRITE_TAC[] THEN
+    FIRST_X_ASSUM(MATCH_ACCEPT_TAC o MATCH_MP DMULC_FB_LOADED);
+    DMULC_MS_FINISH_TAC]);;
+
+(* ------------------------------------------------------------------------- *)
+(* Memory safety: the digit of bscalar and the loop head.                    *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_ms_loop_tm =
+  dmulc_ms_mk "c" " /\\ c <= 1"
+   (dmulc_ms_frame ^ " /\\\n" ^ dmulc_ms_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + 606) /\\ read R12 s = word i /\\
+     read R13 s = word c");;
+
+let dmulc_ms_gdigit_tm =
+  dmulc_ms_mk "c" " /\\ c <= 1"
+   (dmulc_ms_frame ^ " /\\\n" ^ dmulc_ms_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + 826) /\\ read R12 s = word i /\\
+     read R13 s = word c");;
+
+(* The zero test of z after an addition, from state n, without its value:
+   its words named, the 7 instructions, then the two cases of the jz. *)
+
+let DMULC_MS_ZTEST_TAC n =
+  let sv0 = mk_var("s"^string_of_int n,`:x86state`) in
+  BIGNUM_LDIGITIZE_TAC "zz_"
+   (vsubst [sv0,`s:x86state`]
+     `read (memory :> bytes (word_add stackpointer (word 920),8 * 6)) s`) THEN
+  X86_STEPS_TAC DMULC_EXEC ((n+1)--(n+7)) THEN
+  W(fun (asl,w) ->
+    let sv = mk_var("s"^string_of_int(n+7),`:x86state`) in
+    let th = snd(find (fun (_,th) -> let c = concl th in
+               is_eq c && lhs c = mk_comb(`read RIP`,sv)) asl) in
+    let b = lhand(rator(rhs(concl th))) in
+    ASM_CASES_TAC b THEN DMULC_RIP_TAC (n+7) []);;
+
+let dmulc_ms_gdigit_goal =
+  mk_forall(`i:num`,
+    mk_imp(mk_conj(`i <= 384`,dmulc_ms_loop_tm),dmulc_ms_gdigit_tm));;
+
+let DMULC_GDIGIT_MS = prove
+ (dmulc_ms_gdigit_goal,
+  GEN_TAC THEN DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC (LABEL_TAC "loop")) THEN
+  DMULC_MS_INTRO_TAC [`c:num`] THEN ENSURES_INIT_TAC "s0" THEN
+  VAL_INT64_TAC `i:num` THEN DMULC_DIGITS_FACTS_TAC 0 `i:num` THEN
+  DMULC_DIGIT_BOUNDS_TAC `i:num` THEN
+  X86_STEPS_TAC DMULC_EXEC (1--3) THEN
+  DMULC_REG_TAC `R14` 3 [DMULC_DIGIT_SX] THEN
+  DMULC_RIP_TAC 3 [DMULC_DIGIT_SX; DMULC_ZX32_ZX; DMULC_DIGIT32_ZERO] THEN
+  (ASM_CASES_TAC `wnaf_digit 10 m i = &0` THEN DMULC_RIP_TAC 3 [] THENL
+    [REMOVE_THEN "loop" (fun th -> DMULC_MS_JUMP_TAC th [`c:num`] 3);
+     ALL_TAC]) THEN
+  MP_TAC(SPECL [`10`; `m:num`; `i:num`] DMULC_DIGIT_ODD_CASES) THEN
+  ASM_REWRITE_TAC[ARITH] THEN
+  DISCH_THEN(X_CHOOSE_THEN `j:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+  X86_STEPS_TAC DMULC_EXEC (4--12) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[DMULC_ZX32_ZX]) THEN
+  SUBGOAL_THEN `96 * j < 2 EXP 64` ASSUME_TAC THENL
+   [UNDISCH_TAC `j < 256` THEN ARITH_TAC; ALL_TAC] THEN
+  DMULC_REG_TAC `RAX` 12 [DMULC_OFFSET48] THEN
+  DMULC_REG_TAC `RBX` 12
+   [DMULC_OFFSET48; VAL_WORD; DIMINDEX_64; MULT_CLAUSES] THEN
+  DMULC_REG_TAC `RBX` 12 [MOD_LT] THEN
+  DMULC_REG_TAC `RBP` 12 [DMULC_SIGNFLAG; DMULC_ZX_BITVAL] THEN
+  X86_STEPS_TAC DMULC_EXEC (13--15) THEN DMULC_MS_FCALL_TAC "mul" THEN
+  X86_STEPS_TAC DMULC_EXEC (18--23) THEN
+  DMULC_REG_TAC `RSI` 23 [DMULC_WORD_ADD_ADD] THEN
+  DMULC_REG_TAC `RDX` 23 [VAL_WORD_BITVAL; BITVAL_EQ_0] THEN
+  ASM_CASES_TAC `~(wnaf_digit 10 m i < &0 <=> c = 1)` THEN
+  DMULC_REG_TAC `RDX` 23 [] THEN
+  DMULC_MS_FCALL_TAC "mul" THEN
+  X86_STEPS_TAC DMULC_EXEC (26--28) THEN
+  DMULC_MS_RCALL_TAC DMULC_MS_MADD
+   [dmul_rd `RDI`; dmul_rd `RSI`; dmul_rd `RDX`] THEN
+  X86_STEPS_TAC DMULC_EXEC [31] THEN
+  DMULC_REG_TAC `R13` 31 [DMULC_XOR1] THEN
+  (DMULC_MS_ZTEST_TAC 31 THENL
+    [DMULC_MS_JUMP_TAC DMULC_FALLBACK_EXIT_MS [] 38;
+     X86_STEPS_TAC DMULC_EXEC [39] THEN
+     REMOVE_THEN "loop" (fun th -> DMULC_MS_JUMP_TAC th [`1 - c`] 39)]));;
+
+(* ------------------------------------------------------------------------- *)
+(* Memory safety: the loop head (induction), as DMULC_LOOP.                  *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_ms_loop_goal =
+  mk_forall(`i:num`,mk_imp(`i <= 384`,dmulc_ms_loop_tm));;
+
+let DMULC_LOOP_MS = prove
+ (dmulc_ms_loop_goal,
+  INDUCT_TAC THENL
+   [(*** Position 0 done: the end ***)
+
+    DISCH_TAC THEN DMULC_MS_INTRO_TAC [`c:num`] THEN ENSURES_INIT_TAC "s0" THEN
+    X86_STEPS_TAC DMULC_EXEC (1--7) THEN
+    DMULC_MS_RCALL_TAC DMULC_MS_END
+     [dmul_rd `RDI`; dmul_rd `RSI`; dmul_rd `RDX`; dmul_rd `RCX`] THEN
+    X86_STEPS_TAC DMULC_EXEC (10--17) THEN
+    DMULC_MS_FINISH_TAC;
+
+    (*** Position i + 1 done: position i ***)
+
+    REWRITE_TAC[ADD1] THEN
+    POP_ASSUM(fun ih -> DISCH_THEN(fun hle ->
+      let hi = MP (ARITH_RULE `i + 1 <= 384 ==> i <= 384`) hle in
+      ASSUME_TAC hi THEN ASSUME_TAC hle THEN
+      LABEL_TAC "loop" (MP ih hi) THEN
+      LABEL_TAC "gdigit"
+       (MP (SPEC `i:num` DMULC_GDIGIT_MS) (CONJ hi (MP ih hi)))))
+    THEN
+    DMULC_MS_INTRO_TAC [`c:num`] THEN ENSURES_INIT_TAC "s0" THEN
+    VAL_INT64_TAC `i + 1` THEN X86_STEPS_TAC DMULC_EXEC (1--2) THEN
+    DMULC_REG_TAC `R12` 2 [DMULC_WORD_SUB1] THEN
+    DMULC_RIP_TAC 2 [ARITH_RULE `~(i + 1 < 1)`] THEN
+    VAL_INT64_TAC `i:num` THEN DMULC_DIGITS_FACTS_TAC 2 `i:num` THEN
+    DMULC_DIGIT_BOUNDS_TAC `i:num` THEN
+    X86_STEPS_TAC DMULC_EXEC (3--6) THEN
+    DMULC_RIP_TAC 6 [DMULC_DIGITS_OR_ZERO] THEN
+    (ASM_CASES_TAC `wnaf_digit 7 n i = &0 /\ wnaf_digit 10 m i = &0` THEN
+     DMULC_RIP_TAC 6 [] THENL
+      [(*** Both digits zero: the doubling with the tangent ***)
+       FIRST_X_ASSUM(CONJUNCTS_THEN ASSUME_TAC) THEN
+       X86_STEPS_TAC DMULC_EXEC [7] THEN
+       DMULC_MS_RCALL_TAC DMULC_MS_DBLTAN [dmul_rd `RDI`] THEN
+       X86_STEPS_TAC DMULC_EXEC (10--11) THEN
+       DMULC_REG_TAC `R13` 11 [DMULC_XOR1] THEN
+       REMOVE_THEN "loop" (fun th -> DMULC_MS_JUMP_TAC th [`1 - c`] 11);
+       ALL_TAC]) THEN
+
+    (*** Some digit nonzero: the doubling without the tangent ***)
+
+    X86_STEPS_TAC DMULC_EXEC [7] THEN
+    DMULC_MS_RCALL_TAC DMULC_MS_DBL [dmul_rd `RDI`] THEN
+    X86_STEPS_TAC DMULC_EXEC (10--13) THEN
+    DMULC_REG_TAC `R13` 13 [DMULC_XOR1] THEN
+    DMULC_REG_TAC `R14` 13 [DMULC_DIGIT_SX] THEN
+    DMULC_RIP_TAC 13 [DMULC_DIGIT_SX; DMULC_ZX32_ZX; DMULC_DIGIT32_ZERO] THEN
+    (ASM_CASES_TAC `wnaf_digit 7 n i = &0` THEN DMULC_RIP_TAC 13 [] THENL
+      [REMOVE_THEN "gdigit" (fun th -> DMULC_MS_JUMP_TAC th [`1 - c`] 13);
+       ALL_TAC]) THEN
+
+    (*** A nonzero digit +/-(2ep+1) of scalar ***)
+
+    MP_TAC(SPECL [`7`; `n:num`; `i:num`] DMULC_DIGIT_ODD_CASES) THEN
+    ASM_REWRITE_TAC[ARITH] THEN
+    DISCH_THEN(X_CHOOSE_THEN `ep:num` (CONJUNCTS_THEN ASSUME_TAC)) THEN
+    X86_STEPS_TAC DMULC_EXEC (14--25) THEN
+    RULE_ASSUM_TAC(REWRITE_RULE[DMULC_ZX32_ZX]) THEN
+    SUBGOAL_THEN `96 * ep < 2 EXP 64 /\ ep < 256` STRIP_ASSUME_TAC THENL
+     [UNDISCH_TAC `ep < 32` THEN ARITH_TAC; ALL_TAC] THEN
+    DMULC_REG_TAC `RBX` 25
+     [DMULC_OFFSET48; VAL_WORD; DIMINDEX_64; MULT_CLAUSES] THEN
+    DMULC_REG_TAC `RBX` 25 [MOD_LT; DMULC_PTAB_ADDR] THEN
+    DMULC_REG_TAC `RDX` 25
+     [DMULC_OFFSET48; VAL_WORD; DIMINDEX_64; MULT_CLAUSES] THEN
+    DMULC_REG_TAC `RDX` 25
+     [MOD_LT; DMULC_PTAB_ADDR; DMULC_WORD_ADD_ADD; ADD_ASSOC] THEN
+    DMULC_REG_TAC `RDX` 25
+     [ARITH_RULE `((600 + x) + 560) + 48 = (1160 + x) + 48`] THEN
+    DMULC_MS_FCALL_TAC "optneg" THEN
+    X86_STEPS_TAC DMULC_EXEC (28--30) THEN
+    DMULC_MS_RCALL_TAC DMULC_MS_MADD
+     [dmul_rd `RDI`; dmul_rd `RSI`; dmul_rd `RDX`] THEN
+    X86_STEPS_TAC DMULC_EXEC [33] THEN
+    DMULC_REG_TAC `R13` 33 [DMULC_XOR1; ARITH_RULE `1 - c <= 1`;
+                            ARITH_RULE `c <= 1 ==> 1 - (1 - c) = c`] THEN
+    DMULC_MS_ZTEST_TAC 33 THENL
+     [DMULC_MS_JUMP_TAC DMULC_FALLBACK_EXIT_MS [] 40;
+      REMOVE_THEN "gdigit" (fun th -> DMULC_MS_JUMP_TAC th [`c:num`] 40)]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* Memory safety: the start and the search, as DMULC_START, DMULC_SEARCH.    *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_ms_start_tm =
+  dmulc_ms_mk ""
+   (dmulc_top_hyps "t" ^
+    " /\\ ~(wnaf_digit 7 n t = &0 /\\ wnaf_digit 10 m t = &0)")
+   (dmulc_ms_frame ^ " /\\\n" ^ dmulc_ms_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + 459) /\\ read R12 s = word t");;
+
+let dmulc_ms_search_tm =
+  dmulc_ms_mk "" (dmulc_top_hyps "j")
+   (dmulc_ms_frame ^ " /\\\n" ^ dmulc_ms_setup ^ " /\\\n" ^
+    "read RIP s = word(pc + 426) /\\ read R12 s = word j");;
+
+let DMULC_START_MS = prove
+ (mk_forall(`t:num`,dmulc_ms_start_tm),
+  GEN_TAC THEN DMULC_MS_INTRO_TAC [] THEN ENSURES_INIT_TAC "s0" THEN
+  VAL_INT64_TAC `t:num` THEN DMULC_DIGITS_FACTS_TAC 0 `t:num` THEN
+  DMULC_DIGIT_BOUNDS_TAC `t:num` THEN
+  X86_STEPS_TAC DMULC_EXEC (1--4) THEN
+  DMULC_REG_TAC `R14` 4 [DMULC_DIGIT_SX] THEN
+  DMULC_RIP_TAC 4 [DMULC_DIGIT_SX; DMULC_ZX32_ZX; DMULC_DIGIT32_ZERO] THEN
+  ASM_CASES_TAC `wnaf_digit 7 n t = &0` THEN DMULC_RIP_TAC 4 [] THENL
+   [(*** The digit of scalar zero: the digit 2j+1 of bscalar ***)
+
+    SUBGOAL_THEN `&0 < wnaf_digit 10 m t` ASSUME_TAC THENL
+     [MATCH_MP_TAC WNAF_TOP_DIGIT_POS THEN ASM_SIMP_TAC[ARITH] THEN
+      UNDISCH_TAC `~(wnaf_digit 7 n t = &0 /\ wnaf_digit 10 m t = &0)` THEN
+      ASM_REWRITE_TAC[];
+      ALL_TAC] THEN
+    MP_TAC(SPECL [`10`; `m:num`; `t:num`] DMULC_DIGIT_ODD_CASES) THEN
+    ANTS_TAC THENL
+     [CONV_TAC NUM_REDUCE_CONV THEN ASM_INT_ARITH_TAC; ALL_TAC] THEN
+    CONV_TAC NUM_REDUCE_CONV THEN
+    DISCH_THEN(X_CHOOSE_THEN `j:num` STRIP_ASSUME_TAC) THENL
+     [ALL_TAC;
+      UNDISCH_TAC `&0 < wnaf_digit 10 m t` THEN ASM_REWRITE_TAC[] THEN
+      INT_ARITH_TAC] THEN
+    X86_STEPS_TAC DMULC_EXEC (5--8) THEN
+    SUBGOAL_THEN
+     `abs(&(2 * j + 1):int) < &32768 /\ j < 256 /\ 96 * j < 2 EXP 64`
+    STRIP_ASSUME_TAC THENL
+     [REWRITE_TAC[INT_ABS_NUM; INT_OF_NUM_LT] THEN
+      UNDISCH_TAC `j < 256` THEN ARITH_TAC;
+      ALL_TAC] THEN
+    DMULC_REG_TAC `R14` 8 [DMULC_DIGIT_SX] THEN
+    DMULC_REG_TAC `RAX` 8 [DMULC_DIGIT_SX; DMULC_OFFSET48_POS] THEN
+    DMULC_REG_TAC `RBX` 8 [DMULC_DIGIT_SX; DMULC_OFFSET48_POS] THEN
+    DMULC_REG_TAC `RBX` 8 [VAL_WORD; DIMINDEX_64; MULT_CLAUSES] THEN
+    DMULC_REG_TAC `RBX` 8 [MOD_LT] THEN
+    X86_STEPS_TAC DMULC_EXEC (9--11) THEN DMULC_MS_FCALL_TAC "mul" THEN
+    X86_STEPS_TAC DMULC_EXEC (14--16) THEN
+    DMULC_REG_TAC `RSI` 16 [DMULC_WORD_ADD_ADD] THEN
+    DMULC_MS_FCALL_TAC "mul" THEN
+    X86_STEPS_TAC DMULC_EXEC (19--21) THEN
+    DMULC_MS_RCALL_TAC DMULC_MS_START
+     [dmul_rd `RDI`; dmul_rd `RSI`; dmul_rd `RDX`] THEN
+    MP_TAC(SPEC `t:num` DMULC_LOOP_MS) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_THEN(fun th -> DMULC_MS_JUMP_TAC th [`0`] 23);
+
+    (*** The digit 2e+1 of scalar ***)
+
+    SUBGOAL_THEN `&0 < wnaf_digit 7 n t` ASSUME_TAC THENL
+     [MATCH_MP_TAC WNAF_TOP_DIGIT_POS THEN ASM_SIMP_TAC[ARITH]; ALL_TAC] THEN
+    MP_TAC(SPECL [`7`; `n:num`; `t:num`] DMULC_DIGIT_ODD_CASES) THEN
+    ASM_REWRITE_TAC[ARITH] THEN
+    DISCH_THEN(X_CHOOSE_THEN `ep:num` STRIP_ASSUME_TAC) THENL
+     [ALL_TAC;
+      UNDISCH_TAC `&0 < wnaf_digit 7 n t` THEN ASM_REWRITE_TAC[] THEN
+      INT_ARITH_TAC] THEN
+    X86_STEPS_TAC DMULC_EXEC (5--9) THEN
+    SUBGOAL_THEN `96 * ep < 2 EXP 64 /\ ep < 256` STRIP_ASSUME_TAC THENL
+     [UNDISCH_TAC `ep < 32` THEN ARITH_TAC; ALL_TAC] THEN
+    DMULC_REG_TAC `RSI` 9
+     [DMULC_OFFSET48_POS; VAL_WORD; DIMINDEX_64; MULT_CLAUSES] THEN
+    DMULC_REG_TAC `RSI` 9 [MOD_LT; DMULC_PTAB_ADDR] THEN
+    DMULC_MS_RCALL_TAC DMULC_MS_START
+     [dmul_rd `RDI`; dmul_rd `RSI`; dmul_rd `RDX`] THEN
+    X86_STEPS_TAC DMULC_EXEC [12] THEN
+    MP_TAC(SPEC `t:num` DMULC_LOOP_MS) THEN ASM_REWRITE_TAC[] THEN
+    DISCH_TAC THEN
+    FIRST_ASSUM(fun lth -> MP_TAC(MP (SPEC `t:num` DMULC_GDIGIT_MS)
+                                     (CONJ (ASSUME `t <= 384`) lth))) THEN
+    DISCH_THEN(fun th -> DMULC_MS_JUMP_TAC th [`0`] 12)]);;
+
+let DMULC_MS_SEARCH_HEAD_TAC jtm =
+  DMULC_MS_INTRO_TAC [] THEN ENSURES_INIT_TAC "s0" THEN
+  VAL_INT64_TAC jtm THEN DMULC_DIGITS_FACTS_TAC 0 jtm THEN
+  (if is_numeral jtm then
+     RULE_ASSUM_TAC(fun th ->
+       if can (find_term ((=) `bytes16`)) (concl th)
+       then CONV_RULE(ONCE_DEPTH_CONV NUM_REDUCE_CONV) th else th)
+   else ALL_TAC) THEN
+  DMULC_DIGIT_BOUNDS_TAC jtm THEN
+  X86_STEPS_TAC DMULC_EXEC (1--4) THEN
+  DMULC_RIP_TAC 4 [DMULC_DIGITS_OR_ZERO] THEN
+  ASM_CASES_TAC
+   (subst [jtm,`j:num`]
+     `wnaf_digit 7 n j = &0 /\ wnaf_digit 10 m j = &0`) THEN
+  DMULC_RIP_TAC 4 [];;
+
+let DMULC_SEARCH_MS = prove
+ (mk_forall(`j:num`,dmulc_ms_search_tm),
+  INDUCT_TAC THENL
+   [(*** Position 0 ***)
+
+    DMULC_MS_SEARCH_HEAD_TAC `0` THENL
+     [X86_STEPS_TAC DMULC_EXEC (5--7) THEN
+      DMULC_MS_JUMP_TAC DMULC_FALLBACK_EXIT_MS [] 7;
+      DMULC_MS_JUMP_TAC (SPEC `0` DMULC_START_MS) [] 4];
+
+    (*** Position j + 1 ***)
+
+    REWRITE_TAC[ADD1] THEN
+    POP_ASSUM(LABEL_TAC "search") THEN
+    DMULC_MS_SEARCH_HEAD_TAC `j + 1` THENL
+     [X86_STEPS_TAC DMULC_EXEC (5--6) THEN
+      DMULC_REG_TAC `R12` 6 [DMULC_WORD_SUB1] THEN
+      DMULC_RIP_TAC 6 [ARITH_RULE `1 <= j + 1`] THEN
+      SUBGOAL_THEN
+       `j <= 384 /\
+        (!i. j < i /\ i <= 384
+             ==> wnaf_digit 7 n i = &0 /\ wnaf_digit 10 m i = &0)`
+      STRIP_ASSUME_TAC THENL
+       [CONJ_TAC THENL [ASM_ARITH_TAC; ALL_TAC] THEN
+        X_GEN_TAC `i:num` THEN STRIP_TAC THEN
+        ASM_CASES_TAC `i = j + 1` THEN ASM_REWRITE_TAC[] THEN
+        FIRST_X_ASSUM MATCH_MP_TAC THEN ASM_ARITH_TAC;
+        ALL_TAC] THEN
+      REMOVE_THEN "search" (fun th -> DMULC_MS_JUMP_TAC th [] 6);
+      DMULC_MS_JUMP_TAC (SPEC `j + 1` DMULC_START_MS) [] 4]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* Memory safety: the main code from the entry, as DMULC_MAIN.               *)
+(* ------------------------------------------------------------------------- *)
+
+let dmulc_ms_entry_pre =
+ "bytes_loaded s (word pc)
+    (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\\
+  bytes_loaded s (word tables)
+    p384_jscalarmuldouble_VARIABLE_TIME_table_data /\\
+  read RIP s = word pc /\\
+  read RSP s = word_add stackpointer (word 7360) /\\
+  read (memory :> bytes64 (word_add stackpointer (word 7360))) s =
+  returnaddress /\\
+  C_ARGUMENTS [res; scalar; point; bscalar] s /\\
+  read RBX s = rbx0 /\\ read RBP s = rbp0 /\\ read R12 s = r120 /\\
+  read R13 s = r130 /\\ read R14 s = r140 /\\ read R15 s = r150 /\\
+  read events s = e";;
+
+let dmulc_ms_main_goal =
+  parse_term
+   ("!res scalar point bscalar tables pc stackpointer returnaddress
+      rbx0 rbp0 r120 r130 r140 r150 e.\n" ^
+    dmulc_hyps ^ " /\\ riprel32_within_bounds tables (pc + 43)" ^
+    "\n==> ensures x86 (\\s. " ^ dmulc_ms_entry_pre ^ ")\n (\\s. " ^
+    dmulc_ms_final ^ ")\n (" ^ dmulc_cframe ^ ")");;
+
+let DMULC_RECODE16_MS_TH =
+  REWRITE_RULE[BIGNUM_FROM_MEMORY_BYTES] DMULC_RECODE16_MEMSAFE;;
+
+let DMULC_RECODE16_MS_TAC wtm ktm n =
+  DMUL_NORMALIZE_EVENTS_TAC (n-1) THEN
+  X86_SUBROUTINE_SIM_TAC
+   (dmul_tmc',P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC,0,dmul_tmc',
+    DMULC_RECODE16_MS_TH)
+   [`read RDI s`; `read RSI s`; wtm; ktm; `pc:num`; `tables:num`;
+    `read RSP s`; `read (memory :> bytes64(read RSP s)) s`;
+    `read events s`] n;;
+
+let DMULC_MAIN_MS = prove
+ (dmulc_ms_main_goal,
+  MAP_EVERY X_GEN_TAC
+   [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`;
+    `tables:num`; `pc:num`; `stackpointer:int64`; `returnaddress:int64`;
+    `rbx0:int64`; `rbp0:int64`; `r120:int64`; `r130:int64`; `r140:int64`;
+    `r150:int64`; `e:(uarch_event)list`] THEN
+  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES; C_ARGUMENTS] THEN
+  STRIP_TAC THEN
+  GHOST_INTRO_TAC `n:num` `bignum_from_memory (scalar,6)` THEN
+  GHOST_INTRO_TAC `m:num` `bignum_from_memory (bscalar,6)` THEN
+  GHOST_INTRO_TAC `z:num` `bignum_from_memory (word_add point (word 96),6)` THEN
+  BIGNUM_TERMRANGE_TAC `6` `n:num` THEN BIGNUM_TERMRANGE_TAC `6` `m:num` THEN
+  SUBGOAL_THEN `n < 2 EXP 384 /\ m < 2 EXP 384` STRIP_ASSUME_TAC THENL
+   [ASM_REWRITE_TAC[ARITH_RULE `384 = 64 * 6`]; ALL_TAC] THEN
+  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN
+  ENSURES_INIT_TAC "s0" THEN
+  FIRST_ASSUM(ASSUME_TAC o MATCH_MP DMULC_FB_TABLE_LOADED) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[DMULC_BYTES_LOADED_DATA]) THEN
+  BIGNUM_LDIGITIZE_TAC "z_"
+   `read (memory :> bytes (word_add point (word 96),8 * 6)) s0` THEN
+  BIGNUM_LDIGITIZE_TAC "n_" `read (memory :> bytes (scalar,8 * 6)) s0` THEN
+  BIGNUM_LDIGITIZE_TAC "m_" `read (memory :> bytes (bscalar,8 * 6)) s0` THEN
+
+  (*** The frame, the table pointer, the test of z ***)
+
+  X86_STEPS_TAC DMULC_EXEC (1--12) THEN
+  FIRST_X_ASSUM(MP_TAC o
+    check (can (term_match [] `read R15 s12 = a`) o concl)) THEN
+  IMP_REWRITE_TAC[RIP_REL_ADDR_FOLD] THEN ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  X86_STEPS_TAC DMULC_EXEC (13--19) THEN DMULC_RIP_TAC 19 [DMUL_OR6_EQ_0] THEN
+  (ASM_CASES_TAC `z = 0` THEN DMULC_RIP_TAC 19 [] THENL
+    [DMULC_MS_JUMP_TAC DMULC_FALLBACK_EXIT_MS [] 19; ALL_TAC]) THEN
+
+  (*** The table of P, F^2, F^3, 2 * F^3, -2 * F^3 ***)
+
+  X86_STEPS_TAC DMULC_EXEC (20--23) THEN
+  DMULC_MS_RCALL_TAC DMULC_MS_TABLE
+   [dmul_rd `RDI`; dmul_rd `RSI`; dmul_rd `RDX`; dmul_rd `RCX`] THEN
+  X86_STEPS_TAC DMULC_EXEC (26--27) THEN DMULC_MS_FCALL_TAC "sqr" THEN
+  X86_STEPS_TAC DMULC_EXEC (30--32) THEN DMULC_MS_FCALL_TAC "mul" THEN
+  X86_STEPS_TAC DMULC_EXEC (35--37) THEN DMULC_MS_FCALL_TAC "add" THEN
+  X86_STEPS_TAC DMULC_EXEC (40--41) THEN DMULC_MS_FCALL_TAC "neg" THEN
+
+  (*** The scalars copied to 7 words and recoded ***)
+
+  X86_STEPS_TAC DMULC_EXEC (44--75) THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes(word_add stackpointer (word 5784),8 * 7)) s75 = n`
+  ASSUME_TAC THENL
+   [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN
+    ASM_REWRITE_TAC[DMUL_WORDLIST7_0];
+    ALL_TAC] THEN
+  X86_STEPS_TAC DMULC_EXEC [76] THEN DMULC_RECODE16_MS_TAC `7` `n:num` 77 THEN
+  X86_STEPS_TAC DMULC_EXEC (78--80) THEN
+  SUBGOAL_THEN
+   `read (memory :> bytes(word_add stackpointer (word 5840),8 * 7)) s80 = m`
+  ASSUME_TAC THENL
+   [CONV_TAC(LAND_CONV BIGNUM_LEXPAND_CONV) THEN
+    ASM_REWRITE_TAC[DMUL_WORDLIST7_0];
+    ALL_TAC] THEN
+  X86_STEPS_TAC DMULC_EXEC [81] THEN DMULC_RECODE16_MS_TAC `10` `m:num` 82 THEN
+
+  (*** The search from position 384 ***)
+
+  X86_STEPS_TAC DMULC_EXEC [83] THEN
+  SUBGOAL_THEN `384 <= 384 /\
+                (!i. 384 < i /\ i <= 384
+                     ==> wnaf_digit 7 n i = &0 /\ wnaf_digit 10 m i = &0)`
+  STRIP_ASSUME_TAC THENL
+   [CONJ_TAC THENL [ARITH_TAC; ALL_TAC] THEN
+    GEN_TAC THEN DISCH_THEN(MP_TAC o MATCH_MP
+     (ARITH_RULE `384 < i /\ i <= 384 ==> F`)) THEN REWRITE_TAC[];
+    ALL_TAC] THEN
+  DMULC_MS_JUMP_TAC (SPEC `384` DMULC_SEARCH_MS) [] 83);;
+
+(* ------------------------------------------------------------------------- *)
+(* Memory safety of the standard ABI version.                                *)
+(* ------------------------------------------------------------------------- *)
+
+let DMULC_NOIBT_SAFE_TAC =
+  REWRITE_TAC[fst P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
+  MAP_EVERY X_GEN_TAC
+   [`e:(uarch_event)list`; `res:int64`; `scalar:int64`; `point:int64`;
+    `bscalar:int64`; `tables:num`; `pc:num`] THEN
+  WORD_FORALL_OFFSET_TAC 7360 THEN
+  MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `returnaddress:int64`] THEN
+  REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES; SOME_FLAGS;
+              MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI] THEN STRIP_TAC THEN
+  ENSURES_PRESERVED_TAC "rbx_init" `RBX` THEN
+  ENSURES_PRESERVED_TAC "rbp_init" `RBP` THEN
+  ENSURES_PRESERVED_TAC "r12_init" `R12` THEN
+  ENSURES_PRESERVED_TAC "r13_init" `R13` THEN
+  ENSURES_PRESERVED_TAC "r14_init" `R14` THEN
+  ENSURES_PRESERVED_TAC "r15_init" `R15` THEN
+  MP_TAC(SPECL
+   [`res:int64`; `scalar:int64`; `point:int64`; `bscalar:int64`;
+    `tables:num`; `pc:num`; `stackpointer:int64`; `returnaddress:int64`;
+    `rbx_init:int64`; `rbp_init:int64`; `r12_init:int64`; `r13_init:int64`;
+    `r14_init:int64`; `r15_init:int64`; `e:(uarch_event)list`]
+   DMULC_MAIN_MS) THEN
+  ASM_REWRITE_TAC[ALL; NONOVERLAPPING_CLAUSES] THEN
+  DISCH_THEN(fun th ->
+    MATCH_MP_TAC ENSURES_FRAME_SUBSUMED THEN
+    EXISTS_TAC (rand(concl th)) THEN CONJ_TAC THENL
+     [SUBSUMED_MAYCHANGE_TAC;
+      MATCH_MP_TAC ENSURES_PREPOSTCONDITION_THM THEN
+      MAP_EVERY EXISTS_TAC
+       [rand(rator(rator(concl th))); rand(rator(concl th))] THEN
+      REWRITE_TAC[th]]) THEN
+  CONJ_TAC THEN GEN_TAC THEN REWRITE_TAC[C_ARGUMENTS] THEN
+  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
+  EXISTS_TAC `e2:(uarch_event)list` THEN ASM_REWRITE_TAC[];;
+
+let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_SAFE = time prove
+ (`forall e res scalar point bscalar tables pc stackpointer returnaddress.
+    riprel32_within_bounds tables (pc + 43) /\
+    riprel32_within_bounds tables (pc + 23195) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 7360),7360))
+        [(word pc,
+          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+         (word tables,24576); (scalar,48); (point,144); (bscalar,48)] /\
+    ALL (nonoverlapping (res,144))
+        [(word pc,
+          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables));
+         (word_sub stackpointer (word 7360),7368)]
+    ==> ensures x86
+         (\s. bytes_loaded s (word pc)
+                (p384_jscalarmuldouble_VARIABLE_TIME_tmc pc tables) /\
+              read RIP s = word pc /\
+              bytes_loaded s (word tables)
+                p384_jscalarmuldouble_VARIABLE_TIME_table_data /\
+              read RSP s = stackpointer /\
+              read (memory :> bytes64 stackpointer) s = returnaddress /\
+              C_ARGUMENTS [res; scalar; point; bscalar] s /\
+              read events s = e)
+         (\s. read RIP s = returnaddress /\
+              read RSP s = word_add stackpointer (word 8) /\
+              exists e2.
+                read events s = APPEND e2 e /\
+                memaccess_inbounds e2
+                  [scalar,48; point,144; bscalar,48; res,144;
+                   word_sub stackpointer (word 7360),7368; word tables,24576]
+                  [res,144; word_sub stackpointer (word 7360),7360])
+         (MAYCHANGE [RSP] ,, MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+          MAYCHANGE [memory :> bytes(res,144);
+                     memory :> bytes(word_sub stackpointer (word 7360),7360)])`,
+  DMULC_NOIBT_SAFE_TAC);;
+
+let P384_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_SAFE = time prove
+ (`forall e res scalar point bscalar tables pc stackpointer returnaddress.
+    riprel32_within_bounds tables (pc + 47) /\
+    riprel32_within_bounds tables (pc + 23199) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 7360),7360))
+        [(word pc,
+          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables));
+         (word tables,24576); (scalar,48); (point,144); (bscalar,48)] /\
+    ALL (nonoverlapping (res,144))
+        [(word pc,
+          LENGTH (p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables));
+         (word_sub stackpointer (word 7360),7368)]
     ==> ensures x86
          (\s. bytes_loaded s (word pc)
                 (p384_jscalarmuldouble_VARIABLE_TIME_mc pc tables) /\
@@ -8719,11 +11705,11 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_SAFE = time prove
                 read events s = APPEND e2 e /\
                 memaccess_inbounds e2
                   [scalar,48; point,144; bscalar,48; res,144;
-                   word_sub stackpointer (word 4472),4480; word tables,3072]
-                  [res,144; word_sub stackpointer (word 4472),4472])
+                   word_sub stackpointer (word 7360),7368; word tables,24576]
+                  [res,144; word_sub stackpointer (word 7360),7360])
          (MAYCHANGE [RSP] ,, MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
           MAYCHANGE [memory :> bytes(res,144);
-                     memory :> bytes(word_sub stackpointer (word 4472),4472)])`,
+                     memory :> bytes(word_sub stackpointer (word 7360),7360)])`,
   REWRITE_TAC[LENGTH_P384_JSCALARMULDOUBLE_VARIABLE_TIME_MC] THEN
   MATCH_ACCEPT_TAC(ADD_IBT_RULE
     ~bridge:(Some P384_JSCALARMULDOUBLE_VARIABLE_TIME_MC_BRIDGE)
@@ -8731,25 +11717,26 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_SUBROUTINE_SAFE = time prove
       P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_SAFE)));;
 
 (* ------------------------------------------------------------------------- *)
-(* Memory safety of the Windows ABI version, again by stepping the wrapper   *)
-(* by hand around the standard ABI subroutine theorem, applied to the trace  *)
-(* after the saves of rdi and rsi and the call.                              *)
+(* Memory safety of the Windows ABI version, by stepping the wrapper by hand *)
+(* around the standard ABI subroutine theorem, applied to the trace after    *)
+(* the saves of rdi and rsi and the call.                                    *)
 (* ------------------------------------------------------------------------- *)
 
 let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_SAFE =
  time prove
  (`forall e res scalar point bscalar tables pc stackpointer returnaddress.
-    riprel32_within_bounds tables (pc + 0x31) /\
-    ALL (nonoverlapping (word_sub stackpointer (word 4496),4496))
+    riprel32_within_bounds tables (pc + 107) /\
+    riprel32_within_bounds tables (pc + 23259) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 7384),7384))
         [(word pc,
           LENGTH
            (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc pc tables));
-         (word tables,3072); (scalar,48); (point,144); (bscalar,48)] /\
+         (word tables,24576); (scalar,48); (point,144); (bscalar,48)] /\
     ALL (nonoverlapping (res,144))
         [(word pc,
           LENGTH
            (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc pc tables));
-         (word_sub stackpointer (word 4496),4504)]
+         (word_sub stackpointer (word 7384),7392)]
     ==> ensures x86
          (\s. bytes_loaded s (word pc)
                 (p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc
@@ -8767,22 +11754,23 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_SAFE =
                 read events s = APPEND e2 e /\
                 memaccess_inbounds e2
                   [scalar,48; point,144; bscalar,48; res,144;
-                   word_sub stackpointer (word 4496),4504; word tables,3072]
-                  [res,144; word_sub stackpointer (word 4496),4496])
-         (MAYCHANGE [RSP] ,, WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+                   word_sub stackpointer (word 7384),7392; word tables,24576]
+                  [res,144; word_sub stackpointer (word 7384),7384])
+         (MAYCHANGE [RSP] ,,
+          WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
           MAYCHANGE [memory :> bytes(res,144);
-                     memory :> bytes(word_sub stackpointer (word 4496),4496)])`,
+                     memory :> bytes(word_sub stackpointer (word 7384),7384)])`,
   let subth =
-    X86_SIMD_SHARPEN_RULE
-     (REWRITE_RULE[DMUL_BYTES_LOADED_DATA]
-       P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_SAFE)
-     DMUL_NOIBT_SAFE_TAC in
-  REWRITE_TAC[DMUL_BYTES_LOADED_DATA;
+    REWRITE_RULE[DMULC_BYTES_LOADED_DATA]
+     (X86_SIMD_SHARPEN_RULE
+       P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_SUBROUTINE_SAFE
+       DMULC_NOIBT_SAFE_TAC) in
+  REWRITE_TAC[DMULC_BYTES_LOADED_DATA;
               fst WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC] THEN
   MAP_EVERY X_GEN_TAC
    [`e:(uarch_event)list`; `res:int64`; `scalar:int64`; `point:int64`;
     `bscalar:int64`; `tables:num`; `pc:num`] THEN
-  WORD_FORALL_OFFSET_TAC 4496 THEN
+  WORD_FORALL_OFFSET_TAC 7384 THEN
   MAP_EVERY X_GEN_TAC [`stackpointer:int64`; `returnaddress:int64`] THEN
   REWRITE_TAC[NONOVERLAPPING_CLAUSES; ALL] THEN
   REWRITE_TAC[WINDOWS_C_ARGUMENTS; SOME_FLAGS;
@@ -8794,7 +11782,7 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_SAFE =
   X86_STEPS_TAC WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (1--7) THEN
   DMUL_SPEC_EVENTS_TAC 7 subth
    [`read RDI s7`; `read RSI s7`; `read RDX s7`; `read RCX s7`;
-    `tables:num`; `pc + 0x16`; `read RSP s7`;
+    `tables:num`; `pc + 64`; `read RSP s7`;
     `read (memory :> bytes64 (read RSP s7)) s7`] THEN
   ASM_REWRITE_TAC[C_ARGUMENTS; NONOVERLAPPING_CLAUSES; ALL] THEN
   TRY(ANTS_TAC THENL
@@ -8812,7 +11800,7 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_SAFE =
    [FIRST_ASSUM(MATCH_ACCEPT_TAC o MATCH_MP
      (BYTES_LOADED_SUBPROGRAM_RULE
         p384_jscalarmuldouble_VARIABLE_TIME_windows_tmc
-        p384_jscalarmuldouble_VARIABLE_TIME_tmc 0x16));
+        p384_jscalarmuldouble_VARIABLE_TIME_tmc 64));
     RULE_ASSUM_TAC(CONV_RULE(TRY_CONV RIP_PLUS_CONV))] THEN
   X86_STEPS_TAC WINDOWS_P384_JSCALARMULDOUBLE_VARIABLE_TIME_EXEC (9--11) THEN
   ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
@@ -8821,17 +11809,18 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_NOIBT_WINDOWS_SUBROUTINE_SAFE =
 let P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_SUBROUTINE_SAFE =
  time prove
  (`forall e res scalar point bscalar tables pc stackpointer returnaddress.
-    riprel32_within_bounds tables (pc + 0x35) /\
-    ALL (nonoverlapping (word_sub stackpointer (word 4496),4496))
+    riprel32_within_bounds tables (pc + 111) /\
+    riprel32_within_bounds tables (pc + 23263) /\
+    ALL (nonoverlapping (word_sub stackpointer (word 7384),7384))
         [(word pc,
           LENGTH
            (p384_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables));
-         (word tables,3072); (scalar,48); (point,144); (bscalar,48)] /\
+         (word tables,24576); (scalar,48); (point,144); (bscalar,48)] /\
     ALL (nonoverlapping (res,144))
         [(word pc,
           LENGTH
            (p384_jscalarmuldouble_VARIABLE_TIME_windows_mc pc tables));
-         (word_sub stackpointer (word 4496),4504)]
+         (word_sub stackpointer (word 7384),7392)]
     ==> ensures x86
          (\s. bytes_loaded s (word pc)
                 (p384_jscalarmuldouble_VARIABLE_TIME_windows_mc
@@ -8849,11 +11838,12 @@ let P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_SUBROUTINE_SAFE =
                 read events s = APPEND e2 e /\
                 memaccess_inbounds e2
                   [scalar,48; point,144; bscalar,48; res,144;
-                   word_sub stackpointer (word 4496),4504; word tables,3072]
-                  [res,144; word_sub stackpointer (word 4496),4496])
-         (MAYCHANGE [RSP] ,, WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
+                   word_sub stackpointer (word 7384),7392; word tables,24576]
+                  [res,144; word_sub stackpointer (word 7384),7384])
+         (MAYCHANGE [RSP] ,,
+          WINDOWS_MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI ,,
           MAYCHANGE [memory :> bytes(res,144);
-                     memory :> bytes(word_sub stackpointer (word 4496),4496)])`,
+                     memory :> bytes(word_sub stackpointer (word 7384),7384)])`,
   REWRITE_TAC[LENGTH_P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC] THEN
   MATCH_ACCEPT_TAC(ADD_IBT_RULE
     ~bridge:(Some P384_JSCALARMULDOUBLE_VARIABLE_TIME_WINDOWS_MC_BRIDGE)

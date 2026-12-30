@@ -293,7 +293,7 @@ class CiInventoryTests(unittest.TestCase):
                                  rf"(?<![\w']){definitions[name]}(?![\w'])")
 
     def test_registered_instructions_match_the_independent_public_inventory(self):
-        self.assertEqual(ci.public_scope(), (229, 48))
+        self.assertEqual(ci.public_scope(), (231, 48))
 
     def test_a_new_public_instruction_cannot_disappear_from_the_ci_scope(self):
         required = ci.inventory()
@@ -366,8 +366,8 @@ class CiInventoryTests(unittest.TestCase):
                 self.assertEqual(set(actual), set(expected))
                 self.assertEqual(len(actual), len(expected))
                 arm_markers.extend(actual)
-        self.assertEqual(len(arm_markers), 1550)
-        self.assertEqual(len(set(arm_markers)), 1550)
+        self.assertEqual(len(arm_markers), 1572)
+        self.assertEqual(len(set(arm_markers)), 1572)
         guarded = ("BEQ", "BNE", "BLT", "BGE", "BLTU", "BGEU", "JAL", "JALR")
         expected_rv = {"SAIL_HL_RV32_" + name + (
             "_SAFE_EQ" if name in guarded else

@@ -5,17 +5,18 @@
 
 (* ========================================================================= *)
 (* Proof material shared by the P-384 double scalar multiplications          *)
-(* p384_{j,montj}scalarmuldouble_VARIABLE_TIME{_alt,} on ARM and x86.        *)
+(* p384_{j,montj}scalarmuldouble_VARIABLE_TIME{_alt,} on x86 and all but     *)
+(* p384_jscalarmuldouble_VARIABLE_TIME_alt on ARM.                           *)
 (* Architecture-independent: load it after arm/proofs/base.ml or             *)
 (* x86/proofs/base.ml and the architecture's consttime.ml. It has three      *)
 (* parts:                                                                    *)
 (*                                                                           *)
-(* 1. Generic, used by all eight proofs: the wNAF recoding (with WNAF_VALUE, *)
+(* 1. Generic, used by all seven proofs: the wNAF recoding (with WNAF_VALUE, *)
 (*    the value of the digits), the digit and table arrays in memory, word   *)
 (*    lemmas, the memory-safety tactics, group, field and batch-inversion    *)
 (*    lemmas with the tactics that apply them, and the 32 odd multiples of G *)
 (*    of the static table.                                                   *)
-(* 2. The plain representation (represents_plain_p384), used by the four     *)
+(* 2. The plain representation (represents_plain_p384), used by the three    *)
 (*    p384_jscalarmuldouble proofs.                                          *)
 (* 3. The Montgomery representation (represents_p384), used by the four      *)
 (*    p384_montjscalarmuldouble proofs.                                      *)
@@ -33,7 +34,7 @@ needs "common/consttime.ml";;
 needs "common/p384_signed_comb.ml";;
 
 (* ========================================================================= *)
-(* Part 1: generic material, used by all eight double scalar multiplications *)
+(* Part 1: generic material, used by all seven double scalar multiplications *)
 (* ========================================================================= *)
 
 (* ------------------------------------------------------------------------- *)
@@ -1246,7 +1247,7 @@ let DMUL_GTABLE_ENTRY0_RULE rep th =
     SIMP_TAC[GROUP_POW_1; GENERATOR_IN_GROUP_CARRIER_384]);;
 
 (* ========================================================================= *)
-(* Part 2: the plain representation, used by the four                        *)
+(* Part 2: the plain representation, used by the three                       *)
 (* p384_jscalarmuldouble proofs. Coordinates are numbers < p_384 decoded by  *)
 (* modular_decode(384,p_384).                                                *)
 (* ========================================================================= *)

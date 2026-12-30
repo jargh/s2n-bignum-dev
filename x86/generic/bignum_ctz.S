@@ -24,7 +24,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_ctz)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_ctz)
         .text
-        .balign 32
+        .balign 64
 
 #define k rdi
 #define x rsi

@@ -374,7 +374,12 @@ onlyInX86 = [
   "bignum_deamont_p384_alt",
   "bignum_demont_p256_alt",
   "bignum_demont_p384_alt",
+  "bignum_inv_p25519_alt",
+  "bignum_inv_p256_alt",
+  "bignum_inv_p384_alt",
   "bignum_inv_p448_alt",
+  "bignum_inv_p521_alt",
+  "bignum_inv_sm2_alt",
   "bignum_madd_n448_alt",
   "bignum_mod_n256_alt",
   "bignum_mod_n384_alt",
@@ -382,6 +387,9 @@ onlyInX86 = [
   "bignum_mod_nsm2_alt",
   "bignum_mod_p256_alt",
   "bignum_mod_p384_alt",
+  "bignum_montinv_p256_alt",
+  "bignum_montinv_p384_alt",
+  "bignum_montinv_sm2_alt",
   "bignum_tomont_p256_alt",
   "bignum_tomont_p256k1_alt",
   "bignum_tomont_p384_alt",
@@ -409,6 +417,7 @@ onlyInX86 = [
   "mlkem_ntt_x86",
   "mlkem_intt_x86",
   "mlkem_unpack",
+  "word_divstep59_alt",
 ]
 
 for arch in ["arm","x86"]:

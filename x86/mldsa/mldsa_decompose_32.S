@@ -27,7 +27,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(mldsa_decompose_32)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(mldsa_decompose_32)
         .text
-        .balign 4
+        .balign 64
 
 // Decompose one 8-lane vector at byte offset \offset. The high part is
 // written to a1 (rdi), the recomputed low part back to a0 (rsi).

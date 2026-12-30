@@ -74,7 +74,7 @@ such as `sail_hl_arm_5fSMULL_5fVEC128E8`, in
 | `arm-vector-add-reduce` | `ADDV` |
 | `arm-vector-addsub` | `ADD_VEC`, `SUB_VEC` |
 | `arm-vector-addsub-widen` | `SSUBL`, `SSUBL2`, `USUBL`, `USUBL2`, `SADDW`, `SADDW2`, `SSUBW`, `SSUBW2`, `USUBW`, `USUBW2` |
-| `arm-vector-compare` | `CMGT_VEC`, `CMHI_VEC`, `CMGE_VEC`, `CMLE_VEC_ZERO` |
+| `arm-vector-compare` | `CMGT_VEC`, `CMHI_VEC`, `CMGE_VEC`, `CMEQ_VEC`, `CMLE_VEC_ZERO` |
 | `arm-vector-count` | `CNT` |
 | `arm-vector-doubling` | `SQDMULH_VEC`, `SQRDMULH_VEC` |
 | `arm-vector-duplicate-element` | `DUP_ELEM` |
@@ -97,7 +97,7 @@ such as `sail_hl_arm_5fSMULL_5fVEC128E8`, in
 | `arm-vector-poly` | `PMULL_VEC`, `PMULL2_VEC` |
 | `arm-vector-polynomial-multiply` | `PMUL_VEC` |
 | `arm-vector-reverse` | `REV32_VEC`, `REV64_VEC` |
-| `arm-vector-right-shift` | `USHR_VEC`, `SSHR_VEC`, `SRSHR_VEC`, `USRA_VEC` |
+| `arm-vector-right-shift` | `USHR_VEC`, `SSHR_VEC`, `SRSHR_VEC`, `USRA_VEC`, `SSRA_VEC` |
 | `arm-vector-round-halving` | `URHADD_VEC` |
 | `arm-vector-saturating-narrow` | `SQSHRUN`, `SQSHRUN2`, `SQRSHRUN`, `SQRSHRUN2` |
 | `arm-vector-shift-insert` | `SLI_VEC`, `SRI_VEC` |
@@ -188,8 +188,8 @@ safety guard and compares through `sail_hl_without_events`.
 ## SIMD profiles
 
 - **U**: D64 with E8, E16, E32 and Q128 with E8 to E64: ABS, ADD, SUB,
-  CMGT, CMHI, CMGE, CMLE (zero), USHL, TRN1, TRN2, ZIP1, ZIP2 and the
-  shifts below. **U3** omits E64: MUL, MLA, MLS, SMAX, UMAX, UMIN,
+  CMGT, CMHI, CMGE, CMEQ, CMLE (zero), USHL, TRN1, TRN2, ZIP1, ZIP2 and
+  the shifts below. **U3** omits E64: MUL, MLA, MLS, SMAX, UMAX, UMIN,
   URHADD. Most D64 results clear the upper half of the Q register.
 - **REV, CNT**: REV32 at Q128 with E8 and E16, REV64 at Q128 with E8 to
   E32; CNT at D64 and Q128.
@@ -218,15 +218,16 @@ safety guard and compares through `sail_hl_without_events`.
   without `2` and the high half with it; for SADDW, SSUBW and USUBW one
   operand is already double width.
 - **LONGMUL**: LONG for SMULL, UMULL, SMLAL, SMLSL, UMLAL and UMLSL;
-  also by element with E16 and E32 for UMULL, SMLAL and UMLSL and their
-  `2` forms, as the HOL decoder has them. Sail has more by-element forms.
+  also by element with E16 and E32 for SMULL, UMULL, SMLAL and UMLSL and
+  their `2` forms, as the HOL decoder has them. Sail has more by-element
+  forms.
 - **DOUBLING**: SQDMULH and SQRDMULH at D64 and Q128, E16 and E32, vector
   and by element. They set `FPSR.QC`, which is not compared
   ([ARM-DISCREPANCIES.md](ARM-DISCREPANCIES.md#saturation)).
 - **SHLEFT**: U; SHL and SLI with immediate 0 to lane width minus 1.
   SHL also has the scalar `SHL Dd, Dn, #amount`, its VEC64E64 form.
-  **SHRIGHT**: U; SSHR, SRSHR, USHR, USRA and SRI with immediate 1 to lane
-  width.
+  **SHRIGHT**: U; SSHR, SRSHR, USHR, USRA, SSRA and SRI with immediate 1
+  to lane width.
 - **SHLONG**: SSHLL and USHLL, low or high source half, immediate 0 to
   narrow lane width minus 1.
 - **NARROW**: SHRN, RSHRN, SQSHRUN and SQRSHRUN with result lanes E8 to

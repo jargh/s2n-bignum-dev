@@ -28,6 +28,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(mldsa_reduce)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(mldsa_reduce)
         .text
+        .balign 64
 
 #define a rdi
 

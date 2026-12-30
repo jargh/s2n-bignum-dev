@@ -19,7 +19,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_lt)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_lt)
         .text
-        .balign 32
+        .balign 64
 
 #define m rdi
 #define x rsi

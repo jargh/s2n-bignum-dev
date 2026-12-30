@@ -20,7 +20,7 @@ prioritize_int();;
 prioritize_real();;
 prioritize_num();;
 
-needs "x86/proofs/bignum_montinv_p384.ml";;
+needs "x86/proofs/bignum_montinv_p384_alt.ml";;
 needs "x86/proofs/bignum_montmul_p384_alt.ml";;
 needs "x86/proofs/bignum_montsqr_p384_alt.ml";;
 needs "x86/proofs/consttime.ml";;
@@ -6807,9 +6807,9 @@ let dm_tmc' =
     p384_montjscalarmuldouble_VARIABLE_TIME_alt_tmc;;
 
 let DMUL_MONTINV_SHARP =
-  X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_P384_NOIBT_SUBROUTINE_CORRECT
-   (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_p384_tmc
-     BIGNUM_MONTINV_P384_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 384);;
+  X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_P384_ALT_NOIBT_SUBROUTINE_CORRECT
+   (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_p384_alt_tmc
+     BIGNUM_MONTINV_P384_ALT_CORRECT `[RBX; RBP; R12; R13; R14; R15]` 384);;
 
 let LOCAL_JADD_TAC =
   let th =
@@ -6863,7 +6863,7 @@ let LOCAL_JMIXADD_STRONG_TAC =
 let LOCAL_MONTINV_TAC =
   X86_SUBROUTINE_SIM_TAC
    (dm_tmc',P384_MONTJSCALARMULDOUBLE_VARIABLE_TIME_ALT_EXEC,
-    0x2930,bignum_montinv_p384_tmc,DMUL_MONTINV_SHARP)
+    0x2930,bignum_montinv_p384_alt_tmc,DMUL_MONTINV_SHARP)
   [`read RDI s`; `read RSI s`;
    `read(memory :> bytes(read RSI s,8 * 6)) s`;
    `pc + 0x2930`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
@@ -7902,9 +7902,9 @@ let P384_MONTJSCALARMULDOUBLE_VARIABLE_TIME_ALT_WINDOWS_SUBROUTINE_CORRECT =
 (* ------------------------------------------------------------------------- *)
 
 let DMUL_MONTINV_MS = DMUL_MEMSAFE_OF_SAFE
-  (X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_P384_NOIBT_SUBROUTINE_SAFE
-    (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_p384_tmc
-       BIGNUM_MONTINV_P384_SAFE `[RBX; RBP; R12; R13; R14; R15]` 384 THEN
+  (X86_SIMD_SHARPEN_RULE BIGNUM_MONTINV_P384_ALT_NOIBT_SUBROUTINE_SAFE
+    (X86_PROMOTE_RETURN_STACK_TAC bignum_montinv_p384_alt_tmc
+       BIGNUM_MONTINV_P384_ALT_SAFE `[RBX; RBP; R12; R13; R14; R15]` 384 THEN
      DISCHARGE_SAFETY_PROPERTY_TAC));;
 
 let DMUL_MONTMUL_MS = DMUL_MEMSAFE_OF_SAFE
@@ -8064,7 +8064,7 @@ let LOCAL_JMIXADD_MS_TAC =
 let LOCAL_MONTINV_MS_TAC =
   X86_SUBROUTINE_SIM_TAC
    (dm_tmc',P384_MONTJSCALARMULDOUBLE_VARIABLE_TIME_ALT_EXEC,
-    0x2930,bignum_montinv_p384_tmc,DMUL_MONTINV_MS)
+    0x2930,bignum_montinv_p384_alt_tmc,DMUL_MONTINV_MS)
   [`read events s`; `read RDI s`; `read RSI s`;
    `pc + 0x2930`; `read RSP s`; `read (memory :> bytes64(read RSP s)) s`];;
 

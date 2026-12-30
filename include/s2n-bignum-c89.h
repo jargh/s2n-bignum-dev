@@ -462,14 +462,17 @@ extern void bignum_half_sm2 (uint64_t z[4], const uint64_t x[4]);
 /* Modular inverse modulo p_25519 = 2^255 - 19 */
 /* Input x[4]; output z[4] */
 extern void bignum_inv_p25519(uint64_t z[4],const uint64_t x[4]);
+extern void bignum_inv_p25519_alt(uint64_t z[4],const uint64_t x[4]);
 
 /* Modular inverse modulo p_256 = 2^256 - 2^224 + 2^192 + 2^96 - 1 */
 /* Input x[4]; output z[4] */
 extern void bignum_inv_p256(uint64_t z[4],const uint64_t x[4]);
+extern void bignum_inv_p256_alt(uint64_t z[4],const uint64_t x[4]);
 
 /* Modular inverse modulo p_384 = 2^384 - 2^128 - 2^96 + 2^32 - 1 */
 /* Input x[6]; output z[6] */
 extern void bignum_inv_p384(uint64_t z[6],const uint64_t x[6]);
+extern void bignum_inv_p384_alt(uint64_t z[6],const uint64_t x[6]);
 
 /* Modular inverse modulo p_448 = 2^448 - 2^224 - 1 */
 /* Input x[7]; output z[7] */
@@ -479,10 +482,12 @@ extern void bignum_inv_p448_alt(uint64_t z[7],const uint64_t x[7]);
 /* Modular inverse modulo p_521 = 2^521 - 1 */
 /* Input x[9]; output z[9] */
 extern void bignum_inv_p521(uint64_t z[9],const uint64_t x[9]);
+extern void bignum_inv_p521_alt(uint64_t z[9],const uint64_t x[9]);
 
 /* Modular inverse modulo p_sm2 = 2^256 - 2^224 - 2^96 + 2^64 - 1 */
 /* Input x[4]; output z[4] */
 extern void bignum_inv_sm2(uint64_t z[4],const uint64_t x[4]);
+extern void bignum_inv_sm2_alt(uint64_t z[4],const uint64_t x[4]);
 
 /* Inverse square root modulo p_25519 */
 /* Input x[4]; output function return (Legendre symbol) and z[4] */
@@ -684,14 +689,17 @@ extern void bignum_montifier (uint64_t k, uint64_t *z, const uint64_t *m, uint64
 /* Montgomery inverse modulo p_256 = 2^256 - 2^224 + 2^192 + 2^96 - 1 */
 /* Input x[4]; output z[4] */
 extern void bignum_montinv_p256(uint64_t z[4],const uint64_t x[4]);
+extern void bignum_montinv_p256_alt(uint64_t z[4],const uint64_t x[4]);
 
 /* Montgomery inverse modulo p_384 = 2^384 - 2^128 - 2^96 + 2^32 - 1 */
 /* Input x[6]; output z[6] */
 extern void bignum_montinv_p384(uint64_t z[6],const uint64_t x[6]);
+extern void bignum_montinv_p384_alt(uint64_t z[6],const uint64_t x[6]);
 
 /* Montgomery inverse modulo p_sm2 = 2^256 - 2^224 - 2^96 + 2^64 - 1 */
 /* Input x[4]; output z[4] */
 extern void bignum_montinv_sm2(uint64_t z[4],const uint64_t x[4]);
+extern void bignum_montinv_sm2_alt(uint64_t z[4],const uint64_t x[4]);
 
 /* Montgomery multiply, z := (x * y / 2^{64k}) mod m */
 /* Inputs x[k], y[k], m[k]; output z[k] */
@@ -1571,6 +1579,7 @@ extern uint64_t word_ctz (uint64_t a);
 /* Perform 59 "divstep" iterations and return signed matrix of updates */
 /* Inputs d, f, g; output m[2][2] and function return */
 extern int64_t word_divstep59(int64_t m[2][2],int64_t d,uint64_t f,uint64_t g);
+extern int64_t word_divstep59_alt(int64_t m[2][2],int64_t d,uint64_t f,uint64_t g);
 
 /* Return maximum of two unsigned 64-bit words */
 /* Inputs a, b; output function return */

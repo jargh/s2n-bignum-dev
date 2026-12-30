@@ -10,6 +10,7 @@ OBJ = bignum_add_p25519.o \
       bignum_cmul_p25519_alt.o \
       bignum_double_p25519.o \
       bignum_inv_p25519.o \
+      bignum_inv_p25519_alt.o \
       bignum_invsqrt_p25519.o \
       bignum_invsqrt_p25519_alt.o \
       bignum_madd_n25519.o \

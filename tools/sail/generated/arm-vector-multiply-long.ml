@@ -13,7 +13,11 @@
        at src/builtins.sail:195, in Elem_read
        fixed numeric reasoning proves it, validated by z3; no check
          remains
-       reached from arm_UMULL2_VEC128E16_HI arm_UMULL2_VEC128E16_LO
+       reached from arm_SMULL2_VEC128E16_HI arm_SMULL2_VEC128E16_LO
+         arm_SMULL2_VEC128E32_HI arm_SMULL2_VEC128E32_LO
+         arm_SMULL_VEC128E16_HI arm_SMULL_VEC128E16_LO
+         arm_SMULL_VEC128E32_HI arm_SMULL_VEC128E32_LO
+         arm_UMULL2_VEC128E16_HI arm_UMULL2_VEC128E16_LO
          arm_UMULL2_VEC128E32_HI arm_UMULL2_VEC128E32_LO
          arm_UMULL_VEC128E16_HI arm_UMULL_VEC128E16_LO
          arm_UMULL_VEC128E32_HI arm_UMULL_VEC128E32_LO
@@ -213,6 +217,127 @@ let sail_hl_arm_5fSMULL2_5fVEC128E16 = new_definition
 (* Sail source "Vpart_read", "src/v8_base.sail:22342" *)
 (* Sail source "asl_Int declaration", "src/builtins.sail:129" *)
 (* Sail source "asl_Int", "src/builtins.sail:132" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long declaration", "src/instrs64.sail:46330" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long", "src/instrs64.sail:46334" *)
+(* Sail source "integer_subrange declaration", "src/prelude.sail:172" *)
+(* Sail source "integer_subrange", "src/prelude.sail:173" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_SMULL2_VEC128E16_HI(d : bitvector(5), n : bitvector(5), m : bitvector(4), index : bitvector(2)) = execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long(unsigned(d), 64, 4, 16, 128, (operator +)(unsigned(index), 4), unsigned(m), unsigned(n), 1, false)|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m, v3 is index.
+*)
+let sail_hl_arm_5fSMULL2_5fVEC128E16_5fHI = new_definition
+ `sail_hl_arm_5fSMULL2_5fVEC128E16_5fHI (v0:5 word) (v1:5 word) (v2:4 word) (v3:2 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v11 = ((& (val (v3:2 word))):int) in
+    (let v13 = (((v11:int) + ((& 4):int)):int) in
+    (let v15 = ((& (val (v2:4 word))):int) in
+    (let v17 = ((& (val (v1:5 word))):int) in
+    (let (v53:128 word) = ((read (QREG (num_of_int (v17:int))) s):128 word) in
+    (let (v61:64 word) = ((word_subword (v53:128 word) (64,64)):64 word) in
+    (let (v64:128 word) = ((read (QREG (num_of_int (v15:int))) s):128 word) in
+    (let v91 = (((v13:int) * ((& 16):int)):int) in
+    (let v92 = ((word_subword (v64:128 word) ((num_of_int (v91:int)),16)):16 word) in
+    (let (v96,v97) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v92:16 word) (F:bool) s s) in
+    (let (v170,v167,v168,v169) = (let (v585,v586) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0 (v61:64 word) s v97) in
+    (let (v591,v592) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v585:16 word) (F:bool) s v586) in
+    (let v607 = ((let v604 = (((v591:int) * (v96:int)):int) in
+    (let v605 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v604 v605))):32 word) in
+    (let v609 = ((word 0):128 word) in
+    (let v640 = ((word_insert (v609:128 word) (0,32) (v607:32 word)):128 word) in
+    (v592,(v591:int),v607,(v640:128 word))))))) in
+    (let (v239,v236,v237,v238) = (let (v520,v521) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3 (v61:64 word) s v170) in
+    (let (v526,v527) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v520:16 word) (F:bool) s v521) in
+    (let v542 = ((let v539 = (((v526:int) * (v96:int)):int) in
+    (let v540 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v539 v540))):32 word) in
+    (let v575 = ((word_insert (v169:128 word) (32,32) (v542:32 word)):128 word) in
+    (v527,(v526:int),v542,(v575:128 word)))))) in
+    (let (v308,v305,v306,v307) = (let (v455,v456) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4 (v61:64 word) s v239) in
+    (let (v461,v462) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v455:16 word) (F:bool) s v456) in
+    (let v477 = ((let v474 = (((v461:int) * (v96:int)):int) in
+    (let v475 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v474 v475))):32 word) in
+    (let v510 = ((word_insert (v238:128 word) (64,32) (v477:32 word)):128 word) in
+    (v462,(v461:int),v477,(v510:128 word)))))) in
+    (let (v377,v374,v375,v376) = (let (v390,v391) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5 (v61:64 word) s v308) in
+    (let (v396,v397) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v390:16 word) (F:bool) s v391) in
+    (let v412 = ((let v409 = (((v396:int) * (v96:int)):int) in
+    (let v410 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v409 v410))):32 word) in
+    (let v445 = ((word_insert (v307:128 word) (96,32) (v412:32 word)):128 word) in
+    (v397,(v396:int),v412,(v445:128 word)))))) in
+    (let v383 = (write (QREG (num_of_int (v5:int))) (v376:128 word) v377) in
+    (v383 = t)))))))))))))))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "Vpart_read declaration", "src/v8_base.sail:22338" *)
+(* Sail source "Vpart_read", "src/v8_base.sail:22342" *)
+(* Sail source "asl_Int declaration", "src/builtins.sail:129" *)
+(* Sail source "asl_Int", "src/builtins.sail:132" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long declaration", "src/instrs64.sail:46330" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long", "src/instrs64.sail:46334" *)
+(* Sail source "integer_subrange declaration", "src/prelude.sail:172" *)
+(* Sail source "integer_subrange", "src/prelude.sail:173" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_SMULL2_VEC128E16_LO(d : bitvector(5), n : bitvector(5), m : bitvector(4), index : bitvector(2)) = execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long(unsigned(d), 64, 4, 16, 64, unsigned(index), unsigned(m), unsigned(n), 1, false)|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m, v3 is index.
+*)
+let sail_hl_arm_5fSMULL2_5fVEC128E16_5fLO = new_definition
+ `sail_hl_arm_5fSMULL2_5fVEC128E16_5fLO (v0:5 word) (v1:5 word) (v2:4 word) (v3:2 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v11 = ((& (val (v3:2 word))):int) in
+    (let v13 = ((& (val (v2:4 word))):int) in
+    (let v15 = ((& (val (v1:5 word))):int) in
+    (let (v51:128 word) = ((read (QREG (num_of_int (v15:int))) s):128 word) in
+    (let (v59:64 word) = ((word_subword (v51:128 word) (64,64)):64 word) in
+    (let (v62:64 word) = ((read (DREG (num_of_int (v13:int))) s):64 word) in
+    (let v89 = (((v11:int) * ((& 16):int)):int) in
+    (let v90 = ((word_subword (v62:64 word) ((num_of_int (v89:int)),16)):16 word) in
+    (let (v94,v95) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v90:16 word) (F:bool) s s) in
+    (let (v168,v165,v166,v167) = (let (v583,v584) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0 (v59:64 word) s v95) in
+    (let (v589,v590) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v583:16 word) (F:bool) s v584) in
+    (let v605 = ((let v602 = (((v589:int) * (v94:int)):int) in
+    (let v603 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v602 v603))):32 word) in
+    (let v607 = ((word 0):128 word) in
+    (let v638 = ((word_insert (v607:128 word) (0,32) (v605:32 word)):128 word) in
+    (v590,(v589:int),v605,(v638:128 word))))))) in
+    (let (v237,v234,v235,v236) = (let (v518,v519) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3 (v59:64 word) s v168) in
+    (let (v524,v525) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v518:16 word) (F:bool) s v519) in
+    (let v540 = ((let v537 = (((v524:int) * (v94:int)):int) in
+    (let v538 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v537 v538))):32 word) in
+    (let v573 = ((word_insert (v167:128 word) (32,32) (v540:32 word)):128 word) in
+    (v525,(v524:int),v540,(v573:128 word)))))) in
+    (let (v306,v303,v304,v305) = (let (v453,v454) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4 (v59:64 word) s v237) in
+    (let (v459,v460) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v453:16 word) (F:bool) s v454) in
+    (let v475 = ((let v472 = (((v459:int) * (v94:int)):int) in
+    (let v473 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v472 v473))):32 word) in
+    (let v508 = ((word_insert (v236:128 word) (64,32) (v475:32 word)):128 word) in
+    (v460,(v459:int),v475,(v508:128 word)))))) in
+    (let (v375,v372,v373,v374) = (let (v388,v389) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5 (v59:64 word) s v306) in
+    (let (v394,v395) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v388:16 word) (F:bool) s v389) in
+    (let v410 = ((let v407 = (((v394:int) * (v94:int)):int) in
+    (let v408 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v407 v408))):32 word) in
+    (let v443 = ((word_insert (v305:128 word) (96,32) (v410:32 word)):128 word) in
+    (v395,(v394:int),v410,(v443:128 word)))))) in
+    (let v381 = (write (QREG (num_of_int (v5:int))) (v374:128 word) v375) in
+    (v381 = t))))))))))))))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "Vpart_read declaration", "src/v8_base.sail:22338" *)
+(* Sail source "Vpart_read", "src/v8_base.sail:22342" *)
+(* Sail source "asl_Int declaration", "src/builtins.sail:129" *)
+(* Sail source "asl_Int", "src/builtins.sail:132" *)
 (* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_disparate_mul_product declaration", "src/instrs64.sail:46255" *)
 (* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_disparate_mul_product", "src/instrs64.sail:46259" *)
 (* Sail source "integer_subrange declaration", "src/prelude.sail:172" *)
@@ -251,6 +376,99 @@ let sail_hl_arm_5fSMULL2_5fVEC128E32 = new_definition
     (v291,(v274:int),(v290:int),(v337:128 word)))))))) in
     (let v261 = (write (QREG (num_of_int (v4:int))) (v254:128 word) v255) in
     (v261 = t)))))))))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "Vpart_read declaration", "src/v8_base.sail:22338" *)
+(* Sail source "Vpart_read", "src/v8_base.sail:22342" *)
+(* Sail source "asl_Int declaration", "src/builtins.sail:129" *)
+(* Sail source "asl_Int", "src/builtins.sail:132" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long declaration", "src/instrs64.sail:46330" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long", "src/instrs64.sail:46334" *)
+(* Sail source "integer_subrange declaration", "src/prelude.sail:172" *)
+(* Sail source "integer_subrange", "src/prelude.sail:173" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_SMULL2_VEC128E32_HI(d : bitvector(5), n : bitvector(5), m : bitvector(5), index : bitvector(1)) = execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long(unsigned(d), 64, 2, 32, 128, (operator +)(unsigned(index), 2), unsigned(m), unsigned(n), 1, false)|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m, v3 is index.
+*)
+let sail_hl_arm_5fSMULL2_5fVEC128E32_5fHI = new_definition
+ `sail_hl_arm_5fSMULL2_5fVEC128E32_5fHI (v0:5 word) (v1:5 word) (v2:5 word) (v3:1 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v11 = ((& (val (v3:1 word))):int) in
+    (let v13 = (((v11:int) + ((& 2):int)):int) in
+    (let v15 = ((& (val (v2:5 word))):int) in
+    (let v17 = ((& (val (v1:5 word))):int) in
+    (let (v53:128 word) = ((read (QREG (num_of_int (v17:int))) s):128 word) in
+    (let (v61:64 word) = ((word_subword (v53:128 word) (64,64)):64 word) in
+    (let (v64:128 word) = ((read (QREG (num_of_int (v15:int))) s):128 word) in
+    (let v91 = (((v13:int) * ((& 32):int)):int) in
+    (let v92 = ((word_subword (v64:128 word) ((num_of_int (v91:int)),32)):32 word) in
+    (let (v96,v97) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v92:32 word) (F:bool) s s) in
+    (let (v170,v167,v168,v169) = (let (v317,v318) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6 (v61:64 word) s v97) in
+    (let (v323,v324) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v317:32 word) (F:bool) s v318) in
+    (let v339 = ((let v336 = (((v323:int) * (v96:int)):int) in
+    (let v337 = ((((((& 2):int) * ((& 32):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v336 v337))):64 word) in
+    (let v341 = ((word 0):128 word) in
+    (let v372 = ((word_insert (v341:128 word) (0,64) (v339:64 word)):128 word) in
+    (v324,(v323:int),v339,(v372:128 word))))))) in
+    (let (v239,v236,v237,v238) = (let (v252,v253) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7 (v61:64 word) s v170) in
+    (let (v258,v259) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v252:32 word) (F:bool) s v253) in
+    (let v274 = ((let v271 = (((v258:int) * (v96:int)):int) in
+    (let v272 = ((((((& 2):int) * ((& 32):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v271 v272))):64 word) in
+    (let v307 = ((word_insert (v169:128 word) (64,64) (v274:64 word)):128 word) in
+    (v259,(v258:int),v274,(v307:128 word)))))) in
+    (let v245 = (write (QREG (num_of_int (v5:int))) (v238:128 word) v239) in
+    (v245 = t)))))))))))))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "Vpart_read declaration", "src/v8_base.sail:22338" *)
+(* Sail source "Vpart_read", "src/v8_base.sail:22342" *)
+(* Sail source "asl_Int declaration", "src/builtins.sail:129" *)
+(* Sail source "asl_Int", "src/builtins.sail:132" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long declaration", "src/instrs64.sail:46330" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long", "src/instrs64.sail:46334" *)
+(* Sail source "integer_subrange declaration", "src/prelude.sail:172" *)
+(* Sail source "integer_subrange", "src/prelude.sail:173" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_SMULL2_VEC128E32_LO(d : bitvector(5), n : bitvector(5), m : bitvector(5), index : bitvector(1)) = execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long(unsigned(d), 64, 2, 32, 64, unsigned(index), unsigned(m), unsigned(n), 1, false)|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m, v3 is index.
+*)
+let sail_hl_arm_5fSMULL2_5fVEC128E32_5fLO = new_definition
+ `sail_hl_arm_5fSMULL2_5fVEC128E32_5fLO (v0:5 word) (v1:5 word) (v2:5 word) (v3:1 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v11 = ((& (val (v3:1 word))):int) in
+    (let v13 = ((& (val (v2:5 word))):int) in
+    (let v15 = ((& (val (v1:5 word))):int) in
+    (let (v51:128 word) = ((read (QREG (num_of_int (v15:int))) s):128 word) in
+    (let (v59:64 word) = ((word_subword (v51:128 word) (64,64)):64 word) in
+    (let (v62:64 word) = ((read (DREG (num_of_int (v13:int))) s):64 word) in
+    (let v89 = (((v11:int) * ((& 32):int)):int) in
+    (let v90 = ((word_subword (v62:64 word) ((num_of_int (v89:int)),32)):32 word) in
+    (let (v94,v95) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v90:32 word) (F:bool) s s) in
+    (let (v168,v165,v166,v167) = (let (v315,v316) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6 (v59:64 word) s v95) in
+    (let (v321,v322) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v315:32 word) (F:bool) s v316) in
+    (let v337 = ((let v334 = (((v321:int) * (v94:int)):int) in
+    (let v335 = ((((((& 2):int) * ((& 32):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v334 v335))):64 word) in
+    (let v339 = ((word 0):128 word) in
+    (let v370 = ((word_insert (v339:128 word) (0,64) (v337:64 word)):128 word) in
+    (v322,(v321:int),v337,(v370:128 word))))))) in
+    (let (v237,v234,v235,v236) = (let (v250,v251) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7 (v59:64 word) s v168) in
+    (let (v256,v257) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v250:32 word) (F:bool) s v251) in
+    (let v272 = ((let v269 = (((v256:int) * (v94:int)):int) in
+    (let v270 = ((((((& 2):int) * ((& 32):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v269 v270))):64 word) in
+    (let v305 = ((word_insert (v167:128 word) (64,64) (v272:64 word)):128 word) in
+    (v257,(v256:int),v272,(v305:128 word)))))) in
+    (let v243 = (write (QREG (num_of_int (v5:int))) (v236:128 word) v237) in
+    (v243 = t))))))))))))))`;;
 
 (* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
 (* Sail source "Elem_read", "src/builtins.sail:194" *)
@@ -428,6 +646,129 @@ let sail_hl_arm_5fSMULL_5fVEC128E16 = new_definition
 (* Sail source "__id", "corelib.sail:51" *)
 (* Sail source "asl_Int declaration", "src/builtins.sail:129" *)
 (* Sail source "asl_Int", "src/builtins.sail:132" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long declaration", "src/instrs64.sail:46330" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long", "src/instrs64.sail:46334" *)
+(* Sail source "integer_subrange declaration", "src/prelude.sail:172" *)
+(* Sail source "integer_subrange", "src/prelude.sail:173" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_SMULL_VEC128E16_HI(d : bitvector(5), n : bitvector(5), m : bitvector(4), index : bitvector(2)) = execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long(unsigned(d), 64, 4, 16, 128, (operator +)(unsigned(index), 4), unsigned(m), unsigned(n), 0, false)|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m, v3 is index.
+*)
+let sail_hl_arm_5fSMULL_5fVEC128E16_5fHI = new_definition
+ `sail_hl_arm_5fSMULL_5fVEC128E16_5fHI (v0:5 word) (v1:5 word) (v2:4 word) (v3:2 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v11 = ((& (val (v3:2 word))):int) in
+    (let v13 = (((v11:int) + ((& 4):int)):int) in
+    (let v15 = ((& (val (v2:4 word))):int) in
+    (let v17 = ((& (val (v1:5 word))):int) in
+    (let (v65:64 word) = ((read (DREG (num_of_int (v17:int))) s):64 word) in
+    (let (v68:128 word) = ((read (QREG (num_of_int (v15:int))) s):128 word) in
+    (let v95 = (((v13:int) * ((& 16):int)):int) in
+    (let v96 = ((word_subword (v68:128 word) ((num_of_int (v95:int)),16)):16 word) in
+    (let (v100,v101) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v96:16 word) (F:bool) s s) in
+    (let (v174,v171,v172,v173) = (let (v589,v590) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0 (v65:64 word) s v101) in
+    (let (v595,v596) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v589:16 word) (F:bool) s v590) in
+    (let v611 = ((let v608 = (((v595:int) * (v100:int)):int) in
+    (let v609 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v608 v609))):32 word) in
+    (let v613 = ((word 0):128 word) in
+    (let v644 = ((word_insert (v613:128 word) (0,32) (v611:32 word)):128 word) in
+    (v596,(v595:int),v611,(v644:128 word))))))) in
+    (let (v243,v240,v241,v242) = (let (v524,v525) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3 (v65:64 word) s v174) in
+    (let (v530,v531) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v524:16 word) (F:bool) s v525) in
+    (let v546 = ((let v543 = (((v530:int) * (v100:int)):int) in
+    (let v544 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v543 v544))):32 word) in
+    (let v579 = ((word_insert (v173:128 word) (32,32) (v546:32 word)):128 word) in
+    (v531,(v530:int),v546,(v579:128 word)))))) in
+    (let (v312,v309,v310,v311) = (let (v459,v460) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4 (v65:64 word) s v243) in
+    (let (v465,v466) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v459:16 word) (F:bool) s v460) in
+    (let v481 = ((let v478 = (((v465:int) * (v100:int)):int) in
+    (let v479 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v478 v479))):32 word) in
+    (let v514 = ((word_insert (v242:128 word) (64,32) (v481:32 word)):128 word) in
+    (v466,(v465:int),v481,(v514:128 word)))))) in
+    (let (v381,v378,v379,v380) = (let (v394,v395) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5 (v65:64 word) s v312) in
+    (let (v400,v401) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v394:16 word) (F:bool) s v395) in
+    (let v416 = ((let v413 = (((v400:int) * (v100:int)):int) in
+    (let v414 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v413 v414))):32 word) in
+    (let v449 = ((word_insert (v311:128 word) (96,32) (v416:32 word)):128 word) in
+    (v401,(v400:int),v416,(v449:128 word)))))) in
+    (let v387 = (write (QREG (num_of_int (v5:int))) (v380:128 word) v381) in
+    (v387 = t))))))))))))))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "Vpart_read declaration", "src/v8_base.sail:22338" *)
+(* Sail source "Vpart_read", "src/v8_base.sail:22342" *)
+(* Sail source "__id declaration", "corelib.sail:49" *)
+(* Sail source "__id", "corelib.sail:51" *)
+(* Sail source "asl_Int declaration", "src/builtins.sail:129" *)
+(* Sail source "asl_Int", "src/builtins.sail:132" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long declaration", "src/instrs64.sail:46330" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long", "src/instrs64.sail:46334" *)
+(* Sail source "integer_subrange declaration", "src/prelude.sail:172" *)
+(* Sail source "integer_subrange", "src/prelude.sail:173" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_SMULL_VEC128E16_LO(d : bitvector(5), n : bitvector(5), m : bitvector(4), index : bitvector(2)) = execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long(unsigned(d), 64, 4, 16, 64, unsigned(index), unsigned(m), unsigned(n), 0, false)|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m, v3 is index.
+*)
+let sail_hl_arm_5fSMULL_5fVEC128E16_5fLO = new_definition
+ `sail_hl_arm_5fSMULL_5fVEC128E16_5fLO (v0:5 word) (v1:5 word) (v2:4 word) (v3:2 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v11 = ((& (val (v3:2 word))):int) in
+    (let v13 = ((& (val (v2:4 word))):int) in
+    (let v15 = ((& (val (v1:5 word))):int) in
+    (let (v63:64 word) = ((read (DREG (num_of_int (v15:int))) s):64 word) in
+    (let (v66:64 word) = ((read (DREG (num_of_int (v13:int))) s):64 word) in
+    (let v93 = (((v11:int) * ((& 16):int)):int) in
+    (let v94 = ((word_subword (v66:64 word) ((num_of_int (v93:int)),16)):16 word) in
+    (let (v98,v99) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v94:16 word) (F:bool) s s) in
+    (let (v172,v169,v170,v171) = (let (v587,v588) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0 (v63:64 word) s v99) in
+    (let (v593,v594) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v587:16 word) (F:bool) s v588) in
+    (let v609 = ((let v606 = (((v593:int) * (v98:int)):int) in
+    (let v607 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v606 v607))):32 word) in
+    (let v611 = ((word 0):128 word) in
+    (let v642 = ((word_insert (v611:128 word) (0,32) (v609:32 word)):128 word) in
+    (v594,(v593:int),v609,(v642:128 word))))))) in
+    (let (v241,v238,v239,v240) = (let (v522,v523) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3 (v63:64 word) s v172) in
+    (let (v528,v529) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v522:16 word) (F:bool) s v523) in
+    (let v544 = ((let v541 = (((v528:int) * (v98:int)):int) in
+    (let v542 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v541 v542))):32 word) in
+    (let v577 = ((word_insert (v171:128 word) (32,32) (v544:32 word)):128 word) in
+    (v529,(v528:int),v544,(v577:128 word)))))) in
+    (let (v310,v307,v308,v309) = (let (v457,v458) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4 (v63:64 word) s v241) in
+    (let (v463,v464) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v457:16 word) (F:bool) s v458) in
+    (let v479 = ((let v476 = (((v463:int) * (v98:int)):int) in
+    (let v477 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v476 v477))):32 word) in
+    (let v512 = ((word_insert (v240:128 word) (64,32) (v479:32 word)):128 word) in
+    (v464,(v463:int),v479,(v512:128 word)))))) in
+    (let (v379,v376,v377,v378) = (let (v392,v393) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5 (v63:64 word) s v310) in
+    (let (v398,v399) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v392:16 word) (F:bool) s v393) in
+    (let v414 = ((let v411 = (((v398:int) * (v98:int)):int) in
+    (let v412 = ((((((& 2):int) * ((& 16):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v411 v412))):32 word) in
+    (let v447 = ((word_insert (v309:128 word) (96,32) (v414:32 word)):128 word) in
+    (v399,(v398:int),v414,(v447:128 word)))))) in
+    (let v385 = (write (QREG (num_of_int (v5:int))) (v378:128 word) v379) in
+    (v385 = t)))))))))))))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "Vpart_read declaration", "src/v8_base.sail:22338" *)
+(* Sail source "Vpart_read", "src/v8_base.sail:22342" *)
+(* Sail source "__id declaration", "corelib.sail:49" *)
+(* Sail source "__id", "corelib.sail:51" *)
+(* Sail source "asl_Int declaration", "src/builtins.sail:129" *)
+(* Sail source "asl_Int", "src/builtins.sail:132" *)
 (* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_disparate_mul_product declaration", "src/instrs64.sail:46255" *)
 (* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_disparate_mul_product", "src/instrs64.sail:46259" *)
 (* Sail source "integer_subrange declaration", "src/prelude.sail:172" *)
@@ -464,6 +805,101 @@ let sail_hl_arm_5fSMULL_5fVEC128E32 = new_definition
     (v299,(v282:int),(v298:int),(v345:128 word)))))))) in
     (let v269 = (write (QREG (num_of_int (v4:int))) (v262:128 word) v263) in
     (v269 = t)))))))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "Vpart_read declaration", "src/v8_base.sail:22338" *)
+(* Sail source "Vpart_read", "src/v8_base.sail:22342" *)
+(* Sail source "__id declaration", "corelib.sail:49" *)
+(* Sail source "__id", "corelib.sail:51" *)
+(* Sail source "asl_Int declaration", "src/builtins.sail:129" *)
+(* Sail source "asl_Int", "src/builtins.sail:132" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long declaration", "src/instrs64.sail:46330" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long", "src/instrs64.sail:46334" *)
+(* Sail source "integer_subrange declaration", "src/prelude.sail:172" *)
+(* Sail source "integer_subrange", "src/prelude.sail:173" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_SMULL_VEC128E32_HI(d : bitvector(5), n : bitvector(5), m : bitvector(5), index : bitvector(1)) = execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long(unsigned(d), 64, 2, 32, 128, (operator +)(unsigned(index), 2), unsigned(m), unsigned(n), 0, false)|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m, v3 is index.
+*)
+let sail_hl_arm_5fSMULL_5fVEC128E32_5fHI = new_definition
+ `sail_hl_arm_5fSMULL_5fVEC128E32_5fHI (v0:5 word) (v1:5 word) (v2:5 word) (v3:1 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v11 = ((& (val (v3:1 word))):int) in
+    (let v13 = (((v11:int) + ((& 2):int)):int) in
+    (let v15 = ((& (val (v2:5 word))):int) in
+    (let v17 = ((& (val (v1:5 word))):int) in
+    (let (v65:64 word) = ((read (DREG (num_of_int (v17:int))) s):64 word) in
+    (let (v68:128 word) = ((read (QREG (num_of_int (v15:int))) s):128 word) in
+    (let v95 = (((v13:int) * ((& 32):int)):int) in
+    (let v96 = ((word_subword (v68:128 word) ((num_of_int (v95:int)),32)):32 word) in
+    (let (v100,v101) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v96:32 word) (F:bool) s s) in
+    (let (v174,v171,v172,v173) = (let (v321,v322) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6 (v65:64 word) s v101) in
+    (let (v327,v328) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v321:32 word) (F:bool) s v322) in
+    (let v343 = ((let v340 = (((v327:int) * (v100:int)):int) in
+    (let v341 = ((((((& 2):int) * ((& 32):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v340 v341))):64 word) in
+    (let v345 = ((word 0):128 word) in
+    (let v376 = ((word_insert (v345:128 word) (0,64) (v343:64 word)):128 word) in
+    (v328,(v327:int),v343,(v376:128 word))))))) in
+    (let (v243,v240,v241,v242) = (let (v256,v257) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7 (v65:64 word) s v174) in
+    (let (v262,v263) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v256:32 word) (F:bool) s v257) in
+    (let v278 = ((let v275 = (((v262:int) * (v100:int)):int) in
+    (let v276 = ((((((& 2):int) * ((& 32):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v275 v276))):64 word) in
+    (let v311 = ((word_insert (v173:128 word) (64,64) (v278:64 word)):128 word) in
+    (v263,(v262:int),v278,(v311:128 word)))))) in
+    (let v249 = (write (QREG (num_of_int (v5:int))) (v242:128 word) v243) in
+    (v249 = t))))))))))))))`;;
+
+(* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
+(* Sail source "Elem_read", "src/builtins.sail:194" *)
+(* Sail source "Elem_set declaration", "src/builtins.sail:199" *)
+(* Sail source "Elem_set", "src/builtins.sail:203" *)
+(* Sail source "Vpart_read declaration", "src/v8_base.sail:22338" *)
+(* Sail source "Vpart_read", "src/v8_base.sail:22342" *)
+(* Sail source "__id declaration", "corelib.sail:49" *)
+(* Sail source "__id", "corelib.sail:51" *)
+(* Sail source "asl_Int declaration", "src/builtins.sail:129" *)
+(* Sail source "asl_Int", "src/builtins.sail:132" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long declaration", "src/instrs64.sail:46330" *)
+(* Sail source "execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long", "src/instrs64.sail:46334" *)
+(* Sail source "integer_subrange declaration", "src/prelude.sail:172" *)
+(* Sail source "integer_subrange", "src/prelude.sail:173" *)
+(* Selected Sail call, from the instruction table:
+{sail_entry|arm_SMULL_VEC128E32_LO(d : bitvector(5), n : bitvector(5), m : bitvector(5), index : bitvector(1)) = execute_aarch64_instrs_vector_arithmetic_binary_element_mul_long(unsigned(d), 64, 2, 32, 64, unsigned(index), unsigned(m), unsigned(n), 0, false)|sail_entry}
+HOL parameters: v0 is d, v1 is n, v2 is m, v3 is index.
+*)
+let sail_hl_arm_5fSMULL_5fVEC128E32_5fLO = new_definition
+ `sail_hl_arm_5fSMULL_5fVEC128E32_5fLO (v0:5 word) (v1:5 word) (v2:5 word) (v3:1 word) =
+    \(s:armstate) (t:armstate). (let v5 = ((& (val (v0:5 word))):int) in
+    (let v11 = ((& (val (v3:1 word))):int) in
+    (let v13 = ((& (val (v2:5 word))):int) in
+    (let v15 = ((& (val (v1:5 word))):int) in
+    (let (v63:64 word) = ((read (DREG (num_of_int (v15:int))) s):64 word) in
+    (let (v66:64 word) = ((read (DREG (num_of_int (v13:int))) s):64 word) in
+    (let v93 = (((v11:int) * ((& 32):int)):int) in
+    (let v94 = ((word_subword (v66:64 word) ((num_of_int (v93:int)),32)):32 word) in
+    (let (v98,v99) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v94:32 word) (F:bool) s s) in
+    (let (v172,v169,v170,v171) = (let (v319,v320) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6 (v63:64 word) s v99) in
+    (let (v325,v326) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v319:32 word) (F:bool) s v320) in
+    (let v341 = ((let v338 = (((v325:int) * (v98:int)):int) in
+    (let v339 = ((((((& 2):int) * ((& 32):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v338 v339))):64 word) in
+    (let v343 = ((word 0):128 word) in
+    (let v374 = ((word_insert (v343:128 word) (0,64) (v341:64 word)):128 word) in
+    (v326,(v325:int),v341,(v374:128 word))))))) in
+    (let (v241,v238,v239,v240) = (let (v254,v255) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7 (v63:64 word) s v172) in
+    (let (v260,v261) = (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1 (v254:32 word) (F:bool) s v255) in
+    (let v276 = ((let v273 = (((v260:int) * (v98:int)):int) in
+    (let v274 = ((((((& 2):int) * ((& 32):int)):int) - ((& 1):int)):int) in
+    (sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2 v273 v274))):64 word) in
+    (let v309 = ((word_insert (v171:128 word) (64,64) (v276:64 word)):128 word) in
+    (v261,(v260:int),v276,(v309:128 word)))))) in
+    (let v247 = (write (QREG (num_of_int (v5:int))) (v240:128 word) v241) in
+    (v247 = t)))))))))))))`;;
 
 (* Sail source "Elem_read declaration", "src/builtins.sail:190" *)
 (* Sail source "Elem_read", "src/builtins.sail:194" *)
@@ -1433,11 +1869,31 @@ let sail_hl_arm_5fSMULL2_5fVEC128E16 = CONV_RULE
 GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
 CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
 (REWRITE_RULE [sail_hl_shared_arm_2dvector_2dmultiply_2dlong__5f_5fid_5f16; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f12; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0] sail_hl_arm_5fSMULL2_5fVEC128E16);;
+let sail_hl_arm_5fSMULL2_5fVEC128E16_5fHI = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dmultiply_2dlong__5f_5fid_5f16; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f12; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0] sail_hl_arm_5fSMULL2_5fVEC128E16_5fHI);;
+let sail_hl_arm_5fSMULL2_5fVEC128E16_5fLO = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dmultiply_2dlong__5f_5fid_5f16; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f12; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0] sail_hl_arm_5fSMULL2_5fVEC128E16_5fLO);;
 let sail_hl_arm_5fSMULL2_5fVEC128E32 = CONV_RULE
 (DEPTH_CONV (DIMINDEX_CONV ORELSEC
 GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
 CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
 (REWRITE_RULE [sail_hl_shared_arm_2dvector_2dmultiply_2dlong__5f_5fid_5f16; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f12; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0] sail_hl_arm_5fSMULL2_5fVEC128E32);;
+let sail_hl_arm_5fSMULL2_5fVEC128E32_5fHI = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dmultiply_2dlong__5f_5fid_5f16; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f12; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0] sail_hl_arm_5fSMULL2_5fVEC128E32_5fHI);;
+let sail_hl_arm_5fSMULL2_5fVEC128E32_5fLO = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dmultiply_2dlong__5f_5fid_5f16; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f12; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0] sail_hl_arm_5fSMULL2_5fVEC128E32_5fLO);;
 let sail_hl_arm_5fSMULL2_5fVEC128E8 = CONV_RULE
 (DEPTH_CONV (DIMINDEX_CONV ORELSEC
 GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
@@ -1448,11 +1904,31 @@ let sail_hl_arm_5fSMULL_5fVEC128E16 = CONV_RULE
 GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
 CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
 (REWRITE_RULE [sail_hl_shared_arm_2dvector_2dmultiply_2dlong__5f_5fid_5f16; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f12; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0] sail_hl_arm_5fSMULL_5fVEC128E16);;
+let sail_hl_arm_5fSMULL_5fVEC128E16_5fHI = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dmultiply_2dlong__5f_5fid_5f16; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f12; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0] sail_hl_arm_5fSMULL_5fVEC128E16_5fHI);;
+let sail_hl_arm_5fSMULL_5fVEC128E16_5fLO = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dmultiply_2dlong__5f_5fid_5f16; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f12; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0] sail_hl_arm_5fSMULL_5fVEC128E16_5fLO);;
 let sail_hl_arm_5fSMULL_5fVEC128E32 = CONV_RULE
 (DEPTH_CONV (DIMINDEX_CONV ORELSEC
 GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
 CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
 (REWRITE_RULE [sail_hl_shared_arm_2dvector_2dmultiply_2dlong__5f_5fid_5f16; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f12; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0] sail_hl_arm_5fSMULL_5fVEC128E32);;
+let sail_hl_arm_5fSMULL_5fVEC128E32_5fHI = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dmultiply_2dlong__5f_5fid_5f16; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f12; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0] sail_hl_arm_5fSMULL_5fVEC128E32_5fHI);;
+let sail_hl_arm_5fSMULL_5fVEC128E32_5fLO = CONV_RULE
+(DEPTH_CONV (DIMINDEX_CONV ORELSEC
+GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC
+CHANGED_CONV NUM_RED_CONV ORELSEC INT_RED_CONV))
+(REWRITE_RULE [sail_hl_shared_arm_2dvector_2dmultiply_2dlong__5f_5fid_5f16; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f15; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f14; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f13; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f12; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f11; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f10; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f9; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f8; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f7; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f6; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f5; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f4; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f3; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_integer_5fsubrange_5f2; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_asl_5fInt_5f1; sail_hl_shared_arm_2dvector_2dmultiply_2dlong_Elem_5fread_5f0] sail_hl_arm_5fSMULL_5fVEC128E32_5fLO);;
 let sail_hl_arm_5fSMULL_5fVEC128E8 = CONV_RULE
 (DEPTH_CONV (DIMINDEX_CONV ORELSEC
 GEN_REWRITE_CONV I [NUM_OF_INT_OF_NUM] ORELSEC

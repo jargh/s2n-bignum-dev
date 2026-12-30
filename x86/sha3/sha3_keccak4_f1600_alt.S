@@ -27,7 +27,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(sha3_keccak4_f1600_alt)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(sha3_keccak4_f1600_alt)
         .text
-        .balign 32
+        .balign 64
 
 S2N_BN_SYMBOL(sha3_keccak4_f1600_alt):
         CFI_START
@@ -658,6 +658,10 @@ Lsha3_keccak4_f1600_alt:
      vmovhpd [rdi+0x188],xmm3
      vmovq [rdi+0x250],xmm15
      vmovhpd [rdi+0x318],xmm15
+
+     // Clear upper YMM state so that legacy SSE code in the caller, and the
+     // Windows ABI register restores below, avoid SSE/AVX transition costs
+     vzeroupper
      mov  rsp, r11
      .cfi_same_value r11
      .cfi_same_value rsp

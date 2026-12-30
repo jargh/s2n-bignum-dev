@@ -24,6 +24,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(mldsa_polyz_unpack_17_x86)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(mldsa_polyz_unpack_17_x86)
         .text
+        .balign 64
 
 // Unpack one block of 8 coefficients: gather two overlapping 128-bit loads
 // from the packed input, byte-shuffle into 32-bit lanes, variable-shift and
