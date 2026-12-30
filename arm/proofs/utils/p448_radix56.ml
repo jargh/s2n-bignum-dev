@@ -570,8 +570,9 @@ let P448_INT = prove
 let r56_norm_addr tm =
   try rhs(concl(NORMALIZE_RELATIVE_ADDRESS_CONV tm)) with Failure _ -> tm;;
 
-(* base 0 = the value of X0 (the state block), 1 = SP *)
-let slot_base asl b = get_reg_asl asl (if b = 0 then `X0` else `SP`);;
+(* base 0 = the value of X0 (the state block), 1 = SP, 2 = X1 *)
+let slot_base asl b =
+  get_reg_asl asl (if b = 0 then `X0` else if b = 2 then `X1` else `SP`);;
 
 let slot_addr asl b off =
   let base = slot_base asl b in

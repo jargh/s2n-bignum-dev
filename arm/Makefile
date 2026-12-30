@@ -704,20 +704,26 @@ curve448/curve448_x448_alt.native: $(P448_RADIX56_UTILS)
 # mathematics in common/edwards448_signed_comb.ml and uses the radix-2^56
 # support. The non-alt ones add the radix-2^28 layer in
 # arm/proofs/utils/edwards448_scalarmulbase_r28.ml, which uses the
-# radix-2^28 support.
+# radix-2^28 support, and the _alt ones the support in
+# arm/proofs/utils/edwards448_scalarmulbase_hybrid.ml for their selection
+# of the table entries by TBL and their point operations.
 EDWARDS448_SCALARMULBASE_PROOF_UTILS = \
     proofs/utils/edwards448_scalarmulbase_common.ml \
     ../common/edwards448_signed_comb.ml $(P448_RADIX56_UTILS)
 EDWARDS448_SCALARMULBASE_R28_PROOF_UTILS = \
     proofs/utils/edwards448_scalarmulbase_r28.ml \
     $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) $(P448_RADIX28_UTILS)
+EDWARDS448_SCALARMULBASE_HYBRID_PROOF_UTILS = \
+    proofs/utils/edwards448_scalarmulbase_hybrid.ml \
+    $(EDWARDS448_SCALARMULBASE_PROOF_UTILS)
 curve448/curve448_x448base.native: \
     $(EDWARDS448_SCALARMULBASE_R28_PROOF_UTILS)
-curve448/curve448_x448base_alt.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS)
+curve448/curve448_x448base_alt.native: \
+    $(EDWARDS448_SCALARMULBASE_HYBRID_PROOF_UTILS)
 curve448/edwards448_scalarmulbase.native: \
     $(EDWARDS448_SCALARMULBASE_R28_PROOF_UTILS)
 curve448/edwards448_scalarmulbase_alt.native: \
-    $(EDWARDS448_SCALARMULBASE_PROOF_UTILS)
+    $(EDWARDS448_SCALARMULBASE_HYBRID_PROOF_UTILS)
 
 # The edwards448 double scalar multiplications use the comb proof support
 # (point representations, field operations, the end of the computation)

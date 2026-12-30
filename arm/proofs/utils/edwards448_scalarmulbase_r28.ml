@@ -11,15 +11,15 @@
 (*   arm/proofs/edwards448_scalarmulbase.ml                                  *)
 (*   arm/proofs/curve448_x448base.ml                                         *)
 (*                                                                           *)
-(* These are the _alt functions' comb and main code with the field           *)
-(* arithmetic of the point operations in radix 2^28 with NEON pairs, and     *)
-(* the table scan with scalar ldp / csel. On top of the _alt's shared part   *)
-(* (arm/proofs/utils/edwards448_scalarmulbase_common.ml: the comb            *)
-(* mathematics, the point lemmas, the main-code pieces they have in common   *)
-(* and their tactics) and the radix-2^28 support of                          *)
+(* The comb selects the entry of each mixed addition from a window of the    *)
+(* table, by a scan with scalar ldp / csel, and the field arithmetic of the  *)
+(* point operations is in radix 2^28 with NEON pairs. On top of the shared   *)
+(* part arm/proofs/utils/edwards448_scalarmulbase_common.ml (the comb        *)
+(* mathematics, the point lemmas, the main-code pieces in common with the    *)
+(* _alt functions and their tactics) and the radix-2^28 support of           *)
 (* arm/proofs/utils/p448_radix28.ml, this file has the scan stepper, the     *)
-(* radix-2^28 representations of the accumulator and the selected entry,     *)
-(* the hints and tactics of the local subroutines madd_scan and dbl, the     *)
+(* radix-2^28 representations of the accumulator and the selected entry, the *)
+(* hints and tactics of the local subroutines madd_scan and dbl, the         *)
 (* statements of the pieces proved separately, the table lemma, the          *)
 (* main-code driver and the safety machinery.                                *)
 (* ========================================================================= *)
@@ -1690,8 +1690,8 @@ let C28_MS_START_TAC =
             c28_keep := [];
             ALL_TAC g);;
 
-(* the selection conjuncts first (as the _alt's C448_MADD_FINISH_TAC), then
-   the bounds and congruences of the sum *)
+(* the selection conjuncts first, then the bounds and congruences of the
+   sum *)
 let C28_MS_FINISH_TAC : tactic = fun (asl,w as gl) ->
   let is_sel c =
     is_eq c &&
@@ -1736,9 +1736,10 @@ let C28_DBL_TAC execth hints =
 
 (* ------------------------------------------------------------------------- *)
 (* The statements of the pieces of the non-alt comb proved separately (the   *)
-(* code is a parameter mc) that differ from the _alt's: the neutral          *)
-(* accumulator, the local subroutines select, madd_scan and dbl (radix       *)
-(* 2^28, with the ret) and the conversion of X, Y, Z to radix 2^56.          *)
+(* code is a parameter mc) that are not in                                   *)
+(* edwards448_scalarmulbase_common.ml: the neutral accumulator, the local    *)
+(* subroutines select, madd_scan and dbl (radix 2^28, with the ret) and the  *)
+(* conversion of X, Y, Z to radix 2^56.                                      *)
 (* ------------------------------------------------------------------------- *)
 
 let c28_neutral_goal mc = vsubst [mc,`mc:byte list`]
@@ -2013,9 +2014,9 @@ let C28_TO56_TAC execth =
   ARITH_TAC;;
 
 (* ------------------------------------------------------------------------- *)
-(* The precomputed table of the non-alt comb: the same points as the _alt's  *)
-(* table (x, y, k = d * x * y mod p_448 of each entry), with the 16          *)
-(* radix-2^28 limbs of each in the 32-bit halves of 8 words.                 *)
+(* The precomputed table of the non-alt comb: the points of                  *)
+(* EDWARDS448_COMB_ENTRY_THM (x, y, k = d * x * y mod p_448 of each entry),  *)
+(* with the 16 radix-2^28 limbs of each in the 32-bit halves of 8 words.     *)
 (* ------------------------------------------------------------------------- *)
 
 let c28_table_goal datadef =
@@ -2099,17 +2100,16 @@ let C28_WIN_SEL tableth =
   COND_CASES_TAC THEN REWRITE_TAC[]);;
 
 (* ------------------------------------------------------------------------- *)
-(* The main code of the non-alt comb (edwards448_scalarmulbase and, with     *)
-(* the clamping recode and the u-coordinate end, curve448_x448base), from    *)
-(* the end of the prologue to the epilogue: the driver of the _alt (in       *)
-(* edwards448_scalarmulbase_common.ml) with the radix-2^28 representations,  *)
+(* The main code of the non-alt comb (edwards448_scalarmulbase and, with the *)
+(* clamping recode and the u-coordinate end, curve448_x448base), from the    *)
+(* end of the prologue to the epilogue, with the radix-2^28 representations, *)
 (* the neutral start (so five mixed additions in round 14) and the           *)
 (* conversion of X, Y, Z to radix 2^56 before the end. The frame, relative   *)
-(* to stackpointer = SP - 304, is that of the _alt (x0 = stackpointer + 816: *)
-(* ACC 816 ... 1008, SEL 1072 ... 1200, w at 1328, res at 1400, the table    *)
-(* pointer at 1408, the round counter at 1416, Z or X in 7 words and its     *)
-(* inverse at 1424) with the spills of the point operations at 304 ... 559   *)
-(* and their R-buffers at 1488 ... 2447.                                     *)
+(* to stackpointer = SP - 304, is that of edwards448_scalarmulbase_common.ml *)
+(* (x0 = stackpointer + 816: ACC 816 ... 1008, SEL 1072 ... 1200, w at 1328, *)
+(* res at 1400, the table pointer at 1408, the round counter at 1416, Z or X *)
+(* in 7 words and its inverse at 1424) with the spills of the point          *)
+(* operations at 304 ... 559 and their R-buffers at 1488 ... 2447.           *)
 (* ------------------------------------------------------------------------- *)
 
 type c28_config =
@@ -2776,12 +2776,13 @@ let c28_dbl_safe_goal mc = vsubst [mc,`mc:byte list`]
                       memory :> bytes(st,256)])`;;
 
 (* ------------------------------------------------------------------------- *)
-(* The main safety proof, with the _alt's machinery (C448_SAFE_BODY_TAC and  *)
-(* the callee simulations) on a c448_config made from the c28_config: rl     *)
-(* and fl are the numbers of instructions of the recoding and of the final   *)
-(* conversion. Before the loop: the recoding, the table address, the first   *)
-(* selection, the neutral accumulator and five mixed additions; after it:    *)
-(* to56 (96 instructions), tozinv (44), the inversion, the final code.       *)
+(* The main safety proof, with the machinery of                              *)
+(* edwards448_scalarmulbase_common.ml (C448_SAFE_BODY_TAC and the callee     *)
+(* simulations) on a c448_config made from the c28_config: rl and fl are the *)
+(* numbers of instructions of the recoding and of the final conversion.      *)
+(* Before the loop: the recoding, the table address, the first selection,    *)
+(* the neutral accumulator and five mixed additions; after it: to56 (96      *)
+(* instructions), tozinv (44), the inversion, the final code.                *)
 (* ------------------------------------------------------------------------- *)
 
 let c28_c448cfg cfg =

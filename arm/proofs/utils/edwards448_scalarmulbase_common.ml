@@ -4,29 +4,30 @@
  *)
 
 (* ========================================================================= *)
-(* Shared part of the proofs of the ARM fixed-base scalar multiplications    *)
-(* on edwards448 by a signed comb: edwards448_scalarmulbase_alt and          *)
-(* curve448_x448base_alt. The mathematics of the comb is in                  *)
-(* common/edwards448_signed_comb.ml (shared with the x86 proofs) and the     *)
-(* radix-2^56 field arithmetic support in arm/proofs/utils/p448_radix56.ml;  *)
-(* this file has what the two proofs share:                                  *)
+(* Shared part of the proofs of the ARM fixed-base scalar multiplications on *)
+(* edwards448 by a signed comb (5 blocks of 6 teeth, spacing 15):            *)
+(* edwards448_scalarmulbase, curve448_x448base and their _alt versions. The  *)
+(* mathematics of the comb is in common/edwards448_signed_comb.ml (shared    *)
+(* with the x86 proofs) and the radix-2^56 field arithmetic support in       *)
+(* arm/proofs/utils/p448_radix56.ml; this file has                           *)
 (*                                                                           *)
 (*  - the point representations (extended coordinates and the table form     *)
 (*    (x,y,d*x*y), with radix-2^56 values taken modulo p_448) and the point  *)
 (*    steps on them;                                                         *)
-(*  - the constant-time table scan (NEON) and the selected entry;            *)
-(*  - the table lemma tactic and the reads of the table windows;             *)
+(*  - the entries of the table and the windows of the table (the 32          *)
+(*    entries of a block);                                                   *)
 (*  - the statements and tactics of the pieces of the code that are proved   *)
 (*    separately: the recoding of the scalar (with clamping for x448), the   *)
-(*    digits, the first accumulator, the shift of the scalar word, the       *)
-(*    local subroutines (table selection, mixed addition with the scan of    *)
-(*    the next entry, doubling), the conversions to 7 words and the final    *)
+(*    digits and the shift of the scalar word of a comb that selects from    *)
+(*    a window for each addition, the conversions to 7 words and the final   *)
 (*    multiplications;                                                       *)
-(*  - the main-code driver and the safety machinery.                         *)
+(*  - the start and the end of the proofs of the main code, and the safety   *)
+(*    of the main loop of a comb that selects from a window for each         *)
+(*    addition.                                                              *)
 (*                                                                           *)
-(* Offsets in the code are those of edwards448_scalarmulbase_alt; the main   *)
-(* code of curve448_x448base_alt is the same apart from the recoding (8      *)
-(* bytes longer) and the end. All names are c448_* / C448_*.                 *)
+(* The non-alt proofs add arm/proofs/utils/edwards448_scalarmulbase_r28.ml   *)
+(* and the _alt ones arm/proofs/utils/edwards448_scalarmulbase_hybrid.ml.    *)
+(* All names are c448_* / C448_*.                                            *)
 (* ========================================================================= *)
 
 needs "arm/proofs/base.ml";;
@@ -226,397 +227,9 @@ let C448_NIELS_NEG = prove
   CONV_TAC INTEGER_RULE);;
 
 (* ------------------------------------------------------------------------- *)
-(* The constant-time table scan of the edwards448 comb.                      *)
-(* A window of the table has 32 entries of 192 bytes (x, y, k as 8 words     *)
-(* each), twelve 16-byte chunks per entry. The scan selects entry bf - 1     *)
-(* (1 <= bf <= 32): entry 0 is loaded into the 12 accumulators, and for      *)
-(* e = 1, ..., 31 each chunk of entry e replaces its accumulator under the   *)
-(* mask "bf > e" (cmhi on a counter). Then chunks 0..3 (x) and 8..11 (k)     *)
-(* are replaced by 2p - chunk (lanewise, the radix-2^56 limbs of 2 p_448)    *)
-(* under the negation mask, and the 12 chunks are stored.                    *)
-(* ------------------------------------------------------------------------- *)
-
-let c448_scan_ent = new_definition
- `c448_scan_ent (t:num) (e:num) (k:num) : int128 =
-    word (t DIV 2 EXP (128 * (12 * e + k)))`;;
-
-let c448_scan_sel = new_definition
- `c448_scan_sel (t:num) (bf:int64) (e:num) (k:num) : int128 =
-    if MIN (val bf) e = 0 then word 0
-    else c448_scan_ent t (MIN (val bf) e - 1) k`;;
-
-let C448_SCAN_READ_BYTES_SLICE16 = prove
- (`!(a:A word) n m s t.
-      read (bytes(a,m)) s = t /\ n + 16 <= m
-      ==> read (bytes(word_add a (word n),16)) s =
-          (t DIV 2 EXP (8 * n)) MOD 2 EXP 128`,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN
-  MP_TAC(ISPECL [`word_add a (word n):A word`; `m - n:num`; `16`;
-                 `s:A word->byte`] READ_BYTES_MOD) THEN
-  MP_TAC(ISPECL [`a:A word`; `m:num`; `n:num`; `s:A word->byte`]
-    READ_BYTES_DIV) THEN
-  ASM_SIMP_TAC[ARITH_RULE `n + 16 <= m ==> MIN (m - n) 16 = 16`] THEN
-  DISCH_THEN(SUBST1_TAC o SYM) THEN DISCH_THEN(SUBST1_TAC o SYM) THEN
-  REWRITE_TAC[ARITH_RULE `8 * 16 = 128`]);;
-
-let C448_SCAN_ROW_READ = prove
- (`!(row:int64) t s n e k.
-     read (memory :> bytes(row,6144)) s = t /\ 12 * e + k < 384 /\
-     n = 192 * e + 16 * k
-     ==> read (memory :> bytes128 (word_add row (word n))) s =
-         c448_scan_ent t e k`,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN
-  FIRST_X_ASSUM SUBST1_TAC THEN REWRITE_TAC[c448_scan_ent] THEN
-  REWRITE_TAC[bytes128; READ_COMPONENT_COMPOSE; asword; through; read] THEN
-  MP_TAC(ISPECL [`row:int64`; `192 * e + 16 * k`; `6144`; `read memory s`;
-                 `t:num`] C448_SCAN_READ_BYTES_SLICE16) THEN
-  ANTS_TAC THENL
-   [CONJ_TAC THENL
-     [FIRST_X_ASSUM(ACCEPT_TAC o REWRITE_RULE[READ_COMPONENT_COMPOSE]);
-      ASM_ARITH_TAC];
-    DISCH_THEN SUBST1_TAC] THEN
-  REWRITE_TAC[ARITH_RULE `8 * (192 * e + 16 * k) = 128 * (12 * e + k)`] THEN
-  ONCE_REWRITE_TAC[GSYM WORD_MOD_SIZE] THEN
-  REWRITE_TAC[DIMINDEX_128; MOD_MOD_REFL]);;
-
-let C448_SCAN_ROW_READ_0 = prove
- (`!(row:int64) t s.
-     read (memory :> bytes(row,6144)) s = t
-     ==> read (memory :> bytes128 row) s = c448_scan_ent t 0 0`,
-  REPEAT STRIP_TAC THEN
-  MP_TAC(SPECL [`row:int64`; `t:num`; `s:armstate`; `0`; `0`; `0`]
-    C448_SCAN_ROW_READ) THEN
-  ASM_REWRITE_TAC[WORD_ADD_0] THEN CONV_TAC NUM_REDUCE_CONV);;
-
-let C448_SCAN_DUP_SUBWORD = prove
- (`!x:int64. word_subword (word_duplicate x:int128) (64,64):int64 = x /\
-             word_subword (word_duplicate x:int128) (0,64):int64 = x`,
-  CONV_TAC WORD_BLAST);;
-
-let C448_SCAN_JOIN_SUBWORD = prove
- (`!x y:int64. word_subword (word_join x y:int128) (64,64):int64 = x /\
-               word_subword (word_join x y:int128) (0,64):int64 = y`,
-  CONV_TAC WORD_BLAST);;
-
-let C448_SCAN_JOIN_DUP = prove
- (`!x:int64. word_join x x:int128 = word_duplicate x`,
-  CONV_TAC WORD_BLAST);;
-
-let C448_SCAN_BIT_MASK = prove
- (`!b (d:int128) (n:int128).
-     word_or (word_and d
-               (word_not (word_join (word_neg (word (bitval b)):int64)
-                                    (word_neg (word (bitval b)):int64))))
-             (word_and n (word_join (word_neg (word (bitval b)):int64)
-                                    (word_neg (word (bitval b)):int64))) =
-     if b then n else d`,
-  GEN_TAC THEN BOOL_CASES_TAC `b:bool` THEN REWRITE_TAC[BITVAL_CLAUSES] THEN
-  CONV_TAC WORD_BLAST);;
-
-let C448_SCAN_BIT_DUP = prove
- (`!b (d:int128) (n:int128).
-     word_or (word_and d
-               (word_not (word_duplicate (word_neg (word (bitval b)):int64))))
-             (word_and n (word_duplicate (word_neg (word (bitval b)):int64))) =
-     if b then n else d`,
-  REWRITE_TAC[GSYM C448_SCAN_JOIN_DUP; C448_SCAN_BIT_MASK]);;
-
-let C448_SCAN_SEL_1 = prove
- (`!t bf k. 1 <= val bf
-            ==> c448_scan_ent t 0 k = c448_scan_sel t bf 1 k`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[c448_scan_sel] THEN
-  ASM_SIMP_TAC[ARITH_RULE `1 <= a ==> MIN a 1 = 1`] THEN
-  CONV_TAC NUM_REDUCE_CONV);;
-
-let C448_SCAN_SEL_STEP = prove
- (`!t bf e k.
-     e < 2 EXP 64
-     ==> word_or
-          (word_and (c448_scan_sel t bf e k)
-            (word_not
-              (word_join
-                (word_neg (word (bitval (word_ugt bf (word e:int64)))):int64)
-                (word_neg (word (bitval (word_ugt bf (word e:int64)))):int64)
-               :int128)))
-          (word_and (c448_scan_ent t e k)
-              (word_join
-                (word_neg (word (bitval (word_ugt bf (word e:int64)))):int64)
-                (word_neg (word (bitval (word_ugt bf (word e:int64)))):int64)
-               :int128)) =
-         c448_scan_sel t bf (e + 1) k`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[C448_SCAN_BIT_MASK] THEN
-  REWRITE_TAC[WORD_UGT; GT] THEN
-  SUBGOAL_THEN `val(word e:int64) = e` SUBST1_TAC THENL
-   [MATCH_MP_TAC VAL_WORD_EQ THEN ASM_REWRITE_TAC[DIMINDEX_64]; ALL_TAC] THEN
-  REWRITE_TAC[c448_scan_sel] THEN COND_CASES_TAC THENL
-   [SUBGOAL_THEN `MIN (val(bf:int64)) (e + 1) = e + 1` SUBST1_TAC THENL
-     [ASM_ARITH_TAC; REWRITE_TAC[ADD_EQ_0; ARITH_EQ; ADD_SUB]];
-    SUBGOAL_THEN `MIN (val(bf:int64)) (e + 1) = MIN (val bf) e` SUBST1_TAC
-    THENL [ASM_ARITH_TAC; REWRITE_TAC[]]]);;
-
-(* After all 32 entries: chunk k of entry bf - 1. *)
-
-let C448_SCAN_SEL_32 = prove
- (`!t bf k. 1 <= val bf /\ val bf <= 32
-            ==> c448_scan_sel t bf 32 k = c448_scan_ent t (val bf - 1) k`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[c448_scan_sel] THEN
-  SUBGOAL_THEN `MIN (val(bf:int64)) 32 = val bf` SUBST1_TAC THENL
-   [ASM_ARITH_TAC; ALL_TAC] THEN
-  ASM_SIMP_TAC[ARITH_RULE `1 <= a ==> ~(a = 0)`]);;
-
-(* ------------------------------------------------------------------------- *)
-(* The scan-aware stepper. A scan instruction is one that mentions a Q       *)
-(* register; scan steps name their states v<n>, n the instruction index,     *)
-(* and keep the scan registers in closed forms:                              *)
-(*   ldr q (entry 0)    c448_scan_sel tt bf 1 k                              *)
-(*   ldr q (entry e)    c448_scan_ent tt e k                                 *)
-(*   dup (counter 1)    word_duplicate (word 1), and bf, the negation mask   *)
-(*   cmhi               word_join m m, m = word_neg(word(bitval(bf > e)))    *)
-(*   add (counter)      word_duplicate (word e)                              *)
-(*   bit (mask)         c448_scan_sel tt bf (e + 1) k                        *)
-(*   bit (negation)     if nb then .. else ..                                *)
-(* The window is the fact read (memory :> bytes(row,6144)) s = tt with row   *)
-(* the value of X1.                                                          *)
-(* ------------------------------------------------------------------------- *)
-
-let c448_is_qreg t =
-  match t with
-    Const(c,_) ->
-      String.length c >= 2 && c.[0] = 'Q' &&
-      (try ignore(int_of_string (String.sub c 1 (String.length c - 1))); true
-       with _ -> false)
-  | _ -> false;;
-
-let c448_qnum t =
-  if c448_is_qreg t then
-    let c = fst(dest_const t) in
-    int_of_string (String.sub c 1 (String.length c - 1))
-  else failwith "c448_qnum";;
-
-let c448_inst_at execth off =
-  if off < 0 || off >= Array.length (snd execth) then None else
-  match (snd execth).(off) with
-    Some th -> Some (rand (snd (dest_imp (snd (strip_forall (concl th))))))
-  | None -> None;;
-
-let c448_is_scan_inst inst = can (find_term c448_is_qreg) inst;;
-
-let c448_pc_offset (asl,w) =
-  let s = rand w in
-  let pcth = snd (find (fun (_,th) ->
-    let c = concl th in
-    is_eq c && is_read_pc (lhs c) && rand (lhs c) = s) asl) in
-  match rand (concl pcth) with
-    Comb(Const("word",_),Var("pc",_)) -> 0
-  | Comb(Const("word",_),Comb(Comb(Const("+",_),Var("pc",_)),n)) ->
-      dest_small_numeral n
-  | _ -> failwith "c448_pc_offset";;
-
-let c448_scan_imm tm =
-  match tm with
-    Comb(Const("word",_),n) -> dest_small_numeral n
-  | Comb(Const("iword",_),Comb(Const("int_of_num",_),n)) ->
-      dest_small_numeral n
-  | _ -> failwith "c448_scan_imm";;
-
-let c448_scan_offset tm =
-  match tm with
-    Comb(Const("Immediate_Offset",_),w) -> c448_scan_imm w
-  | _ -> failwith "c448_scan_offset: addressing mode";;
-
-let c448_is_read_of names tm =
-  is_eq tm &&
-  (match lhs tm with
-     Comb(Comb(Const("read",_),Const(c,_)),Var(_,_)) -> mem c names
-   | _ -> false);;
-
-let c448_find_row (asl:(string*thm) list) (s:term) =
-  let pat = `read (memory :> bytes(p:int64,6144)) s = t:num` in
-  let ok th =
-    try let i = term_match [] pat (concl th) in
-        rand(lhand(instantiate i pat)) = s
-    with Failure _ -> false in
-  snd (find (fun (_,th) -> ok th) asl);;
-
-let c448_reg_value (asl:(string*thm) list) r s =
-  rhs(concl(snd(find (fun (_,th) ->
-    c448_is_read_of [r] (concl th) && rand(lhs(concl th)) = s) asl)));;
-
-let c448_address ptr off =
-  if off = 0 then ptr else
-  let tm = mk_comb(mk_comb(`word_add:int64->int64->int64`,ptr),
-                   mk_comb(`word:num->int64`,mk_small_numeral off)) in
-  try rhs(concl(NORMALIZE_RELATIVE_ADDRESS_CONV tm)) with Failure _ -> tm;;
-
-(* before a load of the chunk at offset off of the row (in X1) *)
-let C448_SCAN_READ_CHUNK_TAC off : tactic =
-  fun (asl,w) ->
-    let s = rand w in
-    let rowth = c448_find_row asl s in
-    let row = lhand(rand(rand(lhand(lhand(concl rowth))))) in
-    let tt = rand(concl rowth) in
-    let ptr = c448_reg_value asl "X1" s in
-    if ptr <> row then failwith "C448_SCAN_READ_CHUNK_TAC: row pointer" else
-    let e = off / 192 and k = (off mod 192) / 16 in
-    if off mod 16 <> 0 || e >= 32
-    then failwith "C448_SCAN_READ_CHUNK_TAC: offset"
-    else
-    let th =
-      if off = 0 then MP (SPECL [row; tt; s] C448_SCAN_ROW_READ_0) rowth
-      else
-        let n = mk_small_numeral off in
-        let ee = mk_small_numeral e and kk = mk_small_numeral k in
-        let bnd = EQT_ELIM(NUM_REDUCE_CONV
-          (mk_binary "<" (mk_binary "+" (mk_binary "*" (`12`,ee),kk),`384`)))
-        and eqn = EQT_ELIM(NUM_REDUCE_CONV
-          (mk_eq(n,mk_binary "+" (mk_binary "*" (`192`,ee),
-                                  mk_binary "*" (`16`,kk))))) in
-        MP (SPECL [row; tt; s; n; ee; kk] C448_SCAN_ROW_READ)
-           (CONJ rowth (CONJ bnd eqn)) in
-    ASSUME_TAC th (asl,w);;
-
-let c448_is_entry_read tm =
-  is_eq tm &&
-  (match lhs tm, rhs tm with
-     Comb(Comb(Const("read",_),Comb(Comb(Const(":>",_),Const("memory",_)),
-          Comb(Const("bytes128",_),_))),_),
-     Comb(Comb(Comb(Const("c448_scan_ent",_),_),_),_) -> true
-   | _ -> false);;
-
-let C448_SCAN_DROP_READS_TAC =
-  DISCARD_ASSUMPTIONS_TAC (c448_is_entry_read o concl);;
-
-let C448_SCAN_REG_CONV_TAC r conv : tactic =
-  fun (asl,w) ->
-    let s = rand w in
-    RULE_ASSUM_TAC (fun th ->
-      let c = concl th in
-      if c448_is_read_of [r] c && rand(lhs c) = s
-      then CONV_RULE (RAND_CONV conv) th else th) (asl,w);;
-
-(* after cmhi: the mask in canonical form *)
-let C448_SCAN_MASK_CONV =
-  REWRITE_CONV[C448_SCAN_DUP_SUBWORD; C448_SCAN_JOIN_SUBWORD];;
-
-(* after the counter increment: word_duplicate (word (j + 1)) from the form
-   the simulator gives, built from word_duplicate (word j) and
-   word_duplicate (word 1) *)
-let C448_SCAN_CNT_CONV tm =
-  let th1 = WORD_REDUCE_CONV tm in
-  let n = dest_numeral(rand(rhs(concl th1))) in
-  let j = mod_num n (pow2 64) in
-  let target = mk_comb(`word_duplicate:int64->int128`,
-                       mk_comb(`word:num->int64`, mk_numeral j)) in
-  let th2 = WORD_REDUCE_CONV target in
-  if rhs(concl th2) <> rhs(concl th1) then failwith "C448_SCAN_CNT_CONV"
-  else TRANS th1 (SYM th2);;
-
-(* after bit v_d: the selection for one more entry, or the negation *)
-let C448_SCAN_FOLD_RULE th =
-  let c = concl th in
-  try let th1 = PART_MATCH (lhs o rand) C448_SCAN_SEL_STEP (rhs c) in
-      let th2 = MP th1 (EQT_ELIM(NUM_REDUCE_CONV(lhand(concl th1)))) in
-      CONV_RULE (RAND_CONV (LAND_CONV NUM_REDUCE_CONV)) (TRANS th th2)
-  with Failure _ ->
-  try TRANS th (PART_MATCH lhs C448_SCAN_BIT_MASK (rhs c))
-  with Failure _ ->
-  try TRANS th (PART_MATCH lhs C448_SCAN_BIT_DUP (rhs c))
-  with Failure _ ->
-    failwith ("C448_SCAN_FOLD_RULE: cannot fold " ^ string_of_term c);;
-
-let C448_SCAN_FOLD_TAC d : tactic =
-  fun (asl,w) ->
-    let s = rand w in
-    let qd = "Q" ^ string_of_int d in
-    RULE_ASSUM_TAC (fun th ->
-      let c = concl th in
-      if c448_is_read_of [qd] c && rand(lhs c) = s then C448_SCAN_FOLD_RULE th
-      else th) (asl,w);;
-
-(* the fact 1 <= val bf used by C448_SCAN_DIRECT_TAC (set by the proof, since
-   the arithmetic assumptions are hidden while stepping) *)
-let c448_bf_th = ref TRUTH;;
-
-let C448_SCAN_DIRECT_TAC d : tactic =
-  fun (asl,w) ->
-    let s = rand w in
-    let qd = "Q" ^ string_of_int d in
-    RULE_ASSUM_TAC (fun th ->
-      let c = concl th in
-      if c448_is_read_of [qd] c && rand(lhs c) = s then
-        match rhs c with
-          Comb(Comb(Comb(Const("c448_scan_ent",_),tt),e),kk)
-            when e = `0` ->
-              let bfth = !c448_bf_th in
-              let bf = rand(rand(concl bfth)) in
-              TRANS th (MP (SPECL [tt; bf; kk] C448_SCAN_SEL_1) bfth)
-        | _ -> th
-      else th) (asl,w);;
-
-let C448_SCAN_CONST_CONV = WORD_REDUCE_CONV;;
-
-let C448_SCAN_STEP_TAC execth : tactic =
-  fun (asl,w as gl) ->
-    let off = c448_pc_offset gl in
-    let inst = match c448_inst_at execth off with
-        Some i -> i | None -> failwith "C448_SCAN_STEP_TAC: no instruction" in
-    if not (c448_is_scan_inst inst)
-    then failwith "C448_SCAN_STEP_TAC: not a scan"
-    else
-    let sname = "v" ^ string_of_int (off / 4) in
-    let f,args = strip_comb inst in
-    let opc = fst(dest_const f) in
-    let qd() = "Q" ^ string_of_int (c448_qnum (el 0 args)) in
-    let pre,post =
-      if opc = "arm_LDR" then
-        let ldoff = c448_scan_offset (el 2 args) in
-        C448_SCAN_READ_CHUNK_TAC ldoff,
-        (C448_SCAN_DROP_READS_TAC THEN
-         (if ldoff < 192 then C448_SCAN_DIRECT_TAC (c448_qnum (el 0 args))
-          else ALL_TAC))
-      else if opc = "arm_CMHI_VEC" then
-        ALL_TAC, C448_SCAN_REG_CONV_TAC (qd()) C448_SCAN_MASK_CONV
-      else if opc = "arm_ADD_VEC" then
-        ALL_TAC, C448_SCAN_REG_CONV_TAC (qd()) C448_SCAN_CNT_CONV
-      else if opc = "arm_BIT" then
-        ALL_TAC, C448_SCAN_FOLD_TAC (c448_qnum (el 0 args))
-      else if opc = "arm_SUB_VEC" then
-        ALL_TAC, C448_SCAN_REG_CONV_TAC (qd()) (TRY_CONV WORD_REDUCE_CONV)
-      else ALL_TAC, ALL_TAC in
-    (pre THEN ARM_SINGLE_STEP_TAC execth sname THEN post) gl;;
-
-let rec C448_SCAN_PENDING_TAC execth : tactic =
-  fun (asl,w as gl) ->
-    let scan = try match c448_inst_at execth (c448_pc_offset gl) with
-                     Some i -> c448_is_scan_inst i | None -> false
-               with Failure _ -> false in
-    if scan then
-      (C448_SCAN_STEP_TAC execth THEN C448_SCAN_PENDING_TAC execth) gl
-    else ALL_TAC gl;;
-
-(* scan-aware N28_STEPS_TAC and R56N_HINTS_TAC: the pending scan
-   instructions are stepped before each counted step *)
-let C448_SCAN_STEPS_TAC execth (ns : int list) : tactic =
-  let compact : tactic = fun gl ->
-    n28_stepcount := !n28_stepcount + 1;
-    if !n28_stepcount mod !n28_compact_every = 0
-    then N28_HIDE_TAC N28_COMPACT_MAYCHANGE_TAC gl else ALL_TAC gl in
-  MAP_EVERY (fun n -> N28_HIDE_TAC (C448_SCAN_PENDING_TAC execth) THEN
-                      N28_HIDE_TAC (ARM_STEPS_TAC execth [n]) THEN
-                      compact) ns;;
-
-let R56S_HINTS_TAC execth cur hints =
-  let steps a b =
-    if b >= a then C448_SCAN_STEPS_TAC execth (a--b) else ALL_TAC in
-  let rec go cur hs = match hs with
-      [] -> ALL_TAC
-    | (kind, pos, regs, ints, tag as h)::rest ->
-        steps (cur + 1) pos THEN R56_HINT_TAC h THEN go pos rest in
-  go cur hints;;
-
-(* ------------------------------------------------------------------------- *)
-(* The selection as three 8-word numbers: entry e of the window t, with x    *)
-(* and k replaced by 2p - x, 2p - k limbwise (64-bit words) if nb.           *)
+(* The entries of a window t (32 entries of 24 words: x, y, k as 8 words     *)
+(* each): limb j of entry e, its y coordinate as a number, and the negation  *)
+(* c - x of a limb x under nb.                                               *)
 (* ------------------------------------------------------------------------- *)
 
 let c448_limb = new_definition
@@ -627,18 +240,6 @@ let c448_negw = new_definition
  `c448_negw nb (c:num) (x:num) : int64 =
     if nb then word_sub (word c) (word x) else word x`;;
 
-let c448_selx = new_definition
- `c448_selx t e nb =
-    bignum_of_wordlist
-     [c448_negw nb 144115188075855870 (c448_limb t e 0);
-      c448_negw nb 144115188075855870 (c448_limb t e 1);
-      c448_negw nb 144115188075855870 (c448_limb t e 2);
-      c448_negw nb 144115188075855870 (c448_limb t e 3);
-      c448_negw nb 144115188075855868 (c448_limb t e 4);
-      c448_negw nb 144115188075855870 (c448_limb t e 5);
-      c448_negw nb 144115188075855870 (c448_limb t e 6);
-      c448_negw nb 144115188075855870 (c448_limb t e 7)]`;;
-
 let c448_sely = new_definition
  `c448_sely t e =
     bignum_of_wordlist
@@ -646,83 +247,11 @@ let c448_sely = new_definition
       word(c448_limb t e 11); word(c448_limb t e 12); word(c448_limb t e 13);
       word(c448_limb t e 14); word(c448_limb t e 15)]`;;
 
-let c448_selk = new_definition
- `c448_selk t e nb =
-    bignum_of_wordlist
-     [c448_negw nb 144115188075855870 (c448_limb t e 16);
-      c448_negw nb 144115188075855870 (c448_limb t e 17);
-      c448_negw nb 144115188075855870 (c448_limb t e 18);
-      c448_negw nb 144115188075855870 (c448_limb t e 19);
-      c448_negw nb 144115188075855868 (c448_limb t e 20);
-      c448_negw nb 144115188075855870 (c448_limb t e 21);
-      c448_negw nb 144115188075855870 (c448_limb t e 22);
-      c448_negw nb 144115188075855870 (c448_limb t e 23)]`;;
-
-(* the 64-bit halves of a chunk of an entry *)
-let C448_SCAN_ENT_SUBWORD = prove
- (`!t e k. word_subword (c448_scan_ent t e k) (0,64):int64 =
-           word(c448_limb t e (2 * k)) /\
-           word_subword (c448_scan_ent t e k) (64,64):int64 =
-           word(c448_limb t e (2 * k + 1))`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[c448_scan_ent; c448_limb] THEN
-  REWRITE_TAC[ARITH_RULE `64 * (24 * e + 2 * k) = 128 * (12 * e + k)`;
-              ARITH_RULE
-               `64 * (24 * e + 2 * k + 1) = 128 * (12 * e + k) + 64`] THEN
-  REWRITE_TAC[EXP_ADD; GSYM DIV_DIV] THEN
-  SPEC_TAC(`t DIV 2 EXP (128 * (12 * e + k))`,`n:num`) THEN GEN_TAC THEN
-  REWRITE_TAC[GSYM VAL_EQ; VAL_WORD_SUBWORD; VAL_WORD; DIMINDEX_64;
-              DIMINDEX_128] THEN
-  REWRITE_TAC[ARITH_RULE `MIN 64 64 = 64`; EXP; DIV_1; MOD_MOD_REFL] THEN
-  REWRITE_TAC[MOD_MOD_EXP_MIN; DIV_MOD; GSYM EXP_ADD] THEN
-  CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[MOD_MOD_REFL]);;
-
-(* ------------------------------------------------------------------------- *)
-(* The end of the scan: the stored selection (12 bytes128 facts at st + 256  *)
-(* ... st + 432) as c448_selx/sely/selk of entry val bf - 1.                 *)
-(* ------------------------------------------------------------------------- *)
-
-let c448_is_read128 tm =
-  is_eq tm &&
-  (match lhs tm with
-     Comb(Comb(Const("read",_),Comb(Comb(Const(":>",_),Const("memory",_)),
-          Comb(Const("bytes128",_),_))),_) -> true
-   | _ -> false);;
-
-let C448_SEL_FINISH_TAC : tactic = fun (asl,w as gl) ->
-  let th1 = snd(find (fun (_,th) ->
-              can (term_match [] `1 <= val(b:int64)`) (concl th)) asl)
-  and th2 = snd(find (fun (_,th) ->
-              can (term_match [] `val(b:int64) <= 32`) (concl th)) asl) in
-  let bf = rand(rand(concl th1)) in
-  let tv = `t:num` and kv = `k:num` in
-  let selth = GENL [tv; kv]
-    (MP (SPECL [tv; bf; kv] C448_SCAN_SEL_32) (CONJ th1 th2)) in
-  let simp = REWRITE_CONV[COND_RAND; COND_RATOR; C448_SCAN_JOIN_SUBWORD;
-                          selth; C448_SCAN_ENT_SUBWORD] THENC
-             NUM_REDUCE_CONV in
-  let split th =
-    let th1 = CONV_RULE (READ_MEMORY_SPLIT_CONV 1) th in
-    map (CONV_RULE
-          (RAND_CONV simp THENC
-           LAND_CONV(ONCE_DEPTH_CONV NORMALIZE_RELATIVE_ADDRESS_CONV)))
-        (CONJUNCTS th1) in
-  let olds = filter (fun (_,th) -> c448_is_read128 (concl th)) asl in
-  let news = flat (map (fun (_,th) -> split th) olds) in
-  (MAP_EVERY ASSUME_TAC news THEN
-   CONV_TAC(ONCE_DEPTH_CONV BIGNUM_LEXPAND_CONV) THEN
-   ASM_REWRITE_TAC[c448_selx; c448_sely; c448_selk; c448_negw]) gl;;
-
 (* ------------------------------------------------------------------------- *)
 (* Representations of the accumulator and the selected entry, the            *)
 (* selection of a (possibly negated) table entry and the comb steps on       *)
 (* them.                                                                     *)
 (* ------------------------------------------------------------------------- *)
-
-let c448_entry = new_definition
- `c448_entry P t e <=>
-    (!j. j < 24 ==> c448_limb t e j < 2 EXP 56) /\
-    c448_niels P (r56_value(c448_selx t e F),r56_value(c448_sely t e),
-                  r56_value(c448_selk t e F))`;;
 
 let c448_selrep = define
  `c448_selrep Q (sx,sy,sk) <=>
@@ -795,8 +324,8 @@ let c448_firstpost = define
     (&(r56_value t):int == &(r56_value sx) * &(r56_value sy)) (mod &p_448)`;;
 
 (* ------------------------------------------------------------------------- *)
-(* The selection: an entry, negated (x and k replaced by 2p - x, 2p - k      *)
-(* limbwise) under nb, represents the entry or its inverse.                  *)
+(* The negation of an entry: x and k replaced by 2p - x, 2p - k limbwise     *)
+(* under nb, for the inverse point.                                          *)
 (* ------------------------------------------------------------------------- *)
 
 let C448_NEGW_VAL = prove
@@ -812,28 +341,6 @@ let C448_NEGW_VAL = prove
     REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN
     MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC]);;
 
-let C448_NEGW_VAL56 = prove
- (`(!nb x. x < 72057594037927936
-           ==> val(c448_negw nb 144115188075855870 x) =
-               if nb then 144115188075855870 - x else x) /\
-   (!nb x. x < 72057594037927936
-           ==> val(c448_negw nb 144115188075855868 x) =
-               if nb then 144115188075855868 - x else x) /\
-   (!x. x < 72057594037927936 ==> val(word x:int64) = x)`,
-  REPEAT CONJ_TAC THEN REPEAT GEN_TAC THEN DISCH_TAC THENL
-   [MATCH_MP_TAC C448_NEGW_VAL THEN ASM_ARITH_TAC;
-    MATCH_MP_TAC C448_NEGW_VAL THEN ASM_ARITH_TAC;
-    REWRITE_TAC[VAL_WORD; DIMINDEX_64] THEN MATCH_MP_TAC MOD_LT THEN
-    ASM_ARITH_TAC]);;
-
-let C448_INT_SUB56 = prove
- (`(!x. x < 72057594037927936
-        ==> &(144115188075855870 - x):int = &144115188075855870 - &x) /\
-   (!x. x < 72057594037927936
-        ==> &(144115188075855868 - x):int = &144115188075855868 - &x)`,
-  CONJ_TAC THEN GEN_TAC THEN DISCH_TAC THEN CONV_TAC SYM_CONV THEN
-  MATCH_MP_TAC INT_OF_NUM_SUB THEN ASM_ARITH_TAC);;
-
 let C448_NIELS_NEG_IMP = prove
  (`!P x y k. c448_niels P (x,y,k)
              ==> !x' k'. (&x' + &x:int == &0) (mod &p_448) /\
@@ -842,35 +349,6 @@ let C448_NIELS_NEG_IMP = prove
                                         (x',y,k')`,
   MESON_TAC[C448_NIELS_NEG]);;
 
-let C448_SEL_LEMMA = prove
- (`!P t e nb.
-     c448_entry P t e
-     ==> c448_selrep (if nb then group_inv edwards448_group P else P)
-                     (c448_selx t e nb,c448_sely t e,c448_selk t e nb)`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[c448_entry; c448_selrep] THEN
-  CONV_TAC(LAND_CONV(LAND_CONV EXPAND_CASES_CONV)) THEN
-  CONV_TAC(LAND_CONV(LAND_CONV NUM_REDUCE_CONV)) THEN
-  REWRITE_TAC[c448_selx; c448_sely; c448_selk] THEN
-  MAP_EVERY (fun j ->
-     ABBREV_TAC (mk_eq(mk_var("l"^string_of_int j,`:num`),
-       list_mk_comb(`c448_limb`,[`t:num`; `e:num`; mk_small_numeral j]))))
-   (0--23) THEN
-  STRIP_TAC THEN
-  FIRST_X_ASSUM(MP_TAC o check (fun th ->
-    can (term_match [] `c448_niels P q`) (concl th))) THEN
-  REWRITE_TAC[r56_bounded; r56_value] THEN
-  CONV_TAC(DEPTH_CONV BIGDIGIT_WORDLIST_CONV) THEN
-  ASM_SIMP_TAC[C448_NEGW_VAL56] THEN
-  BOOL_CASES_TAC `nb:bool` THEN REWRITE_TAC[] THEN DISCH_TAC THENL
-   [REPEAT CONJ_TAC THEN TRY ASM_ARITH_TAC THEN
-    FIRST_X_ASSUM(MATCH_MP_TAC o MATCH_MP C448_NIELS_NEG_IMP) THEN
-    CONJ_TAC THEN
-    MATCH_MP_TAC(INTEGER_RULE `x:int = &2 * n ==> (x == &0) (mod n)`) THEN
-    ASM_SIMP_TAC[GSYM INT_OF_NUM_ADD; GSYM INT_OF_NUM_MUL; C448_INT_SUB56] THEN
-    REWRITE_TAC[p_448] THEN CONV_TAC NUM_REDUCE_CONV THEN
-    CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
-    ASM_REWRITE_TAC[] THEN REPEAT CONJ_TAC THEN ASM_ARITH_TAC]);;
-
 (* ------------------------------------------------------------------------- *)
 (* The point steps on the representations.                                   *)
 (* ------------------------------------------------------------------------- *)
@@ -878,21 +356,6 @@ let C448_SEL_LEMMA = prove
 let C448_ZPOW_IN = prove
  (`!a. group_zpow edwards448_group F_448 a IN group_carrier edwards448_group`,
   SIMP_TAC[GROUP_ZPOW; GENERATOR_IN_GROUP_CARRIER_F448]);;
-
-let C448_ACCREP_MADD = prove
- (`!P Q x y z t sx sy sk x3 y3 z3 t3.
-     P IN group_carrier edwards448_group /\
-     Q IN group_carrier edwards448_group /\
-     c448_accrep P (x,y,z,t) /\ c448_selrep Q (sx,sy,sk) /\
-     c448_maddpost (x,y,z,t) (sx,sy,sk) (x3,y3,z3,t3)
-     ==> c448_accrep (group_mul edwards448_group P Q) (x3,y3,z3,t3)`,
-  REWRITE_TAC[c448_accrep; c448_selrep; c448_maddpost] THEN
-  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
-  MATCH_MP_TAC C448_MADD_LEMMA THEN
-  MAP_EVERY EXISTS_TAC
-   [`r56_value x`; `r56_value y`; `r56_value z`; `r56_value t`;
-    `r56_value sx`; `r56_value sy`; `r56_value sk`] THEN
-  ASM_REWRITE_TAC[]);;
 
 let C448_ACCREP_DBL = prove
  (`!P x y z t x3 y3 z3 t3.
@@ -910,18 +373,6 @@ let C448_R56_ONE = prove
  (`r56_value 1 = 1 /\ !k. r56_bounded k 1 <=> 1 <= k`,
   REWRITE_TAC[r56_value; r56_bounded; bigdigit] THEN
   CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[LE_0]);;
-
-let C448_ACCREP_FIRST = prove
- (`!Q sx sy sk x y z t.
-     c448_selrep Q (sx,sy,sk) /\ c448_firstpost (sx,sy) (x,y,z,t)
-     ==> c448_accrep Q (x,y,z,t)`,
-  REWRITE_TAC[c448_accrep; c448_selrep; c448_firstpost] THEN
-  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[C448_R56_ONE] THEN
-  CONV_TAC NUM_REDUCE_CONV THEN
-  MATCH_MP_TAC C448_FIRST_LEMMA THEN
-  MAP_EVERY EXISTS_TAC
-   [`r56_value sx`; `r56_value sy`; `r56_value sk`] THEN
-  ASM_REWRITE_TAC[]);;
 
 (* The digit of w = 2^(14 - i) * u is the comb digit of u in round i. *)
 
@@ -946,77 +397,7 @@ let C448_COMB_SHIFT = prove
   SUBGOAL_THEN `90 * m + 15 * t + 14 = (90 * m + 15 * t + i) + (14 - i)`
   SUBST1_TAC THENL [ASM_ARITH_TAC; REWRITE_TAC[C448_SBIT_SHIFT]]);;
 
-(* The comb steps in terms of the scalar word 2^jj * u. *)
-
-let C448_FIRST_STEP_W = prove
- (`!u sx sy sk x y z t.
-     c448_selrep
-      (group_zpow edwards448_group F_448
-        (edwards448_comb_comb (2 EXP 0 * u) 4 14)) (sx,sy,sk) /\
-     c448_firstpost (sx,sy) (x,y,z,t)
-     ==> c448_accrep
-          (group_zpow edwards448_group F_448
-            (edwards448_comb_acc u (14 - 0) 4))
-          (x,y,z,t)`,
-  REWRITE_TAC[EXP; MULT_CLAUSES; SUB_0; EDWARDS448_COMB_ACC_FIRST_GROUP] THEN
-  MESON_TAC[C448_ACCREP_FIRST]);;
-
-let C448_ADD_STEP_W = prove
- (`!u jj m x y z t sx sy sk x3 y3 z3 t3.
-     jj <= 14 /\ m < 4 /\
-     c448_accrep
-      (group_zpow edwards448_group F_448
-        (edwards448_comb_acc u (14 - jj) (m + 1))) (x,y,z,t) /\
-     c448_selrep
-      (group_zpow edwards448_group F_448
-        (edwards448_comb_comb (2 EXP jj * u) m 14)) (sx,sy,sk) /\
-     c448_maddpost (x,y,z,t) (sx,sy,sk) (x3,y3,z3,t3)
-     ==> c448_accrep
-          (group_zpow edwards448_group F_448
-            (edwards448_comb_acc u (14 - jj) m))
-          (x3,y3,z3,t3)`,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN
-  MP_TAC(SPECL [`u:num`; `m:num`; `14 - jj`] C448_COMB_SHIFT) THEN
-  ANTS_TAC THENL [ARITH_TAC; ALL_TAC] THEN
-  SUBGOAL_THEN `14 - (14 - jj) = jj` SUBST1_TAC THENL
-   [ASM_ARITH_TAC; DISCH_THEN(fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]))] THEN
-  MP_TAC(SPECL [`u:num`; `14 - jj`;
-                `m:num`] EDWARDS448_COMB_ACC_STEP_GROUP) THEN
-  ANTS_TAC THENL [ASM_ARITH_TAC; DISCH_THEN(SUBST1_TAC o SYM)] THEN
-  MATCH_MP_TAC C448_ACCREP_MADD THEN
-  MAP_EVERY EXISTS_TAC
-   [`x:num`; `y:num`; `z:num`; `t:num`; `sx:num`; `sy:num`; `sk:num`] THEN
-  ASM_REWRITE_TAC[C448_ZPOW_IN]);;
-
-let C448_ADD_TOP_W = prove
- (`!u j x y z t sx sy sk x3 y3 z3 t3.
-     j < 14 /\
-     c448_accrep
-      (group_mul edwards448_group
-        (group_zpow edwards448_group F_448 (edwards448_comb_acc u (14 - j) 0))
-        (group_zpow edwards448_group F_448 (edwards448_comb_acc u (14 - j) 0)))
-      (x,y,z,t) /\
-     c448_selrep
-      (group_zpow edwards448_group F_448
-        (edwards448_comb_comb (2 EXP (j + 1) * u) 4 14)) (sx,sy,sk) /\
-     c448_maddpost (x,y,z,t) (sx,sy,sk) (x3,y3,z3,t3)
-     ==> c448_accrep
-          (group_zpow edwards448_group F_448
-            (edwards448_comb_acc u (14 - (j + 1)) 4)) (x3,y3,z3,t3)`,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN
-  MP_TAC(SPECL [`u:num`; `4`; `14 - (j + 1)`] C448_COMB_SHIFT) THEN
-  ANTS_TAC THENL [ARITH_TAC; ALL_TAC] THEN
-  SUBGOAL_THEN `14 - (14 - (j + 1)) = j + 1` SUBST1_TAC THENL
-   [ASM_ARITH_TAC; DISCH_THEN(fun th -> RULE_ASSUM_TAC(REWRITE_RULE[th]))] THEN
-  SUBGOAL_THEN `14 - j = (14 - (j + 1)) + 1` SUBST_ALL_TAC THENL
-   [ASM_ARITH_TAC; ALL_TAC] THEN
-  MP_TAC(SPECL [`u:num`; `14 - (j + 1)`] EDWARDS448_COMB_ACC_DOUBLE_GROUP) THEN
-  ANTS_TAC THENL [ASM_ARITH_TAC; DISCH_THEN(SUBST1_TAC o SYM)] THEN
-  MATCH_MP_TAC C448_ACCREP_MADD THEN
-  MAP_EVERY EXISTS_TAC
-   [`x:num`; `y:num`; `z:num`; `t:num`; `sx:num`; `sy:num`; `sk:num`] THEN
-  ASM_REWRITE_TAC[C448_ZPOW_IN] THEN
-  MATCH_MP_TAC GROUP_MUL THEN REWRITE_TAC[C448_ZPOW_IN]);;
+(* The doubling step of the comb. *)
 
 let C448_DOUBLE_STEP_W = prove
  (`!a x y z t x3 y3 z3 t3.
@@ -1029,7 +410,7 @@ let C448_DOUBLE_STEP_W = prove
   MESON_TAC[C448_ACCREP_DBL; C448_ZPOW_IN]);;
 
 (* ------------------------------------------------------------------------- *)
-(* The table windows and the selected entries.                               *)
+(* The windows of the table (6144 bytes each).                               *)
 (* ------------------------------------------------------------------------- *)
 
 let c448_win = new_definition
@@ -1045,35 +426,6 @@ let C448_WIN_READ = prove
   REWRITE_TAC[READ_COMPONENT_COMPOSE; READ_BYTES_DIV; READ_BYTES_MOD] THEN
   AP_THM_TAC THEN AP_TERM_TAC THEN AP_TERM_TAC THEN AP_TERM_TAC THEN
   ASM_ARITH_TAC);;
-
-(* From the table lemma tableth (|- read (memory :> bytes(wpc,30720)) s =   *)
-(* t ==> !m. m < 5 ==> !idx. idx < 32 ==> c448_entry (zpow entry) (window   *)
-(* read) idx), the selected entry of block m of a scalar word W.            *)
-
-let C448_WIN_SEL tableth =
-  let t = rand(lhand(concl tableth)) in
-  let tm = subst [t,`t:num`]
-   `!s tab m W.
-      read (memory :> bytes(tab,30720)) s = t /\ m < 5
-      ==> c448_selrep
-           (group_zpow edwards448_group F_448 (edwards448_comb_comb W m 14))
-           (c448_selx (c448_win t m) (edwards448_comb_idx W m 14)
-                      (edwards448_comb_neg W m 14),
-            c448_sely (c448_win t m) (edwards448_comb_idx W m 14),
-            c448_selk (c448_win t m) (edwards448_comb_idx W m 14)
-                      (edwards448_comb_neg W m 14))` in
-  prove(tm,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN
-  MP_TAC(SPECL [`s:armstate`; `tab:int64`; t; `m:num`] C448_WIN_READ) THEN
-  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; DISCH_TAC] THEN
-  FIRST_ASSUM(MP_TAC o MATCH_MP (INST [`tab:int64`,`wpc:int64`] tableth)) THEN
-  DISCH_THEN(MP_TAC o SPEC `m:num`) THEN ASM_REWRITE_TAC[] THEN
-  DISCH_THEN(MP_TAC o SPEC `edwards448_comb_idx W m 14`) THEN
-  REWRITE_TAC[EDWARDS448_COMB_IDX_BOUND] THEN
-  DISCH_THEN(MP_TAC o SPEC `edwards448_comb_neg W m 14` o
-             MATCH_MP C448_SEL_LEMMA) THEN
-  REWRITE_TAC[EDWARDS448_COMB_COMB_GROUP] THEN
-  COND_CASES_TAC THEN REWRITE_TAC[]);;
 
 (* ------------------------------------------------------------------------- *)
 (* The final conversion: the affine form of an extended point, from Z        *)
@@ -1136,9 +488,9 @@ let C448_AFFINE = prove
   ASM_REWRITE_TAC[]);;
 
 (* ------------------------------------------------------------------------- *)
-(* The table lemma: every entry of every window is a radix-2^56 table        *)
-(* form of the right multiple of the basepoint (as the x86                   *)
-(* EDWARDS448_CB_TABLE_TAC, from the memory reads of the limbs).             *)
+(* The entries of the table: the limbs of an entry of a window as memory     *)
+(* reads, and the 160 entries as c448_niels theorems with numerals           *)
+(* (c448_table_entries, from EDWARDS448_COMB_ENTRY_THM).                     *)
 (* ------------------------------------------------------------------------- *)
 
 (* the limbs of an entry of a window as memory reads *)
@@ -1194,305 +546,6 @@ let c448_table_entries () =
                             c448_niels_rule (EDWARDS448_COMB_ENTRY_THM m idx))
                          (0--31))
            (0--4));;
-
-let c448_table_goal datadef =
-  subst [lhs(concl datadef),`data:byte list`]
-  `read (memory :> bytes(wpc,30720)) s = num_of_bytelist data
-   ==> !m. m < 5
-           ==> !idx. idx < 32
-               ==> c448_entry
-                    (group_zpow edwards448_group F_448
-                       (edwards448_comb_entry m idx))
-                    (read (memory :> bytes(word_add wpc
-                             (word(6144 * (4 - m))),6144)) s)
-                    idx`;;
-
-let C448_TABLE_TAC bldth datadef =
-  let tbl = Hashtbl.create 5000 in
-  let is_read64 tm =
-    match tm with
-      Comb(Comb(Const("read",_),Comb(Comb(Const(":>",_),Const("memory",_)),
-                                     Comb(Const("bytes64",_),_))),_) -> true
-    | _ -> false in
-  let READ_CONV tm =
-    if is_read64 tm then
-      try Hashtbl.find tbl (string_of_term tm)
-      with Not_found -> failwith ("C448_TABLE_TAC: read not found: " ^
-                                  string_of_term tm)
-    else failwith "C448_TABLE_TAC" in
-  let FILL_TAC (asl,w) =
-    Hashtbl.clear tbl;
-    List.iter
-     (fun c -> Hashtbl.replace tbl (string_of_term(lhs(concl c))) c)
-     (CONJUNCTS(snd(hd asl)));
-    ALL_TAC (asl,w) in
-  REWRITE_TAC[GSYM bldth; datadef] THEN
-  SUBST1_TAC(WORD_RULE `wpc:int64 = word(val wpc + 0)`) THEN
-  SPEC_TAC(`val(wpc:int64)`,`pc:num`) THEN GEN_TAC THEN
-  CONV_TAC(LAND_CONV DATA64_CONV) THEN
-  REWRITE_TAC[GSYM WORD_ADD; ADD_CLAUSES; bytes_loaded_nil] THEN DISCH_TAC THEN
-  FILL_TAC THEN
-  REWRITE_TAC[c448_entry] THEN
-  CONV_TAC(ONCE_DEPTH_CONV EXPAND_CASES_CONV) THEN
-  CONV_TAC(ONCE_DEPTH_CONV EXPAND_CASES_CONV) THEN
-  CONV_TAC(ONCE_DEPTH_CONV EXPAND_CASES_CONV) THEN
-  CONV_TAC NUM_REDUCE_CONV THEN
-  REWRITE_TAC[c448_selx; c448_sely; c448_selk; c448_negw] THEN
-  CONV_TAC(DEPTH_CONV C448_LIMB_READ_CONV) THEN
-  CONV_TAC NUM_REDUCE_CONV THEN
-  REWRITE_TAC[GSYM WORD_ADD] THEN
-  REWRITE_TAC[ADD_CLAUSES; GSYM ADD_ASSOC] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  CONV_TAC(ONCE_DEPTH_CONV READ_CONV) THEN POP_ASSUM_LIST(K ALL_TAC) THEN
-  REWRITE_TAC[r56_value; bigdigit; bignum_of_wordlist] THEN
-  CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN
-  CONV_TAC NUM_REDUCE_CONV THEN
-  REWRITE_TAC(c448_table_entries ());;
-
-(* ------------------------------------------------------------------------- *)
-(* The proof hints emitted by the code generator for the subroutines         *)
-(* madd_scan and dbl and the first accumulator (the same code in both        *)
-(* functions).                                                               *)
-(* ------------------------------------------------------------------------- *)
-
-let c448_madd_scan_hints = [
-  ("LEND", 20, [], [1; 320], "T3");
-  ("LEND", 40, [], [1; 384], "T4");
-  ("MBEG", 41, [], [0; 0; 0; 0; 256; 1; 128], "T0=X*SX");
-  ("MCOL", 110, ["X8"; "X5"], [0], "");
-  ("MCOL", 112, ["X6"; "X4"], [4], "");
-  ("MCOL", 177, ["X9"; "X3"], [1], "");
-  ("MCOL", 181, ["X5"; "X2"], [5], "");
-  ("MCOL", 245, ["X11"; "X3"], [2], "");
-  ("MCOL", 249, ["X7"; "X2"], [6], "");
-  ("MCOL", 311, ["X10"; "X3"], [3], "");
-  ("MCOL", 316, ["X10"; "X2"], [7], "");
-  ("MFIN", 326, ["X5"; "X2"; "X4"; "X3"], [], "");
-  ("MEND", 328, [], [1; 128], "T0");
-  ("MBEG", 329, [], [0; 0; 64; 0; 320; 1; 192], "T1=Y*SY");
-  ("MCOL", 398, ["X6"; "X3"], [0], "");
-  ("MCOL", 400, ["X4"; "X2"], [4], "");
-  ("MCOL", 464, ["X9"; "X3"], [1], "");
-  ("MCOL", 468, ["X7"; "X2"], [5], "");
-  ("MCOL", 532, ["X11"; "X3"], [2], "");
-  ("MCOL", 536, ["X8"; "X2"], [6], "");
-  ("MCOL", 598, ["X10"; "X3"], [3], "");
-  ("MCOL", 603, ["X10"; "X2"], [7], "");
-  ("MFIN", 613, ["X5"; "X2"; "X4"; "X3"], [], "");
-  ("MEND", 615, [], [1; 192], "T1");
-  ("MBEG", 616, [], [0; 0; 192; 0; 384; 1; 256], "T2=T*SK");
-  ("MCOL", 685, ["X6"; "X3"], [0], "");
-  ("MCOL", 687, ["X4"; "X2"], [4], "");
-  ("MCOL", 751, ["X9"; "X3"], [1], "");
-  ("MCOL", 755, ["X7"; "X2"], [5], "");
-  ("MCOL", 819, ["X11"; "X3"], [2], "");
-  ("MCOL", 823, ["X8"; "X2"], [6], "");
-  ("MCOL", 885, ["X10"; "X3"], [3], "");
-  ("MCOL", 890, ["X10"; "X2"], [7], "");
-  ("MFIN", 900, ["X5"; "X2"; "X4"; "X3"], [], "");
-  ("MEND", 902, [], [1; 256], "T2");
-  ("MBEG", 903, [], [0; 1; 320; 1; 384; 1; 448], "T5=T3*T4");
-  ("MCOL", 972, ["X6"; "X3"], [0], "");
-  ("MCOL", 974, ["X4"; "X2"], [4], "");
-  ("MCOL", 1038, ["X9"; "X3"], [1], "");
-  ("MCOL", 1042, ["X7"; "X2"], [5], "");
-  ("MCOL", 1106, ["X11"; "X3"], [2], "");
-  ("MCOL", 1110, ["X8"; "X2"], [6], "");
-  ("MCOL", 1172, ["X10"; "X3"], [3], "");
-  ("MCOL", 1177, ["X10"; "X2"], [7], "");
-  ("MFIN", 1187, ["X5"; "X2"; "X4"; "X3"], [], "");
-  ("MEND", 1189, [], [1; 448], "T5");
-  ("LEND", 1231, [], [1; 320], "T3");
-  ("LEND", 1231, [], [1; 384], "T4");
-  ("LEND", 1259, [], [0; 448], "T6");
-  ("LC", 1275, ["X6"; "X4"], [], "");
-  ("LC", 1281, ["X5"; "X4"], [], "");
-  ("LC", 1290, ["X7"; "X4"], [], "");
-  ("LC", 1296, ["X8"; "X4"], [], "");
-  ("LC", 1306, ["X4"; "X3"], [], "");
-  ("LC", 1312, ["X7"; "X3"], [], "");
-  ("LC", 1321, ["X8"; "X3"], [], "");
-  ("LC", 1327, ["X3"; "X2"], [], "");
-  ("LEND", 1332, [], [1; 256], "E");
-  ("MBEG", 1333, [], [0; 1; 256; 1; 320; 0; 0], "X=T2*T3");
-  ("MCOL", 1402, ["X6"; "X3"], [0], "");
-  ("MCOL", 1404, ["X4"; "X2"], [4], "");
-  ("MCOL", 1468, ["X9"; "X3"], [1], "");
-  ("MCOL", 1472, ["X7"; "X2"], [5], "");
-  ("MCOL", 1536, ["X11"; "X3"], [2], "");
-  ("MCOL", 1540, ["X8"; "X2"], [6], "");
-  ("MCOL", 1602, ["X10"; "X3"], [3], "");
-  ("MCOL", 1607, ["X10"; "X2"], [7], "");
-  ("MFIN", 1617, ["X5"; "X2"; "X4"; "X3"], [], "");
-  ("MEND", 1619, [], [0; 0], "X");
-  ("MBEG", 1620, [], [0; 1; 384; 0; 448; 0; 64], "Y=T4*T6");
-  ("MCOL", 1689, ["X6"; "X3"], [0], "");
-  ("MCOL", 1691, ["X4"; "X2"], [4], "");
-  ("MCOL", 1755, ["X9"; "X3"], [1], "");
-  ("MCOL", 1759, ["X7"; "X2"], [5], "");
-  ("MCOL", 1825, ["X11"; "X3"], [2], "");
-  ("MCOL", 1829, ["X8"; "X2"], [6], "");
-  ("MCOL", 1891, ["X10"; "X3"], [3], "");
-  ("MCOL", 1896, ["X10"; "X2"], [7], "");
-  ("MFIN", 1906, ["X5"; "X2"; "X4"; "X3"], [], "");
-  ("MEND", 1908, [], [0; 64], "Y");
-  ("MBEG", 1909, [], [0; 1; 320; 1; 384; 0; 128], "Z=T3*T4");
-  ("MCOL", 1978, ["X6"; "X3"], [0], "");
-  ("MCOL", 1980, ["X4"; "X2"], [4], "");
-  ("MCOL", 2044, ["X9"; "X3"], [1], "");
-  ("MCOL", 2048, ["X7"; "X2"], [5], "");
-  ("MCOL", 2112, ["X11"; "X3"], [2], "");
-  ("MCOL", 2116, ["X8"; "X2"], [6], "");
-  ("MCOL", 2178, ["X10"; "X3"], [3], "");
-  ("MCOL", 2183, ["X10"; "X2"], [7], "");
-  ("MFIN", 2193, ["X5"; "X2"; "X4"; "X3"], [], "");
-  ("MEND", 2195, [], [0; 128], "Z");
-  ("MBEG", 2196, [], [0; 1; 256; 0; 448; 0; 192], "T=T2*T6");
-  ("MCOL", 2265, ["X6"; "X3"], [0], "");
-  ("MCOL", 2267, ["X4"; "X2"], [4], "");
-  ("MCOL", 2331, ["X9"; "X3"], [1], "");
-  ("MCOL", 2335, ["X7"; "X2"], [5], "");
-  ("MCOL", 2399, ["X11"; "X3"], [2], "");
-  ("MCOL", 2403, ["X8"; "X2"], [6], "");
-  ("MCOL", 2465, ["X10"; "X3"], [3], "");
-  ("MCOL", 2470, ["X10"; "X2"], [7], "");
-  ("MFIN", 2480, ["X5"; "X2"; "X4"; "X3"], [], "");
-  ("MEND", 2482, [], [0; 192], "T")
-];;
-
-let c448_dbl_hints = [
-  ("LEND", 20, [], [1; 320], "T3");
-  ("MBEG", 21, [], [1; 0; 0; 0; 0; 1; 128], "T0=X^2");
-  ("MCOL", 86, ["X5"; "X2"], [0], "");
-  ("MCOL", 88, ["X4"; "X1"], [4], "");
-  ("MCOL", 128, ["X8"; "X2"], [1], "");
-  ("MCOL", 132, ["X6"; "X1"], [5], "");
-  ("MCOL", 181, ["X10"; "X2"], [2], "");
-  ("MCOL", 185, ["X7"; "X1"], [6], "");
-  ("MCOL", 217, ["X11"; "X2"], [3], "");
-  ("MCOL", 222, ["X9"; "X1"], [7], "");
-  ("MFIN", 232, ["X4"; "X1"; "X3"; "X2"], [], "");
-  ("MEND", 234, [], [1; 128], "T0");
-  ("MBEG", 235, [], [1; 0; 64; 0; 64; 1; 192], "T1=Y^2");
-  ("MCOL", 300, ["X5"; "X2"], [0], "");
-  ("MCOL", 302, ["X4"; "X1"], [4], "");
-  ("MCOL", 342, ["X8"; "X2"], [1], "");
-  ("MCOL", 346, ["X6"; "X1"], [5], "");
-  ("MCOL", 395, ["X10"; "X2"], [2], "");
-  ("MCOL", 399, ["X7"; "X1"], [6], "");
-  ("MCOL", 431, ["X11"; "X2"], [3], "");
-  ("MCOL", 436, ["X9"; "X1"], [7], "");
-  ("MFIN", 446, ["X4"; "X1"; "X3"; "X2"], [], "");
-  ("MEND", 448, [], [1; 192], "T1");
-  ("MBEG", 449, [], [1; 0; 128; 0; 128; 1; 256], "T2=Z^2");
-  ("MCOL", 514, ["X5"; "X2"], [0], "");
-  ("MCOL", 516, ["X4"; "X1"], [4], "");
-  ("MCOL", 556, ["X8"; "X2"], [1], "");
-  ("MCOL", 560, ["X6"; "X1"], [5], "");
-  ("MCOL", 609, ["X10"; "X2"], [2], "");
-  ("MCOL", 613, ["X7"; "X1"], [6], "");
-  ("MCOL", 645, ["X11"; "X2"], [3], "");
-  ("MCOL", 650, ["X9"; "X1"], [7], "");
-  ("MFIN", 660, ["X4"; "X1"; "X3"; "X2"], [], "");
-  ("MEND", 662, [], [1; 256], "T2");
-  ("MBEG", 663, [], [1; 1; 320; 1; 320; 1; 384], "T4=T3^2");
-  ("MCOL", 728, ["X5"; "X2"], [0], "");
-  ("MCOL", 730, ["X4"; "X1"], [4], "");
-  ("MCOL", 770, ["X8"; "X2"], [1], "");
-  ("MCOL", 774, ["X6"; "X1"], [5], "");
-  ("MCOL", 823, ["X10"; "X2"], [2], "");
-  ("MCOL", 827, ["X7"; "X1"], [6], "");
-  ("MCOL", 859, ["X11"; "X2"], [3], "");
-  ("MCOL", 864, ["X9"; "X1"], [7], "");
-  ("MFIN", 874, ["X4"; "X1"; "X3"; "X2"], [], "");
-  ("MEND", 876, [], [1; 384], "T4");
-  ("LEND", 918, [], [1; 320], "T3");
-  ("LEND", 918, [], [1; 448], "T5");
-  ("LC", 934, ["X5"; "X3"], [], "");
-  ("LC", 940, ["X4"; "X3"], [], "");
-  ("LC", 949, ["X6"; "X3"], [], "");
-  ("LC", 955, ["X7"; "X3"], [], "");
-  ("LC", 965, ["X6"; "X3"], [], "");
-  ("LC", 971, ["X7"; "X3"], [], "");
-  ("LC", 980, ["X8"; "X3"], [], "");
-  ("LC", 986, ["X9"; "X3"], [], "");
-  ("LEND", 991, [], [0; 448], "E");
-  ("LC", 1000, ["X5"; "X3"], [], "");
-  ("LC", 1007, ["X4"; "X3"], [], "");
-  ("LC", 1017, ["X6"; "X3"], [], "");
-  ("LC", 1024, ["X7"; "X3"], [], "");
-  ("LC", 1035, ["X3"; "X2"], [], "");
-  ("LC", 1042, ["X6"; "X2"], [], "");
-  ("LC", 1052, ["X7"; "X2"], [], "");
-  ("LC", 1059, ["X2"; "X1"], [], "");
-  ("LEND", 1064, [], [1; 384], "F");
-  ("MBEG", 1065, [], [0; 0; 448; 1; 384; 0; 0], "X=T6*T4");
-  ("MCOL", 1134, ["X5"; "X2"], [0], "");
-  ("MCOL", 1136, ["X3"; "X1"], [4], "");
-  ("MCOL", 1200, ["X8"; "X2"], [1], "");
-  ("MCOL", 1204, ["X6"; "X1"], [5], "");
-  ("MCOL", 1268, ["X10"; "X2"], [2], "");
-  ("MCOL", 1272, ["X7"; "X1"], [6], "");
-  ("MCOL", 1334, ["X9"; "X2"], [3], "");
-  ("MCOL", 1339, ["X9"; "X1"], [7], "");
-  ("MFIN", 1349, ["X4"; "X1"; "X3"; "X2"], [], "");
-  ("MEND", 1351, [], [0; 0], "X");
-  ("MBEG", 1352, [], [0; 1; 320; 1; 448; 0; 64], "Y=T3*T5");
-  ("MCOL", 1421, ["X5"; "X2"], [0], "");
-  ("MCOL", 1423, ["X3"; "X1"], [4], "");
-  ("MCOL", 1487, ["X8"; "X2"], [1], "");
-  ("MCOL", 1491, ["X6"; "X1"], [5], "");
-  ("MCOL", 1555, ["X10"; "X2"], [2], "");
-  ("MCOL", 1559, ["X7"; "X1"], [6], "");
-  ("MCOL", 1621, ["X9"; "X2"], [3], "");
-  ("MCOL", 1626, ["X9"; "X1"], [7], "");
-  ("MFIN", 1636, ["X4"; "X1"; "X3"; "X2"], [], "");
-  ("MEND", 1638, [], [0; 64], "Y");
-  ("MBEG", 1639, [], [0; 1; 320; 1; 384; 0; 128], "Z=T3*T4");
-  ("MCOL", 1708, ["X5"; "X2"], [0], "");
-  ("MCOL", 1710, ["X3"; "X1"], [4], "");
-  ("MCOL", 1774, ["X8"; "X2"], [1], "");
-  ("MCOL", 1778, ["X6"; "X1"], [5], "");
-  ("MCOL", 1842, ["X10"; "X2"], [2], "");
-  ("MCOL", 1846, ["X7"; "X1"], [6], "");
-  ("MCOL", 1908, ["X9"; "X2"], [3], "");
-  ("MCOL", 1913, ["X9"; "X1"], [7], "");
-  ("MFIN", 1923, ["X4"; "X1"; "X3"; "X2"], [], "");
-  ("MEND", 1925, [], [0; 128], "Z");
-  ("MBEG", 1926, [], [0; 0; 448; 1; 448; 0; 192], "T=T6*T5");
-  ("MCOL", 1995, ["X5"; "X2"], [0], "");
-  ("MCOL", 1997, ["X3"; "X1"], [4], "");
-  ("MCOL", 2061, ["X8"; "X2"], [1], "");
-  ("MCOL", 2065, ["X6"; "X1"], [5], "");
-  ("MCOL", 2129, ["X10"; "X2"], [2], "");
-  ("MCOL", 2133, ["X7"; "X1"], [6], "");
-  ("MCOL", 2195, ["X9"; "X2"], [3], "");
-  ("MCOL", 2200, ["X9"; "X1"], [7], "");
-  ("MFIN", 2210, ["X4"; "X1"; "X3"; "X2"], [], "");
-  ("MEND", 2212, [], [0; 192], "T")
-];;
-
-let c448_initacc_hints = [
-  ("LC", 3, ["X6"; "X4"], [], "");
-  ("LC", 6, ["X5"; "X4"], [], "");
-  ("LC", 10, ["X7"; "X4"], [], "");
-  ("LC", 13, ["X8"; "X4"], [], "");
-  ("LC", 18, ["X7"; "X4"], [], "");
-  ("LC", 21, ["X8"; "X4"], [], "");
-  ("LC", 25, ["X9"; "X4"], [], "");
-  ("LC", 28, ["X10"; "X4"], [], "");
-  ("LEND", 33, [], [0; 0], "X");
-  ("MBEG", 47, [], [0; 0; 256; 0; 320; 0; 192], "T=SX*SY");
-  ("MCOL", 116, ["X8"; "X5"], [0], "");
-  ("MCOL", 118, ["X6"; "X4"], [4], "");
-  ("MCOL", 182, ["X11"; "X5"], [1], "");
-  ("MCOL", 186, ["X9"; "X4"], [5], "");
-  ("MCOL", 250, ["X13"; "X5"], [2], "");
-  ("MCOL", 254, ["X10"; "X4"], [6], "");
-  ("MCOL", 316, ["X12"; "X5"], [3], "");
-  ("MCOL", 321, ["X12"; "X4"], [7], "");
-  ("MFIN", 331, ["X7"; "X4"; "X6"; "X5"], [], "");
-  ("MEND", 333, [], [0; 192], "T")
-];;
 
 (* The 8 limb atoms of a radix-2^56 field element, named s0 ... s7. *)
 
@@ -1999,340 +1052,9 @@ let C448_TO7FULL_TAC execth src : tactic =
   ASM_SIMP_TAC[GSYM REAL_OF_NUM_EQ; GSYM REAL_OF_NUM_SUB] THEN
   REAL_ARITH_TAC;;
 
-(* The first accumulator from the first selection: X = SX carry-normalized, *)
-(* Y = SY, Z = 1, T = SX * SY.                                              *)
-
-let c448_initacc_goal mc = vsubst [mc,`mc:byte list`]
- `!st stackpointer sx sy pc.
-     aligned 16 stackpointer /\
-     nonoverlapping (word pc,1332) (stackpointer,512) /\
-     nonoverlapping (word pc,1332) (st,512) /\
-     nonoverlapping (st,512) (stackpointer,512)
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) mc /\
-               read PC s = word pc /\
-               read X0 s = st /\ read SP s = stackpointer /\
-               bignum_from_memory (word_add st (word 256),8) s = sx /\
-               bignum_from_memory (word_add st (word 320),8) s = sy /\
-               r56_bounded 144115188075855870 sx /\
-               r56_bounded 72057594037927935 sy)
-          (\s. read PC s = word(pc + 1332) /\
-               r56_bounded 72058693549555711 (bignum_from_memory (st,8) s) /\
-               r56_bounded 72058693549555711
-                 (bignum_from_memory (word_add st (word 64),8) s) /\
-               bignum_from_memory (word_add st (word 128),8) s = 1 /\
-               r56_bounded 72058693549555711
-                 (bignum_from_memory (word_add st (word 192),8) s) /\
-               (&(r56_value(bignum_from_memory (st,8) s)):int ==
-                &(r56_value sx)) (mod &p_448) /\
-               (&(r56_value(bignum_from_memory
-                  (word_add st (word 64),8) s)):int ==
-                &(r56_value sy)) (mod &p_448) /\
-               (&(r56_value(bignum_from_memory
-                  (word_add st (word 192),8) s)):int ==
-                &(r56_value sx) * &(r56_value sy)) (mod &p_448))
-          (MAYCHANGE [PC; X4; X5; X6; X7; X8; X9; X10; X11; X12; X13; X14;
-                      X15; X16; X17; X19; X20; X21; X22; X23; X24; X25; X26;
-                      X27; X28; X29] ,,
-           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
-           MAYCHANGE [memory :> bytes(stackpointer,512);
-                      memory :> bytes(st,256)])`;;
-
-let C448_INITACC_FINISH_TAC : tactic = fun (asl,w as gl) ->
-  let is_one c = is_eq c && rhs c = `1` in
-  let ones = filter is_one (conjuncts w) in
-  (SUBGOAL_THEN (list_mk_conj ones) ASSUME_TAC THENL
-    [CONV_TAC(ONCE_DEPTH_CONV BIGNUM_LEXPAND_CONV) THEN
-     ASM_REWRITE_TAC[bignum_of_wordlist] THEN
-     CONV_TAC(DEPTH_CONV WORD_NUM_RED_CONV) THEN CONV_TAC NUM_REDUCE_CONV;
-     ASM_REWRITE_TAC[] THEN R56_FINISH_TAC]) gl;;
-
-let C448_INITACC_TAC execth =
-  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN REPEAT STRIP_TAC THEN
-  ENSURES_INIT_TAC "s0" THEN
-  BIGNUM_LDIGITIZE_TAC "sx_"
-   `bignum_from_memory (word_add st (word 256),8) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "sy_"
-   `bignum_from_memory (word_add st (word 320),8) s0` THEN
-  MAP_EVERY (fun v ->
-             FIRST_X_ASSUM(SUBST_ALL_TAC o SYM o check (fun th ->
-                 is_eq(concl th) && rand(concl th) = v)))
-    [`sx:num`; `sy:num`] THEN
-  R56_EXPAND_BOUNDS_TAC THEN
-  (fun g -> r56_fe := [("SX", c448_r56_atoms "sx_");
-                       ("SY", c448_r56_atoms "sy_")];
-            r56_m := 0; lc_count := 0; lin_count := 0; lc_atoms := [];
-            n28_reset(); ALL_TAC g) THEN
-  R56N_HINTS_TAC execth 0 c448_initacc_hints THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-  C448_INITACC_FINISH_TAC;;
-
 (* ------------------------------------------------------------------------- *)
-(* The madd_scan subroutine: ACC := ACC + SEL (mixed addition, ACC at        *)
-(* X0 = st, SEL at st + 256) while the scan of the window at X1 = row        *)
-(* selects the next SEL (entry bf - 1, negated if nb).                       *)
+(* The clamping of the x448 scalar (copied from the x86 proofs).             *)
 (* ------------------------------------------------------------------------- *)
-
-let c448_madd_goal mc = vsubst [mc,`mc:byte list`]
- `!st stackpointer row tt bf nb x y z t sx sy sk
-                       pc returnaddress.
-     aligned 16 stackpointer /\
-     nonoverlapping (word pc,13312) (stackpointer,512) /\
-     nonoverlapping (word pc,13312) (st,512) /\
-     nonoverlapping (st,512) (stackpointer,512) /\
-     nonoverlapping (row,6144) (st,512) /\
-     nonoverlapping (row,6144) (stackpointer,512) /\
-     1 <= val bf /\ val bf <= 32
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) mc /\
-               read PC s = word pc /\
-               read X0 s = st /\ read SP s = stackpointer /\
-               read X1 s = row /\ read X2 s = bf /\
-               read X3 s = word_neg(word(bitval nb)) /\
-               read X30 s = returnaddress /\
-               read (memory :> bytes(row,6144)) s = tt /\
-               bignum_from_memory (st,8) s = x /\
-               bignum_from_memory (word_add st (word 64),8) s = y /\
-               bignum_from_memory (word_add st (word 128),8) s = z /\
-               bignum_from_memory (word_add st (word 192),8) s = t /\
-               bignum_from_memory (word_add st (word 256),8) s = sx /\
-               bignum_from_memory (word_add st (word 320),8) s = sy /\
-               bignum_from_memory (word_add st (word 384),8) s = sk /\
-               r56_bounded 72058693549555711 x /\
-               r56_bounded 72058693549555711 y /\
-               r56_bounded 72058693549555711 z /\
-               r56_bounded 72058693549555711 t /\
-               r56_bounded 144115188075855870 sx /\
-               r56_bounded 72057594037927935 sy /\
-               r56_bounded 144115188075855870 sk)
-          (\s. read PC s = returnaddress /\
-               r56_bounded 72058693549555711 (bignum_from_memory (st,8) s) /\
-               r56_bounded 72058693549555711
-                 (bignum_from_memory (word_add st (word 64),8) s) /\
-               r56_bounded 72058693549555711
-                 (bignum_from_memory (word_add st (word 128),8) s) /\
-               r56_bounded 72058693549555711
-                 (bignum_from_memory (word_add st (word 192),8) s) /\
-               (&(r56_value(bignum_from_memory (st,8) s)):int ==
-                ((&(r56_value x) + &(r56_value y)) *
-                 (&(r56_value sx) + &(r56_value sy)) -
-                 (&(r56_value x) * &(r56_value sx) +
-                  &(r56_value y) * &(r56_value sy))) *
-                (&(r56_value z) - &(r56_value t) * &(r56_value sk)))
-               (mod &p_448) /\
-               (&(r56_value(bignum_from_memory
-                  (word_add st (word 64),8) s)):int ==
-                (&(r56_value z) + &(r56_value t) * &(r56_value sk)) *
-                (&(r56_value y) * &(r56_value sy) -
-                 &(r56_value x) * &(r56_value sx)))
-               (mod &p_448) /\
-               (&(r56_value(bignum_from_memory
-                  (word_add st (word 128),8) s)):int ==
-                (&(r56_value z) - &(r56_value t) * &(r56_value sk)) *
-                (&(r56_value z) + &(r56_value t) * &(r56_value sk)))
-               (mod &p_448) /\
-               (&(r56_value(bignum_from_memory
-                  (word_add st (word 192),8) s)):int ==
-                ((&(r56_value x) + &(r56_value y)) *
-                 (&(r56_value sx) + &(r56_value sy)) -
-                 (&(r56_value x) * &(r56_value sx) +
-                  &(r56_value y) * &(r56_value sy))) *
-                (&(r56_value y) * &(r56_value sy) -
-                 &(r56_value x) * &(r56_value sx)))
-               (mod &p_448) /\
-               bignum_from_memory (word_add st (word 256),8) s =
-               c448_selx tt (val bf - 1) nb /\
-               bignum_from_memory (word_add st (word 320),8) s =
-               c448_sely tt (val bf - 1) /\
-               bignum_from_memory (word_add st (word 384),8) s =
-               c448_selk tt (val bf - 1) nb)
-          (MAYCHANGE [PC; X1; X2; X3; X4; X5; X6; X7; X8; X9; X10; X11; X12;
-                      X13; X14; X15; X16; X17; X19; X20; X21; X22; X23; X24;
-                      X25; X26; X27; X28; X29] ,,
-           MAYCHANGE [Q0; Q1; Q2; Q3; Q4; Q5; Q6; Q7; Q16; Q17; Q18; Q19;
-                      Q20; Q21; Q22; Q23; Q24; Q25] ,,
-           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
-           MAYCHANGE [memory :> bytes(stackpointer,512);
-                      memory :> bytes(st,512)])`;;
-
-(* Up to the start of the stepping. *)
-let C448_MADD_INTRO_TAC =
-  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN REPEAT STRIP_TAC THEN
-  (fun g -> c448_bf_th := snd(find (fun (_,th) ->
-      can (term_match [] `1 <= val(b:int64)`) (concl th)) (fst g));
-            ALL_TAC g) THEN
-  ENSURES_INIT_TAC "s0" THEN
-  BIGNUM_LDIGITIZE_TAC "x_" `bignum_from_memory (st,8) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "y_"
-   `bignum_from_memory (word_add st (word 64),8) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "z_"
-   `bignum_from_memory (word_add st (word 128),8) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "t_"
-   `bignum_from_memory (word_add st (word 192),8) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "sx_"
-   `bignum_from_memory (word_add st (word 256),8) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "sy_"
-   `bignum_from_memory (word_add st (word 320),8) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "sk_"
-   `bignum_from_memory (word_add st (word 384),8) s0` THEN
-  MAP_EVERY (fun v ->
-             FIRST_X_ASSUM(SUBST_ALL_TAC o SYM o check (fun th ->
-                 is_eq(concl th) && rand(concl th) = v)))
-    [`x:num`; `y:num`; `z:num`; `t:num`; `sx:num`; `sy:num`; `sk:num`] THEN
-  R56_EXPAND_BOUNDS_TAC THEN
-  (fun g -> r56_fe := [("X", c448_r56_atoms "x_"); ("Y", c448_r56_atoms "y_");
-                       ("Z", c448_r56_atoms "z_"); ("T", c448_r56_atoms "t_");
-                       ("SX", c448_r56_atoms "sx_");
-                       ("SY", c448_r56_atoms "sy_");
-                       ("SK", c448_r56_atoms "sk_")];
-            r56_m := 0; lc_count := 0; lin_count := 0; lc_atoms := [];
-            n28_reset(); ALL_TAC g);;
-
-let C448_MADD_FINISH_TAC : tactic = fun (asl,w as gl) ->
-  let is_sel c =
-    is_eq c &&
-    (match rhs c with
-       Comb(Comb(Comb(Const(("c448_selx"|"c448_selk"),_),_),_),_) -> true
-     | Comb(Comb(Const("c448_sely",_),_),_) -> true
-     | _ -> false) in
-  let sels = filter is_sel (conjuncts w) in
-  (SUBGOAL_THEN (list_mk_conj sels) ASSUME_TAC THENL
-    [C448_SEL_FINISH_TAC; ASM_REWRITE_TAC[] THEN R56_FINISH_TAC]) gl;;
-
-let C448_MADD_TAC execth =
-  C448_MADD_INTRO_TAC THEN
-  R56S_HINTS_TAC execth 0 c448_madd_scan_hints THEN
-  C448_SCAN_STEPS_TAC execth [2483] THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-  C448_MADD_FINISH_TAC;;
-
-(* ------------------------------------------------------------------------- *)
-(* The select subroutine: the scan only (entry bf - 1 of the window at       *)
-(* X1 = row, negated if nb, stored at st + 256).                             *)
-(* ------------------------------------------------------------------------- *)
-
-let c448_select_goal mc = vsubst [mc,`mc:byte list`]
- `!st row tt bf nb pc returnaddress.
-     nonoverlapping (word pc,3396) (st,512) /\
-     nonoverlapping (row,6144) (st,512) /\
-     1 <= val bf /\ val bf <= 32
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) mc /\
-               read PC s = word pc /\
-               read X0 s = st /\ read X1 s = row /\ read X2 s = bf /\
-               read X3 s = word_neg(word(bitval nb)) /\
-               read X30 s = returnaddress /\
-               read (memory :> bytes(row,6144)) s = tt)
-          (\s. read PC s = returnaddress /\
-               bignum_from_memory (word_add st (word 256),8) s =
-               c448_selx tt (val bf - 1) nb /\
-               bignum_from_memory (word_add st (word 320),8) s =
-               c448_sely tt (val bf - 1) /\
-               bignum_from_memory (word_add st (word 384),8) s =
-               c448_selk tt (val bf - 1) nb)
-          (MAYCHANGE [PC; X2; X3] ,,
-           MAYCHANGE [Q0; Q1; Q2; Q3; Q4; Q5; Q6; Q7; Q16; Q17; Q18; Q19;
-                      Q20; Q21; Q22; Q23; Q24; Q25] ,,
-           MAYCHANGE [events] ,,
-           MAYCHANGE [memory :> bytes(word_add st (word 256),192)])`;;
-
-let C448_SCAN_INTRO_TAC =
-  REWRITE_TAC[NONOVERLAPPING_CLAUSES] THEN REPEAT STRIP_TAC THEN
-  (fun g -> c448_bf_th := snd(find (fun (_,th) ->
-      can (term_match [] `1 <= val(b:int64)`) (concl th)) (fst g));
-            ALL_TAC g) THEN
-  ENSURES_INIT_TAC "s0";;
-
-let C448_SELECT_TAC execth =
-  C448_SCAN_INTRO_TAC THEN
-  C448_SCAN_STEPS_TAC execth (1--4) THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-  C448_SEL_FINISH_TAC;;
-
-(* ------------------------------------------------------------------------- *)
-(* The dbl subroutine: the doubling of the accumulator (X, Y, Z at           *)
-(* X0 = st, projective) to extended coordinates (X, Y, Z, T).                *)
-(* ------------------------------------------------------------------------- *)
-
-let c448_dbl_goal mc = vsubst [mc,`mc:byte list`]
- `!st stackpointer x y z pc returnaddress.
-     aligned 16 stackpointer /\
-     nonoverlapping (word pc,8852) (stackpointer,512) /\
-     nonoverlapping (word pc,8852) (st,512) /\
-     nonoverlapping (st,512) (stackpointer,512)
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) mc /\
-               read PC s = word pc /\
-               read X0 s = st /\ read SP s = stackpointer /\
-               read X30 s = returnaddress /\
-               bignum_from_memory (st,8) s = x /\
-               bignum_from_memory (word_add st (word 64),8) s = y /\
-               bignum_from_memory (word_add st (word 128),8) s = z /\
-               r56_bounded 72058693549555711 x /\
-               r56_bounded 72058693549555711 y /\
-               r56_bounded 72058693549555711 z)
-          (\s. read PC s = returnaddress /\
-               r56_bounded 72058693549555711 (bignum_from_memory (st,8) s) /\
-               r56_bounded 72058693549555711
-                 (bignum_from_memory (word_add st (word 64),8) s) /\
-               r56_bounded 72058693549555711
-                 (bignum_from_memory (word_add st (word 128),8) s) /\
-               r56_bounded 72058693549555711
-                 (bignum_from_memory (word_add st (word 192),8) s) /\
-               (&(r56_value(bignum_from_memory (st,8) s)):int ==
-                ((&(r56_value x) + &(r56_value y)) pow 2 -
-                 (&(r56_value x) pow 2 + &(r56_value y) pow 2)) *
-                (&2 * &(r56_value z) pow 2 -
-                 (&(r56_value x) pow 2 + &(r56_value y) pow 2)))
-               (mod &p_448) /\
-               (&(r56_value(bignum_from_memory
-                  (word_add st (word 64),8) s)):int ==
-                (&(r56_value x) pow 2 + &(r56_value y) pow 2) *
-                (&(r56_value y) pow 2 - &(r56_value x) pow 2))
-               (mod &p_448) /\
-               (&(r56_value(bignum_from_memory
-                  (word_add st (word 128),8) s)):int ==
-                (&(r56_value x) pow 2 + &(r56_value y) pow 2) *
-                (&2 * &(r56_value z) pow 2 -
-                 (&(r56_value x) pow 2 + &(r56_value y) pow 2)))
-               (mod &p_448) /\
-               (&(r56_value(bignum_from_memory
-                  (word_add st (word 192),8) s)):int ==
-                ((&(r56_value x) + &(r56_value y)) pow 2 -
-                 (&(r56_value x) pow 2 + &(r56_value y) pow 2)) *
-                (&(r56_value y) pow 2 - &(r56_value x) pow 2))
-               (mod &p_448))
-          (MAYCHANGE [PC; X1; X2; X3; X4; X5; X6; X7; X8; X9; X10; X11; X12;
-                      X13; X14; X15; X16; X17; X19; X20; X21; X22; X23; X24;
-                      X25; X26; X27; X28; X29] ,,
-           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
-           MAYCHANGE [memory :> bytes(stackpointer,512);
-                      memory :> bytes(st,256);
-                      memory :> bytes(word_add st (word 448),64)])`;;
-
-let C448_DBL_TAC execth =
-  REWRITE_TAC[NONOVERLAPPING_CLAUSES; SOME_FLAGS] THEN REPEAT STRIP_TAC THEN
-  ENSURES_INIT_TAC "s0" THEN
-  BIGNUM_LDIGITIZE_TAC "x_" `bignum_from_memory (st,8) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "y_"
-   `bignum_from_memory (word_add st (word 64),8) s0` THEN
-  BIGNUM_LDIGITIZE_TAC "z_"
-   `bignum_from_memory (word_add st (word 128),8) s0` THEN
-  MAP_EVERY (fun v ->
-             FIRST_X_ASSUM(SUBST_ALL_TAC o SYM o check (fun th ->
-                 is_eq(concl th) && rand(concl th) = v)))
-    [`x:num`; `y:num`; `z:num`] THEN
-  R56_EXPAND_BOUNDS_TAC THEN
-  (fun g -> r56_fe := [("X", c448_r56_atoms "x_"); ("Y", c448_r56_atoms "y_");
-                       ("Z", c448_r56_atoms "z_")];
-            r56_m := 0; lc_count := 0; lin_count := 0; lc_atoms := [];
-            n28_reset(); ALL_TAC g) THEN
-  R56N_HINTS_TAC execth 0 c448_dbl_hints THEN
-  N28_STEPS_TAC execth [2213] THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-  R56_FINISH_TAC;;
-
-(* The clamping of the x448 scalar (copied from the x86 proofs). *)
 
 let C448_CLAMP_ARITH = prove
  (`!q0 r0 r q6 r6.
@@ -2553,18 +1275,21 @@ let C448_XFINAL_MUL_TAC execth hints nlast : tactic =
   ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN R56_FINISH_TAC;;
 
 (* ------------------------------------------------------------------------- *)
-(* The main code of the comb (edwards448_scalarmulbase_alt and, with the     *)
-(* clamping recode and the u-coordinate end, curve448_x448base_alt), from    *)
-(* pc + 0x1c to the epilogue, with SP = stackpointer + 304 (the inverse      *)
-(* uses the 304 bytes below it). Frame, relative to stackpointer: SP area    *)
-(* 304..816 (scratch of the subroutines), x0 = 816: ACC X, Y, Z, T at 816,   *)
-(* 880, 944, 1008, SEL X, Y, K at 1072, 1136, 1200, T6 at 1264, the scalar   *)
-(* word w at 1328, res at 1400, the table pointer at 1408, the round counter *)
-(* at 1416 and the 7-word Z (X for x448), then its inverse, at 1424.         *)
+(* The main code (edwards448_scalarmulbase and, with the clamping recode and *)
+(* the u-coordinate end, curve448_x448base, and their _alt versions), from   *)
+(* the end of the prologue to the epilogue, with SP = stackpointer + 304     *)
+(* (the inverse uses the 304 bytes below it). The frame, relative to         *)
+(* stackpointer, has the scratch area of the point operations at 304, x0 =   *)
+(* stackpointer + 816: ACC X, Y, Z, T at 816, 880, 944, 1008, the selected   *)
+(* entry SEL X, Y, K at 1072, 1136, 1200 (in a comb that selects from a      *)
+(* window for each addition), the scalar word (or the recoded scalar) at     *)
+(* 1328, res at 1400, the table pointer (or the pointer to the next selected *)
+(* entry) at 1408, the round counter at 1416 and the 7-word Z (X for x448),  *)
+(* then its inverse, at 1424.                                                *)
 (*                                                                           *)
-(* The offsets in the code are those of edwards448_scalarmulbase_alt; for    *)
-(* curve448_x448base_alt the main code from the end of the recode on is 8    *)
-(* bytes later (c448_sh) and the subroutines are at other offsets.           *)
+(* Offsets in the code: k >= 0x14c is shifted by c448_sh (c448_o), and the   *)
+(* end (C448_EXIT_TAC, C448_XEXIT_TAC) has tozinv at 0xad0 and the final     *)
+(* code at 0xb90 before that shift.                                          *)
 (* ------------------------------------------------------------------------- *)
 
 type c448_config =
@@ -2620,34 +1345,6 @@ let c448_accfact a =
   list_mk_comb(`c448_accrep`,[a;
                               c448_tuple (map c448_rd [816;880;944;1008])]);;
 
-let c448_selfact jt m =
-  list_mk_comb(`c448_selrep`,
-   [c448_zpow (list_mk_comb(`edwards448_comb_comb`,
-                            [c448_wt jt; mk_small_numeral m; `14`]));
-    c448_tuple (map c448_rd [1072;1136;1200])]);;
-
-let c448_table_t cfg = rand(lhand(fst(dest_imp(snd(strip_forall
-                         (concl cfg.c448_winsel))))));;
-
-let c448_mid cfg loop jj acc sel =
-  mk_abs(`s:armstate`,
-    list_mk_conj(c448_common loop (c448_table_t cfg) @
-                 [mk_eq(c448_rd 1328,c448_wt jj)] @
-                 (match acc with Some a -> [c448_accfact a] | None -> []) @
-                 (match sel with Some(jt,m) -> [c448_selfact jt m]
-                               | None -> [])));;
-
-(* The loop invariant at the loop head and at the branch of iteration j,     *)
-(* which does round 14 - (j + 1).                                            *)
-
-let c448_pq cfg =
-  list_mk_abs([`j:num`; `s:armstate`],
-   mk_conj(list_mk_conj(c448_common true (c448_table_t cfg) @
-                        [mk_eq(c448_rd 1328,c448_wt `j + 1`);
-                         c448_accfact (c448_zpow (c448_accv `j:num` 0));
-                         c448_selfact `j + 1` 4]),
-           `read CF s <=> ~(j = 14)`));;
-
 (* ------------------------------------------------------------------------- *)
 (* Tactics.                                                                  *)
 (* ------------------------------------------------------------------------- *)
@@ -2696,89 +1393,8 @@ let C448_SHIFT_BOUND = prove
     UNDISCH_TAC `u < 2 EXP 450` THEN CONV_TAC NUM_REDUCE_CONV THEN
     ARITH_TAC]);;
 
-let c448_window_th cfg m =
-  GEN `s:armstate`
-   (REWRITE_RULE[WORD_ADD_0]
-     (CONV_RULE NUM_REDUCE_CONV
-       (SPECL [`s:armstate`; `word tables:int64`; c448_table_t cfg;
-               mk_small_numeral m] C448_WIN_READ)));;
-
-let C448_WINDOW_TAC cfg m =
-  FIRST_ASSUM(ASSUME_TAC o MATCH_MP (c448_window_th cfg m));;
-
-let C448_DIGIT_SIM_TAC cfg m off wt n =
-  let mc,th = cfg.c448_digits.(m) in
-  ARM_SUBROUTINE_SIM_TAC
-   (cfg.c448_cmc,cfg.c448_cexec,c448_o cfg off,mc,th)
-   [`read SP s`; wt; `word tables:int64`; c448_pco cfg off] n;;
-
 let c448_neg wt m =
   list_mk_comb(`edwards448_comb_neg`,[wt; mk_small_numeral m; `14`]);;
-
-let C448_SELECT_SIM_TAC cfg wt m n =
-  let off,_,_,_ = cfg.c448_subs and mc,th = cfg.c448_select in
-  ARM_SUBROUTINE_SIM_TAC
-   (cfg.c448_cmc,cfg.c448_cexec,off,mc,th)
-   [`word_add stackpointer (word 816):int64`; `read X1 s`;
-    `read (memory :> bytes(read X1 s,6144)) s`; `read X2 s`;
-    c448_neg wt m; c448_pcp off; `read X30 s`] n;;
-
-let C448_MADD_SIM_TAC cfg wt m n =
-  let _,off,_,_ = cfg.c448_subs and mc,th = cfg.c448_madd in
-  ARM_SUBROUTINE_SIM_TAC
-   (cfg.c448_cmc,cfg.c448_cexec,off,mc,th)
-   ([`word_add stackpointer (word 816):int64`; `read SP s`; `read X1 s`;
-     `read (memory :> bytes(read X1 s,6144)) s`; `read X2 s`;
-     c448_neg wt m] @
-    map c448_rd [816;880;944;1008;1072;1136;1200] @
-    [c448_pcp off; `read X30 s`]) n;;
-
-let C448_DBL_SIM_TAC cfg n =
-  let _,_,off,_ = cfg.c448_subs and mc,th = cfg.c448_dbl in
-  ARM_SUBROUTINE_SIM_TAC
-   (cfg.c448_cmc,cfg.c448_cexec,off,mc,th)
-   ([`word_add stackpointer (word 816):int64`; `read SP s`] @
-    map c448_rd [816;880;944] @
-    [c448_pcp off; `read X30 s`]) n;;
-
-(* After a selection into SEL (state sv) of block m of the scalar word wt:   *)
-(* abbreviate the SEL reads as xu, yu, ku and add their representation       *)
-(* (then drop the selection facts, which would rewrite xu, yu, ku back).     *)
-
-let C448_SEL_REP_TAC cfg sv wt m =
-  let mt = mk_small_numeral m in
-  RULE_ASSUM_TAC(REWRITE_RULE[ADD_SUB]) THEN
-  C448_ABBREV_READS_TAC sv (c448_sel_names "u") THEN
-  SUBGOAL_THEN
-   (list_mk_comb(`c448_selrep`,
-     [c448_zpow(list_mk_comb(`edwards448_comb_comb`,[wt; mt; `14`]));
-      `(xu,yu,ku):num#num#num`]))
-  ASSUME_TAC THENL
-   [ASM_REWRITE_TAC[] THEN
-    MP_TAC(SPECL [sv; `word tables:int64`; mt; wt] cfg.c448_winsel) THEN
-    ASM_REWRITE_TAC[ARITH];
-    ALL_TAC] THEN
-  REPEAT(FIRST_X_ASSUM(K ALL_TAC o check (fun th ->
-    is_eq(concl th) &&
-    mem (lhs(concl th)) [`xu:num`; `yu:num`; `ku:num`])));;
-
-(* A selection segment: the digit code at off, the call, the selection. *)
-
-let C448_SEL_SEG_TAC cfg off jsel msel =
-  let wt = c448_wt jsel in
-  ENSURES_INIT_TAC "s0" THEN
-  C448_ABBREV_READS_TAC `s0:armstate` (c448_acc_names "a") THEN
-  C448_DIGIT_SIM_TAC cfg msel off wt 1 THEN
-  C448_IDX_TAC wt msel THEN
-  ARM_STEPS_TAC cfg.c448_cexec [2] THEN
-  C448_WINDOW_TAC cfg msel THEN
-  C448_SELECT_SIM_TAC cfg wt msel 3 THEN
-  C448_SEL_REP_TAC cfg `s3:armstate` wt msel THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[];;
-
-(* A mixed addition segment: the digit code at off (block msel of the word   *)
-(* 2^jsel * u), the call, the addition of SEL (the lemma instance addth)     *)
-(* with the scan of the next entry.                                          *)
 
 let C448_ANTS_TAC =
   ANTS_TAC THENL
@@ -2787,102 +1403,8 @@ let C448_ANTS_TAC =
      (CONV_TAC NUM_REDUCE_CONV THEN ASM_ARITH_TAC));
     DISCH_TAC];;
 
-let C448_MADD_SEG_TAC cfg off jsel msel addth =
-  let wt = c448_wt jsel in
-  ENSURES_INIT_TAC "s0" THEN
-  C448_ABBREV_READS_TAC `s0:armstate`
-   (c448_acc_names "a" @ c448_sel_names "t") THEN
-  C448_REP_BOUNDS_TAC THEN
-  C448_DIGIT_SIM_TAC cfg msel off wt 1 THEN
-  C448_IDX_TAC wt msel THEN
-  ARM_STEPS_TAC cfg.c448_cexec [2] THEN
-  C448_WINDOW_TAC cfg msel THEN
-  C448_MADD_SIM_TAC cfg wt msel 3 THEN
-  C448_SEL_REP_TAC cfg `s3:armstate` wt msel THEN
-  C448_ABBREV_READS_TAC `s3:armstate` (c448_acc_names "b") THEN
-  SUBGOAL_THEN `c448_maddpost (xa,ya,za,wa) (xt,yt,kt) (xb,yb,zb,wb)`
-  ASSUME_TAC THENL
-   [REWRITE_TAC[c448_maddpost] THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
-  MP_TAC addth THEN C448_ANTS_TAC THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[];;
-
 let c448_vars4 p = map (fun v -> mk_var(v^p,`:num`)) ["x";"y";"z";"w"];;
 let c448_vars3 p = map (fun v -> mk_var(v^p,`:num`)) ["x";"y";"k"];;
-
-let c448_addth jj m =
-  CONV_RULE(DEPTH_CONV NUM_ADD_CONV)
-   (SPECL ([`u:num`; jj; mk_small_numeral m] @ c448_vars4 "a" @
-           c448_vars3 "t" @ c448_vars4 "b") C448_ADD_STEP_W);;
-
-let c448_topth =
-  SPECL ([`u:num`; `j:num`] @ c448_vars4 "a" @ c448_vars3 "t" @
-         c448_vars4 "b") C448_ADD_TOP_W;;
-
-(* The first accumulator from the first selection (Z = 1). *)
-
-let C448_INITACC_SEG_TAC cfg =
-  let mc,th = cfg.c448_initacc in
-  ENSURES_INIT_TAC "s0" THEN
-  C448_ABBREV_READS_TAC `s0:armstate` (c448_sel_names "t") THEN
-  C448_REP_BOUNDS_TAC THEN
-  ARM_SUBROUTINE_SIM_TAC
-   (cfg.c448_cmc,cfg.c448_cexec,c448_o cfg 0x1b0,mc,th)
-   [`word_add stackpointer (word 816):int64`; `read SP s`; `xt:num`; `yt:num`;
-    c448_pco cfg 0x1b0] 1 THEN
-  C448_ABBREV_READS_TAC `s1:armstate` ["xb",816; "yb",880; "wb",1008] THEN
-  SUBGOAL_THEN `c448_firstpost (xt,yt) (xb,yb,1,wb)` ASSUME_TAC THENL
-   [REWRITE_TAC[c448_firstpost] THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
-  MP_TAC(SPECL ([`u:num`] @ c448_vars3 "t" @
-                [`xb:num`; `yb:num`; `1`; `wb:num`])
-                C448_FIRST_STEP_W) THEN
-  C448_ANTS_TAC THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[];;
-
-(* The doubling at the head of the loop body. *)
-
-let C448_DBL_SEG_TAC cfg =
-  ENSURES_INIT_TAC "s0" THEN
-  C448_ABBREV_READS_TAC `s0:armstate`
-   (c448_acc_names "a" @ c448_sel_names "t") THEN
-  C448_REP_BOUNDS_TAC THEN
-  ARM_STEPS_TAC cfg.c448_cexec [1] THEN
-  C448_DBL_SIM_TAC cfg 2 THEN
-  C448_ABBREV_READS_TAC `s2:armstate` (c448_acc_names "b") THEN
-  SUBGOAL_THEN `c448_dblpost (xa,ya,za) (xb,yb,zb,wb)` ASSUME_TAC THENL
-   [REWRITE_TAC[c448_dblpost] THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
-  MP_TAC(SPECL ([c448_accv `j:num` 0] @ c448_vars4 "a" @ c448_vars4 "b")
-                C448_DOUBLE_STEP_W) THEN
-  C448_ANTS_TAC THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[];;
-
-(* The doubling of the scalar word. *)
-
-let C448_SHIFT_SEG_TAC cfg off jj =
-  let mc,th = cfg.c448_shiftw in
-  ENSURES_INIT_TAC "s0" THEN
-  C448_ABBREV_READS_TAC `s0:armstate`
-   (c448_acc_names "a" @ c448_sel_names "t") THEN
-  MP_TAC(SPECL [jj; `u:num`] C448_SHIFT_BOUND) THEN
-  ANTS_TAC THENL [ASM_REWRITE_TAC[] THEN ASM_ARITH_TAC; DISCH_TAC] THEN
-  ARM_SUBROUTINE_SIM_TAC
-   (cfg.c448_cmc,cfg.c448_cexec,c448_o cfg off,mc,th)
-   [`read SP s`; c448_wt jj; c448_pco cfg off] 1 THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-  REWRITE_TAC[EXP_ADD; EXP_1] THEN CONV_TAC NUM_RING;;
-
-(* The scalar preparation and the table pointer. *)
-
-let C448_INIT_TAC cfg =
-  let mc,th = cfg.c448_recode in
-  REWRITE_TAC[BIGNUM_FROM_MEMORY_BYTES] THEN ENSURES_INIT_TAC "s0" THEN
-  ARM_STEPS_TAC cfg.c448_cexec [1] THEN
-  ARM_SUBROUTINE_SIM_TAC
-   (cfg.c448_cmc,cfg.c448_cexec,0x20,mc,th)
-   [`read SP s`; `scalar:int64`; `n:num`; c448_pcp 0x20] 2 THEN
-  ARM_STEPS_TAC cfg.c448_cexec (3--4) THEN
-  FIRST_ASSUM(SUBST_ALL_TAC o MATCH_MP ADRP_ADD_FOLD) THEN
-  ARM_STEPS_TAC cfg.c448_cexec (5--6) THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[EXP; MULT_CLAUSES];;
 
 (* The loop counter at the end of the body. *)
 
@@ -2898,88 +1420,6 @@ let C448_COUNTER_LEMMA = prove
      [CONJ_TAC THEN MATCH_MP_TAC MOD_LT THEN ASM_ARITH_TAC;
       COND_CASES_TAC THEN ASM_ARITH_TAC];
     REWRITE_TAC[WORD_ADD] THEN CONV_TAC WORD_RULE]);;
-
-let C448_COUNTER_TAC cfg =
-  ENSURES_INIT_TAC "s0" THEN
-  C448_ABBREV_READS_TAC `s0:armstate`
-   (c448_acc_names "a" @ c448_sel_names "t") THEN
-  MP_TAC(SPEC `j:num` C448_COUNTER_LEMMA) THEN
-  ASM_REWRITE_TAC[] THEN STRIP_TAC THEN
-  ARM_STEPS_TAC cfg.c448_cexec (1--3) THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[VAL_WORD_1] THEN
-  ASM_ARITH_TAC;;
-
-let C448_LOOPINIT_TAC cfg =
-  ENSURES_INIT_TAC "s0" THEN
-  C448_ABBREV_READS_TAC `s0:armstate`
-   (c448_acc_names "a" @ c448_sel_names "t") THEN
-  ARM_STEPS_TAC cfg.c448_cexec (1--2) THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[WORD_SUB_0];;
-
-(* Round 14 (before the loop). *)
-
-let C448_ROUND14_TAC cfg =
-  let z = `0` and z1 = `0 + 1` in
-  let zp jj m = c448_zpow (c448_accv jj m) in
-  ENSURES_SEQUENCE_TAC (c448_pco cfg 0x1b0)
-   (c448_mid cfg false z None (Some(z,4))) THEN
-  CONJ_TAC THENL [C448_SEL_SEG_TAC cfg 0x15c z 4; ALL_TAC] THEN
-  ENSURES_SEQUENCE_TAC (c448_pco cfg 0x6e4)
-   (c448_mid cfg false z (Some(zp z 4)) None) THEN
-  CONJ_TAC THENL [C448_INITACC_SEG_TAC cfg; ALL_TAC] THEN
-  ENSURES_SEQUENCE_TAC (c448_pco cfg 0x738)
-   (c448_mid cfg false z (Some(zp z 4)) (Some(z,3))) THEN
-  CONJ_TAC THENL [C448_SEL_SEG_TAC cfg 0x6e4 z 3; ALL_TAC] THEN
-  MAP_EVERY (fun (m,off) ->
-    ENSURES_SEQUENCE_TAC (c448_pco cfg (off + 84))
-     (c448_mid cfg false z (Some(zp z m)) (Some(z,m - 1))) THEN
-    CONJ_TAC THENL
-     [C448_MADD_SEG_TAC cfg off z (m - 1) (c448_addth z m); ALL_TAC])
-   [3,0x738; 2,0x78c; 1,0x7e0] THEN
-  ENSURES_SEQUENCE_TAC (c448_pco cfg 0x878)
-   (c448_mid cfg false z1 (Some(zp z 1)) (Some(z,0))) THEN
-  CONJ_TAC THENL [C448_SHIFT_SEG_TAC cfg 0x834 z; ALL_TAC] THEN
-  ENSURES_SEQUENCE_TAC (c448_pco cfg 0x8cc)
-   (c448_mid cfg false z1 (Some(zp z 0)) (Some(z1,4))) THEN
-  CONJ_TAC THENL
-   [C448_MADD_SEG_TAC cfg 0x878 z1 4 (c448_addth z 0); ALL_TAC] THEN
-  C448_LOOPINIT_TAC cfg;;
-
-(* The loop body: iteration j does round 14 - (j + 1). *)
-
-let C448_BODY_TAC cfg =
-  let jj = `j + 1` and jj1 = `(j + 1) + 1` in
-  let zp jj m = c448_zpow (c448_accv jj m) in
-  let a = zp `j:num` 0 in
-  X_GEN_TAC `j:num` THEN STRIP_TAC THEN
-  ENSURES_SEQUENCE_TAC (c448_pco cfg 0x8d8)
-   (c448_mid cfg true jj
-     (Some(list_mk_comb(`group_mul edwards448_group`,[a;a])))
-       (Some(jj,4))) THEN
-  CONJ_TAC THENL [C448_DBL_SEG_TAC cfg; ALL_TAC] THEN
-  ENSURES_SEQUENCE_TAC (c448_pco cfg 0x92c)
-   (c448_mid cfg true jj (Some(zp jj 4)) (Some(jj,3))) THEN
-  CONJ_TAC THENL [C448_MADD_SEG_TAC cfg 0x8d8 jj 3 c448_topth; ALL_TAC] THEN
-  MAP_EVERY (fun (m,off) ->
-    ENSURES_SEQUENCE_TAC (c448_pco cfg (off + 84))
-     (c448_mid cfg true jj (Some(zp jj m)) (Some(jj,m - 1))) THEN
-    CONJ_TAC THENL
-     [C448_MADD_SEG_TAC cfg off jj (m - 1) (c448_addth jj m); ALL_TAC])
-   [3,0x92c; 2,0x980; 1,0x9d4] THEN
-  ENSURES_SEQUENCE_TAC (c448_pco cfg 0xa6c)
-   (c448_mid cfg true jj1 (Some(zp jj 1)) (Some(jj,0))) THEN
-  CONJ_TAC THENL [C448_SHIFT_SEG_TAC cfg 0xa28 jj; ALL_TAC] THEN
-  ENSURES_SEQUENCE_TAC (c448_pco cfg 0xac0)
-   (c448_mid cfg true jj1 (Some(zp jj 0)) (Some(jj1,4))) THEN
-  CONJ_TAC THENL
-   [C448_MADD_SEG_TAC cfg 0xa6c jj1 4 (c448_addth jj 0); ALL_TAC] THEN
-  C448_COUNTER_TAC cfg;;
-
-let C448_BACKEDGE_TAC cfg =
-  X_GEN_TAC `j:num` THEN STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
-  ENSURES_INIT_TAC "s0" THEN
-  ARM_STEPS_TAC cfg.c448_cexec [1] THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[];;
 
 (* The common start of the exit: the inversion of the 7-word reduction zw   *)
 (* of Z (X for x448) into zi at sp + 1424, then x0 := sp + 816.             *)
@@ -3070,7 +1510,8 @@ let C448_XEXIT_TAC cfg =
   ASM_REWRITE_TAC[];;
 
 (* ------------------------------------------------------------------------- *)
-(* The main theorem.                                                         *)
+(* The start of the proof of the main code: the scalar (clamped for x448),   *)
+(* the recoded scalar u and its bound.                                       *)
 (* ------------------------------------------------------------------------- *)
 
 let C448_CLAMP_BOUND = prove
@@ -3099,114 +1540,11 @@ let C448_OPEN_TAC cfg =
     ASM_REWRITE_TAC[];
     ALL_TAC];;
 
-let C448_PRE_TAC cfg =
-  ENSURES_SEQUENCE_TAC (c448_pco cfg 0x15c)
-   (c448_mid cfg false `0` None None) THEN
-  CONJ_TAC THENL [C448_INIT_TAC cfg; C448_ROUND14_TAC cfg];;
-
-let C448_DRIVER_TAC cfg bldth =
-  C448_OPEN_TAC cfg THEN
-  REWRITE_TAC[bldth] THEN
-  ENSURES_WHILE_PUP_TAC `14` (c448_pco cfg 0x8d4) (c448_pco cfg 0xacc)
-   (c448_pq cfg) THEN
-  REPEAT CONJ_TAC THENL
-   [ARITH_TAC; C448_PRE_TAC cfg; C448_BODY_TAC cfg; C448_BACKEDGE_TAC cfg;
-    if cfg.c448_xv then C448_XEXIT_TAC cfg else C448_EXIT_TAC cfg];;
-
 (* ------------------------------------------------------------------------- *)
-(* Constant-time and memory safety: the statements for the local             *)
-(* subroutines select, madd_scan and dbl (proved by                          *)
-(* PROVE_SAFETY_SPEC_TAC), and the main safety proof, with the callee        *)
-(* safety theorems assumed by ASSUME_CALLEE_SAFETY_TAILED_TAC and the        *)
-(* events of the 14 rounds of the main loop.                                 *)
-(* ------------------------------------------------------------------------- *)
-
-let c448_select_safe_goal mc = vsubst [mc,`mc:byte list`]
- `exists f_events.
-   forall e st row pc returnaddress.
-     nonoverlapping (word pc,3396) (st,512) /\
-     nonoverlapping (row,6144) (st,512)
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) mc /\
-               read PC s = word pc /\
-               read X0 s = st /\ read X1 s = row /\
-               read X30 s = returnaddress /\
-               read events s = e)
-          (\s. read PC s = returnaddress /\
-               (exists e2.
-                  read events s = APPEND e2 e /\
-                  e2 = f_events st row pc returnaddress /\
-                  memaccess_inbounds e2 [st,512; row,6144] [st,512]))
-          (MAYCHANGE [PC; X2; X3] ,,
-           MAYCHANGE [Q0; Q1; Q2; Q3; Q4; Q5; Q6; Q7; Q16; Q17; Q18; Q19;
-                      Q20; Q21; Q22; Q23; Q24; Q25] ,,
-           MAYCHANGE [events] ,,
-           MAYCHANGE [memory :> bytes(word_add st (word 256),192)])`;;
-
-let c448_madd_safe_goal mc = vsubst [mc,`mc:byte list`]
- `exists f_events.
-   forall e st stackpointer row pc returnaddress.
-     aligned 16 stackpointer /\
-     nonoverlapping (word pc,13312) (stackpointer,512) /\
-     nonoverlapping (word pc,13312) (st,512) /\
-     nonoverlapping (st,512) (stackpointer,512) /\
-     nonoverlapping (row,6144) (st,512) /\
-     nonoverlapping (row,6144) (stackpointer,512)
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) mc /\
-               read PC s = word pc /\
-               read X0 s = st /\ read SP s = stackpointer /\
-               read X1 s = row /\
-               read X30 s = returnaddress /\
-               read events s = e)
-          (\s. read PC s = returnaddress /\
-               (exists e2.
-                  read events s = APPEND e2 e /\
-                  e2 = f_events st stackpointer row pc returnaddress /\
-                  memaccess_inbounds e2
-                    [st,512; stackpointer,512; row,6144]
-                    [st,512; stackpointer,512]))
-          (MAYCHANGE [PC; X1; X2; X3; X4; X5; X6; X7; X8; X9; X10; X11; X12;
-                      X13; X14; X15; X16; X17; X19; X20; X21; X22; X23; X24;
-                      X25; X26; X27; X28; X29] ,,
-           MAYCHANGE [Q0; Q1; Q2; Q3; Q4; Q5; Q6; Q7; Q16; Q17; Q18; Q19;
-                      Q20; Q21; Q22; Q23; Q24; Q25] ,,
-           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
-           MAYCHANGE [memory :> bytes(stackpointer,512);
-                      memory :> bytes(st,512)])`;;
-
-let c448_dbl_safe_goal mc = vsubst [mc,`mc:byte list`]
- `exists f_events.
-   forall e st stackpointer pc returnaddress.
-     aligned 16 stackpointer /\
-     nonoverlapping (word pc,8852) (stackpointer,512) /\
-     nonoverlapping (word pc,8852) (st,512) /\
-     nonoverlapping (st,512) (stackpointer,512)
-     ==> ensures arm
-          (\s. aligned_bytes_loaded s (word pc) mc /\
-               read PC s = word pc /\
-               read X0 s = st /\ read SP s = stackpointer /\
-               read X30 s = returnaddress /\
-               read events s = e)
-          (\s. read PC s = returnaddress /\
-               (exists e2.
-                  read events s = APPEND e2 e /\
-                  e2 = f_events st stackpointer pc returnaddress /\
-                  memaccess_inbounds e2
-                    [st,512; stackpointer,512]
-                    [st,512; stackpointer,512]))
-          (MAYCHANGE [PC; X1; X2; X3; X4; X5; X6; X7; X8; X9; X10; X11; X12;
-                      X13; X14; X15; X16; X17; X19; X20; X21; X22; X23; X24;
-                      X25; X26; X27; X28; X29] ,,
-           MAYCHANGE SOME_FLAGS ,, MAYCHANGE [events] ,,
-           MAYCHANGE [memory :> bytes(stackpointer,512);
-                      memory :> bytes(st,256);
-                      memory :> bytes(word_add st (word 448),64)])`;;
-
-(* ------------------------------------------------------------------------- *)
-(* The main safety proof: rl and fl are the numbers of instructions of       *)
-(* the recoding and of the final conversion, safeths the safety              *)
-(* theorems of select, madd_scan and dbl.                                    *)
+(* Safety: the invariant of the main loop, the calls of the local            *)
+(* subroutines select, madd_scan and dbl and of the inverse (their safety    *)
+(* theorems assumed as H_SELECT, H_MADD, H_DBL and H_INV), and one iteration *)
+(* of the main loop (a doubling and five mixed additions).                   *)
 (* ------------------------------------------------------------------------- *)
 
 let c448_safe_inv =
@@ -3254,55 +1592,6 @@ let C448_INV_SAFETY_TAC cfg =
    [`read X0 s`; `read X1 s`; c448_pcp off; `read SP s`; `read X30 s`]
    "H_INV";;
 
-let C448_SAFE_SETUP_TAC cfg (selsafe,maddsafe,dblsafe) bldth =
-  ASSUME_CALLEE_SAFETY_TAILED_TAC selsafe "H_SELECT" THEN
-  ASSUME_CALLEE_SAFETY_TAILED_TAC maddsafe "H_MADD" THEN
-  ASSUME_CALLEE_SAFETY_TAILED_TAC dblsafe "H_DBL" THEN
-  ASSUME_CALLEE_SAFETY_TAILED_TAC BIGNUM_INV_P448_SUBROUTINE_SAFE "H_INV" THEN
-  CONCRETIZE_F_EVENTS_TAC
-    `\(scalar:int64) (res:int64) (tables:num) (pc:num) (stackpointer:int64).
-      APPEND
-        (f_ev_post scalar res tables pc stackpointer)
-        (APPEND
-          (ENUMERATEL 14 (f_ev_body scalar res tables pc stackpointer))
-            (f_ev_pre scalar res tables pc stackpointer))
-      :(uarch_event) list` THEN
-  REPEAT META_EXISTS_TAC THEN STRIP_TAC THEN
-  REWRITE_TAC[GSYM SEQ_ASSOC; MAYCHANGE_REGS_AND_FLAGS_PERMITTED_BY_ABI;
-              ALL; SOME_FLAGS] THEN
-  REPEAT GEN_TAC THEN
-  REWRITE_TAC[ALLPAIRS; ALL; NONOVERLAPPING_CLAUSES] THEN STRIP_TAC THEN
-  REWRITE_TAC[C_ARGUMENTS; bldth] THEN
-  ENSURES_EVENTS_WHILE_UP2_TAC `14` (c448_pco cfg 0x8d4) (c448_pco cfg 0xad0)
-    c448_safe_inv THEN
-  REPEAT CONJ_TAC;;
-
-(* The code before the loop: rl = number of instructions of the recode. *)
-
-let C448_SAFE_PRE_TAC cfg rl =
-  let ex = cfg.c448_cexec in
-  let k = rl - 75 in
-  ENSURES_INIT_TAC "s0" THEN
-  ARM_STEPS_TAC ex (1--(76+k)) THEN
-  ARM_STEPS_TAC ex ((77+k)--(78+k)) THEN
-  FIRST_ASSUM(SUBST_ALL_TAC o MATCH_MP ADRP_ADD_FOLD) THEN
-  ARM_STEPS_TAC ex ((79+k)--(101+k)) THEN
-  C448_SELECT_SAFETY_TAC cfg (102+k) THEN
-  ARM_STEPS_TAC ex ((103+k)--(456+k)) THEN
-  C448_SELECT_SAFETY_TAC cfg (457+k) THEN
-  ARM_STEPS_TAC ex ((458+k)--(478+k)) THEN
-  C448_MADD_SAFETY_TAC cfg (479+k) THEN
-  ARM_STEPS_TAC ex ((480+k)--(500+k)) THEN
-  C448_MADD_SAFETY_TAC cfg (501+k) THEN
-  ARM_STEPS_TAC ex ((502+k)--(522+k)) THEN
-  C448_MADD_SAFETY_TAC cfg (523+k) THEN
-  ARM_STEPS_TAC ex ((524+k)--(561+k)) THEN
-  C448_MADD_SAFETY_TAC cfg (562+k) THEN
-  ARM_STEPS_TAC ex ((563+k)--(564+k)) THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-  REWRITE_TAC[WORD_SUB_0] THEN
-  DISCHARGE_SAFETY_PROPERTY_TAC;;
-
 (* One iteration of the main loop. *)
 
 let C448_SAFE_BODY_TAC cfg =
@@ -3324,17 +1613,3 @@ let C448_SAFE_BODY_TAC cfg =
     ALL_TAC] THEN
   DISCHARGE_SAFETY_PROPERTY_TAC;;
 
-(* After the loop: fl = number of instructions of the final conversion. *)
-
-let C448_SAFE_POST_TAC cfg fl =
-  let ex = cfg.c448_cexec in
-  ENSURES_INIT_TAC "s0" THEN STRIP_EXISTS_ASSUM_TAC THEN
-  ARM_STEPS_TAC ex (1--47) THEN C448_INV_SAFETY_TAC cfg 48 THEN
-  ARM_STEPS_TAC ex (49--(49+fl)) THEN
-  ENSURES_FINAL_STATE_TAC THEN ASM_REWRITE_TAC[] THEN
-  DISCHARGE_SAFETY_PROPERTY_TAC;;
-
-let C448_SAFE_TAC cfg safeths bldth rl fl =
-  C448_SAFE_SETUP_TAC cfg safeths bldth THENL
-   [ARITH_TAC; C448_SAFE_PRE_TAC cfg rl; C448_SAFE_BODY_TAC cfg;
-    C448_SAFE_POST_TAC cfg fl];;
