@@ -34,27 +34,10 @@
         .text
         .balign 4
 
-// This uses batches of 59 half-delta divsteps (15 batches for the 885
-// divsteps needed for 384-bit inputs), with the arithmetic on f, g, u and v
-// done in NEON in radix 2^30, overlapped with the next batch. The
-// vector registers hold FG_r = (f_2r,g_2r,f_2r+1,g_2r+1) for r < 7 in
-// v0-v6 and UV_r likewise in v7,v16-v21; each
-// limb is in [0,2^30) except the top one, which is signed.
-
-// Used for the return pointer, loop counter and d = 2 * delta (dreg)
-
 #define res x20
 #define i x21
-#define dreg x22
 
-// Stack layout: words 0 and 1 of f and g at sp and sp+16, then a buffer
-// for limbs at sp+32 (NSPACE is more than this needs)
-
-#define NSPACE 256
-
-// A single half-delta divstep, with d = 2 * delta in x1 as (d-1)/2,
-// f and g packed with matrix entries in x4 and x5 as in the divstep59
-// of the other inverses
+#define NSPACE 112
 
 #define divstep() \
         tst x5, #0x1 __LF \
@@ -71,11 +54,8 @@ S2N_BN_SYMBOL(bignum_montinv_p384):
 S2N_BN_SYMBOL(bignum_montinv_p384_alt):
         CFI_START
 
-// Save registers and make room for temporaries
-
         CFI_PUSH2(x19,x20)
         CFI_PUSH2(x21,x22)
-        CFI_PUSH2(x23,x24)
         CFI_DEC_SP(NSPACE)
 
 // Save the return pointer
@@ -104,69 +84,62 @@ S2N_BN_SYMBOL(bignum_montinv_p384_alt):
         csel    x6, x15, x6, cs
         csel    x7, x16, x7, cs
 
-// Words 0 and 1 of f = p and g for the digit computations
-        mov     x0, #0xffffffff
-        stp     x0, x2, [sp, #0]
-        mov     x0, #0xffffffff00000000
-        stp     x0, x3, [sp, #16]
-
 // The radix-2^30 limbs of f and g, paired as (f_i | g_i << 32)
         mov     x13, #0x3fffffff
         ubfx    x0, x2, #0, #30
         orr     x0, x13, x0, lsl #32
-        str     x0, [sp, #32]
+        str     x0, [sp, #0]
         mov     x12, #0x3
         ubfx    x0, x2, #30, #30
         orr     x0, x12, x0, lsl #32
-        str     x0, [sp, #40]
+        str     x0, [sp, #8]
         extr    x0, x3, x2, #60
         and     x0, x0, #0x3fffffff
         lsl     x0, x0, #32
-        str     x0, [sp, #48]
+        str     x0, [sp, #16]
         mov     x12, #0x3fffffc0
         ubfx    x0, x3, #26, #30
         orr     x0, x12, x0, lsl #32
-        str     x0, [sp, #56]
+        str     x0, [sp, #24]
         movz    x12, #0xfeff, lsl #0
         movk    x12, #0x3fff, lsl #16
         extr    x0, x4, x3, #56
         and     x0, x0, #0x3fffffff
         orr     x0, x12, x0, lsl #32
-        str     x0, [sp, #64]
+        str     x0, [sp, #32]
         ubfx    x0, x4, #22, #30
         orr     x0, x13, x0, lsl #32
-        str     x0, [sp, #72]
+        str     x0, [sp, #40]
         extr    x0, x5, x4, #52
         and     x0, x0, #0x3fffffff
         orr     x0, x13, x0, lsl #32
-        str     x0, [sp, #80]
+        str     x0, [sp, #48]
         ubfx    x0, x5, #18, #30
         orr     x0, x13, x0, lsl #32
-        str     x0, [sp, #88]
+        str     x0, [sp, #56]
         extr    x0, x6, x5, #48
         and     x0, x0, #0x3fffffff
         orr     x0, x13, x0, lsl #32
-        str     x0, [sp, #96]
+        str     x0, [sp, #64]
         ubfx    x0, x6, #14, #30
         orr     x0, x13, x0, lsl #32
-        str     x0, [sp, #104]
+        str     x0, [sp, #72]
         extr    x0, x7, x6, #44
         and     x0, x0, #0x3fffffff
         orr     x0, x13, x0, lsl #32
-        str     x0, [sp, #112]
+        str     x0, [sp, #80]
         ubfx    x0, x7, #10, #30
         orr     x0, x13, x0, lsl #32
-        str     x0, [sp, #120]
+        str     x0, [sp, #88]
         mov     x12, #0xffffff
         ubfx    x0, x7, #40, #24
         orr     x0, x12, x0, lsl #32
-        str     x0, [sp, #128]
-        str     xzr, [sp, #136]
-        add     x0, sp, #32
-        ldp     q0, q1, [x0, #0]
-        ldp     q2, q3, [x0, #32]
-        ldp     q4, q5, [x0, #64]
-        ldr     q6, [x0, #96]
+        str     x0, [sp, #96]
+        str     xzr, [sp, #104]
+        ldp     q0, q1, [sp, #0]
+        ldp     q2, q3, [sp, #32]
+        ldp     q4, q5, [sp, #64]
+        ldr     q6, [sp, #96]
 
 // The limbs of u = 0 and v = 2^768 mod p
         mov     x0, #0x100000000
@@ -190,23 +163,23 @@ S2N_BN_SYMBOL(bignum_montinv_p384_alt):
         movi    v20.2d, #0
         movi    v21.2d, #0
 
-// Constants for the Montgomery multipliers: k0, k1 = (c^-1 mod 2^60)
-// in radix 2^30 and the large coefficient of c
-        movz    x0, #0x1, lsl #0
-        movk    x0, #0x4, lsl #32
-        fmov    d31, x0
+// The first batch: f = p, g = x, c = 0 (d = 1), the constants for
+// the hand-over and side work: 2^30, 1/f0 mod 2^32 and g0
+        and     x3, x2, #0x3fffffff
+        lsr     x8, x2, #30
+        mov     x19, #0x40000000
+        movz    x2, #0xffff, lsl #0
+        movk    x2, #0xbfff, lsl #16
+        mov     x1, xzr
+        mov     x4, #0x1fffffff
+        orr     x5, x3, #0x4000000000000000
 
-// The first batch of divsteps, with d = 1, f = p and g
-        mov     x1, #1
-        mov     x3, x2
-        mov     x2, #0xffffffff
-        asr     x1, x1, #1
-        mov     x17, #0x80000
-        add     x17, x17, x17, lsl #21
-        ubfx    x4, x2, #1, #19
-        orr     x4, x4, #0xffffff0000000000
-        and     x5, x3, #0xfffff
-        orr     x5, x5, #0xc000000000000000
+// Batch 1 (15 steps)
+        movz    x9, #0xfffd, lsl #0
+        movk    x9, #0x3fff, lsl #16
+        mul     w9, w3, w9
+        divstep()
+        sub     w22, w8, w9
         divstep()
         divstep()
         divstep()
@@ -221,762 +194,398 @@ S2N_BN_SYMBOL(bignum_montinv_p384_alt):
         divstep()
         divstep()
         divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        add     x8, x4, #0x80, lsl #12
-        sbfx    x8, x8, #20, #21
-        add     x9, x4, x17
-        asr     x9, x9, #41
-        add     x10, x5, #0x100, lsl #12
-        sbfx    x10, x10, #21, #21
-        add     x11, x5, x17, lsl #1
-        asr     x11, x11, #42
-        mul     x6, x8, x2
-        mul     x7, x9, x3
-        mul     x2, x10, x2
-        mul     x3, x11, x3
-        add     x4, x6, x7
-        add     x5, x2, x3
-        asr     x2, x4, #20
-        asr     x3, x5, #20
-        ubfx    x4, x2, #1, #19
-        orr     x4, x4, #0xffffff0000000000
-        and     x5, x3, #0xfffff
-        orr     x5, x5, #0xc000000000000000
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        add     x12, x4, #0x80, lsl #12
-        sbfx    x12, x12, #20, #21
-        add     x13, x4, x17
-        asr     x13, x13, #41
-        add     x14, x5, #0x100, lsl #12
-        sbfx    x14, x14, #21, #21
-        add     x15, x5, x17, lsl #1
-        asr     x15, x15, #42
-        mul     x6, x12, x2
-        mul     x7, x13, x3
-        mul     x2, x14, x2
-        mul     x3, x15, x3
-        add     x4, x6, x7
-        add     x5, x2, x3
-        asr     x2, x4, #20
-        asr     x3, x5, #20
-        ubfx    x4, x2, #1, #19
-        orr     x4, x4, #0xffffff0000000000
-        and     x5, x3, #0xfffff
-        orr     x5, x5, #0xc000000000000000
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        mul     x2, x12, x8
-        mul     x3, x12, x9
-        mul     x6, x14, x8
-        mul     x7, x14, x9
-        madd    x8, x13, x10, x2
-        madd    x9, x13, x11, x3
-        madd    x16, x15, x10, x6
-        madd    x17, x15, x11, x7
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        divstep()
-        add     x12, x4, #0x80, lsl #12
-        sbfx    x12, x12, #21, #21
-        mov     x15, #0x80000
-        add     x15, x15, x15, lsl #21
-        add     x13, x4, x15
-        asr     x13, x13, #42
-        add     x14, x5, #0x100, lsl #12
-        sbfx    x14, x14, #22, #21
-        add     x15, x5, x15, lsl #1
-        asr     x15, x15, #43
-        mneg    x2, x12, x8
-        mneg    x3, x12, x9
-        mneg    x4, x14, x8
-        mneg    x5, x14, x9
-        msub    x10, x13, x16, x2
-        msub    x11, x13, x17, x3
-        msub    x12, x15, x16, x4
-        msub    x13, x15, x17, x5
-        adc     x1, x1, x1
-        mov     dreg, x1
-        mov     i, #14
+        mov     i, #29
 
-// Main loop: the update with the previous matrix in NEON and the next
-// batch of divsteps; first the matrix into vector registers and the
-// low words of the new f and g, the inputs of the batch
+// Main loop: hand-over, then the next batch with the side work and
+// the NEON update by the previous matrix
 
 Lbignum_montinv_p384_loop:
-        fmov    d22, x10
-        mov     v22.d[1], x12
-        fmov    d23, x11
-        mov     v23.d[1], x13
-        ldp     x6, x7, [sp, #0]
-        ldp     x8, x9, [sp, #16]
-        cmp     x10, xzr
-        csetm   x14, mi
-        cneg    x10, x10, mi
-        cmp     x11, xzr
-        csetm   x15, mi
-        cneg    x11, x11, mi
-        cmp     x12, xzr
-        csetm   x16, mi
-        cneg    x12, x12, mi
-        cmp     x13, xzr
-        csetm   x17, mi
-        cneg    x13, x13, mi
-        and     x4, x10, x14
-        and     x0, x11, x15
-        add     x4, x4, x0
-        and     x5, x12, x16
-        and     x0, x13, x17
-        add     x5, x5, x0
-        eor     x1, x6, x14
-        mul     x0, x1, x10
-        umulh   x1, x1, x10
-        adds    x4, x4, x0
-        adc     x2, xzr, x1
-        eor     x1, x7, x15
-        mul     x0, x1, x11
-        umulh   x1, x1, x11
-        adds    x4, x4, x0
-        adc     x2, x2, x1
-        eor     x1, x6, x16
-        mul     x0, x1, x12
-        umulh   x1, x1, x12
-        adds    x5, x5, x0
-        adc     x3, xzr, x1
-        eor     x1, x7, x17
-        mul     x0, x1, x13
-        umulh   x1, x1, x13
-        adds    x5, x5, x0
-        adc     x3, x3, x1
-        eor     x1, x8, x14
-        mul     x0, x1, x10
-        add     x2, x2, x0
-        eor     x1, x9, x15
-        mul     x0, x1, x11
-        add     x2, x2, x0
-        eor     x1, x8, x16
-        mul     x0, x1, x12
-        add     x3, x3, x0
-        eor     x1, x9, x17
-        mul     x0, x1, x13
-        add     x3, x3, x0
-        extr    x2, x2, x4, #59
-        extr    x3, x3, x5, #59
-        stp     x2, x3, [sp, #0]
-        mov     x1, dreg
-        asr     x1, x1, #1
-        mov     x17, #0x80000
-        add     x17, x17, x17, lsl #21
-        ubfx    x4, x2, #1, #19
-        orr     x4, x4, #0xffffff0000000000
-        and     x5, x3, #0xfffff
-        orr     x5, x5, #0xc000000000000000
-        uzp1    v24.4s, v22.4s, v23.4s
-        shl     v24.4s, v24.4s, #1
-        shl     v24.4s, v24.4s, #2
+        add     x8, x4, x19
+        add     x9, x5, x19, lsl #1
+        asr     x8, x8, #31
+        asr     x9, x9, #32
+        lsl     x10, x4, #1
+        mov     x11, x5
+        madd    x12, x8, x22, x10
+        madd    x13, x9, x22, x11
+        ubfx    x4, x12, #1, #29
+        and     x14, x13, #0x3fffffff
+        orr     x5, x14, #0x4000000000000000
+        add     x10, x10, #1
+        sub     x10, x10, x8, lsl #32
+        sub     x11, x11, x9, lsl #32
         divstep()
-        ushr    v24.4s, v24.4s, #2
-        sshr    v22.2d, v22.2d, #29
-        sshr    v23.2d, v23.2d, #29
+        and     w12, w12, #0x3fffffff
+        orr     w12, w12, #1
+        and     w13, w13, #0x3fffffff
         divstep()
-        uzp1    v22.4s, v22.4s, v23.4s
-        smull   v23.2d, v24.2s, v0.s[0]
-        smlal2  v23.2d, v24.4s, v0.s[1]
-        smull   v25.2d, v24.2s, v0.s[2]
+        mov     w14, #1
+        msub    w15, w12, w12, w14
+        madd    w15, w12, w15, w12
         divstep()
-        smlal2  v25.2d, v24.4s, v0.s[3]
-        smlal   v25.2d, v22.2s, v0.s[0]
-        smlal2  v25.2d, v22.4s, v0.s[1]
+        msub    w16, w12, w15, w14
+        madd    w15, w15, w16, w15
+        msub    w16, w12, w15, w14
         divstep()
-        ssra    v25.2d, v23.2d, #30
-        smull   v23.2d, v24.2s, v1.s[0]
-        smlal2  v23.2d, v24.4s, v1.s[1]
+        madd    w15, w15, w16, w15
+        msub    w12, w12, w15, w14
+        madd    w12, w15, w12, w15
         divstep()
-        smlal   v23.2d, v22.2s, v0.s[2]
-        smlal2  v23.2d, v22.4s, v0.s[3]
-        ssra    v23.2d, v25.2d, #30
-        smull   v25.2d, v24.2s, v1.s[2]
+        lsl     w14, w10, #30
+        msub    w14, w8, w3, w14
+        mul     w14, w14, w2
         divstep()
-        smlal2  v25.2d, v24.4s, v1.s[3]
-        smlal   v25.2d, v22.2s, v1.s[0]
-        smlal2  v25.2d, v22.4s, v1.s[1]
+        lsl     w15, w11, #30
+        msub    w15, w9, w3, w15
+        mul     w15, w15, w2
         divstep()
-        ssra    v25.2d, v23.2d, #30
-        uzp1    v0.4s, v23.4s, v25.4s
+        orr     x16, x14, x15, lsl #32
+        mov     w17, w8
+        orr     x17, x17, x9, lsl #32
+        divstep()
+        fmov    d22, x16
+        mov     v22.d[1], x17
+        sxtw    x14, w14
+        divstep()
+        ldr     w16, [sp, #8]
+        madd    x10, x14, x16, x10
+        ldr     w16, [sp, #12]
+        smull   v23.2d, v22.2s, v0.s[0]
+        smlal2  v23.2d, v22.4s, v0.s[1]
+        smull   v24.2d, v22.2s, v0.s[2]
+        smlal2  v24.2d, v22.4s, v0.s[3]
+        ssra    v24.2d, v23.2d, #30
+        smull   v23.2d, v22.2s, v1.s[0]
+        smlal2  v23.2d, v22.4s, v1.s[1]
+        divstep()
+        madd    x10, x8, x16, x10
+        ldr     w16, [sp, #16]
+        mul     x14, x14, x16
+        ssra    v23.2d, v24.2d, #30
+        uzp1    v0.4s, v24.4s, v23.4s
         shl     v0.4s, v0.4s, #2
         ushr    v0.4s, v0.4s, #2
+        smull   v24.2d, v22.2s, v1.s[2]
+        smlal2  v24.2d, v22.4s, v1.s[3]
         divstep()
-        smull   v23.2d, v24.2s, v2.s[0]
-        smlal2  v23.2d, v24.4s, v2.s[1]
-        smlal   v23.2d, v22.2s, v1.s[2]
-        divstep()
-        smlal2  v23.2d, v22.4s, v1.s[3]
-        ssra    v23.2d, v25.2d, #30
-        smull   v25.2d, v24.2s, v2.s[2]
-        smlal2  v25.2d, v24.4s, v2.s[3]
-        divstep()
-        smlal   v25.2d, v22.2s, v2.s[0]
-        smlal2  v25.2d, v22.4s, v2.s[1]
-        ssra    v25.2d, v23.2d, #30
-        divstep()
-        uzp1    v1.4s, v23.4s, v25.4s
+        ldr     w16, [sp, #20]
+        madd    x8, x8, x16, x14
+        add     x8, x10, x8, lsl #30
+        ssra    v24.2d, v23.2d, #30
+        smull   v23.2d, v22.2s, v2.s[0]
+        smlal2  v23.2d, v22.4s, v2.s[1]
+        ssra    v23.2d, v24.2d, #30
+        uzp1    v1.4s, v24.4s, v23.4s
         shl     v1.4s, v1.4s, #2
         ushr    v1.4s, v1.4s, #2
         divstep()
-        smull   v26.2d, v24.2s, v3.s[0]
-        smlal2  v26.2d, v24.4s, v3.s[1]
-        smlal   v26.2d, v22.2s, v2.s[2]
-        smlal2  v26.2d, v22.4s, v2.s[3]
-        divstep()
-        ssra    v26.2d, v25.2d, #30
-        shl     v23.2d, v23.2d, #34
-        ushr    v23.2d, v23.2d, #38
-        divstep()
-        sli     v23.2d, v25.2d, #26
-        sli     v23.2d, v26.2d, #56
-        str     q23, [sp, #16]
-        smull   v23.2d, v24.2s, v3.s[2]
-        divstep()
-        smlal2  v23.2d, v24.4s, v3.s[3]
-        smlal   v23.2d, v22.2s, v3.s[0]
+        lsr     x8, x8, #30
+        sxtw    x10, w15
+        ldr     w14, [sp, #8]
+        smull   v24.2d, v22.2s, v2.s[2]
+        smlal2  v24.2d, v22.4s, v2.s[3]
+        ssra    v24.2d, v23.2d, #30
+        smull   v23.2d, v22.2s, v3.s[0]
         smlal2  v23.2d, v22.4s, v3.s[1]
+        ssra    v23.2d, v24.2d, #30
         divstep()
-        ssra    v23.2d, v26.2d, #30
-        uzp1    v2.4s, v26.4s, v23.4s
+        madd    x11, x10, x14, x11
+        ldr     w14, [sp, #12]
+        madd    x11, x9, x14, x11
+        uzp1    v2.4s, v24.4s, v23.4s
         shl     v2.4s, v2.4s, #2
         ushr    v2.4s, v2.4s, #2
+        smull   v24.2d, v22.2s, v3.s[2]
+        smlal2  v24.2d, v22.4s, v3.s[3]
+        ssra    v24.2d, v23.2d, #30
+        smull   v23.2d, v22.2s, v4.s[0]
         divstep()
-        smull   v25.2d, v24.2s, v4.s[0]
-        smlal2  v25.2d, v24.4s, v4.s[1]
-        smlal   v25.2d, v22.2s, v3.s[2]
-        divstep()
-        smlal2  v25.2d, v22.4s, v3.s[3]
-        ssra    v25.2d, v23.2d, #30
-        smull   v23.2d, v24.2s, v4.s[2]
-        smlal2  v23.2d, v24.4s, v4.s[3]
-        divstep()
-        smlal   v23.2d, v22.2s, v4.s[0]
+        ldr     w14, [sp, #16]
+        mul     x10, x10, x14
+        ldr     w14, [sp, #20]
         smlal2  v23.2d, v22.4s, v4.s[1]
-        ssra    v23.2d, v25.2d, #30
-        divstep()
-        uzp1    v3.4s, v25.4s, v23.4s
+        ssra    v23.2d, v24.2d, #30
+        uzp1    v3.4s, v24.4s, v23.4s
         shl     v3.4s, v3.4s, #2
         ushr    v3.4s, v3.4s, #2
-        add     x8, x4, #0x80, lsl #12
-        sbfx    x8, x8, #20, #21
-        add     x9, x4, x17
-        asr     x9, x9, #41
-        add     x10, x5, #0x100, lsl #12
-        sbfx    x10, x10, #21, #21
-        add     x11, x5, x17, lsl #1
-        asr     x11, x11, #42
-        mul     x6, x8, x2
-        mul     x7, x9, x3
-        mul     x2, x10, x2
-        mul     x3, x11, x3
-        add     x4, x6, x7
-        add     x5, x2, x3
-        asr     x2, x4, #20
-        asr     x3, x5, #20
-        ubfx    x4, x2, #1, #19
-        orr     x4, x4, #0xffffff0000000000
-        and     x5, x3, #0xfffff
-        orr     x5, x5, #0xc000000000000000
-        smull   v25.2d, v24.2s, v5.s[0]
-        smlal2  v25.2d, v24.4s, v5.s[1]
-        smlal   v25.2d, v22.2s, v4.s[2]
-        smlal2  v25.2d, v22.4s, v4.s[3]
-        ssra    v25.2d, v23.2d, #30
-        smull   v23.2d, v24.2s, v5.s[2]
-        smlal2  v23.2d, v24.4s, v5.s[3]
-        smlal   v23.2d, v22.2s, v5.s[0]
+        smull   v24.2d, v22.2s, v4.s[2]
+        smlal2  v24.2d, v22.4s, v4.s[3]
         divstep()
+        madd    x9, x9, x14, x10
+        add     x9, x11, x9, lsl #30
+        lsr     x9, x9, #30
+        ssra    v24.2d, v23.2d, #30
+        smull   v23.2d, v22.2s, v5.s[0]
         smlal2  v23.2d, v22.4s, v5.s[1]
-        ssra    v23.2d, v25.2d, #30
-        uzp1    v4.4s, v25.4s, v23.4s
-        divstep()
+        ssra    v23.2d, v24.2d, #30
+        uzp1    v4.4s, v24.4s, v23.4s
         shl     v4.4s, v4.4s, #2
+        divstep()
+        mul     w10, w13, w12
+        mul     w10, w10, w8
+        sub     w22, w9, w10
         ushr    v4.4s, v4.4s, #2
-        smull   v25.2d, v24.2s, v6.s[0]
-        smlal2  v25.2d, v24.4s, v6.s[1]
-        divstep()
-        smlal   v25.2d, v22.2s, v5.s[2]
-        smlal2  v25.2d, v22.4s, v5.s[3]
-        ssra    v25.2d, v23.2d, #30
-        divstep()
-        smull   v23.2d, v24.2s, v6.s[2]
-        smlal2  v23.2d, v24.4s, v6.s[3]
-        smlal   v23.2d, v22.2s, v6.s[0]
+        smull   v24.2d, v22.2s, v5.s[2]
+        smlal2  v24.2d, v22.4s, v5.s[3]
+        ssra    v24.2d, v23.2d, #30
+        smull   v23.2d, v22.2s, v6.s[0]
         smlal2  v23.2d, v22.4s, v6.s[1]
+        ssra    v23.2d, v24.2d, #30
         divstep()
-        ssra    v23.2d, v25.2d, #30
-        uzp1    v5.4s, v25.4s, v23.4s
+        mov     w2, w12
+        mov     w3, w13
+        uzp1    v5.4s, v24.4s, v23.4s
         shl     v5.4s, v5.4s, #2
-        divstep()
         ushr    v5.4s, v5.4s, #2
-        smull   v25.2d, v22.2s, v6.s[2]
-        smlal2  v25.2d, v22.4s, v6.s[3]
+        smull   v24.2d, v22.2s, v6.s[2]
+        smlal2  v24.2d, v22.4s, v6.s[3]
+        ssra    v24.2d, v23.2d, #30
+        sshr    v23.2d, v24.2d, #30
+        divstep()
+        shl     v25.2d, v23.2d, #30
+        sub     v24.2d, v24.2d, v25.2d
+        uzp1    v6.4s, v24.4s, v23.4s
+        smull   v23.2d, v22.2s, v7.s[0]
+        smlal2  v23.2d, v22.4s, v7.s[1]
+        shl     v24.2d, v23.2d, #34
+        divstep()
+        ushr    v24.2d, v24.2d, #34
+        sub     v23.2d, v23.2d, v24.2d
+        smull   v25.2d, v22.2s, v7.s[2]
+        smlal2  v25.2d, v22.4s, v7.s[3]
+        shl     v26.2d, v24.2d, #2
+        add     v25.2d, v25.2d, v26.2d
         ssra    v25.2d, v23.2d, #30
         divstep()
-        sshr    v23.2d, v25.2d, #30
-        shl     v26.2d, v23.2d, #30
-        sub     v25.2d, v25.2d, v26.2d
-        divstep()
-        uzp1    v6.4s, v25.4s, v23.4s
-        smull   v23.2d, v24.2s, v7.s[0]
-        smlal2  v23.2d, v24.4s, v7.s[1]
-        smull   v25.2d, v24.2s, v7.s[2]
-        divstep()
-        smlal2  v25.2d, v24.4s, v7.s[3]
-        smlal   v25.2d, v22.2s, v7.s[0]
-        smlal2  v25.2d, v22.4s, v7.s[1]
-        divstep()
-        shl     v26.2d, v23.2d, #34
-        ushr    v26.2d, v26.2d, #34
-        sshr    v27.2d, v23.2d, #30
-        divstep()
-        add     v27.2d, v25.2d, v27.2d
-        shl     v27.2d, v27.2d, #34
-        ushr    v27.2d, v27.2d, #34
-        xtn     v26.2s, v26.2d
-        divstep()
-        xtn     v27.2s, v27.2d
-        umull   v28.2d, v26.2s, v31.s[0]
-        shl     v29.2d, v28.2d, #34
-        divstep()
-        ushr    v29.2d, v29.2d, #34
-        umull   v26.2d, v26.2s, v31.s[1]
-        usra    v26.2d, v28.2d, #30
-        umull   v27.2d, v27.2s, v31.s[0]
-        divstep()
-        add     v26.2d, v26.2d, v27.2d
-        shl     v26.2d, v26.2d, #34
-        ushr    v26.2d, v26.2d, #34
-        divstep()
-        sub     v23.2d, v23.2d, v29.2d
-        shl     v27.2d, v29.2d, #2
-        add     v25.2d, v25.2d, v27.2d
-        sub     v25.2d, v25.2d, v26.2d
-        divstep()
-        ssra    v25.2d, v23.2d, #30
-        smull   v23.2d, v24.2s, v16.s[0]
-        smlal2  v23.2d, v24.4s, v16.s[1]
-        divstep()
-        smlal   v23.2d, v22.2s, v7.s[2]
-        smlal2  v23.2d, v22.4s, v7.s[3]
-        shl     v27.2d, v26.2d, #2
-        divstep()
-        add     v23.2d, v23.2d, v27.2d
+        smull   v23.2d, v22.2s, v16.s[0]
+        smlal2  v23.2d, v22.4s, v16.s[1]
         ssra    v23.2d, v25.2d, #30
-        smull   v25.2d, v24.2s, v16.s[2]
-        smlal2  v25.2d, v24.4s, v16.s[3]
-        divstep()
-        smlal   v25.2d, v22.2s, v16.s[0]
-        smlal2  v25.2d, v22.4s, v16.s[1]
-        shl     v27.2d, v29.2d, #6
-        divstep()
-        sub     v25.2d, v25.2d, v27.2d
-        ssra    v25.2d, v23.2d, #30
-        uzp1    v7.4s, v23.4s, v25.4s
+        uzp1    v7.4s, v25.4s, v23.4s
         shl     v7.4s, v7.4s, #2
-        add     x12, x4, #0x80, lsl #12
-        sbfx    x12, x12, #20, #21
-        add     x13, x4, x17
-        asr     x13, x13, #41
-        add     x14, x5, #0x100, lsl #12
-        sbfx    x14, x14, #21, #21
-        add     x15, x5, x17, lsl #1
-        asr     x15, x15, #42
-        mul     x6, x12, x2
-        mul     x7, x13, x3
-        mul     x2, x14, x2
-        mul     x3, x15, x3
-        add     x4, x6, x7
-        add     x5, x2, x3
-        asr     x2, x4, #20
-        asr     x3, x5, #20
-        ubfx    x4, x2, #1, #19
-        orr     x4, x4, #0xffffff0000000000
-        and     x5, x3, #0xfffff
-        orr     x5, x5, #0xc000000000000000
         ushr    v7.4s, v7.4s, #2
-        smull   v23.2d, v24.2s, v17.s[0]
-        smlal2  v23.2d, v24.4s, v17.s[1]
-        smlal   v23.2d, v22.2s, v16.s[2]
-        smlal2  v23.2d, v22.4s, v16.s[3]
-        shl     v27.2d, v29.2d, #8
-        sub     v23.2d, v23.2d, v27.2d
         divstep()
-        shl     v27.2d, v26.2d, #6
-        sub     v23.2d, v23.2d, v27.2d
-        ssra    v23.2d, v25.2d, #30
-        smull   v25.2d, v24.2s, v17.s[2]
-        divstep()
-        smlal2  v25.2d, v24.4s, v17.s[3]
-        smlal   v25.2d, v22.2s, v17.s[0]
-        smlal2  v25.2d, v22.4s, v17.s[1]
-        divstep()
-        shl     v27.2d, v26.2d, #8
-        sub     v25.2d, v25.2d, v27.2d
+        smull   v25.2d, v22.2s, v16.s[2]
+        smlal2  v25.2d, v22.4s, v16.s[3]
+        shl     v26.2d, v24.2d, #6
+        sub     v25.2d, v25.2d, v26.2d
         ssra    v25.2d, v23.2d, #30
-        uzp1    v16.4s, v23.4s, v25.4s
+        smull   v23.2d, v22.2s, v17.s[0]
+        smlal2  v23.2d, v22.4s, v17.s[1]
         divstep()
+        shl     v26.2d, v24.2d, #8
+        sub     v23.2d, v23.2d, v26.2d
+        ssra    v23.2d, v25.2d, #30
+        uzp1    v16.4s, v25.4s, v23.4s
         shl     v16.4s, v16.4s, #2
         ushr    v16.4s, v16.4s, #2
-        smull   v23.2d, v24.2s, v18.s[0]
+        smull   v25.2d, v22.2s, v17.s[2]
         divstep()
-        smlal2  v23.2d, v24.4s, v18.s[1]
-        smlal   v23.2d, v22.2s, v17.s[2]
-        smlal2  v23.2d, v22.4s, v17.s[3]
-        ssra    v23.2d, v25.2d, #30
-        divstep()
-        smull   v25.2d, v24.2s, v18.s[2]
-        smlal2  v25.2d, v24.4s, v18.s[3]
-        smlal   v25.2d, v22.2s, v18.s[0]
-        divstep()
-        smlal2  v25.2d, v22.4s, v18.s[1]
+        smlal2  v25.2d, v22.4s, v17.s[3]
         ssra    v25.2d, v23.2d, #30
-        uzp1    v17.4s, v23.4s, v25.4s
+        smull   v23.2d, v22.2s, v18.s[0]
+        smlal2  v23.2d, v22.4s, v18.s[1]
+        ssra    v23.2d, v25.2d, #30
+        uzp1    v17.4s, v25.4s, v23.4s
         divstep()
         shl     v17.4s, v17.4s, #2
         ushr    v17.4s, v17.4s, #2
-        smull   v23.2d, v24.2s, v19.s[0]
-        smlal2  v23.2d, v24.4s, v19.s[1]
-        divstep()
-        smlal   v23.2d, v22.2s, v18.s[2]
-        smlal2  v23.2d, v22.4s, v18.s[3]
-        ssra    v23.2d, v25.2d, #30
-        divstep()
-        smull   v25.2d, v24.2s, v19.s[2]
-        smlal2  v25.2d, v24.4s, v19.s[3]
-        smlal   v25.2d, v22.2s, v19.s[0]
-        smlal2  v25.2d, v22.4s, v19.s[1]
-        mul     x2, x12, x8
-        mul     x3, x12, x9
-        mul     x6, x14, x8
-        mul     x7, x14, x9
-        madd    x8, x13, x10, x2
-        madd    x9, x13, x11, x3
-        madd    x16, x15, x10, x6
-        madd    x17, x15, x11, x7
+        smull   v25.2d, v22.2s, v18.s[2]
+        smlal2  v25.2d, v22.4s, v18.s[3]
         ssra    v25.2d, v23.2d, #30
-        uzp1    v18.4s, v23.4s, v25.4s
+        smull   v23.2d, v22.2s, v19.s[0]
+        smlal2  v23.2d, v22.4s, v19.s[1]
+        divstep()
+        ssra    v23.2d, v25.2d, #30
+        uzp1    v18.4s, v25.4s, v23.4s
         shl     v18.4s, v18.4s, #2
-        divstep()
         ushr    v18.4s, v18.4s, #2
-        smull   v23.2d, v24.2s, v20.s[0]
-        smlal2  v23.2d, v24.4s, v20.s[1]
-        divstep()
-        smlal   v23.2d, v22.2s, v19.s[2]
-        smlal2  v23.2d, v22.4s, v19.s[3]
-        ssra    v23.2d, v25.2d, #30
-        smull   v25.2d, v24.2s, v20.s[2]
-        divstep()
-        smlal2  v25.2d, v24.4s, v20.s[3]
-        smlal   v25.2d, v22.2s, v20.s[0]
-        smlal2  v25.2d, v22.4s, v20.s[1]
-        divstep()
+        smull   v25.2d, v22.2s, v19.s[2]
+        smlal2  v25.2d, v22.4s, v19.s[3]
         ssra    v25.2d, v23.2d, #30
-        uzp1    v19.4s, v23.4s, v25.4s
+        divstep()
+        smull   v23.2d, v22.2s, v20.s[0]
+        smlal2  v23.2d, v22.4s, v20.s[1]
+        ssra    v23.2d, v25.2d, #30
+        uzp1    v19.4s, v25.4s, v23.4s
         shl     v19.4s, v19.4s, #2
         ushr    v19.4s, v19.4s, #2
         divstep()
-        smull   v23.2d, v24.2s, v21.s[0]
-        smlal2  v23.2d, v24.4s, v21.s[1]
-        smlal   v23.2d, v22.2s, v20.s[2]
-        divstep()
-        smlal2  v23.2d, v22.4s, v20.s[3]
-        shl     v27.2d, v29.2d, #24
-        add     v23.2d, v23.2d, v27.2d
+        smull   v25.2d, v22.2s, v20.s[2]
+        smlal2  v25.2d, v22.4s, v20.s[3]
+        ssra    v25.2d, v23.2d, #30
+        smull   v23.2d, v22.2s, v21.s[0]
+        smlal2  v23.2d, v22.4s, v21.s[1]
+        shl     v24.2d, v24.2d, #24
+        add     v23.2d, v23.2d, v24.2d
         divstep()
         ssra    v23.2d, v25.2d, #30
-        smull   v25.2d, v24.2s, v21.s[2]
-        smlal2  v25.2d, v24.4s, v21.s[3]
-        smlal   v25.2d, v22.2s, v21.s[0]
-        divstep()
-        smlal2  v25.2d, v22.4s, v21.s[1]
-        shl     v24.2d, v26.2d, #24
-        add     v25.2d, v25.2d, v24.2d
-        divstep()
-        ssra    v25.2d, v23.2d, #30
-        uzp1    v20.4s, v23.4s, v25.4s
+        uzp1    v20.4s, v25.4s, v23.4s
         shl     v20.4s, v20.4s, #2
         ushr    v20.4s, v20.4s, #2
-        add     x12, x4, #0x80, lsl #12
-        sbfx    x12, x12, #21, #21
-        mov     x15, #0x80000
-        add     x15, x15, x15, lsl #21
-        add     x13, x4, x15
-        asr     x13, x13, #42
-        add     x14, x5, #0x100, lsl #12
-        sbfx    x14, x14, #22, #21
-        add     x15, x5, x15, lsl #1
-        asr     x15, x15, #43
-        mneg    x2, x12, x8
-        mneg    x3, x12, x9
-        mneg    x4, x14, x8
-        mneg    x5, x14, x9
-        msub    x10, x13, x16, x2
-        msub    x11, x13, x17, x3
-        msub    x12, x15, x16, x4
-        msub    x13, x15, x17, x5
-        adc     x1, x1, x1
-        smull   v23.2d, v22.2s, v21.s[2]
-        smlal2  v23.2d, v22.4s, v21.s[3]
-        ssra    v23.2d, v25.2d, #30
-        sshr    v22.2d, v23.2d, #30
-        shl     v24.2d, v22.2d, #30
-        sub     v23.2d, v23.2d, v24.2d
-        uzp1    v21.4s, v23.4s, v22.4s
-        mov     dreg, x1
+        smull   v24.2d, v22.2s, v21.s[2]
+        smlal2  v24.2d, v22.4s, v21.s[3]
+        divstep()
+        ssra    v24.2d, v23.2d, #30
+        sshr    v23.2d, v24.2d, #30
+        shl     v25.2d, v23.2d, #30
+        sub     v24.2d, v24.2d, v25.2d
+        uzp1    v21.4s, v24.4s, v23.4s
+        str     q0, [sp, #0]
+        str     q1, [sp, #16]
+        divstep()
         subs    i, i, #1
         bne     Lbignum_montinv_p384_loop
 
-// The sign of the final f = +-1 from the low words, and the
-// first row of the last matrix negated accordingly
-        ldp     x6, x7, [sp, #0]
-        mul     x0, x6, x10
-        madd    x1, x7, x11, x0
-        asr     x0, x1, #63
-        eor     x10, x10, x0
-        sub     x10, x10, x0
-        eor     x11, x11, x0
-        sub     x11, x11, x0
-
-// The last update of u and v (v is not needed)
-        fmov    d22, x10
-        mov     v22.d[1], x12
-        fmov    d23, x11
-        mov     v23.d[1], x13
-        uzp1    v24.4s, v22.4s, v23.4s
-        shl     v24.4s, v24.4s, #1
-        shl     v24.4s, v24.4s, #2
-        ushr    v24.4s, v24.4s, #2
-        sshr    v22.2d, v22.2d, #29
-        sshr    v23.2d, v23.2d, #29
-        uzp1    v22.4s, v22.4s, v23.4s
-        smull   v23.2d, v24.2s, v7.s[0]
-        smlal2  v23.2d, v24.4s, v7.s[1]
-        smull   v25.2d, v24.2s, v7.s[2]
-        smlal2  v25.2d, v24.4s, v7.s[3]
-        smlal   v25.2d, v22.2s, v7.s[0]
-        smlal2  v25.2d, v22.4s, v7.s[1]
-        shl     v26.2d, v23.2d, #34
-        ushr    v26.2d, v26.2d, #34
-        sshr    v27.2d, v23.2d, #30
-        add     v27.2d, v25.2d, v27.2d
-        shl     v27.2d, v27.2d, #34
-        ushr    v27.2d, v27.2d, #34
-        xtn     v26.2s, v26.2d
-        xtn     v27.2s, v27.2d
-        umull   v28.2d, v26.2s, v31.s[0]
-        shl     v29.2d, v28.2d, #34
-        ushr    v29.2d, v29.2d, #34
-        umull   v26.2d, v26.2s, v31.s[1]
-        usra    v26.2d, v28.2d, #30
-        umull   v27.2d, v27.2s, v31.s[0]
-        add     v26.2d, v26.2d, v27.2d
-        shl     v26.2d, v26.2d, #34
-        ushr    v26.2d, v26.2d, #34
-        sub     v23.2d, v23.2d, v29.2d
-        shl     v27.2d, v29.2d, #2
-        add     v25.2d, v25.2d, v27.2d
-        sub     v25.2d, v25.2d, v26.2d
+// The last matrix row, negated if the final f is -1, then the last
+// update of u
+        add     x8, x4, x19
+        asr     x8, x8, #31
+        lsl     x9, x4, #1
+        madd    x10, x8, x22, x9
+        sbfx    x10, x10, #29, #1
+        add     x9, x9, #1
+        sub     x9, x9, x8, lsl #32
+        lsl     w9, w9, #30
+        msub    w9, w8, w3, w9
+        mul     w9, w9, w2
+        eor     w9, w9, w10
+        sub     w9, w9, w10
+        eor     x8, x8, x10
+        sub     x8, x8, x10
+        mov     w8, w8
+        fmov    d22, x9
+        mov     v22.d[1], x8
+        smull   v23.2d, v22.2s, v7.s[0]
+        smlal2  v23.2d, v22.4s, v7.s[1]
+        shl     v24.2d, v23.2d, #34
+        ushr    v24.2d, v24.2d, #34
+        sub     v23.2d, v23.2d, v24.2d
+        smull   v25.2d, v22.2s, v7.s[2]
+        smlal2  v25.2d, v22.4s, v7.s[3]
+        shl     v26.2d, v24.2d, #2
+        add     v25.2d, v25.2d, v26.2d
         ssra    v25.2d, v23.2d, #30
-        smull   v23.2d, v24.2s, v16.s[0]
-        smlal2  v23.2d, v24.4s, v16.s[1]
-        smlal   v23.2d, v22.2s, v7.s[2]
-        smlal2  v23.2d, v22.4s, v7.s[3]
-        shl     v27.2d, v26.2d, #2
-        add     v23.2d, v23.2d, v27.2d
+        smull   v23.2d, v22.2s, v16.s[0]
+        smlal2  v23.2d, v22.4s, v16.s[1]
         ssra    v23.2d, v25.2d, #30
-        smull   v25.2d, v24.2s, v16.s[2]
-        smlal2  v25.2d, v24.4s, v16.s[3]
-        smlal   v25.2d, v22.2s, v16.s[0]
-        smlal2  v25.2d, v22.4s, v16.s[1]
-        shl     v27.2d, v29.2d, #6
-        sub     v25.2d, v25.2d, v27.2d
-        ssra    v25.2d, v23.2d, #30
-        uzp1    v7.4s, v23.4s, v25.4s
+        uzp1    v7.4s, v25.4s, v23.4s
         shl     v7.4s, v7.4s, #2
         ushr    v7.4s, v7.4s, #2
-        smull   v23.2d, v24.2s, v17.s[0]
-        smlal2  v23.2d, v24.4s, v17.s[1]
-        smlal   v23.2d, v22.2s, v16.s[2]
-        smlal2  v23.2d, v22.4s, v16.s[3]
-        shl     v27.2d, v29.2d, #8
-        sub     v23.2d, v23.2d, v27.2d
-        shl     v27.2d, v26.2d, #6
-        sub     v23.2d, v23.2d, v27.2d
-        ssra    v23.2d, v25.2d, #30
-        smull   v25.2d, v24.2s, v17.s[2]
-        smlal2  v25.2d, v24.4s, v17.s[3]
-        smlal   v25.2d, v22.2s, v17.s[0]
-        smlal2  v25.2d, v22.4s, v17.s[1]
-        shl     v27.2d, v26.2d, #8
-        sub     v25.2d, v25.2d, v27.2d
+        smull   v25.2d, v22.2s, v16.s[2]
+        smlal2  v25.2d, v22.4s, v16.s[3]
+        shl     v26.2d, v24.2d, #6
+        sub     v25.2d, v25.2d, v26.2d
         ssra    v25.2d, v23.2d, #30
-        uzp1    v16.4s, v23.4s, v25.4s
+        smull   v23.2d, v22.2s, v17.s[0]
+        smlal2  v23.2d, v22.4s, v17.s[1]
+        shl     v26.2d, v24.2d, #8
+        sub     v23.2d, v23.2d, v26.2d
+        ssra    v23.2d, v25.2d, #30
+        uzp1    v16.4s, v25.4s, v23.4s
         shl     v16.4s, v16.4s, #2
         ushr    v16.4s, v16.4s, #2
-        smull   v23.2d, v24.2s, v18.s[0]
-        smlal2  v23.2d, v24.4s, v18.s[1]
-        smlal   v23.2d, v22.2s, v17.s[2]
-        smlal2  v23.2d, v22.4s, v17.s[3]
-        ssra    v23.2d, v25.2d, #30
-        smull   v25.2d, v24.2s, v18.s[2]
-        smlal2  v25.2d, v24.4s, v18.s[3]
-        smlal   v25.2d, v22.2s, v18.s[0]
-        smlal2  v25.2d, v22.4s, v18.s[1]
+        smull   v25.2d, v22.2s, v17.s[2]
+        smlal2  v25.2d, v22.4s, v17.s[3]
         ssra    v25.2d, v23.2d, #30
-        uzp1    v17.4s, v23.4s, v25.4s
+        smull   v23.2d, v22.2s, v18.s[0]
+        smlal2  v23.2d, v22.4s, v18.s[1]
+        ssra    v23.2d, v25.2d, #30
+        uzp1    v17.4s, v25.4s, v23.4s
         shl     v17.4s, v17.4s, #2
         ushr    v17.4s, v17.4s, #2
-        smull   v23.2d, v24.2s, v19.s[0]
-        smlal2  v23.2d, v24.4s, v19.s[1]
-        smlal   v23.2d, v22.2s, v18.s[2]
-        smlal2  v23.2d, v22.4s, v18.s[3]
-        ssra    v23.2d, v25.2d, #30
-        smull   v25.2d, v24.2s, v19.s[2]
-        smlal2  v25.2d, v24.4s, v19.s[3]
-        smlal   v25.2d, v22.2s, v19.s[0]
-        smlal2  v25.2d, v22.4s, v19.s[1]
+        smull   v25.2d, v22.2s, v18.s[2]
+        smlal2  v25.2d, v22.4s, v18.s[3]
         ssra    v25.2d, v23.2d, #30
-        uzp1    v18.4s, v23.4s, v25.4s
+        smull   v23.2d, v22.2s, v19.s[0]
+        smlal2  v23.2d, v22.4s, v19.s[1]
+        ssra    v23.2d, v25.2d, #30
+        uzp1    v18.4s, v25.4s, v23.4s
         shl     v18.4s, v18.4s, #2
         ushr    v18.4s, v18.4s, #2
-        smull   v23.2d, v24.2s, v20.s[0]
-        smlal2  v23.2d, v24.4s, v20.s[1]
-        smlal   v23.2d, v22.2s, v19.s[2]
-        smlal2  v23.2d, v22.4s, v19.s[3]
-        ssra    v23.2d, v25.2d, #30
-        smull   v25.2d, v24.2s, v20.s[2]
-        smlal2  v25.2d, v24.4s, v20.s[3]
-        smlal   v25.2d, v22.2s, v20.s[0]
-        smlal2  v25.2d, v22.4s, v20.s[1]
+        smull   v25.2d, v22.2s, v19.s[2]
+        smlal2  v25.2d, v22.4s, v19.s[3]
         ssra    v25.2d, v23.2d, #30
-        uzp1    v19.4s, v23.4s, v25.4s
+        smull   v23.2d, v22.2s, v20.s[0]
+        smlal2  v23.2d, v22.4s, v20.s[1]
+        ssra    v23.2d, v25.2d, #30
+        uzp1    v19.4s, v25.4s, v23.4s
         shl     v19.4s, v19.4s, #2
         ushr    v19.4s, v19.4s, #2
-        smull   v23.2d, v24.2s, v21.s[0]
-        smlal2  v23.2d, v24.4s, v21.s[1]
-        smlal   v23.2d, v22.2s, v20.s[2]
-        smlal2  v23.2d, v22.4s, v20.s[3]
-        shl     v27.2d, v29.2d, #24
-        add     v23.2d, v23.2d, v27.2d
-        ssra    v23.2d, v25.2d, #30
-        smull   v25.2d, v24.2s, v21.s[2]
-        smlal2  v25.2d, v24.4s, v21.s[3]
-        smlal   v25.2d, v22.2s, v21.s[0]
-        smlal2  v25.2d, v22.4s, v21.s[1]
-        shl     v24.2d, v26.2d, #24
-        add     v25.2d, v25.2d, v24.2d
+        smull   v25.2d, v22.2s, v20.s[2]
+        smlal2  v25.2d, v22.4s, v20.s[3]
         ssra    v25.2d, v23.2d, #30
-        uzp1    v20.4s, v23.4s, v25.4s
+        smull   v23.2d, v22.2s, v21.s[0]
+        smlal2  v23.2d, v22.4s, v21.s[1]
+        shl     v24.2d, v24.2d, #24
+        add     v23.2d, v23.2d, v24.2d
+        ssra    v23.2d, v25.2d, #30
+        uzp1    v20.4s, v25.4s, v23.4s
         shl     v20.4s, v20.4s, #2
         ushr    v20.4s, v20.4s, #2
-        smull   v23.2d, v22.2s, v21.s[2]
-        smlal2  v23.2d, v22.4s, v21.s[3]
-        ssra    v23.2d, v25.2d, #30
-        sshr    v22.2d, v23.2d, #30
-        shl     v24.2d, v22.2d, #30
-        sub     v23.2d, v23.2d, v24.2d
-        uzp1    v21.4s, v23.4s, v22.4s
-        add     x0, sp, #32
-        stp     q7, q16, [x0, #0]
-        stp     q17, q18, [x0, #32]
-        stp     q19, q20, [x0, #64]
-        str     q21, [x0, #96]
+        smull   v24.2d, v22.2s, v21.s[2]
+        smlal2  v24.2d, v22.4s, v21.s[3]
+        ssra    v24.2d, v23.2d, #30
+        sshr    v23.2d, v24.2d, #30
+        shl     v25.2d, v23.2d, #30
+        sub     v24.2d, v24.2d, v25.2d
+        uzp1    v21.4s, v24.4s, v23.4s
+        stp     q7, q16, [sp, #0]
+        stp     q17, q18, [sp, #32]
+        stp     q19, q20, [sp, #64]
+        str     q21, [sp, #96]
 
 // u as 7 words from its limbs (the top one signed)
-        ldr     w0, [sp, #32]
+        ldr     w0, [sp, #0]
         lsl     x2, x0, #0
-        ldr     w0, [sp, #40]
+        ldr     w0, [sp, #8]
         orr     x2, x2, x0, lsl #30
-        ldr     w0, [sp, #48]
+        ldr     w0, [sp, #16]
         orr     x2, x2, x0, lsl #60
-        ldr     w0, [sp, #48]
+        ldr     w0, [sp, #16]
         lsr     x3, x0, #4
-        ldr     w0, [sp, #56]
+        ldr     w0, [sp, #24]
         orr     x3, x3, x0, lsl #26
-        ldr     w0, [sp, #64]
+        ldr     w0, [sp, #32]
         orr     x3, x3, x0, lsl #56
-        ldr     w0, [sp, #64]
+        ldr     w0, [sp, #32]
         lsr     x4, x0, #8
-        ldr     w0, [sp, #72]
+        ldr     w0, [sp, #40]
         orr     x4, x4, x0, lsl #22
-        ldr     w0, [sp, #80]
+        ldr     w0, [sp, #48]
         orr     x4, x4, x0, lsl #52
-        ldr     w0, [sp, #80]
+        ldr     w0, [sp, #48]
         lsr     x5, x0, #12
-        ldr     w0, [sp, #88]
+        ldr     w0, [sp, #56]
         orr     x5, x5, x0, lsl #18
-        ldr     w0, [sp, #96]
+        ldr     w0, [sp, #64]
         orr     x5, x5, x0, lsl #48
-        ldr     w0, [sp, #96]
+        ldr     w0, [sp, #64]
         lsr     x6, x0, #16
-        ldr     w0, [sp, #104]
+        ldr     w0, [sp, #72]
         orr     x6, x6, x0, lsl #14
-        ldr     w0, [sp, #112]
+        ldr     w0, [sp, #80]
         orr     x6, x6, x0, lsl #44
-        ldr     w0, [sp, #112]
+        ldr     w0, [sp, #80]
         lsr     x7, x0, #20
-        ldr     w0, [sp, #120]
+        ldr     w0, [sp, #88]
         orr     x7, x7, x0, lsl #10
-        ldr     w0, [sp, #128]
+        ldr     w0, [sp, #96]
         orr     x7, x7, x0, lsl #40
-        ldr     w0, [sp, #128]
+        ldr     w0, [sp, #96]
         lsr     x8, x0, #24
-        ldr     w0, [sp, #136]
+        ldr     w0, [sp, #104]
         sxtw    x0, w0
         asr     x1, x0, #63
         lsl     x12, x0, #6
         extr    x0, x1, x0, #58
         adds    x8, x8, x12
 
-// Add 2^5 p to make it positive, then reduce modulo p
-        mov     x12, #0x1fffffffe0
+// Add 2^6 p to make it positive, then reduce modulo p
+        mov     x12, #0x3fffffffc0
         adds    x2, x2, x12
-        mov     x12, #0xffffffe000000000
+        mov     x12, #0xffffffc000000000
         adcs    x3, x3, x12
-        mov     x12, #0xffffffffffffffdf
+        mov     x12, #0xffffffffffffffbf
         adcs    x4, x4, x12
         mov     x12, #0xffffffffffffffff
         adcs    x5, x5, x12
@@ -984,7 +593,7 @@ Lbignum_montinv_p384_loop:
         adcs    x6, x6, x12
         mov     x12, #0xffffffffffffffff
         adcs    x7, x7, x12
-        mov     x12, #0x1f
+        mov     x12, #0x3f
         adc     x8, x8, x12
         mov     x12, x8
         mov     x8, xzr
@@ -1048,10 +657,7 @@ Lbignum_montinv_p384_loop:
         stp     x4, x5, [res, #16]
         stp     x6, x7, [res, #32]
 
-// Restore stack and registers
-
         CFI_INC_SP(NSPACE)
-        CFI_POP2(x23,x24)
         CFI_POP2(x21,x22)
         CFI_POP2(x19,x20)
         CFI_RET

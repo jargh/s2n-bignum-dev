@@ -9,7 +9,9 @@
 (* ========================================================================= *)
 
 needs "arm/proofs/base.ml";;
+
 needs "common/mlkem_mldsa.ml";;
+
 needs "Divstep/divstep_bounds.ml";;
 
 (* ------------------------------------------------------------------------- *)
@@ -356,8 +358,6 @@ let HCB_BOUNDS_RULE =
 let HCB_SIDE_RULE th =
   MP th (EQT_ELIM(DIMINDEX_INT_REDUCE_CONV(lhand(concl th))));;
 
-let hcb_modulus th = dest_intconst(rand(rand(lhand(concl th))));;
-
 let HCB_RULE lfn =
   let cache = ref undefined in
   let rec rule tm =
@@ -507,85 +507,6 @@ let HNEON_ABBREV_TAC : tactic = fun (asl,w) ->
 let HNEON_STEP_TAC execth n =
   ARM_STEPS_TAC execth [n] THEN SIMD_SIMPLIFY_TAC [] THEN HNEON_ABBREV_TAC;;
 
-let HINV_SPLIT60 = prove
- (`!a b v f:int.
-      &0 <= a /\ a < &2 pow 30 /\ &0 <= b /\ b < &2 pow 30 /\
-      a + &2 pow 30 * b + &2 pow 60 * v = &2 pow 60 * f
-      ==> a = &0 /\ b = &0 /\ v = f`,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN
-  SUBGOAL_THEN `v:int = f` SUBST_ALL_TAC THENL
-   [ASM_INT_ARITH_TAC; ASM_INT_ARITH_TAC]);;
-
-let hinv_chain_lemma =
-  let memo = ref [] in
-  let ip = `(+):int->int->int` and im = `( * ):int->int->int`
-  and idv = `(div):int->int->int` and irm = `(rem):int->int->int`
-  and ile = `(<=):int->int->bool` and ilt = `(<):int->int->bool` in
-  fun l ->
-  try assoc l !memo with Failure _ ->
-  let xv i = mk_var("x"^string_of_int i,`:int`)
-  and cv i = mk_var("c"^string_of_int i,`:int`) in
-  let fv = mk_var("y",`:int`) in
-  let pw k =
-    mk_comb(mk_comb(`(pow):int->num->int`,`&2:int`),mk_small_numeral k) in
-  let p30 = pw 30 in
-  let chain = mk_eq(cv 0,xv 0) ::
-    map (fun i -> mk_eq(cv i,mk_binop ip (xv i) (mk_binop idv (cv(i-1)) p30)))
-        (1--l) in
-  let xsum = end_itlist (mk_binop ip)
-    (map (fun i -> if i = 0 then xv 0 else mk_binop im (pw(30*i)) (xv i))
-         (0--l)) in
-  let hyp = list_mk_conj
-    (chain @ [mk_eq(xsum,mk_binop im (pw 60) fv);
-              mk_binop ile (mk_comb(`abs:int->int`,fv)) (pw(30*l))]) in
-  let rem i = mk_binop irm (cv i) p30 in
-  let top = mk_binop idv (cv l) p30 in
-  let vsum = end_itlist (mk_binop ip)
-    (map (fun i -> if i = 2 then rem 2 else mk_binop im (pw(30*(i-2))) (rem i))
-         (2--l) @ [mk_binop im (pw(30*(l-1))) top]) in
-  let cncl = list_mk_conj
-    [mk_eq(rem 0,`&0:int`); mk_eq(rem 1,`&0:int`); mk_eq(vsum,fv);
-     mk_binop ile `--(&2 pow 31):int` top; mk_binop ilt top (pw 31)] in
-  let goal = list_mk_forall(map xv (0--l) @ map cv (0--l) @ [fv],
-                            mk_imp(hyp,cncl)) in
-  let xl = mk_abs(`i:num`,mk_comb(mk_comb(`EL:num->(int)list->int`,`i:num`),
-                    mk_list(map xv (0--l),`:int`)))
-  and cl = mk_abs(`i:num`,mk_comb(mk_comb(`EL:num->(int)list->int`,`i:num`),
-                    mk_list(map cv (0--l),`:int`))) in
-  let th = prove(goal,
-    REPEAT GEN_TAC THEN DISCH_THEN(fun th ->
-      let chs,others = chop_list (l+1) (CONJUNCTS th) in
-      MP_TAC(SPECL [mk_small_numeral l; xl; cl] HINV_CARRY) THEN
-      ANTS_TAC THENL
-       [REWRITE_TAC[GSYM IN_NUMSEG] THEN
-        CONV_TAC(ONCE_DEPTH_CONV NUMSEG_CONV) THEN
-        REWRITE_TAC[FORALL_IN_INSERT; NOT_IN_EMPTY] THEN
-        CONV_TAC(DEPTH_CONV(BETA_CONV ORELSEC NUM_RED_CONV)) THEN
-        CONV_TAC(DEPTH_CONV EL_CONV) THEN REWRITE_TAC chs;
-        MAP_EVERY ASSUME_TAC others]) THEN
-    CONV_TAC(DEPTH_CONV EXPAND_ISUM_CONV) THEN
-    CONV_TAC(DEPTH_CONV(BETA_CONV ORELSEC NUM_RED_CONV)) THEN
-    CONV_TAC(DEPTH_CONV EL_CONV) THEN DISCH_TAC THEN
-    MP_TAC(SPECL [rem 0; rem 1; vsum; fv] HINV_SPLIT60) THEN
-    MAP_EVERY (fun i -> MP_TAC(SPECL [cv i; p30] INT_DIVISION)) (0--l) THEN
-    REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ; INT_ABS_POW;
-                INT_ABS_NUM] THEN
-    REPEAT(DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC MP_TAC) THEN STRIP_TAC) THEN
-    RULE_ASSUM_TAC(CONV_RULE INT_REDUCE_CONV) THEN CONV_TAC INT_REDUCE_CONV THEN
-    ANTS_TAC THENL [ASM_INT_ARITH_TAC; STRIP_TAC] THEN
-    ASM_REWRITE_TAC[] THEN ASM_INT_ARITH_TAC) in
-  memo := (l,th) :: !memo; th;;
-
-let HINV_XLXH = prove
- (`!x:int. &2 * x = (x * &2 pow 1) rem &2 pow 30 +
-   &2 pow 30 * (x div &2 pow 29)`,
-  GEN_TAC THEN
-  MP_TAC(SPECL [`(x:int) * &2 pow 1`; `(&2:int) pow 30`] INT_DIVISION_SIMP) THEN
-  SUBGOAL_THEN `(x * &2 pow 1) div &2 pow 30 = x div &2 pow 29` SUBST1_TAC THENL
-   [REWRITE_TAC[INT_POW_1; INT_ARITH `(&2:int) pow 30 = &2 * &2 pow 29`] THEN
-    SIMP_TAC[GSYM INT_DIV_DIV; INT_POS; INT_DIV_MUL; INT_OF_NUM_EQ; ARITH_EQ];
-    REWRITE_TAC[INT_POW_1] THEN INT_ARITH_TAC]);;
-
 let HINV_CONG32_EQ = prove
  (`!x y:int. (x == y) (mod &4294967296) /\
              --(&2147483648) <= x /\ x <= &2147483647 /\
@@ -624,85 +545,6 @@ let isum_terms ts =
 let xl m = subst [m,`m:int64`] `(ival(m:int64) * &2 pow 1) rem &2 pow 30`
 and xh m = subst [m,`m:int64`] `ival(m:int64) div &2 pow 29`;;
 
-let hinv_row_lemma =
-  let memo = ref [] in
-  let ip = `(+):int->int->int` and im = `( * ):int->int->int`
-  and idv = `(div):int->int->int` in
-  fun l ->
-  try assoc l !memo with Failure _ ->
-  let xv i = mk_var("x"^string_of_int i,`:int`)
-  and cv i = mk_var("c"^string_of_int i,`:int`)
-  and ov i = mk_var("o"^string_of_int i,`:int`) in
-  let yv = `y:int` in
-  let pw k =
-    mk_comb(mk_comb(`(pow):int->num->int`,`&2:int`),mk_small_numeral k) in
-  let p30 = pw 30 in
-  let chain = mk_eq(cv 0,xv 0) ::
-    map (fun i -> mk_eq(cv i,mk_binop ip (xv i) (mk_binop idv (cv(i-1)) p30)))
-        (1--l) in
-  let xsum = end_itlist (mk_binop ip)
-    (map (fun i -> if i = 0 then xv 0 else mk_binop im (pw(30*i)) (xv i))
-         (0--l)) in
-  let limbhyp i =
-    if i < l - 1 then
-      subst [ov i,`z:int`; cv(i+2),`c:int`]
-       `(z == c rem &2 pow 30) (mod &0) /\ &0 <= z /\ z <= &1073741823`
-    else
-      subst [ov i,`z:int`; cv l,`c:int`]
-       `(z == c div &2 pow 30) (mod &4294967296) /\
-        --(&2147483648) <= z /\ z <= &2147483647` in
-  let hyp = list_mk_conj
-    (chain @ [mk_eq(xsum,mk_binop im (pw 60) yv);
-              mk_binop `(<=):int->int->bool` (mk_comb(`abs:int->int`,yv))
-                (pw(30*l))] @
-     map limbhyp (0--(l-1))) in
-  let osum = end_itlist (mk_binop ip)
-    (map (fun i -> mk_binop im (ov i) (pw(30*i))) (0--(l-1))) in
-  let goal = list_mk_forall(map xv (0--l) @ map cv (0--l) @ [yv] @
-                            map ov (0--(l-1)),
-                            mk_imp(hyp,mk_eq(osum,yv))) in
-  let th = prove(goal,
-    REPEAT GEN_TAC THEN DISCH_THEN(fun th ->
-      let ths = CONJUNCTS th in
-      let chs,rest = chop_list (l+3) ths in
-      MP_TAC(MP (SPECL (map xv (0--l) @ map cv (0--l) @ [yv])
-                       (hinv_chain_lemma l))
-                (end_itlist CONJ chs)) THEN
-      MAP_EVERY ASSUME_TAC rest) THEN
-    DISCH_THEN(CONJUNCTS_THEN2 (K ALL_TAC) (CONJUNCTS_THEN2 (K ALL_TAC)
-      (CONJUNCTS_THEN2 (SUBST1_TAC o SYM) STRIP_ASSUME_TAC))) THEN
-    RULE_ASSUM_TAC(REWRITE_RULE[INT_CONG_MOD_0]) THEN
-    SUBGOAL_THEN
-      (subst [ov(l-1),`z:int`; cv l,`c:int`] `z:int = c div &2 pow 30`)
-    SUBST1_TAC THENL
-     [MATCH_MP_TAC HINV_CONG32_EQ THEN ASM_REWRITE_TAC[] THEN
-      ASM_INT_ARITH_TAC;
-      ASM_REWRITE_TAC[]] THEN
-    CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC) in
-  memo := (l,th) :: !memo; th;;
-
-let HNEON_ROWSUM_RULE xsum a b fexp gexp semhyp =
-  let fr = rand(concl fexp) and gr = rand(concl gexp) in
-  let rhs = subst [xl a,`a:int`; xh a,`b:int`; xl b,`c:int`; xh b,`d:int`;
-                   fr,`f:int`; gr,`g:int`]
-     `(a + &2 pow 30 * b) * f + (c + &2 pow 30 * d) * (g:int)` in
-  let th1 = INT_RING (mk_eq(xsum,rhs)) in
-  let th2 =
-    CONV_RULE(RAND_CONV(REWRITE_CONV[GSYM HINV_XLXH; GSYM fexp;
-                                     GSYM gexp])) th1 in
-  let th3 = INT_RING (mk_eq(rand(concl th2),lhand(concl semhyp))) in
-  TRANS (TRANS th2 th3) semhyp;;
-
-let HNEON_ROW_RULE l cbs sumth absth =
-  let etop = hneon_cb_value (last cbs) in
-  let chain = hneon_chain_terms l etop in
-  let xs = map fst chain and cs = map snd chain in
-  let y = rand(rand(concl sumth)) in
-  let os = map (fun th -> lhand(rator(lhand(concl th)))) cbs in
-  let hr = SPECL (xs @ cs @ [y] @ os) (hinv_row_lemma l) in
-  let chths = REFL(hd cs) :: map REFL (tl cs) in
-  MP hr (end_itlist CONJ (chths @ [sumth; absth] @ cbs));;
-
 let HINV_MONT_C0 = prove
  (`!a:int. (a - a rem &2 pow 30) rem &2 pow 30 = &0`,
   GEN_TAC THEN REWRITE_TAC[INT_REM_EQ_0] THEN
@@ -711,410 +553,12 @@ let HINV_MONT_C0 = prove
   REWRITE_TAC[INT_ARITH `(q * n + r) - r:int = n * q`] THEN
   CONV_TAC INTEGER_RULE);;
 
-let HINV_MONT_C1 = prove
- (`!a b:int. ((b - (b + a div &2 pow 30) rem &2 pow 30) +
-              (a - a rem &2 pow 30) div &2 pow 30) rem &2 pow 30 = &0`,
-  REPEAT GEN_TAC THEN
-  SUBGOAL_THEN `(a - a rem &2 pow 30) div &2 pow 30 = a div &2 pow 30`
-  SUBST1_TAC THENL
-   [MP_TAC(SPECL [`a:int`; `(&2:int) pow 30`] INT_DIVISION_SIMP) THEN
-    DISCH_THEN(fun th ->
-      GEN_REWRITE_TAC (LAND_CONV o LAND_CONV o LAND_CONV) [GSYM th]) THEN
-    REWRITE_TAC[INT_ARITH `(q * n + r) - r:int = q * n`] THEN
-    SIMP_TAC[INT_DIV_MUL; INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ];
-    ALL_TAC] THEN
-  REWRITE_TAC[INT_ARITH `(b - r) + q:int = (b + q) - r`] THEN
-  REWRITE_TAC[HINV_MONT_C0]);;
-
-let hinv_mrow_lemma =
-  let memo = ref [] in
-  let ip = `(+):int->int->int` and im = `( * ):int->int->int`
-  and idv = `(div):int->int->int` and irm = `(rem):int->int->int` in
-  fun l ->
-  try assoc l !memo with Failure _ ->
-  let xv i = mk_var("x"^string_of_int i,`:int`)
-  and cv i = mk_var("c"^string_of_int i,`:int`)
-  and ov i = mk_var("o"^string_of_int i,`:int`) in
-  let pw k =
-    mk_comb(mk_comb(`(pow):int->num->int`,`&2:int`),mk_small_numeral k) in
-  let p30 = pw 30 in
-  let chain = mk_eq(cv 0,xv 0) ::
-    map (fun i -> mk_eq(cv i,mk_binop ip (xv i) (mk_binop idv (cv(i-1)) p30)))
-        (1--l) in
-  let xsum = end_itlist (mk_binop ip)
-    (map (fun i -> if i = 0 then xv 0 else mk_binop im (pw(30*i)) (xv i))
-         (0--l)) in
-  let limbhyp i =
-    if i < l - 1 then
-      subst [ov i,`z:int`; cv(i+2),`c:int`]
-       `(z == c rem &2 pow 30) (mod &0) /\ &0 <= z /\ z <= &1073741823`
-    else
-      subst [ov i,`z:int`; cv l,`c:int`]
-       `(z == c div &2 pow 30) (mod &4294967296) /\
-        --(&2147483648) <= z /\ z <= &2147483647` in
-  let rem i = mk_binop irm (cv i) p30 in
-  let vsum = end_itlist (mk_binop ip)
-    (map (fun i -> if i = 2 then rem 2 else mk_binop im (pw(30*(i-2))) (rem i))
-         (2--l) @ [mk_binop im (pw(30*(l-1))) (mk_binop idv (cv l) p30)]) in
-  let hyp = list_mk_conj
-    (chain @ [mk_eq(rem 0,`&0:int`); mk_eq(rem 1,`&0:int`);
-              mk_binop `(<=):int->int->bool` (mk_comb(`abs:int->int`,xsum))
-                (mk_binop im (pw 60) (pw(30*l)))] @
-     map limbhyp (0--(l-1))) in
-  let osum = end_itlist (mk_binop ip)
-    (map (fun i -> mk_binop im (ov i) (pw(30*i))) (0--(l-1))) in
-  let goal = list_mk_forall(map xv (0--l) @ map cv (0--l) @ map ov (0--(l-1)),
-                            mk_imp(hyp,mk_eq(xsum,mk_binop im (pw 60) osum))) in
-  let xl = mk_abs(`i:num`,mk_comb(mk_comb(`EL:num->(int)list->int`,`i:num`),
-                    mk_list(map xv (0--l),`:int`)))
-  and cl = mk_abs(`i:num`,mk_comb(mk_comb(`EL:num->(int)list->int`,`i:num`),
-                    mk_list(map cv (0--l),`:int`))) in
-  let rec peel k th =
-    if k = 0 then [th] else CONJUNCT1 th :: peel (k-1) (CONJUNCT2 th) in
-  let eqtm = mk_eq(xsum,mk_binop im (pw 60) vsum)
-  and abstm =
-    mk_binop `(<=):int->int->bool` (mk_comb(`abs:int->int`,vsum)) (pw(30*l)) in
-  let th = prove(goal,
-    REPEAT GEN_TAC THEN DISCH_THEN(fun th ->
-      let ths = peel (2 * l + 3) th in
-      let chs,rest = chop_list (l+1) ths in
-      let r01,rest' = chop_list 2 rest in
-      let ab = hd rest' and lfs = tl rest' in
-      MP_TAC(SPECL [mk_small_numeral l; xl; cl] HINV_CARRY) THEN
-      ANTS_TAC THENL
-       [REWRITE_TAC[GSYM IN_NUMSEG] THEN
-        CONV_TAC(ONCE_DEPTH_CONV NUMSEG_CONV) THEN
-        REWRITE_TAC[FORALL_IN_INSERT; NOT_IN_EMPTY] THEN
-        CONV_TAC(DEPTH_CONV(BETA_CONV ORELSEC NUM_RED_CONV)) THEN
-        CONV_TAC(DEPTH_CONV EL_CONV) THEN REWRITE_TAC chs;
-        ALL_TAC] THEN
-      CONV_TAC(LAND_CONV(DEPTH_CONV EXPAND_ISUM_CONV)) THEN
-      CONV_TAC(LAND_CONV(DEPTH_CONV(BETA_CONV ORELSEC NUM_RED_CONV))) THEN
-      CONV_TAC(LAND_CONV(DEPTH_CONV EL_CONV)) THEN
-      REWRITE_TAC r01 THEN DISCH_TAC THEN
-      SUBGOAL_THEN eqtm ASSUME_TAC THENL
-       [POP_ASSUM MP_TAC THEN CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
-        ALL_TAC] THEN
-      SUBGOAL_THEN abstm ASSUME_TAC THENL
-       [MP_TAC ab THEN MP_TAC(ASSUME eqtm) THEN
-        CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
-        ALL_TAC] THEN
-      MP_TAC(MP (SPECL (map xv (0--l) @ map cv (0--l) @ [vsum] @
-                        map ov (0--(l-1)))
-                       (hinv_row_lemma l))
-                (end_itlist CONJ
-                   (chs @ [ASSUME eqtm; ASSUME abstm] @ lfs))) THEN
-      DISCH_THEN SUBST1_TAC THEN ACCEPT_TAC(ASSUME eqtm))) in
-  memo := (l,th) :: !memo; th;;
-
-let HINV_MONT_ABS = prove
- (`!x a b u v m0 m1 B p k.
-     x = &2 * (a * u + b * v) +
-         (m0 rem &2 pow 30 + &2 pow 30 * m1 rem &2 pow 30) * p /\
-     abs a + abs b <= &2 pow 59 /\ abs u <= B /\ abs v <= B /\
-     &0 <= p /\ B + p <= &2 pow k
-     ==> abs x <= &2 pow 60 * &2 pow k`,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN FIRST_X_ASSUM SUBST1_TAC THEN
-  MP_TAC(SPECL [`m0:int`; `(&2:int) pow 30`] INT_DIVISION) THEN
-  MP_TAC(SPECL [`m1:int`; `(&2:int) pow 30`] INT_DIVISION) THEN
-  REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ; INT_ABS_POW;
-              INT_ABS_NUM] THEN
-  STRIP_TAC THEN STRIP_TAC THEN
-  SUBGOAL_THEN `abs(a * u + b * v:int) <= &2 pow 59 * B` ASSUME_TAC THENL
-   [TRANS_TAC INT_LE_TRANS `abs(a:int) * abs u + abs b * abs v` THEN
-    CONJ_TAC THENL
-     [REWRITE_TAC[GSYM INT_ABS_MUL; INT_ABS_TRIANGLE]; ALL_TAC] THEN
-    TRANS_TAC INT_LE_TRANS `(abs(a:int) + abs b) * B` THEN CONJ_TAC THENL
-     [REWRITE_TAC[INT_ADD_RDISTRIB] THEN MATCH_MP_TAC INT_LE_ADD2 THEN
-      CONJ_TAC THEN MATCH_MP_TAC INT_LE_LMUL THEN ASM_REWRITE_TAC[INT_ABS_POS];
-      MATCH_MP_TAC INT_LE_RMUL THEN ASM_REWRITE_TAC[] THEN ASM_INT_ARITH_TAC];
-    ALL_TAC] THEN
-  ABBREV_TAC `mu = m0 rem &2 pow 30 + &2 pow 30 * m1 rem &2 pow 30` THEN
-  SUBGOAL_THEN `&0 <= (mu:int) * p /\
-                mu * p <= &2 pow 60 * p` STRIP_ASSUME_TAC THENL
-   [CONJ_TAC THENL
-     [MATCH_MP_TAC INT_LE_MUL THEN EXPAND_TAC "mu" THEN ASM_INT_ARITH_TAC;
-      MATCH_MP_TAC INT_LE_RMUL THEN EXPAND_TAC "mu" THEN ASM_INT_ARITH_TAC];
-    ALL_TAC] THEN
-  SUBGOAL_THEN `&2 pow 60 * (B + p:int) <= &2 pow 60 * &2 pow k` MP_TAC THENL
-   [MATCH_MP_TAC INT_LE_LMUL THEN ASM_REWRITE_TAC[INT_POS; INT_POW_LE];
-    ALL_TAC] THEN
-  POP_ASSUM_LIST(MP_TAC o end_itlist CONJ) THEN
-  CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC);;
-
-let HINV_MONT_EXISTS = prove
- (`!x y t m0 m1 p.
-     x = &2 pow 60 * y /\
-     x = t + (m0 rem &2 pow 30 + &2 pow 30 * m1 rem &2 pow 30) * p
-     ==> ?mu. &0 <= mu /\ mu < &2 pow 60 /\ &2 pow 60 * y = t + mu * p`,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN
-  EXISTS_TAC `m0 rem &2 pow 30 + &2 pow 30 * m1 rem &2 pow 30` THEN
-  MP_TAC(SPECL [`m0:int`; `(&2:int) pow 30`] INT_DIVISION) THEN
-  MP_TAC(SPECL [`m1:int`; `(&2:int) pow 30`] INT_DIVISION) THEN
-  REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ; INT_ABS_POW;
-              INT_ABS_NUM] THEN
-  REPEAT STRIP_TAC THEN TRY(ASM_INT_ARITH_TAC) THEN
-  ASM_MESON_TAC[]);;
-
-let hn_p30 = `(&2:int) pow 30`;;
-
-let hneon_xl_atom t =
-  match t with
-    Comb(Comb(Const("rem",_),
-              Comb(Comb(Const("int_mul",_),Comb(Const("ival",_),_)),
-                   _)),_) -> true
-  | _ -> false;;
-
-let rec hneon_rem_atoms t acc =
-  match t with
-    Comb(Comb(Const("rem",_),a),n) when n = hn_p30 ->
-      if hneon_xl_atom t then acc else insert t acc
-  | Comb(f,x) -> hneon_rem_atoms f (hneon_rem_atoms x acc)
-  | Abs(_,b) -> hneon_rem_atoms b acc
-  | _ -> acc;;
-
-let hneon_mont_atoms xs =
-  match hneon_rem_atoms (hd xs) [] with
-    [m0] -> let all = itlist hneon_rem_atoms xs [] in
-            (match subtract all [m0] with [m1] -> m0,m1
-             | l ->
-               failwith
-                 ("hneon_mont_atoms: m1 candidates "^string_of_int(length l)))
-  | l -> failwith ("hneon_mont_atoms: m0 candidates "^string_of_int(length l));;
-
-let HNEON_MONT_RING_RULE xsum a b uexp vexp m0 m1 p =
-  let ur = rand(concl uexp) and vr = rand(concl vexp) in
-  let rhs = subst [xl a,`a:int`; xh a,`b:int`; xl b,`c:int`; xh b,`d:int`;
-                   ur,`u:int`; vr,`v:int`; m0,`m0:int`; m1,`m1:int`; p,`p:int`]
-     `(a + &2 pow 30 * b) * u + (c + &2 pow 30 * d) * v +
-      (m0 + &2 pow 30 * m1) * (p:int)` in
-  let th1 = INT_RING (mk_eq(xsum,rhs)) in
-  let th2 =
-    CONV_RULE(RAND_CONV(REWRITE_CONV[GSYM HINV_XLXH; GSYM uexp;
-                                     GSYM vexp])) th1 in
-  let tgt = subst [lhand(concl uexp),`u:int`; lhand(concl vexp),`v:int`;
-                   mk_comb(`ival:int64->int`,a),`a:int`;
-                   mk_comb(`ival:int64->int`,b),`b:int`;
-                   m0,`m0:int`; m1,`m1:int`; p,`p:int`]
-     `&2 * (a * u + b * v) + (m0 + &2 pow 30 * m1) * (p:int)` in
-  TRANS th2 (INT_RING (mk_eq(rand(concl th2),tgt)));;
-
-let HNEON_MROW_RULE l cbs xs cs c01 absth =
-  let os = map (fun th -> lhand(rator(lhand(concl th)))) cbs in
-  let hr = SPECL (xs @ cs @ os) (hinv_mrow_lemma l) in
-  MP hr (end_itlist CONJ (map REFL cs @ c01 @ [absth] @ cbs));;
-
 (* ------------------------------------------------------------------------- *)
-(* The two low columns of a Montgomery row vanish. When p == -1 (mod 2^60)   *)
-(* the multiplier is just the low 60 bits of the column sum (see             *)
-(* HINV_MONT_C0 and HINV_MONT_C1); otherwise it is computed with the         *)
-(* constant k = -1/p mod 2^60 in radix 2^30 (k0,k1), and the part of p       *)
-(* below 2^60 is p0 + 2^30 * p1 in terms of the coefficients that the        *)
-(* code adds into the two low columns.                                       *)
+(* Expanding hinv_norm; the input limbs of a NEON update as read from the    *)
+(* vector registers, with their norms and values; and HNEON_PREP_TAC, which  *)
+(* expands the norms of the input rows and bounds the 64-bit matrix entries  *)
+(* using the bounds on their row sums.                                       *)
 (* ------------------------------------------------------------------------- *)
-
-let HINV_LOW60 = prove
- (`!a b c:int.
-        c = b + a div &2 pow 30
-        ==> (a rem &2 pow 30 + &2 pow 30 * c rem &2 pow 30 ==
-             a + &2 pow 30 * b) (mod (&2 pow 60))`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[int_congruent] THEN
-  EXISTS_TAC `--(c div &2 pow 30):int` THEN
-  MP_TAC(SPECL [`a:int`; `(&2:int) pow 30`] INT_DIVISION_SIMP) THEN
-  MP_TAC(SPECL [`c:int`; `(&2:int) pow 30`] INT_DIVISION_SIMP) THEN
-  UNDISCH_TAC `c:int = b + a div &2 pow 30` THEN INT_ARITH_TAC);;
-
-let HINV_LOW2_ZERO = prove
- (`!x0 x1:int.
-        (x0 + &2 pow 30 * x1 == &0) (mod (&2 pow 60))
-        ==> x0 rem &2 pow 30 = &0 /\
-            (x1 + x0 div &2 pow 30) rem &2 pow 30 = &0`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[int_congruent; INT_SUB_RZERO] THEN
-  DISCH_THEN(X_CHOOSE_TAC `d:int`) THEN
-  SUBGOAL_THEN `x0 div &2 pow 30 = &2 pow 30 * d - x1 /\ x0 rem &2 pow 30 = &0`
-  STRIP_ASSUME_TAC THENL
-   [MATCH_MP_TAC INT_DIVMOD_UNIQ THEN
-    REWRITE_TAC[INT_ABS_POW; INT_ABS_NUM] THEN
-    POP_ASSUM MP_TAC THEN INT_ARITH_TAC;
-    ASM_REWRITE_TAC[] THEN
-    REWRITE_TAC[INT_ARITH `x1 + &2 pow 30 * d - x1:int = d * &2 pow 30`] THEN
-    REWRITE_TAC[INT_REM_MUL]]);;
-
-let HINV_KMONT_CONG = prove
- (`!x tt m mu tl p k:int.
-        (x == tt + p * m) (mod (&2 pow 60)) /\
-        (m == mu) (mod (&2 pow 60)) /\
-        (mu == tl * k) (mod (&2 pow 60)) /\
-        (tl == tt) (mod (&2 pow 60)) /\
-        (&1 + p * k == &0) (mod (&2 pow 60))
-        ==> (x == &0) (mod (&2 pow 60))`,
-  REPEAT GEN_TAC THEN SPEC_TAC(`(&2:int) pow 60`,`n:int`) THEN
-  CONV_TAC INTEGER_RULE);;
-
-let HINV_CONG_OF_EQ = prove
- (`!x y n e:int. x = y + n * e ==> (x == y) (mod n)`,
-  CONV_TAC INTEGER_RULE);;
-
-let hinv_iconst n =
-  let t = mk_comb(`(&):num->int`,mk_small_numeral(abs n)) in
-  if n < 0 then mk_comb(`(--):int->int`,t) else t;;
-
-let HNEON_KMONT_LOW_RULE (k0,k1,p0,p1) xs m0 m1 =
-  let ip = `(+):int->int->int` and im = `( * ):int->int->int`
-  and isub = `(-):int->int->int` and idv = `(div):int->int->int`
-  and ineg = `(--):int->int` in
-  let p30 = `(&2:int) pow 30` and p60 = `(&2:int) pow 60` in
-  let x0 = el 0 xs and x1 = el 1 xs in
-  let u0 = lhand m0 and u1 = lhand m1 in
-  let t0 = match hneon_rem_atoms u0 [] with
-             [t] -> t | _ -> failwith "HNEON_KMONT_LOW_RULE: t0" in
-  let t1 = match subtract (hneon_rem_atoms u1 []) [t0] with
-             [t] -> t | _ -> failwith "HNEON_KMONT_LOW_RULE: t1" in
-  let a = lhand t0 and c = lhand t1 in
-  let qa = mk_binop idv a p30 and qu = mk_binop idv u0 p30 in
-  let b = mk_binop isub c qa and bu = mk_binop isub u1 qu in
-  let lin x y = mk_binop ip x (mk_binop im p30 y) in
-  let tt = lin a b and mm = lin m0 m1 and mu = lin u0 bu
-  and tl = lin t0 t1 and x = lin x0 x1 in
-  let pl = hinv_iconst(p0 + 1073741824 * p1)
-  and kk = hinv_iconst(k0 + 1073741824 * k1) in
-  let h1 = MATCH_MP HINV_CONG_OF_EQ (INT_RING (mk_eq(x,
-             mk_binop ip (mk_binop ip tt (mk_binop im pl mm))
-               (mk_binop im p60
-                (mk_comb(ineg,mk_binop im (hinv_iconst p1) m1))))))
-  and h2 = MP (SPECL [u0; bu; u1] HINV_LOW60) (SYM(SPECL [u1; qu] INT_SUB_ADD))
-  and h3 = MATCH_MP HINV_CONG_OF_EQ (INT_RING (mk_eq(mu,
-             mk_binop ip (mk_binop im tl kk)
-               (mk_binop im p60
-                (mk_comb(ineg,mk_binop im t1 (hinv_iconst k1)))))))
-  and h4 = MP (SPECL [a; b; c] HINV_LOW60) (SYM(SPECL [c; qa] INT_SUB_ADD))
-  and h5 = EQT_ELIM((REWRITE_CONV[GSYM INT_REM_EQ] THENC INT_REDUCE_CONV)
-             (subst [pl,`p:int`; kk,`k:int`]
-                `(&1 + p * k:int == &0) (mod (&2 pow 60))`)) in
-  let cong = MP (SPECL [x; tt; mm; mu; tl; pl; kk] HINV_KMONT_CONG)
-                (end_itlist CONJ [h1; h2; h3; h4; h5]) in
-  CONJUNCTS(MP (SPECL [x0; x1] HINV_LOW2_ZERO) cong);;
-
-let HNEON_MONT_LOW kp xs cs m0 m1 =
-  match kp with
-    None ->
-      let p30 = `(&2:int) pow 30` and irm = `(rem):int->int->int` in
-      [PART_MATCH lhand HINV_MONT_C0 (mk_binop irm (el 0 cs) p30);
-       PART_MATCH lhand HINV_MONT_C1 (mk_binop irm (el 1 cs) p30)]
-  | Some k -> HNEON_KMONT_LOW_RULE k xs m0 m1;;
-
-let HINV_WORD_USHR_NONNEG = prove
- (`!(u:N word) n. &0 <= ival u ==> word_ushr u n = iword(ival u div &2 pow n)`,
-  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[HINV_IVAL_NONNEG] THEN
-  REWRITE_TAC[word_ushr; WORD_IWORD; INT_OF_NUM_POW; INT_OF_NUM_DIV]);;
-
-let HINV_USHR_SHL_64 = prove
- (`!x:int64. ival(word_ushr (word_shl x 34) 34) = ival x rem &2 pow 30`,
-  GEN_TAC THEN MP_TAC(ISPECL [`x:int64`; `34`] HINV_IVAL_USHR_SHL) THEN
-  REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[]);;
-
-let HINV_FGW1 = prove
- (`!c4 c5 c6:int64 y r0 r1 z.
-     &0 <= r0 /\ r0 < &2 pow 30 /\ &0 <= r1 /\ r1 < &2 pow 30 /\
-     y = r0 + &2 pow 30 * r1 + &2 pow 60 * ival c4 rem &2 pow 30 +
-         &2 pow 90 * ival c5 rem &2 pow 30 +
-           &2 pow 120 * ival c6 rem &2 pow 30 +
-         &2 pow 150 * z
-     ==> word_or (word_shl c6 56)
-           (word_and (word_or (word_shl c5 26)
-                        (word_and (word_ushr (word_shl c4 34) 38)
-                         (word 67108863)))
-                     (word 72057594037927935)) = iword(y div &2 pow 64)`,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN FIRST_X_ASSUM SUBST1_TAC THEN
-  SUBGOAL_THEN
-   `word_or (word_shl c6 56)
-      (word_and (word_or (word_shl c5 26)
-                   (word_and (word_ushr (word_shl c4 34) 38) (word 67108863)))
-                (word 72057594037927935)) =
-    word_add (word_ushr (word_ushr (word_shl c4 34) 34) 4)
-     (word_add (word_shl (word_ushr (word_shl c5 34) 34) 26)
-               (word_shl (c6:int64) 56))`
-  SUBST1_TAC THENL
-   [TRANS_TAC EQ_TRANS
-     `word_or (word_ushr (word_ushr (word_shl c4 34) 34) 4)
-       (word_or (word_shl (word_ushr (word_shl c5 34) 34) 26)
-                (word_shl (c6:int64) 56))` THEN
-    CONJ_TAC THENL [CONV_TAC WORD_BLAST; ALL_TAC] THEN
-    SUBGOAL_THEN
-     `word_add (word_shl (word_ushr (word_shl c5 34) 34) 26)
-               (word_shl (c6:int64) 56) =
-      word_or (word_shl (word_ushr (word_shl c5 34) 34) 26)
-              (word_shl (c6:int64) 56)`
-    SUBST1_TAC THENL
-     [MATCH_MP_TAC WORD_ADD_OR THEN CONV_TAC WORD_BLAST; ALL_TAC] THEN
-    CONV_TAC SYM_CONV THEN MATCH_MP_TAC WORD_ADD_OR THEN CONV_TAC WORD_BLAST;
-    ALL_TAC] THEN
-  REWRITE_TAC[ISPECL [`word_ushr (word_shl (c5:int64) 34) 34`; `26`]
-                     WORD_SHL_AS_IWORD;
-              ISPECL [`c6:int64`; `56`] WORD_SHL_AS_IWORD] THEN
-  SIMP_TAC[HINV_WORD_USHR_NONNEG; HINV_USHR_SHL_64; INT_REM_POS_EQ;
-           INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ] THEN
-  REWRITE_TAC[GSYM IWORD_INT_ADD; IWORD_EQ; DIMINDEX_64] THEN
-  ABBREV_TAC `a = ival(c4:int64) rem &2 pow 30` THEN
-  ABBREV_TAC `b = ival(c5:int64) rem &2 pow 30` THEN
-  ABBREV_TAC `c = ival(c6:int64) rem &2 pow 30` THEN
-  ABBREV_TAC `q6 = ival(c6:int64) div &2 pow 30` THEN
-  MP_TAC(SPECL [`ival(c6:int64)`; `(&2:int) pow 30`] INT_DIVISION) THEN
-  MP_TAC(SPECL [`a:int`; `(&2:int) pow 4`] INT_DIVISION) THEN
-  ASM_REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ; INT_ABS_POW;
-                  INT_ABS_NUM] THEN
-  REPEAT STRIP_TAC THEN
-  SUBGOAL_THEN
-   `(r0 + &2 pow 30 * r1 + &2 pow 60 * a + &2 pow 90 * b + &2 pow 120 * c +
-     &2 pow 150 * z) div &2 pow 64 =
-    a div &2 pow 4 + &2 pow 26 * b + &2 pow 56 * c + &2 pow 86 * z`
-  SUBST1_TAC THENL
-   [MATCH_MP_TAC INT_DIV_UNIQ THEN
-    EXISTS_TAC `r0 + &2 pow 30 * r1 + &2 pow 60 * a rem &2 pow 4` THEN
-    REWRITE_TAC[INT_ABS_POW; INT_ABS_NUM] THEN
-    RULE_ASSUM_TAC(CONV_RULE INT_REDUCE_CONV) THEN CONV_TAC INT_REDUCE_CONV THEN
-    ASM_INT_ARITH_TAC;
-    ALL_TAC] THEN
-  FIRST_X_ASSUM(SUBST1_TAC o
-    check (fun th -> lhand(concl th) = `ival(c6:int64)`)) THEN
-  CONV_TAC INTEGER_RULE);;
-
-let hinv_fgw1_row_lemma =
-  let memo = ref [] in
-  let ip = `(+):int->int->int` and im = `( * ):int->int->int` in
-  fun l ->
-  try assoc l !memo with Failure _ ->
-  let ov i = mk_var("o"^string_of_int i,`:int`) in
-  let pw k =
-    mk_comb(mk_comb(`(pow):int->num->int`,`&2:int`),mk_small_numeral k) in
-  let osum = end_itlist (mk_binop ip)
-    (map (fun i -> mk_binop im (ov i) (pw(30*i))) (0--(l-1))) in
-  let hyp = list_mk_conj
-    [`ival(c4:int64) rem &2 pow 30 = (o2:int)`;
-     `ival(c5:int64) rem &2 pow 30 = (o3:int)`;
-     `ival(c6:int64) rem &2 pow 30 = (o4:int)`;
-     `&0 <= (o0:int) /\ o0 <= &1073741823`;
-     `&0 <= (o1:int) /\ o1 <= &1073741823`;
-     mk_eq(osum,`y:int`)] in
-  let cncl = `word_or (word_shl (c6:int64) 56)
-               (word_and (word_or (word_shl (c5:int64) 26)
-                  (word_and (word_ushr (word_shl (c4:int64) 34) 38)
-                   (word 67108863)))
-                (word 72057594037927935)) = iword(y div &2 pow 64)` in
-  let goal = list_mk_forall([`c4:int64`;`c5:int64`;`c6:int64`] @
-                            map ov (0--(l-1)) @ [`y:int`],
-                            mk_imp(hyp,cncl)) in
-  let z = end_itlist (mk_binop ip)
-    (map (fun i -> if i = 5 then ov 5 else mk_binop im (pw(30*(i-5))) (ov i))
-     (5--(l-1))) in
-  let th = prove(goal,
-    REPEAT GEN_TAC THEN STRIP_TAC THEN
-    MATCH_MP_TAC HINV_FGW1 THEN
-    MAP_EVERY EXISTS_TAC [`o0:int`; `o1:int`; z] THEN
-    FIRST_X_ASSUM(SUBST1_TAC o SYM o check
-                  (fun th -> rhs(concl th) = `y:int`)) THEN
-    ASM_REWRITE_TAC[] THEN CONV_TAC INT_REDUCE_CONV THEN ASM_INT_ARITH_TAC) in
-  memo := (l,th) :: !memo; th;;
 
 let HINV_NORM_EXPAND = prove
  (`hinv_norm L qs <=>
@@ -1182,9 +626,6 @@ let HNEON_NORM_THM l canon cbs =
   let facts = List.concat (map (fun th -> CONJUNCTS(CONJUNCT2 th)) cbs) in
   EQ_MP (SYM nth) (EQT_ELIM(REWRITE_CONV facts (rand(concl nth))));;
 
-let hneon_def asl v =
-  snd(find (fun (_,th) -> let c = concl th in is_eq c && rand c = v) asl);;
-
 let hneon_defs asl =
   let num_of v = let n = fst(dest_var v) in
     int_of_string(String.sub n 2 (String.length n - 2)) in
@@ -1195,120 +636,6 @@ let hneon_defs asl =
                 (map snd asl) in
   map snd (sort (fun (a,_) (b,_) -> a < b)
              (map (fun th -> num_of(rhs(concl th)),th) defs));;
-
-let hneon_results kp l fgregs uvregs fgq uvq (m00,m01,m10,m11) (y0,y1) bv pnum
-  memc s asl =
-  let defs = hneon_defs asl in
-  let lfn = HCB_LOCAL (hneon_lfn0 l [fgq; uvq] [m00;m01;m10;m11]) defs in
-  let qv n = rand(concl(hneon_find_read s n asl)) in
-  let elems t = match t with
-     Comb(Comb(_,Comb(Comb(_,e3),e2)),Comb(Comb(_,e1),e0)) -> [e0;e1;e2;e3]
-   | _ -> failwith "hneon_results: elems" in
-  let rowouts regs row =
-    List.concat
-      (map (fun q -> let es = elems (qv q) in
-            [el row es; el (2+row) es]) regs) in
-  let canon regs = mk_list(map qv regs,`:int128`) in
-  let fgc = canon fgregs and uvc = canon uvregs in
-  let xsum_of xs = isum_terms (map (fun i -> let x = el i xs in
-       if i = 0 then x else mk_binop `( * ):int->int->int` (ipw (30*i))
-         x) (0--l)) in
-  let fexp = HINV_VAL_CONV (hneon_val l fgq 0)
-  and gexp = HINV_VAL_CONV (hneon_val l fgq 1) in
-  let uexp = HINV_VAL_CONV (hneon_val l uvq 0)
-  and vexp = HINV_VAL_CONV (hneon_val l uvq 1) in
-  let fgrow r ma mb y =
-    let cbs = map (apply lfn) (rowouts fgregs r) in
-    let chain = hneon_chain_terms l (hneon_cb_value (last cbs)) in
-    let xs = map fst chain in
-    let sem = ASSUME(subst [hneon_val l fgq 0,`f:int`;
-                            hneon_val l fgq 1,`g:int`;
-                            ma,`a:int64`; mb,`b:int64`; y,`y:int`]
-               `&2 * (ival(a:int64) * f + ival(b:int64) * g) =
-                &2 pow 60 * y`) in
-    let sumth = HNEON_ROWSUM_RULE (xsum_of xs) ma mb fexp gexp sem in
-    let absth =
-      ASSUME(mk_binop `(<=):int->int->bool` (mk_comb(`abs:int->int`,y))
-             (ipw(30*l))) in
-    let rowth = HNEON_ROW_RULE l cbs sumth absth in
-    let valth = TRANS (HNEON_VALC (hneon_val l fgc r)) rowth in
-    cbs,rowth,valth in
-  let cbs0,row0,val0 = fgrow 0 m00 m01 y0
-  and cbs1,row1,val1 = fgrow 1 m10 m11 y1 in
-  let fgnorm = HNEON_NORM_THM l fgc (butlast cbs0 @ butlast cbs1) in
-  (* FGW1 *)
-  let memth = snd(find (fun (_,th) -> is_eq(concl th) &&
-                    lhs(concl th) = list_mk_icomb "read" [memc; s]) asl) in
-  let lane1,lane0 = dest_binary "word_join" (rhs(concl memth)) in
-  let p30 = `(&2:int) pow 30` in
-  let fgw1row lane cbs rowth y =
-    let dl = hneon_def asl lane in
-    let c6 = lhand(lhand(lhand(concl dl)))
-    and w2 = lhand(rand(lhand(concl dl))) in
-    let d2 = hneon_def asl w2 in
-    let c5 = lhand(lhand(lhand(concl d2)))
-    and w1 = lhand(rand(lhand(concl d2))) in
-    let d1 = hneon_def asl w1 in
-    let c4 = lhand(lhand(lhand(concl d1))) in
-    let expth =
-      CONV_RULE(LAND_CONV(SUBS_CONV[SYM d2] THENC SUBS_CONV[SYM d1])) dl in
-    let os = map (fun th -> lhand(rator(lhand(concl th)))) cbs in
-    let remth c j =
-      let ec = REWRITE_RULE[INT_CONG_MOD_0] (CONJUNCT1 (apply lfn c))
-      and lj = REWRITE_RULE[INT_CONG_MOD_0] (CONJUNCT1 (el j cbs)) in
-      TRANS (AP_THM (AP_TERM `(rem):int->int->int` ec) p30) (SYM lj) in
-    let fth = MP (SPECL ([c4;c5;c6] @ os @ [y]) (hinv_fgw1_row_lemma l))
-                 (end_itlist CONJ [remth c4 2; remth c5 3; remth c6 4;
-                                   CONJUNCT2(el 0 cbs);
-                                   CONJUNCT2(el 1 cbs); rowth]) in
-    TRANS (SYM expth) fth in
-  let fgw0 = fgw1row lane0 cbs0 row0 y0 and fgw1 = fgw1row lane1 cbs1 row1 y1 in
-  (* UV rows *)
-  let uvrow r ma mb =
-    let cbs = map (apply lfn) (rowouts uvregs r) in
-    let chain = hneon_chain_terms l (hneon_cb_value (last cbs)) in
-    let xs = map fst chain and cs = map snd chain in
-    let m0,m1 = hneon_mont_atoms xs in
-    let ringth = HNEON_MONT_RING_RULE (xsum_of xs) ma mb uexp vexp m0 m1 pnum in
-    let ile = `(<=):int->int->bool` and iabs = `abs:int->int` in
-    let matb = ASSUME(mk_binop ile
-        (mk_binop `(+):int->int->int`
-         (mk_comb(iabs,mk_comb(`ival:int64->int`,ma)))
-                                       (mk_comb(iabs,
-                                                mk_comb(`ival:int64->int`,mb))))
-        `(&2:int) pow 59`) in
-    let ub = ASSUME(mk_binop ile (mk_comb(iabs,hneon_val l uvq 0)) bv)
-    and vb = ASSUME(mk_binop ile (mk_comb(iabs,hneon_val l uvq 1)) bv) in
-    let pnn = EQT_ELIM(INT_REDUCE_CONV(mk_binop ile `&0:int` pnum)) in
-    let bpb =
-      ASSUME(mk_binop ile (mk_binop `(+):int->int->int` bv pnum) (ipw(30*l))) in
-    let absth =
-      MATCH_MP HINV_MONT_ABS
-        (end_itlist CONJ [ringth; matb; ub; vb; pnn; bpb]) in
-    let c01 = HNEON_MONT_LOW kp xs cs m0 m1 in
-    let mrow = HNEON_MROW_RULE l cbs xs cs c01 absth in
-    let fin = MATCH_MP HINV_MONT_EXISTS (CONJ mrow ringth) in
-    let valc = HNEON_VALC (hneon_val l uvc r) in
-    cbs, PURE_REWRITE_RULE[SYM valc] fin in
-  let ucbs0,uv0 = uvrow 0 m00 m01 and ucbs1,uv1 = uvrow 1 m10 m11 in
-  let uvnorm = HNEON_NORM_THM l uvc (butlast ucbs0 @ butlast ucbs1) in
-  [fgnorm; val0; val1; fgw0; fgw1; uvnorm; uv0; uv1];;
-
-let HNEON_FINISH_K_TAC kp l fgregs uvregs fgq uvq ms ys bv pnum memc : tactic =
-  fun (asl,w) ->
-    let s = match find_term (fun t -> match t with
-               Comb(Comb(Const("read",_),Const("PC",_)),s) -> true | _ ->
-                 false) w with
-             Comb(_,s) -> s | _ -> failwith "HNEON_FINISH_TAC: state" in
-    let res =
-      hneon_results kp l fgregs uvregs fgq uvq ms ys bv pnum memc s asl in
-    let reads = filter (fun th -> let c = concl th in is_eq c &&
-                  (match lhs c with Comb(Comb(Const("read",_),_),s') ->
-                    s' = s | _ -> false))
-                (map snd asl) in
-    (REWRITE_TAC reads THEN REWRITE_TAC res) (asl,w);;
-
-let HNEON_FINISH_TAC l = HNEON_FINISH_K_TAC None l;;
 
 let HNEON_PREP_TAC l qss mpairs =
   let mb = `&576460752303423488:int` and ile = `(<=):int->int->bool` in
@@ -1333,26 +660,8 @@ let HNEON_PREP_TAC l qss mpairs =
        ALL_TAC]) mpairs;;
 
 (* ------------------------------------------------------------------------- *)
-(* A localized form of the word_divstep59 proof, almost identical            *)
-(* except for the context and the lack of store back to memory.              *)
+(* Facts about the word operations of a divstep, in iword form.              *)
 (* ------------------------------------------------------------------------- *)
-
-let lemma1,lemma2 = (CONJ_PAIR o prove)
- (`(--(&2 pow 20) <= h /\ h < &2 pow 20 /\ &0 <= l /\ l < &2 pow 43
-    ==> word_ishr (iword(&2 pow 43 * h + l):int64) 43 = iword h) /\
-   (--(&2 pow 20) <= h /\ h < &2 pow 20 /\ &0 <= l /\ l < &2 pow 42
-    ==> word_ishr (iword(&2 pow 42 * h + l):int64) 42 = iword h)`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[word_ishr] THEN
-  AP_TERM_TAC THEN MATCH_MP_TAC INT_DIV_UNIQ THEN
-  EXISTS_TAC `l:int` THEN ASM_REWRITE_TAC[INT_ABS_POW; INT_ABS_NUM] THEN
-  REWRITE_TAC[INT_MUL_SYM] THEN MATCH_MP_TAC IVAL_IWORD THEN
-  REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  ASM_INT_ARITH_TAC);;
-
-let INT_DIV2_LINEAR = prove
- (`!k b. (&2 * k + b) div &2 = k + b div &2`,
-  REPEAT GEN_TAC THEN ONCE_REWRITE_TAC[INT_MUL_SYM] THEN
-  SIMP_TAC[INT_DIV_MUL_ADD; INT_OF_NUM_EQ; ARITH_EQ]);;
 
 let INT_ODD_DIV2_SUB1 = prove
  (`!x:int. x rem &2 = &1 ==> x = &2 * (x - &1) div &2 + &1`,
@@ -1402,738 +711,16 @@ let WORD_XOR_SIGNMASK_IWORD = prove
   SPEC_TAC(`iword h:int64`,`x:int64`) THEN GEN_TAC THEN
   CONV_TAC WORD_BLAST);;
 
-let divstep_fvec = define
- `divstep_fvec n (d,f,g) =
-    divstep_f n (d,f rem &2 pow 20,g rem &2 pow 20) -
-    &2 pow (41 - n) *
-    (divstep_mat n (d,f rem &2 pow 20,g rem &2 pow 20))$1$1 -
-    &2 pow (62 - n) *
-    (divstep_mat n (d,f rem &2 pow 20,g rem &2 pow 20))$1$2`;;
-
-let divstep_gvec = define
- `divstep_gvec n (d,f,g) =
-    divstep_g n (d,f rem &2 pow 20,g rem &2 pow 20) -
-    &2 pow (41 - n) *
-    (divstep_mat n (d,f rem &2 pow 20,g rem &2 pow 20))$2$1 -
-    &2 pow (62 - n) *
-    (divstep_mat n (d,f rem &2 pow 20,g rem &2 pow 20))$2$2`;;
-
-let divstep_dvec = define
- `divstep_dvec n (d,f,g) =
-  divstep_d n (d,f rem &2 pow 20,g rem &2 pow 20)`;;
-
-let DIVSTEP_DVEC_BOUND = prove
- (`!n d f g. abs(divstep_dvec n (d,f,g)) <= abs(d) + &2 * &n`,
-  REPLICATE_TAC 3 (GEN_REWRITE_TAC I [SWAP_FORALL_THM] THEN GEN_TAC) THEN
-  REWRITE_TAC[divstep_dvec] THEN
-  INDUCT_TAC THEN ASM_REWRITE_TAC[DIVSTEP_D; GSYM INT_OF_NUM_SUC] THEN
-  ASM_INT_ARITH_TAC);;
-
-let DIVSTEP_FVEC_PARITY = prove
- (`!n d f g.
-        n <= 20
-        ==> divstep_fvec n (d,f,g) rem &2 =
-            divstep_f n (d,f rem &2 pow 20,g rem &2 pow 20) rem &2`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[divstep_fvec; INT_REM_EQ] THEN
-  MATCH_MP_TAC(INTEGER_RULE
-   `n pow 1 divides p /\ n pow 1 divides q
-    ==> (x - p * a - q * b:int == x) (mod n)`) THEN
-  CONJ_TAC THEN MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN ASM_ARITH_TAC);;
-
-let DIVSTEP_GVEC_PARITY = prove
- (`!n d f g.
-        n <= 20
-        ==> divstep_gvec n (d,f,g) rem &2 =
-            divstep_g n (d,f rem &2 pow 20,g rem &2 pow 20) rem &2`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[divstep_gvec; INT_REM_EQ] THEN
-  MATCH_MP_TAC(INTEGER_RULE
-   `n pow 1 divides p /\ n pow 1 divides q
-    ==> (x - p * a - q * b:int == x) (mod n)`) THEN
-  CONJ_TAC THEN MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN ASM_ARITH_TAC);;
-
-let DIVSTEP_DVEC = prove
- (`(!d f g. divstep_dvec 0 (d,f,g) = d) /\
-   (!n t. n <= 20
-          ==> divstep_dvec (SUC n) t =
-              if divstep_dvec n t >= &0 /\ divstep_gvec n t rem &2 = &1
-              then &2 - divstep_dvec n t else &2 + divstep_dvec n t)`,
-  REWRITE_TAC[FORALL_PAIR_THM; divstep_dvec; DIVSTEP_D] THEN
-  SIMP_TAC[DIVSTEP_GVEC_PARITY]);;
-
-let DIVSTEP_FVEC = prove
- (`(!d f g. divstep_fvec 0 (d,f,g) = f rem &2 pow 20 - &2 pow 41) /\
-   (!n t. n <= 20
-          ==> divstep_fvec (SUC n) t =
-              if divstep_dvec n t >= &0 /\ divstep_gvec n t rem &2 = &1
-              then divstep_gvec n t else divstep_fvec n t)`,
-  REWRITE_TAC[FORALL_PAIR_THM; divstep_fvec; DIVSTEP_F; divstep_mat] THEN
-  SIMP_TAC[imat_I; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
-  CONJ_TAC THENL [CONV_TAC INT_ARITH; ALL_TAC] THEN
-  MAP_EVERY X_GEN_TAC [`n:num`; `d:int`; `f:int`; `g:int`] THEN
-  DISCH_TAC THEN ASM_SIMP_TAC[DIVSTEP_GVEC_PARITY] THEN
-  COND_CASES_TAC THEN ASM_REWRITE_TAC[divstep_dvec; divstep_gvec] THEN
-  ASM_SIMP_TAC[ARITH_RULE `n <= 20 ==> 41 - n = (41 - SUC n) + 1`] THEN
-  ASM_SIMP_TAC[ARITH_RULE `n <= 20 ==> 62 - n = (62 - SUC n) + 1`] THEN
-  REWRITE_TAC[INT_POW_ADD; INT_POW_1; GSYM INT_MUL_ASSOC] THEN
-  SIMP_TAC[imat_mul; VECTOR_2; ISUM_2; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
-  INT_ARITH_TAC);;
-
-let DIVSTEP_GVEC = prove
- (`(!d f g. divstep_gvec 0 (d,f,g) = g rem &2 pow 20 - &2 pow 62) /\
-   (!n t. n <= 20
-          ==> divstep_gvec (SUC n) t =
-              if divstep_dvec n t >= &0 /\ divstep_gvec n t rem &2 = &1
-              then (divstep_gvec n t - divstep_fvec n t) div &2
-              else (divstep_gvec n t +
-                    divstep_gvec n t rem &2 * divstep_fvec n t) div &2)`,
-  REWRITE_TAC[FORALL_PAIR_THM; divstep_gvec; DIVSTEP_G; divstep_mat] THEN
-  REWRITE_TAC[GSYM divstep_gvec] THEN
-  SIMP_TAC[imat_I; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
-  CONJ_TAC THENL [CONV_TAC INT_ARITH; ALL_TAC] THEN
-  MAP_EVERY X_GEN_TAC [`n:num`; `d:int`; `f:int`; `g:int`] THEN
-  DISCH_TAC THEN ASM_SIMP_TAC[DIVSTEP_GVEC_PARITY] THEN
-  COND_CASES_TAC THEN
-  ASM_REWRITE_TAC[divstep_dvec; divstep_fvec; divstep_gvec] THEN
-  ASM_SIMP_TAC[ARITH_RULE `n <= 20 ==> 41 - n = 1 + (41 - SUC n)`] THEN
-  ASM_SIMP_TAC[ARITH_RULE `n <= 20 ==> 62 - n = 1 + (62 - SUC n)`] THEN
-  REWRITE_TAC[INT_POW_ADD; INT_POW_1; GSYM INT_MUL_ASSOC] THEN
-  REWRITE_TAC[INT_ARITH
-   `(x - &2 * y - &2 * z) - (x' - &2 * y' - &2 * z'):int =
-    (x - x') + &2 * ((y' + z') - (y + z))`] THEN
-  REWRITE_TAC[INT_ARITH
-   `(x - &2 * y - &2 * z) + b * (x' - &2 * y' - &2 * z'):int =
-    (x + b * x') + &2 * --(b * (y' + z') + (y + z))`] THEN
-  SIMP_TAC[INT_DIV_MUL_ADD; INT_OF_NUM_EQ; ARITH_EQ] THEN
-  SIMP_TAC[imat_mul; VECTOR_2; ISUM_2; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
-  INT_ARITH_TAC);;
-
-let DIVSTEP_FGVEC_PACK = prove
- (`!d f g. word_or (word_and (iword f) (word 1048575))
-                   (word 18446741874686296064):int64 =
-           iword(divstep_fvec 0 (d,f,g)) /\
-           word_or (word_and (iword g) (word 1048575))
-                   (word 13835058055282163712):int64 =
-           iword(divstep_gvec 0 (d,f,g))`,
-  REPEAT STRIP_TAC THEN
-  REWRITE_TAC[DIVSTEP_FVEC; DIVSTEP_GVEC;
-              DIVSTEP_F; DIVSTEP_G; divstep_mat] THEN
-  SIMP_TAC[imat_I; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
-  W(MP_TAC o PART_MATCH (rand o rand) WORD_ADD_OR o lhand o snd) THEN
-  (ANTS_TAC THENL [CONV_TAC WORD_BLAST; DISCH_THEN(SUBST1_TAC o SYM)]) THEN
-  REWRITE_TAC[INT_SUB] THEN
-  CONV_TAC INT_REDUCE_CONV THEN REWRITE_TAC[IWORD_INT_ADD] THEN
-  CONV_TAC WORD_REDUCE_CONV THEN AP_THM_TAC THEN AP_TERM_TAC THEN
-  REWRITE_TAC[WORD_AND_MASK_WORD; GSYM(NUM_REDUCE_CONV `2 EXP 20 - 1`)] THEN
-  REWRITE_TAC[WORD_IWORD; IWORD_EQ; GSYM INT_OF_NUM_CLAUSES; DIMINDEX_64] THEN
-  REWRITE_TAC[GSYM INT_OF_NUM_REM; GSYM INT_OF_NUM_CLAUSES] THEN
-  MATCH_MP_TAC INT_EQ_IMP_CONG THEN REWRITE_TAC[INT_REM_EQ] THEN
-  CONV_TAC INT_REDUCE_CONV THEN REWRITE_TAC[INT_REM_EQ] THEN
-  MATCH_MP_TAC(INTEGER_RULE
-   `!m:int. (x == y) (mod m) /\ n divides m ==> (x == y) (mod n)`) THEN
-  EXISTS_TAC `(&2:int) pow dimindex(:64)` THEN REWRITE_TAC[VAL_IWORD_CONG] THEN
-  REWRITE_TAC[DIMINDEX_64; GSYM INT_REM_EQ_0] THEN CONV_TAC INT_REDUCE_CONV);;
-
-let DIVSTEP_FVEC_BOUNDS,DIVSTEP_GVEC_BOUNDS = (CONJ_PAIR o prove)
- (`(!n d f g.
-        n <= 20
-        ==> --(&2 pow 62) <= divstep_fvec n (d,f,g) /\
-            divstep_fvec n (d,f,g) < &2 pow 62) /\
-   (!n d f g.
-        n <= 20
-        ==> --(&2 pow 62) <= divstep_gvec n (d,f,g) /\
-            divstep_gvec n (d,f,g) < &2 pow 62)`,
-  REWRITE_TAC[AND_FORALL_THM; TAUT
-   `(p ==> q) /\ (p ==> r) <=> p ==> q /\ r`] THEN
-  REPLICATE_TAC 3 (GEN_REWRITE_TAC I [SWAP_FORALL_THM] THEN GEN_TAC) THEN
-  REWRITE_TAC[divstep_dvec] THEN INDUCT_TAC THENL
-   [REWRITE_TAC[DIVSTEP_FVEC; DIVSTEP_GVEC; ARITH] THEN
-    MP_TAC(SPECL [`f:int`; `(&2:int) pow 20`] INT_DIVISION) THEN
-    MP_TAC(SPECL [`g:int`; `(&2:int) pow 20`] INT_DIVISION) THEN
-    INT_ARITH_TAC;
-    DISCH_THEN(ASSUME_TAC o MATCH_MP
-     (ARITH_RULE `SUC n <= 20 ==> n <= 20`)) THEN
-    FIRST_X_ASSUM(MP_TAC o check (is_imp o concl)) THEN
-    ASM_SIMP_TAC[DIVSTEP_FVEC; DIVSTEP_GVEC] THEN STRIP_TAC] THEN
-  COND_CASES_TAC THEN
-  ASM_SIMP_TAC[INT_LE_DIV_EQ; INT_DIV_LT_EQ;  INT_ARITH `(&0:int) < &2`] THEN
-  DISJ_CASES_THEN SUBST1_TAC
-   (SPEC `divstep_gvec n (d,f,g)` INT_REM_2_CASES) THEN
-  ASM_INT_ARITH_TAC);;
-
 (* ------------------------------------------------------------------------- *)
-(* The code keeps c = (d - 1) / 2 instead of d, and floor(fuv / 2) instead   *)
-(* of fuv, which makes the divstep a little shorter. These are cvec and hvec *)
-(* here, with the obvious recurrences when d (and for gvec also f) is odd.   *)
+(* Facts for the initialization: the 30-bit digits of the input as subwords, *)
+(* the merging of memory reads, and the initial f and g rows in the vector   *)
+(* registers; and facts for the final conversion to words.                   *)
 (* ------------------------------------------------------------------------- *)
-
-let divstep_cvec = define
- `divstep_cvec n (d,f,g) = (divstep_dvec n (d,f,g) - &1) div &2`;;
-
-let divstep_hvec = define
- `divstep_hvec n (d,f,g) = divstep_fvec n (d,f,g) div &2`;;
-
-let DIVSTEP_DVEC_ODD = prove
- (`!n d f g. d rem &2 = &1 ==> divstep_dvec n (d,f,g) rem &2 = &1`,
-  SIMP_TAC[divstep_dvec; DIVSTEP_D_PARITY]);;
-
-let DIVSTEP_FVEC_ODD = prove
- (`!n d f g. n <= 20 /\ f rem &2 = &1 ==> divstep_fvec n (d,f,g) rem &2 = &1`,
-  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[DIVSTEP_FVEC_PARITY] THEN
-  MATCH_MP_TAC DIVSTEP_F_ODD THEN
-  MP_TAC(SPECL [`f:int`; `&2:int`; `20`; `1`] INT_REM_REM_POW_MIN) THEN
-  CONV_TAC NUM_REDUCE_CONV THEN ASM_REWRITE_TAC[INT_POW_1]);;
-
-let DIVSTEP_DVEC_CVEC = prove
- (`!n d f g. d rem &2 = &1
-             ==> divstep_dvec n (d,f,g) = &2 * divstep_cvec n (d,f,g) + &1`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[divstep_cvec] THEN
-  MATCH_MP_TAC INT_ODD_DIV2_SUB1 THEN ASM_SIMP_TAC[DIVSTEP_DVEC_ODD]);;
-
-let DIVSTEP_CVEC = prove
- (`(!d f g. divstep_cvec 0 (d,f,g) = (d - &1) div &2) /\
-   (!n d f g.
-        n <= 20 /\ d rem &2 = &1
-        ==> divstep_cvec (SUC n) (d,f,g) =
-            if divstep_cvec n (d,f,g) >= &0 /\
-               divstep_gvec n (d,f,g) rem &2 = &1
-            then --(divstep_cvec n (d,f,g))
-            else divstep_cvec n (d,f,g) + &1)`,
-  CONJ_TAC THENL
-   [REWRITE_TAC[divstep_cvec; divstep_dvec; DIVSTEP_D]; ALL_TAC] THEN
-  REPEAT STRIP_TAC THEN
-  MP_TAC(SPECL [`SUC n`; `d:int`; `f:int`; `g:int`] DIVSTEP_DVEC_CVEC) THEN
-  ASM_SIMP_TAC[DIVSTEP_DVEC] THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DVEC_CVEC) THEN
-  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST1_TAC THEN
-  REWRITE_TAC[INT_ARITH `&2 * c + &1 >= &0 <=> c:int >= &0`] THEN
-  COND_CASES_TAC THEN INT_ARITH_TAC);;
-
-let DIVSTEP_HVEC = prove
- (`(!d f g. divstep_hvec 0 (d,f,g) = (f rem &2 pow 20 - &2 pow 41) div &2) /\
-   (!n d f g.
-        n <= 20 /\ d rem &2 = &1
-        ==> divstep_hvec (SUC n) (d,f,g) =
-            if divstep_cvec n (d,f,g) >= &0 /\
-               divstep_gvec n (d,f,g) rem &2 = &1
-            then divstep_gvec n (d,f,g) div &2
-            else divstep_hvec n (d,f,g))`,
-  CONJ_TAC THENL [REWRITE_TAC[divstep_hvec; DIVSTEP_FVEC]; ALL_TAC] THEN
-  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[divstep_hvec; DIVSTEP_FVEC] THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DVEC_CVEC) THEN
-  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST1_TAC THEN
-  REWRITE_TAC[INT_ARITH `&2 * c + &1 >= &0 <=> c:int >= &0`] THEN
-  COND_CASES_TAC THEN REWRITE_TAC[]);;
-
-let DIVSTEP_GVEC_H = prove
- (`!n d f g.
-        n <= 20 /\ d rem &2 = &1 /\ f rem &2 = &1
-        ==> divstep_gvec (SUC n) (d,f,g) =
-            divstep_gvec n (d,f,g) div &2 -
-            (if divstep_gvec n (d,f,g) rem &2 = &1
-             then if divstep_cvec n (d,f,g) < &0
-                  then --(divstep_hvec n (d,f,g)) - &1
-                  else divstep_hvec n (d,f,g)
-             else &0)`,
-  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[DIVSTEP_GVEC; divstep_hvec] THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DVEC_CVEC) THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_FVEC_ODD) THEN
-  ASM_REWRITE_TAC[] THEN
-  SPEC_TAC(`divstep_cvec n (d,f,g)`,`c:int`) THEN
-  SPEC_TAC(`divstep_dvec n (d,f,g)`,`e:int`) THEN
-  SPEC_TAC(`divstep_fvec n (d,f,g)`,`x:int`) THEN
-  SPEC_TAC(`divstep_gvec n (d,f,g)`,`y:int`) THEN
-  REPEAT GEN_TAC THEN DISCH_TAC THEN DISCH_THEN SUBST1_TAC THEN
-  REWRITE_TAC[INT_ARITH `&2 * c + &1 >= &0 <=> ~(c:int < &0)`] THEN
-  MP_TAC(SPECL [`x:int`; `&2:int`] INT_DIVISION) THEN
-  MP_TAC(SPECL [`y:int`; `&2:int`] INT_DIVISION) THEN
-  MP_TAC(SPECL [`y - x:int`; `&2:int`] INT_DIVISION) THEN
-  MP_TAC(SPECL [`y + x:int`; `&2:int`] INT_DIVISION) THEN
-  DISJ_CASES_THEN SUBST1_TAC (SPEC `y:int` INT_REM_2_CASES) THEN
-  ASM_CASES_TAC `c:int < &0` THEN
-  ASM_REWRITE_TAC[INT_MUL_LZERO; INT_MUL_LID; INT_ADD_RID] THEN
-  CONV_TAC INT_REDUCE_CONV THEN REWRITE_TAC[] THEN INT_ARITH_TAC);;
-
-let DIVSTEP_CVEC_BOUND = prove
- (`!n d f g. d rem &2 = &1
-             ==> &2 * abs(divstep_cvec n (d,f,g)) <= abs(d) + &2 * &n + &1`,
-  REPEAT STRIP_TAC THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DVEC_BOUND) THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DVEC_CVEC) THEN
-  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST1_TAC THEN INT_ARITH_TAC);;
-
-let DIVSTEP_HGVEC_PACK = prove
- (`!d f g. word_or (word_subword (iword f:int64) (1,19))
-                   (word 18446742974197923840):int64 =
-           iword(divstep_hvec 0 (d,f,g)) /\
-           word_or (word_and (iword g) (word 1048575))
-                   (word 13835058055282163712):int64 =
-           iword(divstep_gvec 0 (d,f,g))`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[DIVSTEP_FGVEC_PACK] THEN
-  REWRITE_TAC[divstep_hvec] THEN
-  W(MP_TAC o PART_MATCH (rand o rand) WORD_ISHR_1_IWORD o rand o snd) THEN
-  ANTS_TAC THENL
-   [REWRITE_TAC[DIVSTEP_FVEC] THEN
-    MP_TAC(SPECL [`f:int`; `(&2:int) pow 20`] INT_DIVISION) THEN
-    CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
-    DISCH_THEN(SUBST1_TAC o SYM)] THEN
-  REWRITE_TAC[GSYM DIVSTEP_FGVEC_PACK] THEN CONV_TAC WORD_BLAST);;
-
-let DIVSTEP_CVEC_PACK = prove
- (`!d f g. abs(d) < &2 pow 62 /\ d rem &2 = &1
-           ==> word_ishr (iword d) 1:int64 = iword(divstep_cvec 0 (d,f,g))`,
-  REPEAT STRIP_TAC THEN REWRITE_TAC[divstep_cvec; divstep_dvec; DIVSTEP_D] THEN
-  W(MP_TAC o PART_MATCH (lhand o rand) WORD_ISHR_1_IWORD o lhand o snd) THEN
-  ANTS_TAC THENL [ASM_INT_ARITH_TAC; DISCH_THEN SUBST1_TAC] THEN
-  AP_TERM_TAC THEN CONV_TAC SYM_CONV THEN
-  MATCH_MP_TAC INT_DIV_UNIQ THEN EXISTS_TAC `&0:int` THEN
-  MP_TAC(SPECL [`d:int`; `&2:int`] INT_DIVISION) THEN
-  ASM_REWRITE_TAC[] THEN CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC);;
-
-let WORD_DIVSTEP_D_RECOVER = prove
- (`!n d f g.
-        d rem &2 = &1
-        ==> word_add (word_add (iword((divstep_d n (d,f,g) - &1) div &2))
-                               (iword((divstep_d n (d,f,g) - &1) div &2)))
-                     (word 1):int64 =
-            iword(divstep_d n (d,f,g))`,
-  REPEAT STRIP_TAC THEN
-  MP_TAC(SPEC `divstep_d n (d,f,g)` INT_ODD_DIV2_SUB1) THEN
-  ASM_REWRITE_TAC[DIVSTEP_D_PARITY] THEN
-  DISCH_THEN(fun th -> GEN_REWRITE_TAC (RAND_CONV o RAND_CONV) [th]) THEN
-  SPEC_TAC(`(divstep_d n (d,f,g) - &1) div &2`,`y:int`) THEN GEN_TAC THEN
-  REWRITE_TAC[IWORD_INT_ADD; IWORD_INT_MUL; GSYM WORD_IWORD] THEN
-  SPEC_TAC(`iword y:int64`,`x:int64`) THEN GEN_TAC THEN
-  CONV_TAC WORD_RULE);;
-
-let RENAME_DFG_TAC d0 f0 g0 =
-  POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o rev) THEN
-  SPEC_TAC(`f:int`,f0) THEN
-  SPEC_TAC(`g:int`,g0) THEN
-  SPEC_TAC(`d:int`,d0) THEN REPEAT STRIP_TAC THEN
-  FIRST_ASSUM(MP_TAC o MATCH_MP (MESON[]
-   (`read X1 s = iword((a - &1) div &2) ==> ?a'. a = a'`))) THEN
-  DISCH_THEN(X_CHOOSE_THEN `d:int`
-   (fun th -> SUBST_ALL_TAC th THEN ASSUME_TAC th)) THEN
-  FIRST_ASSUM(MP_TAC o MATCH_MP (MESON[]
-   (`read X2 s = iword a ==> ?a'. a = a'`))) THEN
-  DISCH_THEN(X_CHOOSE_THEN `f:int`
-   (fun th -> SUBST_ALL_TAC th THEN ASSUME_TAC th)) THEN
-  FIRST_ASSUM(MP_TAC o MATCH_MP (MESON[]
-   (`read X3 s = iword a ==> ?a'. a = a'`))) THEN
-  DISCH_THEN(X_CHOOSE_THEN `g:int`
-   (fun th -> SUBST_ALL_TAC th THEN ASSUME_TAC th));;
-
-let DIVSTEP_MAT_UNPACK_20 = prove
- (`word_sxfrom 20
-    (word_subword (word_add (iword(divstep_fvec 20 (d,f,g)):int64)
-                            (word 1048576))
-                  (21,21)):int64 =
-   iword(--(divstep_mat 20 (d,f rem &2 pow 20,g rem &2 pow 20)$1$1)) /\
-   word_ishr (word_add (iword (divstep_fvec 20 (d,f,g))) (word 2199024304128))
-             42:int64 =
-   iword(--(divstep_mat 20 (d,f rem &2 pow 20,g rem &2 pow 20)$1$2)) /\
-   word_sxfrom 20
-    (word_subword (word_add (iword(divstep_gvec 20 (d,f,g)):int64)
-                            (word 1048576))
-                  (21,21)):int64 =
-   iword(--(divstep_mat 20 (d,f rem &2 pow 20,g rem &2 pow 20)$2$1)) /\
-   word_ishr (word_add (iword (divstep_gvec 20 (d,f,g))) (word 2199024304128))
-             42:int64 =
-   iword(--(divstep_mat 20 (d,f rem &2 pow 20,g rem &2 pow 20)$2$2))`,
-  MP_TAC(GENL [`x:int64`; `pos:num`]
-   (ISPECL [`x:int64`; `pos:num`; `21`] WORD_SXFROM_SUBWORD_AS_ISHR_SHL)) THEN
-  REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  DISCH_THEN(fun th -> SIMP_TAC[th; ARITH]) THEN
-  REWRITE_TAC[WORD_RULE `word_add (iword x) (word y) = iword(x + &y)`] THEN
-  REWRITE_TAC[WORD_SHL_IWORD] THEN
-  REWRITE_TAC[divstep_fvec; divstep_gvec] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  REWRITE_TAC[INT_ARITH
-   `&2 pow 22 * (l - &2 pow 21 * m - &2 pow 42 * h + z):int =
-    &2 pow 64 * --h + &2 pow 43 * --m + &2 pow 22 * (l + z)`] THEN
-  REWRITE_TAC[INT_ARITH
-   `l - &2 pow 21 * m - &2 pow 42 * h + z:int =
-    &2 pow 42 * --h + &2 pow 21 * --m + (l + z)`] THEN
-  ONCE_REWRITE_TAC[GSYM IWORD_REM_SIZE] THEN
-  REWRITE_TAC[DIMINDEX_64; INT_REM_MUL_ADD] THEN
-  REWRITE_TAC[GSYM DIMINDEX_64; IWORD_REM_SIZE] THEN
-  REPEAT CONJ_TAC THEN
-  (MATCH_MP_TAC lemma1 ORELSE MATCH_MP_TAC lemma2) THEN
-  MP_TAC(SPECL [`20`; `(d:int,f rem &2 pow 20,g rem &2 pow 20)`]
-        DIVSTEP_MAT_BOUNDS) THEN
-  MP_TAC(SPECL [`(&2:int) pow 20`; `20`; `d:int`; `f rem &2 pow 20`;
-                `g rem &2 pow 20`] DIVSTEP_F_BOUNDS) THEN
-  MP_TAC(SPECL [`(&2:int) pow 20`; `20`; `d:int`; `f rem &2 pow 20`;
-                `g rem &2 pow 20`] DIVSTEP_G_BOUNDS) THEN
-  MP_TAC(SPECL [`f:int`; `(&2:int) pow 20`] INT_REM_POS) THEN
-  MP_TAC(SPECL [`f:int`; `(&2:int) pow 20`] INT_LT_REM) THEN
-  MP_TAC(SPECL [`g:int`; `(&2:int) pow 20`] INT_REM_POS) THEN
-  MP_TAC(SPECL [`g:int`; `(&2:int) pow 20`] INT_LT_REM) THEN
-  CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC);;
-
-let DIVSTEP_MAT_UNPACK_19 = prove
- (`word_sxfrom 20
-    (word_subword (word_add (iword(divstep_fvec 19 (d,f,g)):int64)
-                            (word 1048576))
-                  (22,21)):int64 =
-   iword(--(divstep_mat 19 (d,f rem &2 pow 20,g rem &2 pow 20)$1$1)) /\
-   word_ishr (word_add (iword(divstep_fvec 19 (d,f,g)):int64)
-                       (word 2199024304128)) 43:int64 =
-   iword(--(divstep_mat 19 (d,f rem &2 pow 20,g rem &2 pow 20)$1$2)) /\
-   word_sxfrom 20
-    (word_subword (word_add (iword(divstep_gvec 19 (d,f,g)):int64)
-                            (word 1048576))
-                  (22,21)):int64 =
-   iword(--(divstep_mat 19 (d,f rem &2 pow 20,g rem &2 pow 20)$2$1)) /\
-   word_ishr (word_add (iword(divstep_gvec 19 (d,f,g)):int64)
-                       (word 2199024304128)) 43:int64 =
-   iword(--(divstep_mat 19 (d,f rem &2 pow 20,g rem &2 pow 20)$2$2))`,
-  MP_TAC(GENL [`x:int64`; `pos:num`]
-   (ISPECL [`x:int64`; `pos:num`; `21`] WORD_SXFROM_SUBWORD_AS_ISHR_SHL)) THEN
-  REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  DISCH_THEN(fun th -> SIMP_TAC[th; ARITH]) THEN
-  REWRITE_TAC[WORD_RULE `word_add (iword x) (word y) = iword(x + &y)`] THEN
-  REWRITE_TAC[WORD_SHL_IWORD] THEN
-  REWRITE_TAC[divstep_fvec; divstep_gvec] THEN CONV_TAC NUM_REDUCE_CONV THEN
-  REWRITE_TAC[INT_ARITH
-   `&2 pow 21 * (l - &2 pow 22 * m - &2 pow 43 * h + z):int =
-    &2 pow 64 * --h + &2 pow 43 * --m + &2 pow 21 * (l + z)`] THEN
-  REWRITE_TAC[INT_ARITH
-   `l - &2 pow 22 * m - &2 pow 43 * h + z:int =
-    &2 pow 43 * --h + &2 pow 22 * --m + (l + z)`] THEN
-  ONCE_REWRITE_TAC[GSYM IWORD_REM_SIZE] THEN
-  REWRITE_TAC[DIMINDEX_64; INT_REM_MUL_ADD] THEN
-  REWRITE_TAC[GSYM DIMINDEX_64; IWORD_REM_SIZE] THEN
-  REPEAT CONJ_TAC THEN MATCH_MP_TAC lemma1 THEN
-  MP_TAC(SPECL [`19`; `(d:int,f rem &2 pow 20,g rem &2 pow 20)`]
-        DIVSTEP_MAT_BOUNDS) THEN
-  MP_TAC(SPECL [`(&2:int) pow 20`; `19`; `d:int`; `f rem &2 pow 20`;
-                `g rem &2 pow 20`] DIVSTEP_F_BOUNDS) THEN
-  MP_TAC(SPECL [`(&2:int) pow 20`; `19`; `d:int`; `f rem &2 pow 20`;
-                `g rem &2 pow 20`] DIVSTEP_G_BOUNDS) THEN
-  MP_TAC(SPECL [`f:int`; `(&2:int) pow 20`] INT_REM_POS) THEN
-  MP_TAC(SPECL [`f:int`; `(&2:int) pow 20`] INT_LT_REM) THEN
-  MP_TAC(SPECL [`g:int`; `(&2:int) pow 20`] INT_REM_POS) THEN
-  MP_TAC(SPECL [`g:int`; `(&2:int) pow 20`] INT_LT_REM) THEN
-  CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC);;
-
-let DIVSTEP_HVEC_FVEC_UNPACK = prove
- (`!n d f g.
-     n <= 20
-     ==> word_add (iword(divstep_hvec n (d,f,g))) (word 524288):int64 =
-         word_ishr (word_add (iword(divstep_fvec n (d,f,g))) (word 1048576))
-                   1 /\
-         word_add (iword(divstep_hvec n (d,f,g))) (word 1099512152064):int64 =
-         word_ishr (word_add (iword(divstep_fvec n (d,f,g)))
-                             (word 2199024304128)) 1`,
-  REPEAT GEN_TAC THEN DISCH_TAC THEN
-  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_FVEC_BOUNDS) THEN
-  ASM_REWRITE_TAC[divstep_hvec] THEN
-  SPEC_TAC(`divstep_fvec n (d,f,g)`,`x:int`) THEN GEN_TAC THEN STRIP_TAC THEN
-  REWRITE_TAC[WORD_IWORD; GSYM IWORD_INT_ADD] THEN
-  CONJ_TAC THEN
-  W(MP_TAC o PART_MATCH (lhand o rand) WORD_ISHR_1_IWORD o rand o snd) THEN
-  (ANTS_TAC THENL [ASM_INT_ARITH_TAC; DISCH_THEN SUBST1_TAC]) THEN
-  AP_TERM_TAC THEN CONV_TAC SYM_CONV THEN
-  REWRITE_TAC[INT_ARITH `x + &1048576:int = &2 * &524288 + x`;
-              INT_ARITH `x + &2199024304128:int = &2 * &1099512152064 + x`] THEN
-  REWRITE_TAC[INT_DIV2_LINEAR] THEN INT_ARITH_TAC);;
-
-let DIVSTEP_MAT_UNPACK_20H = prove
- (`word_sxfrom 20
-    (word_subword (word_add (iword(divstep_hvec 20 (d,f,g)):int64)
-                            (word 524288))
-                  (20,21)):int64 =
-   iword(--(divstep_mat 20 (d,f rem &2 pow 20,g rem &2 pow 20)$1$1)) /\
-   word_ishr (word_add (iword (divstep_hvec 20 (d,f,g)))
-                       (word 1099512152064)) 41:int64 =
-   iword(--(divstep_mat 20 (d,f rem &2 pow 20,g rem &2 pow 20)$1$2))`,
-  SIMP_TAC[DIVSTEP_HVEC_FVEC_UNPACK; ARITH_LE; ARITH_LT] THEN
-  REWRITE_TAC[WORD_BLAST
-   `word_sxfrom 20 (word_subword (word_ishr (y:int64) 1) (20,21)):int64 =
-    word_sxfrom 20 (word_subword y (21,21))`;
-   WORD_BLAST `word_ishr (word_ishr (y:int64) 1) 41 = word_ishr y 42`] THEN
-  REWRITE_TAC[DIVSTEP_MAT_UNPACK_20]);;
-
-let DIVSTEP_MAT_UNPACK_19H = prove
- (`word_sxfrom 20
-    (word_subword (word_add (iword(divstep_hvec 19 (d,f,g)):int64)
-                            (word 524288))
-                  (21,21)):int64 =
-   iword(--(divstep_mat 19 (d,f rem &2 pow 20,g rem &2 pow 20)$1$1)) /\
-   word_ishr (word_add (iword (divstep_hvec 19 (d,f,g)))
-                       (word 1099512152064)) 42:int64 =
-   iword(--(divstep_mat 19 (d,f rem &2 pow 20,g rem &2 pow 20)$1$2))`,
-  SIMP_TAC[DIVSTEP_HVEC_FVEC_UNPACK; ARITH_LE; ARITH_LT] THEN
-  REWRITE_TAC[WORD_BLAST
-   `word_sxfrom 20 (word_subword (word_ishr (y:int64) 1) (21,21)):int64 =
-    word_sxfrom 20 (word_subword y (22,21))`;
-   WORD_BLAST `word_ishr (word_ishr (y:int64) 1) 42 = word_ishr y 43`] THEN
-  REWRITE_TAC[DIVSTEP_MAT_UNPACK_19]);;
-
-let hb_neon_vars =
-  ["m00";"m01";"m10";"m11";"q0";"q1";"q2";"q3";"q4";"q5";"q6";"q7";
-   "q16";"q17";"q18";"q19";"q20";"q21";"y0";"y1";"B"];;
-
-let hb_neon_var v = let n = fst(dest_var v) in
-  (String.length n > 2 && String.sub n 0 2 = "hn") || mem n hb_neon_vars;;
-
-let HB_RULE_ASSUM_TAC rule =
-  RULE_ASSUM_TAC
-    (fun th -> if exists hb_neon_var (frees(concl th)) then th else rule th);;
-
-let IWORD_CASES_ABS = prove
- (`!m. (if m < &0 then word_neg(iword m) else iword m) = iword(abs m)`,
-  GEN_TAC THEN REWRITE_TAC[GSYM IWORD_INT_NEG] THEN
-  COND_CASES_TAC THEN ASM_REWRITE_TAC[] THEN AP_TERM_TAC THEN
-  ASM_INT_ARITH_TAC);;
-
-let HINV_INT_VAL_WORD_NOT = prove
- (`!x:int64. &(val(word_not x)):int = &2 pow 64 - &1 - &(val x)`,
-  GEN_TAC THEN
-  REWRITE_TAC[INT_ARITH `a:int = b - &1 - c <=> a + c + &1 = b`] THEN
-  REWRITE_TAC[INT_OF_NUM_CLAUSES; VAL_WORD_NOT; DIMINDEX_64] THEN
-  MP_TAC(ISPEC `x:int64` VAL_BOUND_64) THEN ARITH_TAC);;
-
-let HINV_VAL_IWORD64 = prove
- (`!x. &(val(iword x:int64)):int = x rem &2 pow 64`,
-  GEN_TAC THEN MATCH_MP_TAC INT_CONG_IMP_EQ THEN
-  EXISTS_TAC `(&2:int) pow 64` THEN
-  CONJ_TAC THENL
-   [MP_TAC(ISPEC `iword x:int64` VAL_BOUND_64) THEN
-    REWRITE_TAC[GSYM INT_OF_NUM_LT; GSYM INT_OF_NUM_POW] THEN
-    MP_TAC(SPECL [`x:int`; `(&2:int) pow 64`] INT_DIVISION) THEN
-    CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
-    MATCH_MP_TAC(INTEGER_RULE
-     `(a:int == x) (mod n) /\ (b == x) (mod n) ==> (a == b) (mod n)`) THEN
-    REWRITE_TAC[INT_REM_MOD_SELF] THEN
-    REWRITE_TAC[REWRITE_RULE[DIMINDEX_64]
-     (INST_TYPE [`:64`,`:N`] VAL_IWORD_CONG)]]);;
-
-let HINV_WORDS2_CONG = prove
- (`!f. (&(val(iword f:int64)) + &2 pow 64 * &(val(iword(f div &2 pow 64):int64))
-        == f) (mod (&2 pow 128))`,
-  GEN_TAC THEN REWRITE_TAC[HINV_VAL_IWORD64] THEN
-  MP_TAC(SPECL [`f:int`; `(&2:int) pow 64`] INT_DIVISION_SIMP) THEN
-  MP_TAC(SPECL [`f div &2 pow 64`; `(&2:int) pow 64`] INT_REM_MOD_SELF) THEN
-  REWRITE_TAC[INT_ARITH `(&2:int) pow 128 = &2 pow 64 * &2 pow 64`] THEN
-  SPEC_TAC(`(f div &2 pow 64) rem &2 pow 64`,`qr:int`) THEN
-  SPEC_TAC(`f rem &2 pow 64`,`r:int`) THEN
-  SPEC_TAC(`f div &2 pow 64`,`q:int`) THEN
-  SPEC_TAC(`(&2:int) pow 64`,`n:int`) THEN
-  CONV_TAC INTEGER_RULE);;
-
-let HINV_DIGIT_TERM = prove
- (`!m f:int.
-     abs m <= &2 pow 59
-     ==> (&(val(if m < &0 then iword(abs m) else word 0:int64)) +
-          (&(val(if m < &0 then word_not(iword f) else iword f:int64)) +
-           &2 pow 64 *
-           &(val(if m < &0 then word_not(iword(f div &2 pow 64))
-                 else iword(f div &2 pow 64):int64))) *
-          &(val(iword(abs m):int64))
-          == m * f) (mod (&2 pow 128))`,
-  REPEAT STRIP_TAC THEN
-  MP_TAC(SPEC `f:int` HINV_WORDS2_CONG) THEN
-  SUBGOAL_THEN `&(val(iword(abs m):int64)):int = abs m` ASSUME_TAC THENL
-   [MATCH_MP_TAC INT_VAL_IWORD THEN REWRITE_TAC[DIMINDEX_64] THEN
-    ASM_INT_ARITH_TAC;
-    ALL_TAC] THEN
-  COND_CASES_TAC THEN ASM_REWRITE_TAC[HINV_INT_VAL_WORD_NOT; VAL_WORD_0] THENL
-   [ASM_SIMP_TAC[INT_ARITH `m:int < &0 ==> abs m = --m`];
-    ASM_SIMP_TAC[INT_ARITH `~(m:int < &0) ==> abs m = m`]] THEN
-  REWRITE_TAC[INT_ARITH `(&2:int) pow 128 = &2 pow 64 * &2 pow 64`] THEN
-  SPEC_TAC(`&(val(iword(f div &2 pow 64):int64)):int`,`b:int`) THEN
-  SPEC_TAC(`&(val(iword f:int64)):int`,`a:int`) THEN
-  SPEC_TAC(`(&2:int) pow 64`,`n:int`) THEN
-  CONV_TAC INTEGER_RULE);;
-
-let HINV_EXTR59 = prove
- (`!(h:int64) (l:int64) (y:int).
-     (&(val l) + &2 pow 64 * &(val h) == &2 pow 59 * y) (mod (&2 pow 128))
-     ==> word_subword (word_join h l:int128) (59,64):int64 = iword y`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[int_congruent] THEN
-  DISCH_THEN(X_CHOOSE_TAC `k:int`) THEN
-  GEN_REWRITE_TAC LAND_CONV [GSYM WORD_VAL] THEN
-  REWRITE_TAC[WORD_IWORD; IWORD_EQ; DIMINDEX_64] THEN
-  REWRITE_TAC[VAL_WORD_SUBWORD; VAL_WORD_JOIN; DIMINDEX_64; DIMINDEX_128] THEN
-  REWRITE_TAC[ARITH_RULE `MIN 64 64 = 64`] THEN
-  SUBGOAL_THEN
-   `(2 EXP 64 * val(h:int64) + val(l:int64)) MOD 2 EXP 128 =
-    2 EXP 64 * val h + val l`
-  SUBST1_TAC THENL
-   [MATCH_MP_TAC MOD_LT THEN MP_TAC(ISPEC `h:int64` VAL_BOUND_64) THEN
-    MP_TAC(ISPEC `l:int64` VAL_BOUND_64) THEN ARITH_TAC;
-    ALL_TAC] THEN
-  REWRITE_TAC[GSYM INT_OF_NUM_REM; GSYM INT_OF_NUM_DIV] THEN
-  REWRITE_TAC[GSYM INT_OF_NUM_CLAUSES] THEN
-  SUBGOAL_THEN
-   `(&2 pow 64 * &(val(h:int64)) + &(val(l:int64))) div &2 pow 59 =
-    y + &2 pow 69 * k`
-  SUBST1_TAC THENL
-   [MATCH_MP_TAC INT_DIV_UNIQ THEN EXISTS_TAC `&0:int` THEN
-    CONV_TAC INT_REDUCE_CONV THEN
-    POP_ASSUM MP_TAC THEN CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
-    REWRITE_TAC[INT_CONG_LREM] THEN
-    REWRITE_TAC[INT_ARITH `(&2:int) pow 69 = &2 pow 64 * &2 pow 5`] THEN
-    SPEC_TAC(`(&2:int) pow 64`,`n:int`) THEN
-    CONV_TAC INTEGER_RULE]);;
-
-let HINV_NOCARRY = prove
- (`!c (s:int64) (a:int64) (b:int64) (ma:int64) (mb:int64).
-     &2 pow 64 * &(bitval c) + &(val s):real =
-     &(val(word_and a ma)) + &(val(word_and b mb))
-     ==> val a <= 576460752303423488 ==> val b <= 576460752303423488
-     ==> ~c`,
-  REPEAT GEN_TAC THEN
-  MP_TAC(ISPECL [`a:int64`; `ma:int64`] (CONJUNCT1 VAL_WORD_AND_LE)) THEN
-  MP_TAC(ISPECL [`b:int64`; `mb:int64`] (CONJUNCT1 VAL_WORD_AND_LE)) THEN
-  REWRITE_TAC[GSYM REAL_OF_NUM_CLAUSES] THEN
-  BOOL_CASES_TAC `c:bool` THEN REWRITE_TAC[BITVAL_CLAUSES] THEN
-  MP_TAC(SPEC `val(s:int64)` REAL_POS) THEN
-  CONV_TAC REAL_RAT_REDUCE_CONV THEN REAL_ARITH_TAC);;
-
-let HINV_DIGITS_ROW_TAC (sl,sh) (ma,mb) (fv,gv) =
-  let gl = subst [sl,`sl:int64`; sh,`sh:int64`; ma,`ma:int`; mb,`mb:int`;
-                  fv,`fv:int`; gv,`gv:int`]
-   `(&(val(sl:int64)) + &2 pow 64 * &(val(sh:int64)):int ==
-     (ma:int) * (fv:int) + (mb:int) * (gv:int)) (mod (&2 pow 128))` in
-  let abs_hyp m =
-    mk_binop `(<=):int->int->bool` (mk_comb(`abs:int->int`,m))
-      `(&2:int) pow 59` in
-  SUBGOAL_THEN gl ASSUME_TAC THENL
-   [MP_TAC(MP (SPECL [ma; fv] HINV_DIGIT_TERM) (ASSUME (abs_hyp ma))) THEN
-    MP_TAC(MP (SPECL [mb; gv] HINV_DIGIT_TERM) (ASSUME (abs_hyp mb))) THEN
-    MATCH_MP_TAC(INTEGER_RULE
-     `(r:int == x + y) (mod n)
-      ==> (y == b) (mod n) ==> (x == a) (mod n) ==> (r == a + b) (mod n)`) THEN
-    REWRITE_TAC[REAL_INT_CONGRUENCE] THEN
-    REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ] THEN
-    REWRITE_TAC[int_add_th; int_sub_th; int_mul_th; int_pow_th;
-                int_of_num_th] THEN
-    ACCUMULATOR_ASSUM_LIST(MP_TAC o end_itlist CONJ o DESUM_RULE) THEN
-    DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
-    CONV_TAC(RAND_CONV REAL_POLY_CONV) THEN REAL_INTEGER_TAC;
-    ALL_TAC];;
-
-let HINV_NOCARRY_TAC c =
-  FIRST_ASSUM(MP_TAC o MATCH_MP HINV_NOCARRY o check
-   (fun th -> let t = concl th in
-              is_eq t && can (find_term ((=) c)) (lhs t)));;
 
 let HINV_INSERT_ZX = prove
  (`!(a:int64) (b:int64). (word_insert (word_zx a:int128) (64,64) b:int128) =
    word_join b a`,
   CONV_TAC WORD_BLAST);;
-
-let HINV_JOIN_EQ = prove
- (`!(p:int64) (q:int64) (a:int64) (b:int64).
-     (word_join p q:int128) = word_join a b <=> p = a /\ q = b`,
-  REPEAT GEN_TAC THEN EQ_TAC THENL [ALL_TAC; SIMP_TAC[]] THEN
-  DISCH_THEN(fun th ->
-    MP_TAC(AP_TERM `\w:int128. (word_subword w (64,64):int64)` th) THEN
-    MP_TAC(AP_TERM `\w:int128. (word_subword w (0,64):int64)` th)) THEN
-  CONV_TAC(ONCE_DEPTH_CONV BETA_CONV) THEN CONV_TAC WORD_BLAST);;
-
-let HINV_BYTES128_SPLIT = prove
- (`!(x:int64) s (a:int64) (b:int64).
-     read (memory :> bytes128 x) s = word_join a b
-     ==> read (memory :> bytes64 x) s = b /\
-         read (memory :> bytes64 (word_add x (word 8))) s = a`,
-  REWRITE_TAC[el 1 (CONJUNCTS READ_MEMORY_BYTESIZED_SPLIT)] THEN
-  REWRITE_TAC[HINV_JOIN_EQ] THEN MESON_TAC[]);;
-
-let HINV_UV_CONG = prove
- (`!p v0 n f g f' u v u' m0 m1 mu:int.
-     coprime(&2,p) /\
-     m0 * f + m1 * g = &2 pow 59 * f' /\
-     (v0 * f == n * u) (mod p) /\ (v0 * g == n * v) (mod p) /\
-     &2 pow 60 * u' = &2 * (m0 * u + m1 * v) + mu * p
-     ==> (v0 * f' == n * u') (mod p)`,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN
-  MATCH_MP_TAC(INTEGER_RULE
-   `!e:int. coprime(e,p) /\ (e * x == e * y) (mod p) ==> (x == y) (mod p)`) THEN
-  EXISTS_TAC `(&2:int) pow 60` THEN
-  ASM_REWRITE_TAC[INT_COPRIME_LPOW] THEN
-  REPEAT(POP_ASSUM MP_TAC) THEN DISCH_THEN(K ALL_TAC) THEN
-  CONV_TAC INTEGER_RULE);;
-
-let HINV_UV_BOUND = prove
- (`!p u v u' m0 m1 mu B:int.
-     abs m0 + abs m1 <= &2 pow 59 /\ abs u <= B /\ abs v <= B /\
-     &0 <= p /\ &0 <= mu /\ mu < &2 pow 60 /\
-     &2 pow 60 * u' = &2 * (m0 * u + m1 * v) + mu * p
-     ==> abs u' <= B + p`,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN
-  MATCH_MP_TAC INT_LE_LCANCEL_IMP THEN EXISTS_TAC `(&2:int) pow 60` THEN
-  REWRITE_TAC[INT_LT_POW2] THEN
-  SUBGOAL_THEN `(&2:int) pow 60 * abs u' = abs(&2 pow 60 * u')` SUBST1_TAC THENL
-   [REWRITE_TAC[INT_ABS_MUL; INT_ABS_POW; INT_ABS_NUM]; ALL_TAC] THEN
-  FIRST_X_ASSUM(SUBST1_TAC o check (is_eq o concl)) THEN
-  SUBGOAL_THEN `abs(m0 * u:int) <= abs m0 * B /\ abs(m1 * v:int) <= abs m1 * B`
-  STRIP_ASSUME_TAC THENL
-   [REWRITE_TAC[INT_ABS_MUL] THEN CONJ_TAC THEN
-    MATCH_MP_TAC INT_LE_LMUL THEN ASM_REWRITE_TAC[INT_ABS_POS];
-    ALL_TAC] THEN
-  SUBGOAL_THEN
-   `(abs m0 + abs m1) * B:int <= &2 pow 59 * B /\ mu * p:int <= &2 pow 60 * p /\
-    &0 <= mu * p`
-  STRIP_ASSUME_TAC THENL
-   [REPEAT CONJ_TAC THENL
-     [MATCH_MP_TAC INT_LE_RMUL THEN ASM_REWRITE_TAC[] THEN ASM_INT_ARITH_TAC;
-      MATCH_MP_TAC INT_LE_RMUL THEN ASM_SIMP_TAC[INT_LT_IMP_LE];
-      MATCH_MP_TAC INT_LE_MUL THEN ASM_REWRITE_TAC[]];
-    ALL_TAC] THEN
-  POP_ASSUM_LIST(MP_TAC o end_itlist CONJ) THEN
-  CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC);;
-
-let HINV_UV_DIVIDES = prove
- (`!p u v u' m0 mu.
-     coprime(&2,p) /\ p divides u /\
-     &2 pow 60 * u' = &2 * (m0 * u + &0 * v) + mu * p
-     ==> p divides u'`,
-  REPEAT GEN_TAC THEN STRIP_TAC THEN
-  MATCH_MP_TAC(INTEGER_RULE
-   `!e:int. coprime(e,p) /\ p divides (e * x) ==> p divides x`) THEN
-  EXISTS_TAC `(&2:int) pow 60` THEN ASM_REWRITE_TAC[INT_COPRIME_LPOW] THEN
-  UNDISCH_TAC `(p:int) divides u` THEN CONV_TAC INTEGER_RULE);;
-
-let HINV_IVAL_IWORD_REM2 = prove
- (`!x. ival(iword x:int64) rem &2 = x rem &2`,
-  GEN_TAC THEN REWRITE_TAC[INT_REM_EQ] THEN
-  MP_TAC(ISPEC `x:int` (INST_TYPE [`:64`,`:N`] IVAL_IWORD_CONG)) THEN
-  REWRITE_TAC[DIMINDEX_64] THEN
-  SUBGOAL_THEN `(&2:int) pow 64 = &2 * &2 pow 63` SUBST1_TAC THENL
-   [CONV_TAC INT_REDUCE_CONV; ALL_TAC] THEN
-  SPEC_TAC(`(&2:int) pow 63`,`e:int`) THEN
-  SPEC_TAC(`ival(iword x:int64)`,`y:int`) THEN
-  SPEC_TAC(`&2:int`,`c:int`) THEN
-  CONV_TAC INTEGER_RULE);;
-
-let HINV_IVAL_IWORD_CONG59 = prove
- (`!x. (ival(iword x:int64) == x) (mod (&2 pow 59))`,
-  GEN_TAC THEN
-  MP_TAC(ISPEC `x:int` (INST_TYPE [`:64`,`:N`] IVAL_IWORD_CONG)) THEN
-  REWRITE_TAC[DIMINDEX_64] THEN
-  SUBGOAL_THEN `(&2:int) pow 64 = &2 pow 59 * &2 pow 5` SUBST1_TAC THENL
-   [CONV_TAC INT_REDUCE_CONV; ALL_TAC] THEN
-  SPEC_TAC(`(&2:int) pow 5`,`e:int`) THEN
-  SPEC_TAC(`(&2:int) pow 59`,`b:int`) THEN
-  SPEC_TAC(`ival(iword x:int64)`,`y:int`) THEN
-  CONV_TAC INTEGER_RULE);;
-
-let HINV_TWICE_59 = prove
- (`!x y:int. x = &2 pow 59 * y ==> &2 * x = &2 pow 60 * y`,
-  REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
-  REWRITE_TAC[INT_MUL_ASSOC] THEN CONV_TAC INT_REDUCE_CONV);;
-
-let HINV_BYTES128_SPLIT16 = prove
- (`!(x:int64) s (a:int64) (b:int64).
-     read (memory :> bytes128 (word_add x (word 16))) s = word_join a b
-     ==> read (memory :> bytes64 (word_add x (word 16))) s = b /\
-         read (memory :> bytes64 (word_add x (word 24))) s = a`,
-  REPEAT GEN_TAC THEN DISCH_THEN(MP_TAC o MATCH_MP HINV_BYTES128_SPLIT) THEN
-  REWRITE_TAC[GSYM WORD_ADD_ASSOC; GSYM WORD_ADD] THEN
-  CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[]);;
 
 let HINV_IVAL_SUBWORD32 = prove
  (`!(x:N word) a l.
@@ -2178,16 +765,7 @@ let HINV_MEMORY_MERGE_CONV =
    (TRY_CONV(GEN_REWRITE_CONV I [GSYM WORD_ADD_ASSOC] THENC
              RAND_CONV WORD_ADD_CONV)))));;
 
-let HINV_Q_FROM_64_TAC s offs =
-  MAP_EVERY (fun k ->
-     let tm = subst [mk_small_numeral k,`n:num`;
-                     mk_var(s,`:armstate`),`s:armstate`]
-       `read (memory :> bytes128 (word_add stackpointer (word n))) s` in
-     MP_TAC(HINV_MEMORY_MERGE_CONV tm) THEN ASM_REWRITE_TAC[] THEN
-     DISCH_TAC) offs;;
-
 (* The limbs of a constant c (row 0) and a bignum G (row 1), in L limbs *)
-
 let hinv_two = num_of_string "2";;
 
 let hinv_limbs_of c L =
@@ -2206,7 +784,6 @@ let hinv_qval asl s q =
 
 (* Given the vector register expressions, prove the lane equations, with
    target word c_k in row 0 and word_subword G (30k,30) in row 1 *)
-
 let HINV_INIT_LANES qexprs climbs gtm =
   let gn = hd(snd(dest_type(type_of gtm))) in
   let sub = mk_const("word_subword",[gn,`:M`; `:32`,`:N`]) in
@@ -2221,7 +798,6 @@ let HINV_INIT_LANES qexprs climbs gtm =
          [0;32;64;96]) qexprs);;
 
 (* The three facts hinv_norm, value of row 0 (a numeral) and row 1 (val G) *)
-
 let HINV_INIT_FG_FACTS L qexprs cnum gtm =
   let climbs = hinv_limbs_of cnum L in
   let lanes0 = HINV_INIT_LANES qexprs climbs gtm in
@@ -2266,18 +842,6 @@ let HINV_IWORD_BIGNUM_LOW = prove
   REWRITE_TAC[GSYM WORD_IWORD] THEN ONCE_REWRITE_TAC[GSYM WORD_MOD_SIZE] THEN
   REWRITE_TAC[DIMINDEX_64; BIGNUM_OF_WORDLIST_MOD; WORD_VAL]);;
 
-let HINV_IVAL_LOW_CONG = prove
- (`!w ws. (ival(w:int64) == &(bignum_of_wordlist (CONS w ws)))
-          (mod (&2 pow 59))`,
-  REPEAT GEN_TAC THEN
-  MATCH_MP_TAC(INTEGER_RULE
-   `!x y a b:int. (x == y) (mod (a * b)) ==> (x == y) (mod a)`) THEN
-  EXISTS_TAC `(&2 pow 5):int` THEN REWRITE_TAC[GSYM INT_POW_ADD] THEN
-  CONV_TAC(ONCE_DEPTH_CONV NUM_ADD_CONV) THEN
-  MP_TAC(ISPEC `w:int64` IVAL_VAL_CONG) THEN
-  REWRITE_TAC[DIMINDEX_64; bignum_of_wordlist; GSYM INT_OF_NUM_CLAUSES] THEN
-  SPEC_TAC(`(&2 pow 64):int`,`m:int`) THEN CONV_TAC INTEGER_RULE);;
-
 let HINV_VAL_JOIN4 = prove
  (`!g0 g1 g2 g3:int64.
      val(word_join (word_join g3 g2:int128) (word_join g1 g0:int128):256 word) =
@@ -2291,71 +855,7 @@ let hinv_init_gtm =
   `word_join (word_join (g_3:int64) (g_2:int64):int128)
              (word_join (g_1:int64) (g_0:int64):int128) : (256)word`;;
 
-(* UV-only variant of hneon_results for the final update (no f and g). *)
-
-let hneon_results_uv kp l uvregs uvq (m00,m01,m10,m11) bv pnum s asl =
-  let defs = hneon_defs asl in
-  let lfn = HCB_LOCAL (hneon_lfn0 l [uvq] [m00;m01;m10;m11]) defs in
-  let qv n = rand(concl(hneon_find_read s n asl)) in
-  let elems t = match t with
-     Comb(Comb(_,Comb(Comb(_,e3),e2)),Comb(Comb(_,e1),e0)) -> [e0;e1;e2;e3]
-   | _ -> failwith "hneon_results_uv: elems" in
-  let rowouts regs row = List.concat (map (fun q -> let es = elems (qv q) in
-                           [el row es; el (2+row) es]) regs) in
-  let canon regs = mk_list(map qv regs,`:int128`) in
-  let uvc = canon uvregs in
-  let xsum_of xs = isum_terms (map (fun i -> let x = el i xs in
-       if i = 0 then x else mk_binop `( * ):int->int->int` (ipw (30*i))
-         x) (0--l)) in
-  let uexp = HINV_VAL_CONV (hneon_val l uvq 0)
-  and vexp = HINV_VAL_CONV (hneon_val l uvq 1) in
-  let uvrow r ma mb =
-    let cbs = map (apply lfn) (rowouts uvregs r) in
-    let chain = hneon_chain_terms l (hneon_cb_value (last cbs)) in
-    let xs = map fst chain and cs = map snd chain in
-    let m0,m1 = hneon_mont_atoms xs in
-    let ringth = HNEON_MONT_RING_RULE (xsum_of xs) ma mb uexp vexp m0 m1 pnum in
-    let ile = `(<=):int->int->bool` and iabs = `abs:int->int` in
-    let matb = ASSUME(mk_binop ile
-        (mk_binop `(+):int->int->int`
-         (mk_comb(iabs,mk_comb(`ival:int64->int`,ma)))
-                                       (mk_comb(iabs,
-                                                mk_comb(`ival:int64->int`,mb))))
-        `(&2:int) pow 59`) in
-    let ub = ASSUME(mk_binop ile (mk_comb(iabs,hneon_val l uvq 0)) bv)
-    and vb = ASSUME(mk_binop ile (mk_comb(iabs,hneon_val l uvq 1)) bv) in
-    let pnn = EQT_ELIM(INT_REDUCE_CONV(mk_binop ile `&0:int` pnum)) in
-    let bpb =
-      ASSUME(mk_binop ile (mk_binop `(+):int->int->int` bv pnum) (ipw(30*l))) in
-    let absth =
-      MATCH_MP HINV_MONT_ABS
-        (end_itlist CONJ [ringth; matb; ub; vb; pnn; bpb]) in
-    let c01 = HNEON_MONT_LOW kp xs cs m0 m1 in
-    let mrow = HNEON_MROW_RULE l cbs xs cs c01 absth in
-    let fin = MATCH_MP HINV_MONT_EXISTS (CONJ mrow ringth) in
-    let valc = HNEON_VALC (hneon_val l uvc r) in
-    cbs, PURE_REWRITE_RULE[SYM valc] fin in
-  let ucbs0,uv0 = uvrow 0 m00 m01 and ucbs1,uv1 = uvrow 1 m10 m11 in
-  let uvnorm = HNEON_NORM_THM l uvc (butlast ucbs0 @ butlast ucbs1) in
-  [uvnorm; uv0; uv1];;
-
-let HNEON_FINISH_UV_K_TAC kp l uvregs uvq ms bv pnum : tactic =
-  fun (asl,w) ->
-    let s = match find_term (fun t -> match t with
-               Comb(Comb(Const("read",_),Const("PC",_)),s) -> true | _ ->
-                 false) w with
-             Comb(_,s) -> s | _ -> failwith "HNEON_FINISH_UV_TAC: state" in
-    let res = hneon_results_uv kp l uvregs uvq ms bv pnum s asl in
-    let reads = filter (fun th -> let c = concl th in is_eq c &&
-                  (match lhs c with Comb(Comb(Const("read",_),_),s') ->
-                    s' = s | _ -> false))
-                (map snd asl) in
-    (REWRITE_TAC reads THEN REWRITE_TAC res) (asl,w);;
-
-let HNEON_FINISH_UV_TAC l = HNEON_FINISH_UV_K_TAC None l;;
-
-(* The final conversion to words and the reduction mod p. *)
-
+(* The final conversion to words. *)
 let HINV_BYTES128_W32 = prove
  (`!(a:int64) s q.
      read (memory :> bytes128 a) s = q
@@ -2372,16 +872,6 @@ let HINV_ADDR_NORM_CONV t =
     Comb(Comb(Const("word_add",_),Comb(Comb(Const("word_add",_),_),_)),_) ->
       (GEN_REWRITE_CONV I [GSYM WORD_ADD_ASSOC] THENC RAND_CONV WORD_ADD_CONV) t
   | _ -> failwith "HINV_ADDR_NORM_CONV";;
-
-let HINV_W32_FROM_Q_TAC s offs =
-  MAP_EVERY (fun k ->
-    let tm = subst [mk_small_numeral k,`n:num`;
-                    mk_var(s,`:armstate`),`s:armstate`]
-       `read (memory :> bytes128 (word_add stackpointer (word n))) s` in
-    FIRST_ASSUM(MP_TAC o MATCH_MP HINV_BYTES128_W32 o
-                check (fun th -> is_eq(concl th) && lhs(concl th) = tm)) THEN
-    CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV HINV_ADDR_NORM_CONV)) THEN
-    STRIP_TAC) offs;;
 
 (* ------------------------------------------------------------------------- *)
 (* Packing of the l signed radix-2^30 limbs of the final u into l/2 64-bit   *)
@@ -2506,7 +996,6 @@ let HINV_PACK_RULE l =
     REWRITE_TAC[GSYM INT_OF_NUM_CLAUSES] THEN INT_ARITH_TAC);;
 
 (* The 32-bit limbs of the final u, given the list of its vector registers *)
-
 let hinv_fr_limbs_of qs =
   List.concat (map (fun q ->
     map (fun pos -> list_mk_comb(`word_subword:int128->num#num->int32`,
@@ -2522,8 +1011,6 @@ let HINV_NOCARRY0 = prove
  (`!x:int64. (2 EXP 64 <= 0 + val x) <=> F`,
   REWRITE_TAC[ADD_CLAUSES; GSYM NOT_LT; VAL_BOUND_64]);;
 
-let HINV_ADD16P_CONG = INTEGER_RULE `!x p:int. (x + &16 * p == x) (mod p)`;;
-
 (* The result of the final phase, from the congruence. *)
 let HINV_RESULT_FROM_CONG = prove
  (`!p n v0 r. prime p /\ ~(p divides n) /\ r < p /\ (n * r == v0) (mod p)
@@ -2537,17 +1024,8 @@ let HINV_RESULT_FROM_CONG = prove
   CONV_TAC NUMBER_RULE);;
 
 (* ------------------------------------------------------------------------- *)
-(* The final phase: the sign fix of the last matrix, the final update of u   *)
-(* and v, the final reduction and the mathematics of the result.             *)
+(* The conditional negation in the final phase.                              *)
 (* ------------------------------------------------------------------------- *)
-
-let HINV_MADD_IWORD = prove
- (`!a b c d:int.
-     word(val(word(0 + val(iword a:int64) * val(iword b:int64)):int64) +
-          val(iword c:int64) * val(iword d:int64)):int64 =
-     iword(a * b + c * d)`,
-  REWRITE_TAC[IWORD_INT_ADD; IWORD_INT_MUL; ADD_CLAUSES] THEN
-  REWRITE_TAC[WORD_ADD; WORD_MUL; WORD_VAL]);;
 
 let HINV_CNEG_IWORD = prove
  (`!b x. word_sub (word_xor (iword x) (word_neg(word(bitval b))))
@@ -2556,31 +1034,6 @@ let HINV_CNEG_IWORD = prove
   REPEAT GEN_TAC THEN BOOL_CASES_TAC `b:bool` THEN
   REWRITE_TAC[BITVAL_CLAUSES; IWORD_INT_NEG] THEN
   SPEC_TAC(`iword x:int64`,`w:int64`) THEN CONV_TAC WORD_BLAST);;
-
-let HINV_ISHR63 = prove
- (`!x:int64. word_ishr x 63 = word_neg(word(bitval(bit 63 x)))`,
-  GEN_TAC THEN MP_TAC(ISPEC `x:int64` WORD_ISHR_MSB) THEN
-  REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN REWRITE_TAC[]);;
-
-(* ------------------------------------------------------------------------- *)
-(* The interleaving of a batch: for the code from offset a to offset b in    *)
-(* the core, the number n of instructions, the array of the positions of the *)
-(* scalar (GPR) instructions, with 0 as an extra first entry, and an array   *)
-(* telling for each position 1..n whether it is a NEON instruction (one      *)
-(* that uses a 128-bit Q register).                                          *)
-(* ------------------------------------------------------------------------- *)
-
-let hinv_batch_tables execth a b =
-  let qty = `:(armstate,int128)component` in
-  let isneon c =
-    match (snd execth).(a + 4 * (c - 1)) with
-      Some th -> let ins = rand(rand(concl(SPEC_ALL th))) in
-                 can (find_term (fun t -> type_of t = qty)) ins
-    | None -> failwith "hinv_batch_tables: no instruction" in
-  let n = (b - a) / 4 in
-  let neon = Array.init (n + 1) (fun c -> c > 0 && isneon c) in
-  let gpos = Array.of_list (filter (fun c -> not neon.(c)) (0--n)) in
-  n,gpos,neon;;
 
 (* ------------------------------------------------------------------------- *)
 (* Support for a nonunit initial v and the constant register Q31.            *)
@@ -2591,11 +1044,8 @@ let HINV_V0_CONG = prove
   REPEAT GEN_TAC THEN MP_TAC(SPECL [`n:int`; `p:int`] INT_REM_MOD_SELF) THEN
   SPEC_TAC(`n rem p`,`r:int`) THEN CONV_TAC INTEGER_RULE);;
 
-let HINV_ADD32P_CONG = INTEGER_RULE `!x p:int. (x + &32 * p == x) (mod p)`;;
-
 (* Turn the result of a cset after an adds with carry c into word(bitval c),
    where the flag may have been expressed as a comparison of the summands. *)
-
 let HINV_CARRY_LT = prove
  (`!c (s:int64) a b.
      &2 pow 64 * &(bitval c) + &(val s):real = &a + &b
@@ -2613,7 +1063,6 @@ let HINV_CSET_CARRY_TAC c =
   RULE_ASSUM_TAC(REWRITE_RULE[GSYM WORD_BITVAL; COND_SWAP]);;
 
 (* The initial g as a single word in the 6-word case *)
-
 let HINV_VAL_JOIN6 = prove
  (`!g0 g1 g2 g3 g4 g5:int64.
      val(word_join (word_join g5 g4:int128)
@@ -2643,3 +1092,2077 @@ let HINV_UV_CONST_TAC s =
     then CONV_RULE(RAND_CONV(REWRITE_CONV[HINV_INSERT_ZX] THENC
                              DEPTH_CONV WORD_RED_CONV)) th
     else th);;
+
+(* ------------------------------------------------------------------------- *)
+(* One-marker packed divsteps: 30-bit residues of f and g, with the marker   *)
+(* 2^62 in the word for g, so that after n <= 30 steps the f word is         *)
+(* f_n + 2^(62-n) * m12 and the g word is g_n + 2^(62-n) * m22, where        *)
+(* f_n, g_n are the divstep results on the residues and m12, m22 the right   *)
+(* column of the divstep matrix.                                             *)
+(* ------------------------------------------------------------------------- *)
+
+let divstep_dw = define
+ `divstep_dw n (d,f,g) = divstep_d n (d,f rem &2 pow 30,g rem &2 pow 30)`;;
+
+let divstep_fw = define
+ `divstep_fw n (d,f,g) =
+    divstep_f n (d,f rem &2 pow 30,g rem &2 pow 30) +
+    &2 pow (62 - n) *
+    (divstep_mat n (d,f rem &2 pow 30,g rem &2 pow 30))$1$2`;;
+
+let divstep_gw = define
+ `divstep_gw n (d,f,g) =
+    divstep_g n (d,f rem &2 pow 30,g rem &2 pow 30) +
+    &2 pow (62 - n) *
+    (divstep_mat n (d,f rem &2 pow 30,g rem &2 pow 30))$2$2`;;
+
+let DIVSTEP_DW_BOUND = prove
+ (`!n d f g. abs(divstep_dw n (d,f,g)) <= abs(d) + &2 * &n`,
+  REPLICATE_TAC 3 (GEN_REWRITE_TAC I [SWAP_FORALL_THM] THEN GEN_TAC) THEN
+  REWRITE_TAC[divstep_dw] THEN
+  INDUCT_TAC THEN ASM_REWRITE_TAC[DIVSTEP_D; GSYM INT_OF_NUM_SUC] THEN
+  ASM_INT_ARITH_TAC);;
+
+let DIVSTEP_FW_PARITY = prove
+ (`!n d f g.
+        n <= 30
+        ==> divstep_fw n (d,f,g) rem &2 =
+            divstep_f n (d,f rem &2 pow 30,g rem &2 pow 30) rem &2`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[divstep_fw; INT_REM_EQ] THEN
+  MATCH_MP_TAC(INTEGER_RULE
+   `n pow 1 divides p ==> (x + p * a:int == x) (mod n)`) THEN
+  MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN ASM_ARITH_TAC);;
+
+let DIVSTEP_GW_PARITY = prove
+ (`!n d f g.
+        n <= 30
+        ==> divstep_gw n (d,f,g) rem &2 =
+            divstep_g n (d,f rem &2 pow 30,g rem &2 pow 30) rem &2`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[divstep_gw; INT_REM_EQ] THEN
+  MATCH_MP_TAC(INTEGER_RULE
+   `n pow 1 divides p ==> (x + p * a:int == x) (mod n)`) THEN
+  MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN ASM_ARITH_TAC);;
+
+let DIVSTEP_DW = prove
+ (`(!d f g. divstep_dw 0 (d,f,g) = d) /\
+   (!n t. n <= 30
+          ==> divstep_dw (SUC n) t =
+              if divstep_dw n t >= &0 /\ divstep_gw n t rem &2 = &1
+              then &2 - divstep_dw n t else &2 + divstep_dw n t)`,
+  REWRITE_TAC[FORALL_PAIR_THM; divstep_dw; DIVSTEP_D] THEN
+  SIMP_TAC[DIVSTEP_GW_PARITY]);;
+
+let DIVSTEP_FW = prove
+ (`(!d f g. divstep_fw 0 (d,f,g) = f rem &2 pow 30) /\
+   (!n t. n <= 30
+          ==> divstep_fw (SUC n) t =
+              if divstep_dw n t >= &0 /\ divstep_gw n t rem &2 = &1
+              then divstep_gw n t else divstep_fw n t)`,
+  REWRITE_TAC[FORALL_PAIR_THM; divstep_fw; DIVSTEP_F; divstep_mat] THEN
+  SIMP_TAC[imat_I; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
+  CONJ_TAC THENL [CONV_TAC INT_ARITH; ALL_TAC] THEN
+  MAP_EVERY X_GEN_TAC [`n:num`; `d:int`; `f:int`; `g:int`] THEN
+  DISCH_TAC THEN ASM_SIMP_TAC[DIVSTEP_GW_PARITY] THEN
+  COND_CASES_TAC THEN ASM_REWRITE_TAC[divstep_dw; divstep_gw] THEN
+  ASM_SIMP_TAC[ARITH_RULE `n <= 30 ==> 62 - n = (62 - SUC n) + 1`] THEN
+  REWRITE_TAC[INT_POW_ADD; INT_POW_1; GSYM INT_MUL_ASSOC] THEN
+  SIMP_TAC[imat_mul; VECTOR_2; ISUM_2; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
+  INT_ARITH_TAC);;
+
+let DIVSTEP_GW = prove
+ (`(!d f g. divstep_gw 0 (d,f,g) = g rem &2 pow 30 + &2 pow 62) /\
+   (!n t. n <= 30
+          ==> divstep_gw (SUC n) t =
+              if divstep_dw n t >= &0 /\ divstep_gw n t rem &2 = &1
+              then (divstep_gw n t - divstep_fw n t) div &2
+              else (divstep_gw n t +
+                    divstep_gw n t rem &2 * divstep_fw n t) div &2)`,
+  REWRITE_TAC[FORALL_PAIR_THM; divstep_gw; DIVSTEP_G; divstep_mat] THEN
+  REWRITE_TAC[GSYM divstep_gw] THEN
+  SIMP_TAC[imat_I; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
+  CONJ_TAC THENL [CONV_TAC INT_ARITH; ALL_TAC] THEN
+  MAP_EVERY X_GEN_TAC [`n:num`; `d:int`; `f:int`; `g:int`] THEN
+  DISCH_TAC THEN ASM_SIMP_TAC[DIVSTEP_GW_PARITY] THEN
+  COND_CASES_TAC THEN
+  ASM_REWRITE_TAC[divstep_dw; divstep_fw; divstep_gw] THEN
+  ASM_SIMP_TAC[ARITH_RULE `n <= 30 ==> 62 - n = 1 + (62 - SUC n)`] THEN
+  REWRITE_TAC[INT_POW_ADD; INT_POW_1; GSYM INT_MUL_ASSOC] THEN
+  REWRITE_TAC[INT_ARITH
+   `(x + &2 * z) - (x' + &2 * z'):int = (x - x') + &2 * (z - z')`] THEN
+  REWRITE_TAC[INT_ARITH
+   `(x + &2 * z) + b * (x' + &2 * z'):int =
+    (x + b * x') + &2 * (b * z' + z)`] THEN
+  SIMP_TAC[INT_DIV_MUL_ADD; INT_OF_NUM_EQ; ARITH_EQ] THEN
+  SIMP_TAC[imat_mul; VECTOR_2; ISUM_2; LAMBDA_BETA; DIMINDEX_2; ARITH] THEN
+  INT_ARITH_TAC);;
+
+let DIVSTEP_FW_BOUNDS,DIVSTEP_GW_BOUNDS = (CONJ_PAIR o prove)
+ (`(!n d f g.
+        n <= 30
+        ==> --(&2 pow 62 + &2 pow 30) <= divstep_fw n (d,f,g) /\
+            divstep_fw n (d,f,g) < &2 pow 62 + &2 pow 30) /\
+   (!n d f g.
+        n <= 30
+        ==> --(&2 pow 62 + &2 pow 30) <= divstep_gw n (d,f,g) /\
+            divstep_gw n (d,f,g) < &2 pow 62 + &2 pow 30)`,
+  REWRITE_TAC[AND_FORALL_THM; TAUT
+   `(p ==> q) /\ (p ==> r) <=> p ==> q /\ r`] THEN
+  REPLICATE_TAC 3 (GEN_REWRITE_TAC I [SWAP_FORALL_THM] THEN GEN_TAC) THEN
+  INDUCT_TAC THENL
+   [REWRITE_TAC[DIVSTEP_FW; DIVSTEP_GW; ARITH] THEN
+    MP_TAC(SPECL [`f:int`; `(&2:int) pow 30`] INT_DIVISION) THEN
+    MP_TAC(SPECL [`g:int`; `(&2:int) pow 30`] INT_DIVISION) THEN
+    INT_ARITH_TAC;
+    DISCH_THEN(ASSUME_TAC o MATCH_MP
+     (ARITH_RULE `SUC n <= 30 ==> n <= 30`)) THEN
+    FIRST_X_ASSUM(MP_TAC o check (is_imp o concl)) THEN
+    ASM_SIMP_TAC[DIVSTEP_FW; DIVSTEP_GW] THEN STRIP_TAC] THEN
+  COND_CASES_TAC THEN
+  ASM_SIMP_TAC[INT_LE_DIV_EQ; INT_DIV_LT_EQ;  INT_ARITH `(&0:int) < &2`] THEN
+  DISJ_CASES_THEN SUBST1_TAC
+   (SPEC `divstep_gw n (d,f,g)` INT_REM_2_CASES) THEN
+  ASM_INT_ARITH_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* The code keeps c = (d - 1) / 2 instead of d and floor(F / 2) instead of   *)
+(* the f word F: these are divstep_cw and divstep_hw.                        *)
+(* ------------------------------------------------------------------------- *)
+
+let divstep_cw = define
+ `divstep_cw n (d,f,g) = (divstep_dw n (d,f,g) - &1) div &2`;;
+
+let divstep_hw = define
+ `divstep_hw n (d,f,g) = divstep_fw n (d,f,g) div &2`;;
+
+let DIVSTEP_DW_ODD = prove
+ (`!n d f g. d rem &2 = &1 ==> divstep_dw n (d,f,g) rem &2 = &1`,
+  SIMP_TAC[divstep_dw; DIVSTEP_D_PARITY]);;
+
+let DIVSTEP_FW_ODD = prove
+ (`!n d f g. n <= 30 /\ f rem &2 = &1 ==> divstep_fw n (d,f,g) rem &2 = &1`,
+  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[DIVSTEP_FW_PARITY] THEN
+  MATCH_MP_TAC DIVSTEP_F_ODD THEN
+  MP_TAC(SPECL [`f:int`; `&2:int`; `30`; `1`] INT_REM_REM_POW_MIN) THEN
+  CONV_TAC NUM_REDUCE_CONV THEN ASM_REWRITE_TAC[INT_POW_1]);;
+
+let DIVSTEP_DW_CW = prove
+ (`!n d f g. d rem &2 = &1
+             ==> divstep_dw n (d,f,g) = &2 * divstep_cw n (d,f,g) + &1`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[divstep_cw] THEN
+  MATCH_MP_TAC INT_ODD_DIV2_SUB1 THEN ASM_SIMP_TAC[DIVSTEP_DW_ODD]);;
+
+let DIVSTEP_CW = prove
+ (`(!d f g. divstep_cw 0 (d,f,g) = (d - &1) div &2) /\
+   (!n d f g.
+        n <= 30 /\ d rem &2 = &1
+        ==> divstep_cw (SUC n) (d,f,g) =
+            if divstep_cw n (d,f,g) >= &0 /\
+               divstep_gw n (d,f,g) rem &2 = &1
+            then --(divstep_cw n (d,f,g))
+            else divstep_cw n (d,f,g) + &1)`,
+  CONJ_TAC THENL
+   [REWRITE_TAC[divstep_cw; divstep_dw; DIVSTEP_D]; ALL_TAC] THEN
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`SUC n`; `d:int`; `f:int`; `g:int`] DIVSTEP_DW_CW) THEN
+  ASM_SIMP_TAC[DIVSTEP_DW] THEN
+  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DW_CW) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST1_TAC THEN
+  REWRITE_TAC[INT_ARITH `&2 * c + &1 >= &0 <=> c:int >= &0`] THEN
+  COND_CASES_TAC THEN INT_ARITH_TAC);;
+
+let DIVSTEP_HW = prove
+ (`(!d f g. divstep_hw 0 (d,f,g) = (f rem &2 pow 30) div &2) /\
+   (!n d f g.
+        n <= 30 /\ d rem &2 = &1
+        ==> divstep_hw (SUC n) (d,f,g) =
+            if divstep_cw n (d,f,g) >= &0 /\
+               divstep_gw n (d,f,g) rem &2 = &1
+            then divstep_gw n (d,f,g) div &2
+            else divstep_hw n (d,f,g))`,
+  CONJ_TAC THENL [REWRITE_TAC[divstep_hw; DIVSTEP_FW]; ALL_TAC] THEN
+  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[divstep_hw; DIVSTEP_FW] THEN
+  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DW_CW) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST1_TAC THEN
+  REWRITE_TAC[INT_ARITH `&2 * c + &1 >= &0 <=> c:int >= &0`] THEN
+  COND_CASES_TAC THEN REWRITE_TAC[]);;
+
+let DIVSTEP_GW_H = prove
+ (`!n d f g.
+        n <= 30 /\ d rem &2 = &1 /\ f rem &2 = &1
+        ==> divstep_gw (SUC n) (d,f,g) =
+            divstep_gw n (d,f,g) div &2 -
+            (if divstep_gw n (d,f,g) rem &2 = &1
+             then if divstep_cw n (d,f,g) < &0
+                  then --(divstep_hw n (d,f,g)) - &1
+                  else divstep_hw n (d,f,g)
+             else &0)`,
+  REPEAT STRIP_TAC THEN ASM_SIMP_TAC[DIVSTEP_GW; divstep_hw] THEN
+  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DW_CW) THEN
+  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_FW_ODD) THEN
+  ASM_REWRITE_TAC[] THEN
+  SPEC_TAC(`divstep_cw n (d,f,g)`,`c:int`) THEN
+  SPEC_TAC(`divstep_dw n (d,f,g)`,`e:int`) THEN
+  SPEC_TAC(`divstep_fw n (d,f,g)`,`x:int`) THEN
+  SPEC_TAC(`divstep_gw n (d,f,g)`,`y:int`) THEN
+  REPEAT GEN_TAC THEN DISCH_TAC THEN DISCH_THEN SUBST1_TAC THEN
+  REWRITE_TAC[INT_ARITH `&2 * c + &1 >= &0 <=> ~(c:int < &0)`] THEN
+  MP_TAC(SPECL [`x:int`; `&2:int`] INT_DIVISION) THEN
+  MP_TAC(SPECL [`y:int`; `&2:int`] INT_DIVISION) THEN
+  MP_TAC(SPECL [`y - x:int`; `&2:int`] INT_DIVISION) THEN
+  MP_TAC(SPECL [`y + x:int`; `&2:int`] INT_DIVISION) THEN
+  DISJ_CASES_THEN SUBST1_TAC (SPEC `y:int` INT_REM_2_CASES) THEN
+  ASM_CASES_TAC `c:int < &0` THEN
+  ASM_REWRITE_TAC[INT_MUL_LZERO; INT_MUL_LID; INT_ADD_RID] THEN
+  CONV_TAC INT_REDUCE_CONV THEN REWRITE_TAC[] THEN INT_ARITH_TAC);;
+
+let DIVSTEP_CW_BOUND = prove
+ (`!n d f g. d rem &2 = &1
+             ==> &2 * abs(divstep_cw n (d,f,g)) <= abs(d) + &2 * &n + &1`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DW_BOUND) THEN
+  MP_TAC(SPECL [`n:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_DW_CW) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_THEN SUBST1_TAC THEN INT_ARITH_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* Unpacking after n <= 30 steps: the column (v,r) scaled by 2^(30-n), and   *)
+(* the low parts, are recovered by rounding shifts.                          *)
+(* ------------------------------------------------------------------------- *)
+
+let DIVSTEP_W_UNPACK = prove
+ (`!n d f g.
+        n <= 30 /\ f rem &2 = &1
+        ==> let m = divstep_mat n (d,f rem &2 pow 30,g rem &2 pow 30) in
+            (divstep_hw n (d,f,g) + &2 pow 30) div &2 pow 31 =
+            &2 pow (30 - n) * m$1$2 /\
+            (divstep_gw n (d,f,g) + &2 pow 31) div &2 pow 32 =
+            &2 pow (30 - n) * m$2$2 /\
+            (&2 * divstep_hw n (d,f,g) + &1) -
+            &2 pow 32 * (&2 pow (30 - n) * m$1$2) =
+            divstep_f n (d,f rem &2 pow 30,g rem &2 pow 30) /\
+            divstep_gw n (d,f,g) - &2 pow 32 * (&2 pow (30 - n) * m$2$2) =
+            divstep_g n (d,f rem &2 pow 30,g rem &2 pow 30)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN
+  SUBGOAL_THEN `(&2:int) pow (62 - n) = &2 pow 32 * &2 pow (30 - n)`
+  ASSUME_TAC THENL
+   [REWRITE_TAC[GSYM INT_POW_ADD] THEN AP_TERM_TAC THEN ASM_ARITH_TAC;
+    ALL_TAC] THEN
+  SUBGOAL_THEN `&2 * divstep_hw n (d,f,g) + &1 = divstep_fw n (d,f,g)`
+  ASSUME_TAC THENL
+   [REWRITE_TAC[divstep_hw] THEN
+    MP_TAC(SPECL [`divstep_fw n (d,f,g)`; `&2:int`] INT_DIVISION) THEN
+    ASM_SIMP_TAC[DIVSTEP_FW_ODD] THEN INT_ARITH_TAC;
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `(--(&2 pow 30) <= divstep_f n (d,f rem &2 pow 30,g rem &2 pow 30) /\
+     divstep_f n (d,f rem &2 pow 30,g rem &2 pow 30) < &2 pow 30) /\
+    (--(&2 pow 30) <= divstep_g n (d,f rem &2 pow 30,g rem &2 pow 30) /\
+     divstep_g n (d,f rem &2 pow 30,g rem &2 pow 30) < &2 pow 30)`
+  STRIP_ASSUME_TAC THENL
+   [CONJ_TAC THENL [MATCH_MP_TAC DIVSTEP_F_BOUNDS;
+                    MATCH_MP_TAC DIVSTEP_G_BOUNDS] THEN
+    MP_TAC(SPECL [`f:int`; `(&2:int) pow 30`] INT_DIVISION) THEN
+    MP_TAC(SPECL [`g:int`; `(&2:int) pow 30`] INT_DIVISION) THEN
+    REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ; INT_ABS_POW;
+                INT_ABS_NUM] THEN INT_ARITH_TAC;
+    ALL_TAC] THEN
+  ABBREV_TAC `m = divstep_mat n (d,f rem &2 pow 30,g rem &2 pow 30)` THEN
+  ABBREV_TAC `fl = divstep_f n (d,f rem &2 pow 30,g rem &2 pow 30)` THEN
+  ABBREV_TAC `gl = divstep_g n (d,f rem &2 pow 30,g rem &2 pow 30)` THEN
+  ABBREV_TAC `V = &2 pow (30 - n) * (m:int^2^2)$1$2` THEN
+  ABBREV_TAC `R = &2 pow (30 - n) * (m:int^2^2)$2$2` THEN
+  SUBGOAL_THEN
+   `divstep_fw n (d,f,g) = fl + &2 pow 32 * V /\
+    divstep_gw n (d,f,g) = gl + &2 pow 32 * R`
+  STRIP_ASSUME_TAC THENL
+   [REWRITE_TAC[divstep_fw; divstep_gw] THEN ASM_REWRITE_TAC[] THEN
+    MAP_EVERY EXPAND_TAC ["V"; "R"] THEN INT_ARITH_TAC;
+    ALL_TAC] THEN
+  ASM_REWRITE_TAC[] THEN
+  REPEAT CONJ_TAC THENL
+   [MATCH_MP_TAC INT_DIV_UNIQ THEN
+    EXISTS_TAC `divstep_hw n (d,f,g) + &2 pow 30 - &2 pow 31 * V` THEN
+    REWRITE_TAC[INT_ABS_POW; INT_ABS_NUM] THEN ASM_INT_ARITH_TAC;
+    MATCH_MP_TAC INT_DIV_UNIQ THEN
+    EXISTS_TAC `(gl:int) + &2 pow 31` THEN
+    REWRITE_TAC[INT_ABS_POW; INT_ABS_NUM] THEN ASM_INT_ARITH_TAC;
+    ASM_INT_ARITH_TAC;
+    ASM_INT_ARITH_TAC]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The arithmetic of the hand-over between batches and of the other GPR      *)
+(* computations in a batch.                                                  *)
+(* With f = f0 + 2^30 * f1 (f0 = f mod 2^30), and likewise g, a matrix row   *)
+(* (u,v) with u * f0 + v * g0 = 2^30 * fl gives u * f + v * g =              *)
+(* 2^30 * (fl + u * f1 + v * g1), and modulo 2^30 the quotient is            *)
+(* fl + v * gamma with gamma = g1 - g0 * (1/f0) * f1, which depends only on  *)
+(* f and g.                                                                  *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_HANDOVER = prove
+ (`!f g u v fl finv gam:int.
+        u * f rem &2 pow 30 + v * g rem &2 pow 30 = &2 pow 30 * fl /\
+        (f rem &2 pow 30 * finv == &1) (mod (&2 pow 30)) /\
+        (gam == g div &2 pow 30 - g rem &2 pow 30 * finv * f div &2 pow 30)
+        (mod (&2 pow 30))
+        ==> u * f + v * g =
+            &2 pow 30 * (fl + u * f div &2 pow 30 + v * g div &2 pow 30) /\
+            (fl + u * f div &2 pow 30 + v * g div &2 pow 30 == fl + v * gam)
+            (mod (&2 pow 30))`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN CONJ_TAC THENL
+   [MP_TAC(SPECL [`f:int`; `(&2:int) pow 30`] INT_DIVISION_SIMP) THEN
+    MP_TAC(SPECL [`g:int`; `(&2:int) pow 30`] INT_DIVISION_SIMP) THEN
+    UNDISCH_TAC
+     `u * f rem &2 pow 30 + v * g rem &2 pow 30 = &2 pow 30 * fl` THEN
+    CONV_TAC INT_RING;
+    POP_ASSUM_LIST(MP_TAC o end_itlist CONJ) THEN
+    SPEC_TAC(`(&2:int) pow 30`,`n:int`) THEN
+    SPEC_TAC(`f rem &2 pow 30`,`f0:int`) THEN
+    SPEC_TAC(`g rem &2 pow 30`,`g0:int`) THEN
+    SPEC_TAC(`f div &2 pow 30`,`f1:int`) THEN
+    SPEC_TAC(`g div &2 pow 30`,`g1:int`) THEN
+    CONV_TAC INTEGER_RULE]);;
+
+(* ------------------------------------------------------------------------- *)
+(* Recovery of the left column of the matrix from the right one: u is        *)
+(* determined modulo 2^32 by u * f0 = 2^30 * fl - v * g0, and |u| <= 2^30.   *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_CONG_INV_LEMMA = INTEGER_RULE
+  `!n f0 finv u:int. (f0 * finv == &1) (mod n) ==>
+   ((u * f0) * finv == u) (mod n)`;;
+
+let HINV_RECOVER = prove
+ (`!u v f0 g0 fl finv:int.
+        u * f0 + v * g0 = &2 pow 30 * fl /\
+        (f0 * finv == &1) (mod (&2 pow 32)) /\
+        abs(u) <= &2 pow 30
+        ==> iword((&2 pow 30 * fl - v * g0) * finv):int32 = iword u /\
+            ival(iword u:int32) = u`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN CONJ_TAC THENL
+   [REWRITE_TAC[IWORD_EQ; DIMINDEX_32] THEN
+    FIRST_X_ASSUM(SUBST1_TAC o SYM o check (is_eq o concl)) THEN
+    REWRITE_TAC[INT_ARITH `(u * f0 + v * g0) - v * g0:int = u * f0`] THEN
+    MATCH_MP_TAC HINV_CONG_INV_LEMMA THEN ASM_REWRITE_TAC[];
+    MATCH_MP_TAC IVAL_IWORD THEN REWRITE_TAC[DIMINDEX_32] THEN
+    CONV_TAC NUM_REDUCE_CONV THEN ASM_INT_ARITH_TAC]);;
+
+(* ------------------------------------------------------------------------- *)
+(* Newton's iteration for 1/f mod 2^32 from x = f (f^2 == 1 mod 8): with     *)
+(* e = 1 - f * x, the next x is x + x * e and the next e is e^2.             *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_NEWTON_STEP = prove
+ (`!f x:int32.
+      word_sub (word 1) (word_mul f (word_add x (word_mul x
+                  (word_sub (word 1) (word_mul f x))))) =
+      word_mul (word_sub (word 1) (word_mul f x))
+               (word_sub (word 1) (word_mul f x))`,
+  CONV_TAC WORD_RULE);;
+
+let HINV_ODD_SQUARE_8 = prove
+ (`!f:int. f rem &2 = &1 ==> &8 divides (&1 - f * f)`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`f:int`; `&2:int`] INT_DIVISION) THEN
+  MP_TAC(SPECL [`f div &2`; `&2:int`] INT_DIVISION) THEN
+  ASM_REWRITE_TAC[INT_ARITH `~(&2:int = &0)`] THEN
+  DISJ_CASES_THEN SUBST1_TAC (SPEC `f div &2` INT_REM_2_CASES) THEN
+  DISCH_THEN(ASSUME_TAC o CONJUNCT1) THEN
+  DISCH_THEN(ASSUME_TAC o CONJUNCT1) THEN
+  REWRITE_TAC[int_divides] THENL
+   [EXISTS_TAC `--(&2 * (f div &2 div &2) pow 2 + f div &2 div &2)`;
+    EXISTS_TAC `--(&2 * (f div &2 div &2) pow 2 +
+                   &3 * (f div &2 div &2) + &1)`] THEN
+  REPEAT(FIRST_X_ASSUM(MP_TAC o check (is_eq o concl))) THEN
+  CONV_TAC INT_RING);;
+
+let HINV_NEWTON = prove
+ (`!f:int32.
+        bit 0 f
+        ==> let e0 = word_sub (word 1) (word_mul f f) in
+            let x1 = word_add f (word_mul f e0) in
+            let e1 = word_sub (word 1) (word_mul f x1) in
+            let x2 = word_add x1 (word_mul x1 e1) in
+            let e2 = word_sub (word 1) (word_mul f x2) in
+            let x3 = word_add x2 (word_mul x2 e2) in
+            let e3 = word_sub (word 1) (word_mul f x3) in
+            let x4 = word_add x3 (word_mul x3 e3) in
+            word_mul f x4 = word 1`,
+  GEN_TAC THEN DISCH_TAC THEN CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN
+  MATCH_MP_TAC(MESON[WORD_SUB_EQ_0]
+   `word_sub (word 1) x = word 0 ==> (x:int32) = word 1`) THEN
+  REWRITE_TAC[HINV_NEWTON_STEP] THEN
+  SUBGOAL_THEN `ival(f:int32) rem &2 = &1` ASSUME_TAC THENL
+   [MP_TAC(SPEC `ival(f:int32)` (INST_TYPE [`:32`,`:N`] BIT_LSB_IWORD)) THEN
+    ASM_REWRITE_TAC[IWORD_IVAL];
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `word_sub (word 1) (word_mul f f):int32 = iword(&1 - ival f * ival f)`
+  SUBST1_TAC THENL
+   [REWRITE_TAC[IWORD_INT_SUB; IWORD_INT_MUL; IWORD_IVAL] THEN
+    REWRITE_TAC[WORD_IWORD];
+    ALL_TAC] THEN
+  MP_TAC(SPEC `ival(f:int32)` HINV_ODD_SQUARE_8) THEN
+  ASM_REWRITE_TAC[int_divides] THEN
+  DISCH_THEN(X_CHOOSE_THEN `m:int` SUBST1_TAC) THEN
+  REWRITE_TAC[GSYM IWORD_INT_MUL] THEN
+  REWRITE_TAC[WORD_IWORD; IWORD_EQ; DIMINDEX_32; int_congruent] THEN
+  EXISTS_TAC `(&2 pow 16 * m pow 16):int` THEN CONV_TAC INT_RING);;
+
+(* ------------------------------------------------------------------------- *)
+(* The low 60 bits of the next f from limbs 1 and 2 of the current f, g:     *)
+(* with f = f0 + 2^30 * f1 + 2^60 * f2 + 2^90 * fr (likewise g) the next f,  *)
+(* (u * f + v * g) / 2^30, is congruent modulo 2^60 to                       *)
+(* fl + u * f1 + v * g1 + 2^30 * (u * f2 + v * g2).                          *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_LOW60 = prove
+ (`!u v f0 f1 f2 fr g0 g1 g2 gr fl y:int.
+        u * f0 + v * g0 = &2 pow 30 * fl /\
+        &2 pow 30 * y =
+        u * (f0 + &2 pow 30 * f1 + &2 pow 60 * f2 + &2 pow 90 * fr) +
+        v * (g0 + &2 pow 30 * g1 + &2 pow 60 * g2 + &2 pow 90 * gr)
+        ==> (y == fl + u * f1 + v * g1 + &2 pow 30 * (u * f2 + v * g2))
+            (mod (&2 pow 60))`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN REWRITE_TAC[int_congruent] THEN
+  EXISTS_TAC `u * fr + v * gr:int` THEN
+  MATCH_MP_TAC(MESON[INT_EQ_MUL_LCANCEL; INT_ARITH `~((&2:int) pow 30 = &0)`]
+   `!x y:int. &2 pow 30 * x = &2 pow 30 * y ==> x = y`) THEN
+  REPEAT(FIRST_X_ASSUM(MP_TAC o check (is_eq o concl))) THEN
+  CONV_TAC INT_RING);;
+
+let HINV_DIV30_CONG = prove
+ (`!x y:int. (x == y) (mod (&2 pow 60))
+             ==> (x div &2 pow 30 == y div &2 pow 30) (mod (&2 pow 30))`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[int_congruent] THEN
+  DISCH_THEN(X_CHOOSE_TAC `k:int`) THEN EXISTS_TAC `k:int` THEN
+  SUBGOAL_THEN `x:int = (&2 pow 30 * k) * &2 pow 30 + y` SUBST1_TAC THENL
+   [POP_ASSUM MP_TAC THEN CONV_TAC INT_RING; ALL_TAC] THEN
+  SIMP_TAC[INT_DIV_MUL_ADD; INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ] THEN
+  INT_ARITH_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* Word-level facts for the hand-over and the other GPR computations, in     *)
+(* iword form.                                                               *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_IWORD_SHL = prove
+ (`!a k. word_shl (iword a:N word) k = iword(a * &2 pow k)`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[HINV_WORD_SHL_IWORD; IWORD_EQ] THEN
+  MP_TAC(ISPEC `a:int` (INST_TYPE [`:N`,`:N`] IVAL_IWORD_CONG)) THEN
+  SPEC_TAC(`(&2:int) pow dimindex(:N)`,`q:int`) THEN
+  SPEC_TAC(`ival(iword a:N word)`,`b:int`) THEN CONV_TAC INTEGER_RULE);;
+
+let HINV_WORD_MADD = prove
+ (`!a b c:N word. word(val a + val b * val c) = word_add a (word_mul b c)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[GSYM VAL_EQ; VAL_WORD; VAL_WORD_ADD; VAL_WORD_MUL] THEN
+  CONV_TAC MOD_DOWN_CONV THEN REFL_TAC);;
+
+let HINV_ISHR_IWORD = prove
+ (`!x k. --(&2 pow 63) <= x /\ x < &2 pow 63
+         ==> word_ishr (iword x:int64) k = iword(x div &2 pow k)`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[word_ishr] THEN
+  AP_TERM_TAC THEN AP_THM_TAC THEN AP_TERM_TAC THEN
+  MATCH_MP_TAC IVAL_IWORD THEN REWRITE_TAC[DIMINDEX_64] THEN
+  CONV_TAC NUM_REDUCE_CONV THEN ASM_INT_ARITH_TAC);;
+
+let HINV_IWORD_REM_POW = prove
+ (`!x k. k <= dimindex(:N)
+         ==> &(val(iword x:N word)) rem &2 pow k = x rem &2 pow k`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[INT_REM_EQ] THEN
+  MP_TAC(ISPEC `x:int` (INST_TYPE [`:N`,`:N`] VAL_IWORD_CONG)) THEN
+  MATCH_MP_TAC(INTEGER_RULE
+   `(n:int) divides m ==> (a == x) (mod m) ==> (a == x) (mod n)`) THEN
+  ASM_SIMP_TAC[INT_DIVIDES_POW_LE_IMP; LE_REFL]);;
+
+let HINV_AND_MASK_IWORD = prove
+ (`!x k. k <= dimindex(:N)
+         ==> word_and (iword x:N word) (word(2 EXP k - 1)) =
+             iword(x rem &2 pow k)`,
+  REPEAT STRIP_TAC THEN
+  REWRITE_TAC[GSYM VAL_EQ; VAL_WORD_AND_MASK_WORD; GSYM INT_OF_NUM_EQ] THEN
+  REWRITE_TAC[GSYM INT_OF_NUM_REM; GSYM INT_OF_NUM_POW] THEN
+  ASM_SIMP_TAC[HINV_IWORD_REM_POW] THEN CONV_TAC SYM_CONV THEN
+  MATCH_MP_TAC INT_VAL_IWORD THEN
+  REWRITE_TAC[INT_REM_POS_EQ; INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ] THEN
+  TRANS_TAC INT_LTE_TRANS `(&2:int) pow k` THEN
+  ASM_SIMP_TAC[INT_LT_REM_EQ; INT_LT_POW2; INT_POW_MONO; INT_OF_NUM_LE;
+               ARITH_RULE `1 <= 2`]);;
+
+let HINV_AND_M30_64 = prove
+ (`!x. word_and (iword x:int64) (word 1073741823) = iword(x rem &2 pow 30)`,
+  GEN_TAC THEN
+  MP_TAC(ISPECL [`x:int`;
+                 `30`] (INST_TYPE [`:64`,`:N`] HINV_AND_MASK_IWORD)) THEN
+  REWRITE_TAC[DIMINDEX_64] THEN CONV_TAC NUM_REDUCE_CONV THEN SIMP_TAC[]);;
+
+let HINV_AND_M30_32 = prove
+ (`!x. word_and (iword x:int32) (word 1073741823) = iword(x rem &2 pow 30)`,
+  GEN_TAC THEN
+  MP_TAC(ISPECL [`x:int`;
+                 `30`] (INST_TYPE [`:32`,`:N`] HINV_AND_MASK_IWORD)) THEN
+  REWRITE_TAC[DIMINDEX_32] THEN CONV_TAC NUM_REDUCE_CONV THEN SIMP_TAC[]);;
+
+let HINV_UBFX_1_29 = prove
+ (`!x. word_subword (iword x:int64) (1,29):int64 =
+       iword((x rem &2 pow 30) div &2)`,
+  GEN_TAC THEN
+  SUBGOAL_THEN
+   `word_subword (iword x:int64) (1,29):int64 =
+    word_ushr (word_and (iword x) (word 1073741823)) 1`
+  SUBST1_TAC THENL
+   [SPEC_TAC(`iword x:int64`,`y:int64`) THEN CONV_TAC WORD_BLAST;
+    REWRITE_TAC[HINV_AND_M30_64]] THEN
+  REWRITE_TAC[GSYM VAL_EQ; VAL_WORD_USHR; GSYM INT_OF_NUM_EQ] THEN
+  REWRITE_TAC[GSYM INT_OF_NUM_DIV; EXP_1] THEN
+  MP_TAC(SPECL [`x:int`; `(&2:int) pow 30`] INT_DIVISION) THEN
+  REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ; INT_ABS_POW;
+              INT_ABS_NUM] THEN STRIP_TAC THEN
+  SUBGOAL_THEN `&(val(iword(x rem &2 pow 30):int64)) = x rem &2 pow 30`
+  SUBST1_TAC THENL
+   [MATCH_MP_TAC INT_VAL_IWORD THEN REWRITE_TAC[DIMINDEX_64] THEN
+    ASM_INT_ARITH_TAC;
+    ALL_TAC] THEN
+  CONV_TAC SYM_CONV THEN MATCH_MP_TAC INT_VAL_IWORD THEN
+  REWRITE_TAC[DIMINDEX_64] THEN
+  ASM_SIMP_TAC[INT_LE_DIV_EQ; INT_DIV_LT_EQ; INT_ARITH `(&0:int) < &2`] THEN
+  ASM_INT_ARITH_TAC);;
+
+let HINV_ORR_2E62 = prove
+ (`!x. word_or (iword(x rem &2 pow 30):int64) (word 4611686018427387904) =
+       iword(x rem &2 pow 30 + &2 pow 62)`,
+  GEN_TAC THEN REWRITE_TAC[GSYM HINV_AND_M30_64] THEN
+  REWRITE_TAC[IWORD_INT_ADD; HINV_AND_M30_64] THEN
+  REWRITE_TAC[GSYM HINV_AND_M30_64] THEN
+  CONV_TAC(RAND_CONV(RAND_CONV(RAND_CONV INT_REDUCE_CONV))) THEN
+  REWRITE_TAC[GSYM WORD_IWORD] THEN
+  SPEC_TAC(`iword x:int64`,`y:int64`) THEN CONV_TAC WORD_BLAST);;
+
+let HINV_ORR_1_32 = prove
+ (`!e. e rem &2 = &0 ==> word_or (iword e:int32) (word 1) = iword(e + &1)`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[IWORD_INT_ADD; GSYM WORD_IWORD] THEN
+  CONV_TAC SYM_CONV THEN MATCH_MP_TAC WORD_ADD_OR THEN
+  ASM_REWRITE_TAC[WORD_AND_1_BITVAL; BIT_LSB_IWORD] THEN
+  CONV_TAC INT_REDUCE_CONV THEN REWRITE_TAC[BITVAL_CLAUSES]);;
+
+let HINV_ZX_IWORD_64_32 = prove
+ (`!a. word_zx (iword a:int64):int32 = iword a`,
+  GEN_TAC THEN REWRITE_TAC[GSYM VAL_EQ; GSYM INT_OF_NUM_EQ] THEN
+  REWRITE_TAC[VAL_WORD_ZX_GEN; DIMINDEX_32; GSYM INT_OF_NUM_REM;
+              GSYM INT_OF_NUM_POW] THEN
+  MP_TAC(ISPECL [`a:int`;
+                 `32`] (INST_TYPE [`:64`,`:N`] HINV_IWORD_REM_POW)) THEN
+  REWRITE_TAC[DIMINDEX_64; ARITH] THEN DISCH_THEN SUBST1_TAC THEN
+  MP_TAC(ISPECL [`a:int`;
+                 `32`] (INST_TYPE [`:32`,`:N`] HINV_IWORD_REM_POW)) THEN
+  REWRITE_TAC[DIMINDEX_32; LE_REFL] THEN DISCH_THEN(SUBST1_TAC o SYM) THEN
+  MATCH_MP_TAC INT_REM_LT THEN REWRITE_TAC[INT_POS] THEN
+  REWRITE_TAC[INT_OF_NUM_POW; INT_OF_NUM_LT] THEN
+  MP_TAC(ISPEC `iword a:int32` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_32]);;
+
+let HINV_ZX_IWORD_32_64 = prove
+ (`!a. word_zx (iword a:int32):int64 = iword(a rem &2 pow 32)`,
+  GEN_TAC THEN REWRITE_TAC[GSYM VAL_EQ; GSYM INT_OF_NUM_EQ] THEN
+  REWRITE_TAC[VAL_WORD_ZX_GEN; DIMINDEX_64; GSYM INT_OF_NUM_REM;
+              GSYM INT_OF_NUM_POW] THEN
+  MP_TAC(ISPEC `iword a:int32` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_32] THEN
+  DISCH_TAC THEN
+  SUBGOAL_THEN `&(val(iword a:int32)) rem &2 pow 64 = &(val(iword a:int32))`
+  SUBST1_TAC THENL
+   [MATCH_MP_TAC INT_REM_LT THEN REWRITE_TAC[INT_POS] THEN
+    REWRITE_TAC[INT_OF_NUM_POW; INT_OF_NUM_LT] THEN
+    UNDISCH_TAC `val(iword a:int32) < 2 EXP 32` THEN ARITH_TAC;
+    ALL_TAC] THEN
+  MP_TAC(ISPECL [`a:int`;
+                 `32`] (INST_TYPE [`:32`,`:N`] HINV_IWORD_REM_POW)) THEN
+  REWRITE_TAC[DIMINDEX_32; LE_REFL] THEN
+  SUBGOAL_THEN `&(val(iword a:int32)) rem &2 pow 32 = &(val(iword a:int32))`
+  SUBST1_TAC THENL
+   [MATCH_MP_TAC INT_REM_LT THEN REWRITE_TAC[INT_POS] THEN
+    REWRITE_TAC[INT_OF_NUM_POW; INT_OF_NUM_LT] THEN ASM_REWRITE_TAC[];
+    DISCH_THEN SUBST1_TAC] THEN
+  CONV_TAC SYM_CONV THEN MATCH_MP_TAC INT_VAL_IWORD THEN
+  REWRITE_TAC[DIMINDEX_64; INT_REM_POS_EQ] THEN
+  REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ] THEN
+  TRANS_TAC INT_LTE_TRANS `(&2:int) pow 32` THEN
+  SIMP_TAC[INT_LT_REM_EQ; INT_LT_POW2] THEN INT_ARITH_TAC);;
+
+let HINV_USHR30_ZX = prove
+ (`!y. word_zx (word_ushr (iword y:int64) 30):int32 = iword(y div &2 pow 30)`,
+  GEN_TAC THEN REWRITE_TAC[GSYM VAL_EQ; GSYM INT_OF_NUM_EQ] THEN
+  REWRITE_TAC[VAL_WORD_ZX_GEN; VAL_WORD_USHR; DIMINDEX_32] THEN
+  REWRITE_TAC[GSYM INT_OF_NUM_REM; GSYM INT_OF_NUM_DIV;
+              GSYM INT_OF_NUM_POW] THEN
+  SUBGOAL_THEN
+   `&(val(iword(y div &2 pow 30):int32)) = (y div &2 pow 30) rem &2 pow 32`
+  SUBST1_TAC THENL
+   [MP_TAC(ISPECL [`y div &2 pow 30`; `32`]
+      (INST_TYPE [`:32`,`:N`] HINV_IWORD_REM_POW)) THEN
+    REWRITE_TAC[DIMINDEX_32; LE_REFL] THEN DISCH_THEN(SUBST1_TAC o SYM) THEN
+    SPEC_TAC(`iword(y div &2 pow 30):int32`,`z:int32`) THEN GEN_TAC THEN
+    CONV_TAC SYM_CONV THEN MATCH_MP_TAC INT_REM_LT THEN
+    MP_TAC(ISPEC `z:int32` VAL_BOUND) THEN
+    REWRITE_TAC[INT_POS; INT_OF_NUM_POW; INT_OF_NUM_LT; DIMINDEX_32];
+    ALL_TAC] THEN
+  REWRITE_TAC[INT_REM_EQ] THEN
+  MP_TAC(ISPEC `y:int` (INST_TYPE [`:64`,`:N`] VAL_IWORD_CONG)) THEN
+  REWRITE_TAC[DIMINDEX_64; int_congruent] THEN
+  DISCH_THEN(X_CHOOSE_TAC `k:int`) THEN
+  EXISTS_TAC `&2 pow 2 * k:int` THEN
+  SUBGOAL_THEN `&(val(iword y:int64)) = (&2 pow 34 * k) * &2 pow 30 + y`
+  SUBST1_TAC THENL
+   [POP_ASSUM MP_TAC THEN CONV_TAC INT_RING; ALL_TAC] THEN
+  SIMP_TAC[INT_DIV_MUL_ADD; INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ] THEN
+  INT_ARITH_TAC);;
+
+let HINV_MUL_WORD = prove
+ (`!b c. word_mul (iword b:N word) (word c) = iword(b * &c)`,
+  REWRITE_TAC[WORD_IWORD; IWORD_INT_MUL]);;
+
+let HINV_ADD_WORD = prove
+ (`!a c. word_add (iword a:N word) (word c) = iword(a + &c)`,
+  REWRITE_TAC[WORD_IWORD; IWORD_INT_ADD]);;
+
+let HINV_SUB_WORD = prove
+ (`!a c. word_sub (iword a:N word) (word c) = iword(a - &c)`,
+  REWRITE_TAC[WORD_IWORD; IWORD_INT_SUB]);;
+
+let HINV_EVEN_PRED = prove
+ (`!e y:int. e + &1 = y /\ y rem &2 = &1 ==> e rem &2 = &0`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC INT_REM_UNIQ THEN
+  EXISTS_TAC `y div &2` THEN
+  MP_TAC(SPECL [`y:int`; `&2:int`] INT_DIVISION) THEN
+  ASM_REWRITE_TAC[] THEN ASM_INT_ARITH_TAC);;
+
+let HINV_MIN_RULES = ARITH_RULE
+  `MIN 30 32 = 30 /\ MIN 32 30 = 30 /\ MIN 30 30 = 30 /\ MIN 32 32 = 32`;;
+
+let HINV_ZX_ZX_32 = prove
+ (`!x:int32. word_zx (word_zx x:int64):int32 = x`,
+  GEN_TAC THEN CONV_TAC WORD_BLAST);;
+
+let HINV_WORD_MSUB = prove
+ (`!a b c:N word. iword(ival a - ival b * ival c) = word_sub a (word_mul b c)`,
+  REWRITE_TAC[IWORD_INT_SUB; IWORD_INT_MUL; IWORD_IVAL]);;
+
+let HINV_WORD_MSUB1 = prove
+ (`!b c:N word. iword(&1 - ival b * ival c) = word_sub (word 1) (word_mul b c)`,
+  REWRITE_TAC[IWORD_INT_SUB; IWORD_INT_MUL; IWORD_IVAL; GSYM WORD_IWORD]);;
+
+let HINV_NEWTON_RULES =
+  [HINV_ZX_ZX_32; HINV_WORD_MSUB; HINV_WORD_MSUB1; HINV_WORD_MADD;
+   HINV_ZX_IWORD_64_32];;
+
+let HINV_WORD_MUL0 = prove
+ (`!a b:N word. word(0 + val a * val b) = word_mul a b`,
+  REWRITE_TAC[ADD_CLAUSES; WORD_MUL; WORD_VAL]);;
+
+let HINV_ZX_WORD_64_32 = prove
+ (`!n. word_zx (word n:int64):int32 = iword(&n)`,
+  REWRITE_TAC[WORD_IWORD; HINV_ZX_IWORD_64_32]);;
+
+let HINV_REC_RULES =
+  [HINV_WORD_MUL0; HINV_ZX_WORD_64_32; HINV_IWORD_SHL; HINV_ZX_ZX_32;
+   HINV_WORD_MSUB;
+   HINV_WORD_MSUB1; HINV_WORD_MADD; HINV_ZX_IWORD_64_32];;
+
+let HINV_PACK_JOIN1 = prove
+ (`!(a:int32) (b:int32).
+     word_or (word_zx a) (word_shl (word_zx b:int64) 32) =
+     (word_join b a:int64)`,
+  CONV_TAC WORD_BLAST);;
+
+let HINV_PACK_JOIN2 = prove
+ (`!(a:int32) (b:int64). word_or (word_zx a) (word_shl b 32) =
+                         (word_join (word_zx b:int32) a:int64)`,
+  CONV_TAC WORD_BLAST);;
+
+let HINV_IVAL_IWORD_32 = prove
+ (`!x. abs(x) <= &2 pow 30 ==> ival(iword x:int32) = x`,
+  REPEAT STRIP_TAC THEN MATCH_MP_TAC IVAL_IWORD THEN
+  REWRITE_TAC[DIMINDEX_32] THEN CONV_TAC NUM_REDUCE_CONV THEN
+  ASM_INT_ARITH_TAC);;
+
+let HINV_SXTW_ZX = prove
+ (`!x:int32. word_sxfrom 31 (word_subword (word_zx x:int64) (0,32):int64) =
+             word_sx x`,
+  CONV_TAC WORD_BLAST);;
+
+let HINV_SX_IVAL = prove
+ (`!x:int32 a. ival x = a ==> (word_sx x:int64) = iword a`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[word_sx] THEN ASM_REWRITE_TAC[]);;
+
+let HINV_LDR_ZX = prove
+ (`!(q:int128) k. word_zx (word_subword q (k,32):int32):int64 =
+                  iword(&(val(word_subword q (k,32):int32)))`,
+  REWRITE_TAC[word_zx; WORD_IWORD]);;
+
+let HINV_LOW60_RULES =
+  [HINV_LDR_ZX; HINV_WORD_MADD; HINV_WORD_MUL0; HINV_IWORD_SHL];;
+
+let HINV_MOVW_WORD = prove
+ (`!n. n < 2 EXP 32 ==> word_zx (word_zx (word n:int64):int32):int64 = word n`,
+  REPEAT STRIP_TAC THEN
+  REWRITE_TAC[word_zx; VAL_WORD; DIMINDEX_32; DIMINDEX_64] THEN
+  AP_TERM_TAC THEN
+  ASM_SIMP_TAC[MOD_LT; ARITH_RULE `n < 2 EXP 32 ==> n < 2 EXP 64`]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The hand-over between batches: the scaled matrix equations, the new       *)
+(* packed f and g words, and the low parts fl and gl.                        *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_REM30_ODD = prove
+ (`!f. f rem &2 = &1 ==> (f rem &2 pow 30) rem &2 = &1`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`f:int`; `&2:int`; `30`; `1`] INT_REM_REM_POW_MIN) THEN
+  CONV_TAC NUM_REDUCE_CONV THEN ASM_REWRITE_TAC[INT_POW_1]);;
+
+(* ------------------------------------------------------------------------- *)
+(* With the matrix scaled by 2^(30 - nb), both the full values and the       *)
+(* residues are divided by exactly 2^30.                                     *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_SCALED_MAT = prove
+ (`!nb d f g.
+     nb <= 30 /\ f rem &2 = &1
+     ==> (&2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$1) * f +
+         (&2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$2) * g =
+         &2 pow 30 * divstep_f nb (d,f,g) /\
+         (&2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$1) * f +
+         (&2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$2) * g =
+         &2 pow 30 * divstep_g nb (d,f,g) /\
+         (&2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$1) * f rem &2 pow 30 +
+         (&2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$2) * g rem &2 pow 30 =
+         &2 pow 30 * divstep_f nb (d,f rem &2 pow 30,g rem &2 pow 30) /\
+         (&2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$1) * f rem &2 pow 30 +
+         (&2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$2) * g rem &2 pow 30 =
+         &2 pow 30 * divstep_g nb (d,f rem &2 pow 30,g rem &2 pow 30)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  FIRST_ASSUM(ASSUME_TAC o MATCH_MP HINV_REM30_ODD) THEN
+  MP_TAC(SPECL [`d:int`; `f:int`; `g:int`; `nb:num`] DIVSTEP_MAT) THEN
+  MP_TAC(SPECL [`d:int`; `f rem &2 pow 30`; `g rem &2 pow 30`; `nb:num`]
+    DIVSTEP_MAT) THEN
+  ASM_SIMP_TAC[DIVSTEP_MAT_MOD] THEN
+  SIMP_TAC[CART_EQ; FORALL_2; VECTOR_2; imat_vmul; DIMINDEX_2; LAMBDA_BETA;
+           ISUM_2] THEN
+  SUBGOAL_THEN `(&2:int) pow 30 = &2 pow (30 - nb) * &2 pow nb`
+  SUBST1_TAC THENL
+   [REWRITE_TAC[GSYM INT_POW_ADD] THEN AP_TERM_TAC THEN ASM_ARITH_TAC;
+    ALL_TAC] THEN
+  ABBREV_TAC `m = divstep_mat nb (d,f,g)` THEN
+  REPEAT STRIP_TAC THEN
+  ASM_REWRITE_TAC[INT_ARITH
+   `(a * x) * f + (a * y) * g:int = a * (x * f + y * g)`] THEN
+  INT_ARITH_TAC);;
+
+(* ------------------------------------------------------------------------- *)
+(* The asr results in the hand-over: the scaled right column.                *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_HO_ASR = prove
+ (`!nb d f g.
+     nb <= 30 /\ f rem &2 = &1
+     ==> word_ishr (word_add (iword(divstep_hw nb (d,f,g))) (word 1073741824))
+                   31:int64 =
+         iword(&2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$2) /\
+         word_ishr (word_add (iword(divstep_gw nb (d,f,g))) (word 2147483648))
+                   32:int64 =
+         iword(&2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$2)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MP_TAC(SPECL [`nb:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_W_UNPACK) THEN
+  ASM_REWRITE_TAC[] THEN CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN
+  ASM_SIMP_TAC[DIVSTEP_MAT_MOD] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 (SUBST1_TAC o SYM)
+    (CONJUNCTS_THEN2 (SUBST1_TAC o SYM) (K ALL_TAC))) THEN
+  MP_TAC(SPECL [`nb:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_FW_BOUNDS) THEN
+  MP_TAC(SPECL [`nb:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_GW_BOUNDS) THEN
+  ASM_REWRITE_TAC[] THEN REPEAT DISCH_TAC THEN
+  REWRITE_TAC[WORD_IWORD; GSYM IWORD_INT_ADD] THEN
+  REWRITE_TAC[INT_ARITH `&1073741824:int = &2 pow 30`;
+              INT_ARITH `&2147483648:int = &2 pow 31`] THEN
+  CONJ_TAC THEN MATCH_MP_TAC HINV_ISHR_IWORD THEN
+  REWRITE_TAC[divstep_hw] THEN
+  MP_TAC(SPECL [`divstep_fw nb (d,f,g)`; `&2:int`] INT_DIVISION) THEN
+  ASM_INT_ARITH_TAC);;
+let HINV_HO_CONG = prove
+ (`!nb d f g finv gm.
+     nb <= 30 /\ f rem &2 = &1 /\
+     (f rem &2 pow 30 * &finv == &1) (mod (&2 pow 32)) /\
+     (&gm == g div &2 pow 30 - g rem &2 pow 30 * &finv * f div &2 pow 30)
+     (mod (&2 pow 30))
+     ==> (&2 * divstep_hw nb (d,f,g) +
+          (&2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$2) * &gm ==
+          divstep_f nb (d,f,g) - &1) (mod (&2 pow 30)) /\
+         (divstep_gw nb (d,f,g) +
+          (&2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$2) * &gm ==
+          divstep_g nb (d,f,g)) (mod (&2 pow 30))`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN `(f rem &2 pow 30 * &finv == &1) (mod (&2 pow 30))`
+  ASSUME_TAC THENL
+   [UNDISCH_TAC `(f rem &2 pow 30 * &finv == &1) (mod (&2 pow 32))` THEN
+    MATCH_MP_TAC(INTEGER_RULE
+     `(n:int) divides m ==> (a == b) (mod m) ==> (a == b) (mod n)`) THEN
+    MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN ARITH_TAC;
+    ALL_TAC] THEN
+  MP_TAC(SPECL [`nb:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_W_UNPACK) THEN
+  MP_TAC(SPECL [`nb:num`; `d:int`; `f:int`; `g:int`] HINV_SCALED_MAT) THEN
+  ASM_REWRITE_TAC[] THEN CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN
+  ASM_SIMP_TAC[DIVSTEP_MAT_MOD] THEN
+  ABBREV_TAC `m = divstep_mat nb (d,f,g)` THEN
+  ABBREV_TAC `e:int = &2 pow (30 - nb)` THEN
+  ABBREV_TAC `fl = divstep_f nb (d,f rem &2 pow 30,g rem &2 pow 30)` THEN
+  ABBREV_TAC `gl = divstep_g nb (d,f rem &2 pow 30,g rem &2 pow 30)` THEN
+  REPEAT STRIP_TAC THEN
+  MP_TAC(SPECL [`f:int`; `g:int`; `e * (m:int^2^2)$1$1`; `e * (m:int^2^2)$1$2`;
+                `fl:int`; `&finv:int`; `&gm:int`] HINV_HANDOVER) THEN
+  MP_TAC(SPECL [`f:int`; `g:int`; `e * (m:int^2^2)$2$1`; `e * (m:int^2^2)$2$2`;
+                `gl:int`; `&finv:int`; `&gm:int`] HINV_HANDOVER) THEN
+  ASM_REWRITE_TAC[] THEN
+  REWRITE_TAC[INT_EQ_MUL_LCANCEL; INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ] THEN
+  POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o filter (fun th ->
+     let c = concl th in
+     is_eq c && (can (find_term ((=) `fl:int`)) c ||
+                 can (find_term ((=) `gl:int`)) c) &&
+     can (find_term (fun t -> is_const t && fst(dest_const t) = "divstep_hw" ||
+                              is_const t && fst(dest_const t) =
+                                "divstep_gw")) c)) THEN
+  SPEC_TAC(`divstep_f nb (d,f,g)`,`ff:int`) THEN
+  SPEC_TAC(`divstep_g nb (d,f,g)`,`gg:int`) THEN
+  SPEC_TAC(`divstep_hw nb (d,f,g)`,`h:int`) THEN
+  SPEC_TAC(`divstep_gw nb (d,f,g)`,`w:int`) THEN
+  SPEC_TAC(`(e:int) * (m:int^2^2)$2$2`,`r:int`) THEN
+  SPEC_TAC(`(e:int) * (m:int^2^2)$2$1`,`q:int`) THEN
+  SPEC_TAC(`(e:int) * (m:int^2^2)$1$2`,`v:int`) THEN
+  SPEC_TAC(`(e:int) * (m:int^2^2)$1$1`,`u:int`) THEN
+  SPEC_TAC(`f div &2 pow 30`,`f1:int`) THEN
+  SPEC_TAC(`g div &2 pow 30`,`g1:int`) THEN
+  REWRITE_TAC[INT_ARITH `(&2:int) pow 32 = &4 * &2 pow 30`] THEN
+  SPEC_TAC(`(&2:int) pow 30`,`n:int`) THEN CONV_TAC INTEGER_RULE);;
+
+let HINV_HO_REM_PRED = prove
+ (`!x y. (x == y - &1) (mod (&2 pow 30)) /\ y rem &2 = &1
+         ==> x rem &2 pow 30 = y rem &2 pow 30 - &1`,
+  REPEAT STRIP_TAC THEN
+  FIRST_ASSUM(ASSUME_TAC o MATCH_MP HINV_REM30_ODD) THEN
+  TRANS_TAC EQ_TRANS `(y - &1) rem &2 pow 30` THEN
+  ASM_REWRITE_TAC[INT_REM_EQ] THEN MATCH_MP_TAC INT_REM_UNIQ THEN
+  EXISTS_TAC `y div &2 pow 30` THEN
+  MP_TAC(SPECL [`y:int`; `(&2:int) pow 30`] INT_DIVISION) THEN
+  REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ; INT_ABS_POW;
+              INT_ABS_NUM] THEN
+  SUBGOAL_THEN `~(y rem &2 pow 30 = &0)` MP_TAC THENL
+   [DISCH_TAC THEN UNDISCH_TAC `(y rem &2 pow 30) rem &2 = &1` THEN
+    ASM_REWRITE_TAC[] THEN CONV_TAC INT_REDUCE_CONV;
+    INT_ARITH_TAC]);;
+
+(* (y - 1) div 2 = y div 2 for odd y, in the form needed for X4. *)
+let HINV_HO_X4 = prove
+ (`!x y. (x == y - &1) (mod (&2 pow 30)) /\ y rem &2 = &1
+         ==> (x rem &2 pow 30) div &2 = (y rem &2 pow 30) div &2`,
+  REPEAT STRIP_TAC THEN
+  FIRST_ASSUM(ASSUME_TAC o MATCH_MP HINV_REM30_ODD) THEN
+  ASM_SIMP_TAC[HINV_HO_REM_PRED] THEN
+  MATCH_MP_TAC INT_DIV_UNIQ THEN
+  EXISTS_TAC `&0:int` THEN
+  MP_TAC(SPECL [`y rem &2 pow 30`; `&2:int`] INT_DIVISION) THEN
+  ASM_REWRITE_TAC[INT_POW_EQ_0] THEN CONV_TAC INT_REDUCE_CONV THEN
+  INT_ARITH_TAC);;
+let HINV_HO_STATE = prove
+ (`!nb d f g finv gm.
+     nb <= 30 /\ f rem &2 = &1 /\
+     (f rem &2 pow 30 * &finv == &1) (mod (&2 pow 32)) /\
+     (&gm == g div &2 pow 30 - g rem &2 pow 30 * &finv * f div &2 pow 30)
+     (mod (&2 pow 30))
+     ==> let dn = divstep_d nb (d,f,g)
+         and fn = divstep_f nb (d,f,g)
+         and gn = divstep_g nb (d,f,g)
+         and V = &2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$2
+         and R = &2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$2 in
+         (divstep_hw nb (d,f,g) * &2 pow 1 + V * &gm) rem &2 pow 30 + &1 =
+         fn rem &2 pow 30 /\
+         ((divstep_hw nb (d,f,g) * &2 pow 1 + V * &gm) rem &2 pow 30) div &2 =
+         divstep_hw 0 (dn,fn,gn) /\
+         (divstep_gw nb (d,f,g) + R * &gm) rem &2 pow 30 = gn rem &2 pow 30 /\
+         (divstep_gw nb (d,f,g) + R * &gm) rem &2 pow 30 + &2 pow 62 =
+         divstep_gw 0 (dn,fn,gn) /\
+         divstep_cw nb (d,f,g) = divstep_cw 0 (dn,fn,gn) /\
+         (divstep_hw nb (d,f,g) * &2 pow 1 + &1) - V * &2 pow 32 =
+         divstep_f nb (d,f rem &2 pow 30,g rem &2 pow 30) /\
+         divstep_gw nb (d,f,g) - R * &2 pow 32 =
+         divstep_g nb (d,f rem &2 pow 30,g rem &2 pow 30)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN
+  MP_TAC(SPECL [`nb:num`; `d:int`; `f:int`; `g:int`; `finv:num`; `gm:num`]
+    HINV_HO_CONG) THEN
+  MP_TAC(SPECL [`nb:num`; `d:int`; `f:int`; `g:int`] DIVSTEP_W_UNPACK) THEN
+  ASM_REWRITE_TAC[] THEN CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN
+  ASM_SIMP_TAC[DIVSTEP_MAT_MOD] THEN
+  REWRITE_TAC[CONJUNCT1 DIVSTEP_HW; CONJUNCT1 DIVSTEP_GW;
+              CONJUNCT1 DIVSTEP_CW; divstep_cw; divstep_dw] THEN
+  ASM_SIMP_TAC[DIVSTEP_D_MOD] THEN
+  SUBGOAL_THEN `divstep_f nb (d,f,g) rem &2 = &1` MP_TAC THENL
+   [ASM_SIMP_TAC[DIVSTEP_F_ODD]; ALL_TAC] THEN
+  REWRITE_TAC[INT_ARITH `(h:int) * &2 pow 1 = &2 * h`] THEN
+  SPEC_TAC(`divstep_f nb (d,f,g)`,`fn:int`) THEN
+  SPEC_TAC(`divstep_g nb (d,f,g)`,`gn:int`) THEN
+  SPEC_TAC(`divstep_hw nb (d,f,g)`,`hw:int`) THEN
+  SPEC_TAC(`divstep_gw nb (d,f,g)`,`gw:int`) THEN
+  SPEC_TAC(`&2 pow (30 - nb) * divstep_mat nb (d,f,g)$1$2`,`v:int`) THEN
+  SPEC_TAC(`&2 pow (30 - nb) * divstep_mat nb (d,f,g)$2$2`,`r:int`) THEN
+  REPEAT GEN_TAC THEN REPEAT STRIP_TAC THENL
+   [MP_TAC(SPECL [`&2 * hw + v * &gm:int`; `fn:int`] HINV_HO_REM_PRED) THEN
+    ASM_REWRITE_TAC[] THEN INT_ARITH_TAC;
+    MATCH_MP_TAC HINV_HO_X4 THEN ASM_REWRITE_TAC[];
+    ASM_REWRITE_TAC[INT_REM_EQ];
+    AP_THM_TAC THEN AP_TERM_TAC THEN ASM_REWRITE_TAC[INT_REM_EQ];
+    ASM_INT_ARITH_TAC;
+    ASM_INT_ARITH_TAC]);;
+
+let hinv_newton_x4 f =
+  let ws = `word_sub:int32->int32->int32`
+  and wm = `word_mul:int32->int32->int32`
+  and wa = `word_add:int32->int32->int32` and one = `word 1:int32` in
+  let e x = mk_binop ws one (mk_binop wm f x) in
+  let nx x = mk_binop wa x (mk_binop wm x (e x)) in
+  nx(nx(nx(nx f)));;
+
+(* The Newton result for f = y rem 2^30 as a 32-bit word, as left in X12     *)
+(* by the code.                                                              *)
+let HINV_NEWTON_X12 = prove
+ (mk_forall(`y:int`,
+   subst [hinv_newton_x4 `iword(y rem &1073741824):int32`,`x:int32`]
+    `y rem &2 = &1
+     ==> ?fi. word_zx (x:int32):int64 = word fi /\ fi < 2 EXP 32 /\
+              (y rem &2 pow 30 * &fi == &1) (mod (&2 pow 32))`),
+  GEN_TAC THEN DISCH_TAC THEN
+  MP_TAC(SPEC `iword(y rem &1073741824):int32` HINV_NEWTON) THEN
+  ANTS_TAC THENL
+   [REWRITE_TAC[BIT_LSB_IWORD; INT_ARITH `&1073741824:int = &2 pow 30`] THEN
+    ASM_SIMP_TAC[HINV_REM30_ODD];
+    ALL_TAC] THEN
+  CONV_TAC(TOP_DEPTH_CONV let_CONV) THEN
+  W(fun (_,w) -> SPEC_TAC(rand(lhand(lhand w)),`x:int32`)) THEN
+  GEN_TAC THEN
+  GEN_REWRITE_TAC (LAND_CONV o LAND_CONV o RAND_CONV)
+    [GSYM(ISPEC `x:int32` IWORD_IVAL)] THEN
+  REWRITE_TAC[GSYM IWORD_INT_MUL] THEN
+  REWRITE_TAC[WORD_IWORD; IWORD_EQ; DIMINDEX_32] THEN
+  DISCH_TAC THEN EXISTS_TAC `val(x:int32)` THEN
+  REWRITE_TAC[word_zx; GSYM WORD_IWORD] THEN
+  MP_TAC(ISPEC `x:int32` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_32] THEN
+  DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
+  MP_TAC(ISPEC `x:int32` IVAL_VAL_CONG) THEN
+  REWRITE_TAC[DIMINDEX_32] THEN
+  POP_ASSUM MP_TAC THEN
+  REWRITE_TAC[INT_ARITH `&1073741824:int = &2 pow 30`] THEN
+  SPEC_TAC(`(&2:int) pow 32`,`n:int`) THEN
+  SPEC_TAC(`y rem (&2:int) pow 30`,`a:int`) THEN
+  SPEC_TAC(`ival(x:int32)`,`b:int`) THEN
+  SPEC_TAC(`&(val(x:int32)):int`,`c:int`) THEN
+  CONV_TAC INTEGER_RULE);;
+let HINV_GAMMA = prove
+ (`!zf zg fn gn fi.
+     (zf == fn) (mod (&2 pow 60)) /\ (zg == gn) (mod (&2 pow 60))
+     ==> ?gm'. word_zx (word_sub (word_zx (word_ushr (iword zg:int64) 30):int32)
+                  (word_mul
+                   (word_mul (iword (gn rem &1073741824)) (iword (&fi)))
+                            (word_zx
+                             (word_ushr (iword zf:int64) 30):int32))):int64 =
+               word gm' /\ gm' < 2 EXP 32 /\
+               (&gm' ==
+                gn div &2 pow 30 - gn rem &2 pow 30 * &fi * fn div &2 pow 30)
+               (mod (&2 pow 30))`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  REWRITE_TAC[HINV_USHR30_ZX] THEN
+  REWRITE_TAC[GSYM IWORD_INT_MUL; GSYM IWORD_INT_SUB] THEN
+  ABBREV_TAC `w:int32 = iword(zg div &2 pow 30 -
+                              (gn rem &1073741824 * &fi) * zf div &2
+                                pow 30)` THEN
+  EXISTS_TAC `val(w:int32)` THEN
+  REWRITE_TAC[word_zx] THEN
+  MP_TAC(ISPEC `w:int32` VAL_BOUND) THEN REWRITE_TAC[DIMINDEX_32] THEN
+  DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
+  MP_TAC(ISPEC
+         `zg div &2 pow 30 - (gn rem &1073741824 * &fi) * zf div &2 pow 30`
+    (INST_TYPE [`:32`,`:N`] VAL_IWORD_CONG)) THEN
+  ASM_REWRITE_TAC[DIMINDEX_32] THEN
+  FIRST_X_ASSUM(MP_TAC o MATCH_MP HINV_DIV30_CONG) THEN
+  FIRST_X_ASSUM(MP_TAC o MATCH_MP HINV_DIV30_CONG) THEN
+  REWRITE_TAC[INT_ARITH `&1073741824:int = &2 pow 30`] THEN
+  REWRITE_TAC[INT_ARITH `(&2:int) pow 32 = &4 * &2 pow 30`] THEN
+  SPEC_TAC(`(&2:int) pow 30`,`n:int`) THEN
+  SPEC_TAC(`&(val(w:int32)):int`,`x:int`) THEN
+  SPEC_TAC(`gn rem n`,`r:int`) THEN
+  SPEC_TAC(`zf div n`,`a:int`) THEN
+  SPEC_TAC(`zg div n`,`b:int`) THEN
+  SPEC_TAC(`fn div n`,`a':int`) THEN
+  SPEC_TAC(`gn div n`,`b':int`) THEN
+  CONV_TAC INTEGER_RULE);;
+(* The first three limbs of the f and g rows give them modulo 2^90: for      *)
+(* the list qs of the registers holding the rows (two limbs in each).        *)
+let hinv_hv_cong90 =
+  let memo = ref [] in
+  let ip = `(+):int->int->int` and im = `( * ):int->int->int` in
+  let pw k = mk_comb(mk_comb(`(pow):int->num->int`,`&2:int`),
+                     mk_small_numeral k) in
+  fun qs ->
+  let h = length qs in
+  let th =
+    try assoc h !memo with Failure _ ->
+    let vs = map (fun i -> mk_var("q"^string_of_int i,`:int128`)) (0--(h-1)) in
+    let l = 2 * h in
+    let limb r i =
+      mk_comb(`ival:int32->int`,
+        mk_comb(mk_comb(`word_subword:int128->num#num->int32`,el (i / 2) vs),
+                mk_pair(mk_small_numeral(64 * (i mod 2) + 32 * r),`32`))) in
+    let low r = mk_binop ip (limb r 0)
+      (mk_binop ip (mk_binop im (pw 30) (limb r 1))
+                   (mk_binop im (pw 60) (limb r 2))) in
+    let rest r = end_itlist (mk_binop ip)
+      (map (fun i -> if i = 3 then limb r 3
+                     else mk_binop im (pw(30 * (i - 3))) (limb r i))
+                       (3--(l-1))) in
+    let hv r = list_mk_comb(`hinv_val`,
+      [mk_small_numeral l; mk_list(vs,`:int128`); mk_small_numeral r]) in
+    let cong r = subst [hv r,`x:int`; low r,`y:int`]
+                   `(x:int == y) (mod (&2 pow 90))` in
+    let th = prove(list_mk_forall(vs,mk_conj(cong 0,cong 1)),
+      REPEAT GEN_TAC THEN CONV_TAC(ONCE_DEPTH_CONV HNEON_VALC) THEN
+      REWRITE_TAC[int_congruent] THEN CONJ_TAC THENL
+       [EXISTS_TAC (rest 0); EXISTS_TAC (rest 1)] THEN
+      CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC) in
+    memo := (h,th) :: !memo; th in
+  SPECL qs th;;
+
+let HINV_LOW60_LIMBS = prove
+ (`!u v fl y f g f0 f1 f2 g0 g1 g2.
+     (f == f0 + &2 pow 30 * f1 + &2 pow 60 * f2) (mod (&2 pow 90)) /\
+     (g == g0 + &2 pow 30 * g1 + &2 pow 60 * g2) (mod (&2 pow 90)) /\
+     &0 <= f0 /\ f0 < &2 pow 30 /\ &0 <= g0 /\ g0 < &2 pow 30 /\
+     u * f rem &2 pow 30 + v * g rem &2 pow 30 = &2 pow 30 * fl /\
+     u * f + v * g = &2 pow 30 * y
+     ==> (((fl + u * f1) + v * g1) + (u * f2 + v * g2) * &1073741824 == y)
+         (mod (&2 pow 60))`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[int_congruent] THEN
+  DISCH_THEN(CONJUNCTS_THEN2 (X_CHOOSE_TAC `kf:int`)
+   (CONJUNCTS_THEN2 (X_CHOOSE_TAC `kg:int`) STRIP_ASSUME_TAC)) THEN
+  SUBGOAL_THEN `f rem &2 pow 30 = f0 /\ g rem &2 pow 30 = g0`
+  (CONJUNCTS_THEN SUBST_ALL_TAC) THENL
+   [CONJ_TAC THEN MATCH_MP_TAC INT_REM_UNIQ THENL
+     [EXISTS_TAC `f1 + &2 pow 30 * f2 + &2 pow 60 * kf:int`;
+      EXISTS_TAC `g1 + &2 pow 30 * g2 + &2 pow 60 * kg:int`] THEN
+    REWRITE_TAC[INT_ABS_POW; INT_ABS_NUM] THEN ASM_INT_ARITH_TAC;
+    ALL_TAC] THEN
+  MP_TAC(SPECL [`u:int`; `v:int`; `f0:int`; `f1:int`; `f2:int`; `kf:int`;
+                `g0:int`; `g1:int`; `g2:int`; `kg:int`; `fl:int`; `y:int`]
+    HINV_LOW60) THEN
+  ANTS_TAC THENL
+   [ASM_REWRITE_TAC[] THEN
+    FIRST_X_ASSUM(SUBST1_TAC o SYM) THEN
+    REPEAT(FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      let c = concl th in is_eq c && (lhand(lhand c) = `f:int` ||
+                                      lhand(lhand c) = `g:int`)))) THEN
+    CONV_TAC INT_RING;
+    REWRITE_TAC[int_congruent] THEN
+    DISCH_THEN(X_CHOOSE_TAC `k:int`) THEN EXISTS_TAC `--k:int` THEN
+    POP_ASSUM MP_TAC THEN INT_ARITH_TAC]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The packed divstep tactic for the one-marker packing: steps the nine      *)
+(* instructions of divstep number n (1-based within the batch) starting at   *)
+(* instruction c, from a state where X1, X4, X5 hold divstep_cw, divstep_hw, *)
+(* divstep_gw (n - 1) (d,f,g), and replaces them by the values for n. The    *)
+(* triple (d,f,g) is given as terms; the assumptions must include d odd, f   *)
+(* odd and a bound abs(d) < 2^62 for it.                                     *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_PACKED_DIVSTEP_GEN_TAC execth (dv,fv,gv) n c =
+  let s' = c + 8 in
+  let k = mk_small_numeral(n-1) in
+  let dfg = mk_pair(dv,mk_pair(fv,gv)) in
+  let tm_c = subst [k,`k:num`; dfg,`t:int#int#int`] `divstep_cw k t`
+  and tm_g = subst [k,`k:num`; dfg,`t:int#int#int`] `divstep_gw k t` in
+  ARM_STEPS_TAC execth (c--s') THEN
+  SUBGOAL_THEN
+   (subst [k,`n:num`; dfg,`t:int#int#int`;
+           mk_var("s"^string_of_int s',`:armstate`),`s:armstate`]
+     `read X1 s = iword(divstep_cw (SUC n) t) /\
+      read X4 s = iword(divstep_hw (SUC n) t) /\
+      read X5 s = iword(divstep_gw (SUC n) t)`)
+  MP_TAC THENL
+   [ASM_SIMP_TAC(ARITH::DIVSTEP_GW_H::
+                 map CONJUNCT2 [DIVSTEP_CW; DIVSTEP_HW]) THEN
+    REWRITE_TAC[WORD_SUB_0; INT_SUB_RZERO; WORD_AND_1_IWORD] THEN
+    REWRITE_TAC[COND_ID; NOT_CLAUSES] THEN
+    REWRITE_TAC[TAUT `(if p then x else T) <=> p ==> x`] THEN
+    MP_TAC(SPECL [k; dv; fv; gv] DIVSTEP_CW_BOUND) THEN
+    MP_TAC(SPECL [k; dv; fv; gv] DIVSTEP_GW_BOUNDS) THEN
+    ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV THEN
+    REPEAT DISCH_TAC THEN
+    SUBGOAL_THEN
+     (subst [tm_c,`c:int`; tm_g,`y:int`]
+       `ival(iword c:int64) = c /\
+        word_ishr (iword c:int64) 63 = iword(if c < &0 then -- &1 else &0) /\
+        word_ishr (iword y:int64) 1 = iword(y div &2)`)
+    (fun th -> REWRITE_TAC[th]) THENL
+     [REPEAT CONJ_TAC THEN
+      FIRST (map MATCH_MP_TAC
+        [IVAL_IWORD_64; WORD_ISHR_63_IWORD; WORD_ISHR_1_IWORD]) THEN
+      ASM_INT_ARITH_TAC;
+      ALL_TAC] THEN
+    REWRITE_TAC[WORD_XOR_SIGNMASK_IWORD] THEN
+    ASM_CASES_TAC (subst [tm_g,`y:int`] `y rem &2 = &1`) THEN
+    ASM_CASES_TAC (subst [tm_c,`c:int`] `c:int < &0`) THEN
+    ASM_REWRITE_TAC[INT_ARITH `x:int >= &0 <=> ~(x < &0)`] THEN
+    REWRITE_TAC[IWORD_INT_ADD; IWORD_INT_SUB; IWORD_INT_NEG;
+                GSYM WORD_IWORD; WORD_SUB_0];
+    FIRST_X_ASSUM(K ALL_TAC o
+     check (can (term_match [] `read X5 s = x`) o concl)) THEN
+    FIRST_X_ASSUM(K ALL_TAC o
+     check (can (term_match [] `read X4 s = x`) o concl)) THEN
+    FIRST_X_ASSUM(K ALL_TAC o
+     check (can (term_match [] `read X1 s = x`) o concl)) THEN
+    CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV NUM_SUC_CONV)) THEN
+    STRIP_TAC];;
+
+let HINV_PACKED_DIVSTEP_TAC execth n c =
+  HINV_PACKED_DIVSTEP_GEN_TAC execth (`d:int`,`f:int`,`g:int`) n c;;
+
+(* ------------------------------------------------------------------------- *)
+(* Abbreviation in the goal and in all the assumptions.                      *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_ABBREV_TAC tm =
+  let v,t = dest_eq tm in
+  ABBREV_TAC tm THEN
+  FIRST_X_ASSUM(fun th ->
+    if concl th = mk_eq(t,v) then
+      RULE_ASSUM_TAC(REWRITE_RULE[th]) THEN ASSUME_TAC th
+    else failwith "HINV_ABBREV_TAC");;
+
+(* ------------------------------------------------------------------------- *)
+(* Stepping a range of body positions by class: 'S' a packed divstep, 'N'    *)
+(* a NEON instruction, 'G' a GPR one; hooks are tactics run after the step   *)
+(* that ends at the given position.                                          *)
+(* ------------------------------------------------------------------------- *)
+
+let hinv_divstep_index cls c =
+  let n = ref 0 in
+  for i = 1 to c do if String.get cls i = 'S' then incr n done; !n;;
+
+let HINV_STEPS_TAC execth cls dfg hooks a b =
+  let hook c = try [assoc c hooks] with Failure _ -> [] in
+  let rec tacs c =
+    if c > b then [] else
+    match String.get cls c with
+      'S' ->
+        (HINV_PACKED_DIVSTEP_GEN_TAC execth dfg (hinv_divstep_index cls c) c ::
+              hook (c + 8)) @ tacs (c + 9)
+    | 'N' -> (HNEON_STEP_TAC execth c :: hook c) @ tacs (c + 1)
+    | 'G' -> (ARM_STEPS_TAC execth [c] :: hook c) @ tacs (c + 1)
+    | _ -> failwith "HINV_STEPS_TAC" in
+  EVERY (tacs a);;
+
+(* ------------------------------------------------------------------------- *)
+(* Tactics on the GPR values in the assumptions, and the classification of   *)
+(* the instructions in a range of the code.                                  *)
+(* ------------------------------------------------------------------------- *)
+
+(* Apply a rule to the assumptions giving GPR (X0..X30) values. *)
+let hinv_is_gpr_read th =
+  let c = concl th in
+  is_eq c &&
+  (match lhs c with
+     Comb(Comb(Const("read",_),Const(r,_)),Var(_,_)) ->
+       String.length r >= 2 && String.sub r 0 1 = "X" &&
+       can int_of_string (String.sub r 1 (String.length r - 1))
+   | _ -> false);;
+
+let HINV_GPR_RULE_TAC rule =
+  RULE_ASSUM_TAC (fun th -> if hinv_is_gpr_read th then rule th else th);;
+
+(* Stage 1 of the GPR normalization: everything into iword form, keeping     *)
+(* the masks, then the bit-field operations.                                 *)
+let HINV_GPR_NORM_TAC extra =
+  HINV_GPR_RULE_TAC (REWRITE_RULE extra) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE[HINV_IWORD_SHL; HINV_WORD_MADD]) THEN
+  HINV_GPR_RULE_TAC
+    (REWRITE_RULE[HINV_MUL_WORD; HINV_ADD_WORD; HINV_SUB_WORD]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE
+   [GSYM IWORD_INT_ADD; GSYM IWORD_INT_SUB; GSYM IWORD_INT_MUL]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE[HINV_UBFX_1_29; HINV_AND_M30_64]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE[HINV_ORR_2E62]);;
+
+(* The decoded instruction at core offset a, as a term. *)
+let hinv_ins execth a =
+  match (snd execth).(a) with
+    Some th -> rand(rand(concl(SPEC_ALL th)))
+  | None -> failwith "hinv_ins";;
+
+(* Classify the instructions from core offset a to b (exclusive): for each   *)
+(* position c = 1..n (instruction at a + 4 * (c - 1)), 'S' if it starts a    *)
+(* divstep (the instruction at tstoff, a tst x5,#1), 's' inside a divstep,   *)
+(* 'N' a NEON instruction and 'G' any other (GPR) instruction.               *)
+let hinv_tables execth tstoff a b =
+  let qty = `:(armstate,int128)component` in
+  let n = (b - a) / 4 in
+  let ins c = hinv_ins execth (a + 4 * (c - 1)) in
+  let tstpat = hinv_ins execth tstoff in
+  let is_step_start c = (ins c = tstpat) in
+  let isneon c = can (find_term (fun t -> type_of t = qty)) (ins c) in
+  let cls = Bytes.make (n + 1) ' ' in
+  let c = ref 1 in
+  while !c <= n do
+    if is_step_start !c then
+      (for j = 0 to 8 do Bytes.set cls (!c + j)
+       (if j = 0 then 'S' else 's') done;
+       c := !c + 9)
+    else
+      (Bytes.set cls (!c) (if isneon !c then 'N' else 'G'); c := !c + 1)
+  done;
+  n,Bytes.to_string cls;;
+
+(* Apply a rule to the assumption giving the value of one GPR (e.g. "X22"). *)
+let HINV_XREG_RULE_TAC r rule =
+  RULE_ASSUM_TAC (fun th ->
+    if hinv_is_gpr_read th &&
+       (match lhs(concl th) with
+          Comb(Comb(_,Const(r',_)),_) -> r' = r | _ -> false)
+    then rule th else th);;
+
+(* ------------------------------------------------------------------------- *)
+(* The NEON update of f, g, u and v by a matrix of single 30-bit digits      *)
+(* (the scaled matrix of a batch of at most 30 divsteps), with exact         *)
+(* division by 2^30.                                                         *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_SPLIT30 = prove
+ (`!a v y:int.
+      &0 <= a /\ a < &2 pow 30 /\ a + &2 pow 30 * v = &2 pow 30 * y
+      ==> a = &0 /\ v = y`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN `v:int = y` SUBST_ALL_TAC THENL
+   [ASM_INT_ARITH_TAC; ASM_INT_ARITH_TAC]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The carry chain c_0 = x_0, c_i = x_i + c_(i-1) div 2^30 (i = 1..l) when   *)
+(* the sum of the x_i * 2^(30 * i) is 2^30 * y: the result limbs are         *)
+(* c_(j+1) rem 2^30 for j < l and c_l div 2^30 for j = l.                    *)
+(* ------------------------------------------------------------------------- *)
+
+let hinv_chain_lemma =
+  let memo = ref [] in
+  let ip = `(+):int->int->int` and im = `( * ):int->int->int`
+  and idv = `(div):int->int->int` and irm = `(rem):int->int->int`
+  and ile = `(<=):int->int->bool` and ilt = `(<):int->int->bool` in
+  fun l ->
+  try assoc l !memo with Failure _ ->
+  let xv i = mk_var("x"^string_of_int i,`:int`)
+  and cv i = mk_var("c"^string_of_int i,`:int`) in
+  let fv = mk_var("y",`:int`) in
+  let pw k =
+    mk_comb(mk_comb(`(pow):int->num->int`,`&2:int`),mk_small_numeral k) in
+  let p30 = pw 30 in
+  let chain = mk_eq(cv 0,xv 0) ::
+    map (fun i -> mk_eq(cv i,mk_binop ip (xv i) (mk_binop idv (cv(i-1)) p30)))
+        (1--l) in
+  let xsum = end_itlist (mk_binop ip)
+    (map (fun i -> if i = 0 then xv 0 else mk_binop im (pw(30*i)) (xv i))
+         (0--l)) in
+  let hyp = list_mk_conj
+    (chain @ [mk_eq(xsum,mk_binop im p30 fv);
+              mk_binop ile (mk_comb(`abs:int->int`,fv)) (pw(30*(l+1)))]) in
+  let rem i = mk_binop irm (cv i) p30 in
+  let top = mk_binop idv (cv l) p30 in
+  let vsum = end_itlist (mk_binop ip)
+    (map (fun i -> if i = 1 then rem 1 else mk_binop im (pw(30*(i-1))) (rem i))
+         (1--l) @ [mk_binop im (pw(30*l)) top]) in
+  let cncl = list_mk_conj
+    [mk_eq(rem 0,`&0:int`); mk_eq(vsum,fv);
+     mk_binop ile `--(&2 pow 31):int` top; mk_binop ilt top (pw 31)] in
+  let goal = list_mk_forall(map xv (0--l) @ map cv (0--l) @ [fv],
+                            mk_imp(hyp,cncl)) in
+  let xl = mk_abs(`i:num`,mk_comb(mk_comb(`EL:num->(int)list->int`,`i:num`),
+                    mk_list(map xv (0--l),`:int`)))
+  and cl = mk_abs(`i:num`,mk_comb(mk_comb(`EL:num->(int)list->int`,`i:num`),
+                    mk_list(map cv (0--l),`:int`))) in
+  let th = prove(goal,
+    REPEAT GEN_TAC THEN DISCH_THEN(fun th ->
+      let chs,others = chop_list (l+1) (CONJUNCTS th) in
+      MP_TAC(SPECL [mk_small_numeral l; xl; cl] HINV_CARRY) THEN
+      ANTS_TAC THENL
+       [REWRITE_TAC[GSYM IN_NUMSEG] THEN
+        CONV_TAC(ONCE_DEPTH_CONV NUMSEG_CONV) THEN
+        REWRITE_TAC[FORALL_IN_INSERT; NOT_IN_EMPTY] THEN
+        CONV_TAC(DEPTH_CONV(BETA_CONV ORELSEC NUM_RED_CONV)) THEN
+        CONV_TAC(DEPTH_CONV EL_CONV) THEN REWRITE_TAC chs;
+        MAP_EVERY ASSUME_TAC others]) THEN
+    CONV_TAC(DEPTH_CONV EXPAND_ISUM_CONV) THEN
+    CONV_TAC(DEPTH_CONV(BETA_CONV ORELSEC NUM_RED_CONV)) THEN
+    CONV_TAC(DEPTH_CONV EL_CONV) THEN DISCH_TAC THEN
+    MP_TAC(SPECL [rem 0; vsum; fv] HINV_SPLIT30) THEN
+    MAP_EVERY (fun i -> MP_TAC(SPECL [cv i; p30] INT_DIVISION)) (0--l) THEN
+    REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ; INT_ABS_POW;
+                INT_ABS_NUM] THEN
+    REPEAT(DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC MP_TAC) THEN STRIP_TAC) THEN
+    RULE_ASSUM_TAC(CONV_RULE INT_REDUCE_CONV) THEN CONV_TAC INT_REDUCE_CONV THEN
+    ANTS_TAC THENL [ASM_INT_ARITH_TAC; STRIP_TAC] THEN
+    ASM_REWRITE_TAC[] THEN ASM_INT_ARITH_TAC) in
+  memo := (l,th) :: !memo; th;;
+
+let hinv_limbhyp l ov cv j =
+  if j < l then
+    subst [ov j,`z:int`; cv(j+1),`c:int`]
+     `(z == c rem &2 pow 30) (mod &0) /\ &0 <= z /\ z <= &1073741823`
+  else
+    subst [ov j,`z:int`; cv l,`c:int`]
+     `(z == c div &2 pow 30) (mod &4294967296) /\
+      --(&2147483648) <= z /\ z <= &2147483647`;;
+
+let hinv_row_lemma =
+  let memo = ref [] in
+  let ip = `(+):int->int->int` and im = `( * ):int->int->int`
+  and idv = `(div):int->int->int` in
+  fun l ->
+  try assoc l !memo with Failure _ ->
+  let xv i = mk_var("x"^string_of_int i,`:int`)
+  and cv i = mk_var("c"^string_of_int i,`:int`)
+  and ov i = mk_var("o"^string_of_int i,`:int`) in
+  let yv = `y:int` in
+  let pw k =
+    mk_comb(mk_comb(`(pow):int->num->int`,`&2:int`),mk_small_numeral k) in
+  let p30 = pw 30 in
+  let chain = mk_eq(cv 0,xv 0) ::
+    map (fun i -> mk_eq(cv i,mk_binop ip (xv i) (mk_binop idv (cv(i-1)) p30)))
+        (1--l) in
+  let xsum = end_itlist (mk_binop ip)
+    (map (fun i -> if i = 0 then xv 0 else mk_binop im (pw(30*i)) (xv i))
+         (0--l)) in
+  let hyp = list_mk_conj
+    (chain @ [mk_eq(xsum,mk_binop im p30 yv);
+              mk_binop `(<=):int->int->bool` (mk_comb(`abs:int->int`,yv))
+                (pw(30*(l+1)))] @
+     map (hinv_limbhyp l ov cv) (0--l)) in
+  let osum = end_itlist (mk_binop ip)
+    (map (fun i -> mk_binop im (ov i) (pw(30*i))) (0--l)) in
+  let goal = list_mk_forall(map xv (0--l) @ map cv (0--l) @ [yv] @
+                            map ov (0--l),
+                            mk_imp(hyp,mk_eq(osum,yv))) in
+  let th = prove(goal,
+    REPEAT GEN_TAC THEN DISCH_THEN(fun th ->
+      let ths = CONJUNCTS th in
+      let chs,rest = chop_list (l+3) ths in
+      MP_TAC(MP (SPECL (map xv (0--l) @ map cv (0--l) @ [yv])
+                       (hinv_chain_lemma l))
+                (end_itlist CONJ chs)) THEN
+      MAP_EVERY ASSUME_TAC rest) THEN
+    DISCH_THEN(CONJUNCTS_THEN2 (K ALL_TAC)
+      (CONJUNCTS_THEN2 (SUBST1_TAC o SYM) STRIP_ASSUME_TAC)) THEN
+    RULE_ASSUM_TAC(REWRITE_RULE[INT_CONG_MOD_0]) THEN
+    SUBGOAL_THEN
+      (subst [ov l,`z:int`; cv l,`c:int`] `z:int = c div &2 pow 30`)
+    SUBST1_TAC THENL
+     [MATCH_MP_TAC HINV_CONG32_EQ THEN ASM_REWRITE_TAC[] THEN
+      ASM_INT_ARITH_TAC;
+      ASM_REWRITE_TAC[]] THEN
+    CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC) in
+  memo := (l,th) :: !memo; th;;
+
+let hinv_mrow_lemma =
+  let memo = ref [] in
+  let ip = `(+):int->int->int` and im = `( * ):int->int->int`
+  and idv = `(div):int->int->int` and irm = `(rem):int->int->int` in
+  fun l ->
+  try assoc l !memo with Failure _ ->
+  let xv i = mk_var("x"^string_of_int i,`:int`)
+  and cv i = mk_var("c"^string_of_int i,`:int`)
+  and ov i = mk_var("o"^string_of_int i,`:int`) in
+  let pw k =
+    mk_comb(mk_comb(`(pow):int->num->int`,`&2:int`),mk_small_numeral k) in
+  let p30 = pw 30 in
+  let chain = mk_eq(cv 0,xv 0) ::
+    map (fun i -> mk_eq(cv i,mk_binop ip (xv i) (mk_binop idv (cv(i-1)) p30)))
+        (1--l) in
+  let xsum = end_itlist (mk_binop ip)
+    (map (fun i -> if i = 0 then xv 0 else mk_binop im (pw(30*i)) (xv i))
+         (0--l)) in
+  let rem i = mk_binop irm (cv i) p30 in
+  let vsum = end_itlist (mk_binop ip)
+    (map (fun i -> if i = 1 then rem 1 else mk_binop im (pw(30*(i-1))) (rem i))
+         (1--l) @ [mk_binop im (pw(30*l)) (mk_binop idv (cv l) p30)]) in
+  let hyp = list_mk_conj
+    (chain @ [mk_eq(rem 0,`&0:int`);
+              mk_binop `(<=):int->int->bool` (mk_comb(`abs:int->int`,xsum))
+                (mk_binop im p30 (pw(30*(l+1))))] @
+     map (hinv_limbhyp l ov cv) (0--l)) in
+  let osum = end_itlist (mk_binop ip)
+    (map (fun i -> mk_binop im (ov i) (pw(30*i))) (0--l)) in
+  let goal = list_mk_forall(map xv (0--l) @ map cv (0--l) @ map ov (0--l),
+                            mk_imp(hyp,mk_eq(xsum,mk_binop im p30 osum))) in
+  let xl = mk_abs(`i:num`,mk_comb(mk_comb(`EL:num->(int)list->int`,`i:num`),
+                    mk_list(map xv (0--l),`:int`)))
+  and cl = mk_abs(`i:num`,mk_comb(mk_comb(`EL:num->(int)list->int`,`i:num`),
+                    mk_list(map cv (0--l),`:int`))) in
+  let rec peel k th =
+    if k = 0 then [th] else CONJUNCT1 th :: peel (k-1) (CONJUNCT2 th) in
+  let eqtm = mk_eq(xsum,mk_binop im p30 vsum)
+  and abstm =
+    mk_binop `(<=):int->int->bool` (mk_comb(`abs:int->int`,vsum))
+      (pw(30*(l+1))) in
+  let th = prove(goal,
+    REPEAT GEN_TAC THEN DISCH_THEN(fun th ->
+      let ths = peel (2 * l + 3) th in
+      let chs,rest = chop_list (l+1) ths in
+      let r0,rest' = chop_list 1 rest in
+      let ab = hd rest' and lfs = tl rest' in
+      MP_TAC(SPECL [mk_small_numeral l; xl; cl] HINV_CARRY) THEN
+      ANTS_TAC THENL
+       [REWRITE_TAC[GSYM IN_NUMSEG] THEN
+        CONV_TAC(ONCE_DEPTH_CONV NUMSEG_CONV) THEN
+        REWRITE_TAC[FORALL_IN_INSERT; NOT_IN_EMPTY] THEN
+        CONV_TAC(DEPTH_CONV(BETA_CONV ORELSEC NUM_RED_CONV)) THEN
+        CONV_TAC(DEPTH_CONV EL_CONV) THEN REWRITE_TAC chs;
+        ALL_TAC] THEN
+      CONV_TAC(LAND_CONV(DEPTH_CONV EXPAND_ISUM_CONV)) THEN
+      CONV_TAC(LAND_CONV(DEPTH_CONV(BETA_CONV ORELSEC NUM_RED_CONV))) THEN
+      CONV_TAC(LAND_CONV(DEPTH_CONV EL_CONV)) THEN
+      REWRITE_TAC r0 THEN DISCH_TAC THEN
+      SUBGOAL_THEN eqtm ASSUME_TAC THENL
+       [POP_ASSUM MP_TAC THEN CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
+        ALL_TAC] THEN
+      SUBGOAL_THEN abstm ASSUME_TAC THENL
+       [MP_TAC ab THEN MP_TAC(ASSUME eqtm) THEN
+        CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
+        ALL_TAC] THEN
+      MP_TAC(MP (SPECL (map xv (0--l) @ map cv (0--l) @ [vsum] @
+                        map ov (0--l))
+                       (hinv_row_lemma l))
+                (end_itlist CONJ
+                   (chs @ [ASSUME eqtm; ASSUME abstm] @ lfs))) THEN
+      DISCH_THEN SUBST1_TAC THEN ACCEPT_TAC(ASSUME eqtm))) in
+  memo := (l,th) :: !memo; th;;
+
+(* ------------------------------------------------------------------------- *)
+(* Facts for the Montgomery rows and the f/g rows.                           *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_MONT_ABS = prove
+ (`!x a b u v e B p k.
+     x = (a * u + b * v) + e rem &2 pow 30 * p /\
+     abs a + abs b <= &2 pow 30 /\ abs u <= B /\ abs v <= B /\
+     &0 <= p /\ B + p <= &2 pow k
+     ==> abs x <= &2 pow 30 * &2 pow k`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN FIRST_X_ASSUM SUBST1_TAC THEN
+  MP_TAC(SPECL [`e:int`; `(&2:int) pow 30`] INT_DIVISION) THEN
+  REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ; INT_ABS_POW;
+              INT_ABS_NUM] THEN
+  STRIP_TAC THEN
+  SUBGOAL_THEN `abs(a * u + b * v:int) <= &2 pow 30 * B` ASSUME_TAC THENL
+   [TRANS_TAC INT_LE_TRANS `abs(a:int) * abs u + abs b * abs v` THEN
+    CONJ_TAC THENL
+     [REWRITE_TAC[GSYM INT_ABS_MUL; INT_ABS_TRIANGLE]; ALL_TAC] THEN
+    TRANS_TAC INT_LE_TRANS `(abs(a:int) + abs b) * B` THEN CONJ_TAC THENL
+     [REWRITE_TAC[INT_ADD_RDISTRIB] THEN MATCH_MP_TAC INT_LE_ADD2 THEN
+      CONJ_TAC THEN MATCH_MP_TAC INT_LE_LMUL THEN ASM_REWRITE_TAC[INT_ABS_POS];
+      MATCH_MP_TAC INT_LE_RMUL THEN ASM_REWRITE_TAC[] THEN ASM_INT_ARITH_TAC];
+    ALL_TAC] THEN
+  ABBREV_TAC `m = e rem &2 pow 30` THEN
+  SUBGOAL_THEN `&0 <= (m:int) * p /\ m * p <= &2 pow 30 * p`
+  STRIP_ASSUME_TAC THENL
+   [CONJ_TAC THENL
+     [MATCH_MP_TAC INT_LE_MUL THEN ASM_INT_ARITH_TAC;
+      MATCH_MP_TAC INT_LE_RMUL THEN ASM_INT_ARITH_TAC];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `&2 pow 30 * (B + p:int) <= &2 pow 30 * &2 pow k` MP_TAC THENL
+   [MATCH_MP_TAC INT_LE_LMUL THEN ASM_REWRITE_TAC[INT_POS; INT_POW_LE];
+    ALL_TAC] THEN
+  POP_ASSUM_LIST(MP_TAC o end_itlist CONJ) THEN
+  CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC);;
+
+let HINV_MONT_EXISTS = prove
+ (`!x y t e p.
+     x = &2 pow 30 * y /\ x = t + e rem &2 pow 30 * p
+     ==> ?mu. &0 <= mu /\ mu < &2 pow 30 /\ &2 pow 30 * y = t + mu * p`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN EXISTS_TAC `e rem &2 pow 30` THEN
+  MP_TAC(SPECL [`e:int`; `(&2:int) pow 30`] INT_DIVISION) THEN
+  REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ; INT_ABS_POW;
+              INT_ABS_NUM] THEN
+  REPEAT STRIP_TAC THEN TRY(ASM_INT_ARITH_TAC) THEN ASM_MESON_TAC[]);;
+
+let HINV_ABS_ROW = prove
+ (`!a b f g y:int k.
+     (a:int) * f + b * g = &2 pow 30 * y /\ abs a + abs b <= &2 pow 30 /\
+     abs f <= &2 pow k /\ abs g <= &2 pow k
+     ==> abs y <= &2 pow k`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN `abs(&2 pow 30 * y:int) <= &2 pow 30 * &2 pow k` MP_TAC THENL
+   [FIRST_X_ASSUM(SUBST1_TAC o SYM o check (is_eq o concl)) THEN
+    TRANS_TAC INT_LE_TRANS `abs(a:int) * abs f + abs b * abs g` THEN
+    CONJ_TAC THENL
+     [REWRITE_TAC[GSYM INT_ABS_MUL; INT_ABS_TRIANGLE]; ALL_TAC] THEN
+    TRANS_TAC INT_LE_TRANS `(abs(a:int) + abs b) * &2 pow k` THEN
+    CONJ_TAC THENL
+     [REWRITE_TAC[INT_ADD_RDISTRIB] THEN MATCH_MP_TAC INT_LE_ADD2 THEN
+      CONJ_TAC THEN MATCH_MP_TAC INT_LE_LMUL THEN ASM_REWRITE_TAC[INT_ABS_POS];
+      MATCH_MP_TAC INT_LE_RMUL THEN ASM_SIMP_TAC[INT_POW_LE; INT_POS]];
+    REWRITE_TAC[INT_ABS_MUL; INT_ABS_POW; INT_ABS_NUM] THEN
+    SIMP_TAC[INT_LE_LMUL_EQ; INT_LT_POW2]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The row rules. The matrix entries are int32 atoms (a,b) = (u,v) for row   *)
+(* 0 and (q,r) for row 1, and there are l limbs (columns 0 to l - 1).        *)
+(* ------------------------------------------------------------------------- *)
+
+let hinv_ival32 t = mk_comb(`ival:int32->int`,t);;
+
+(* The column sum is ival a * F + ival b * G for the input rows F and G;     *)
+(* semhyp is ival a * F + ival b * G = 2^30 * y with F, G as hinv_vals.      *)
+let HNEON_ROWSUM_RULE xsum a b fexp gexp semhyp =
+  let rhs = subst [hinv_ival32 a,`a:int`; hinv_ival32 b,`b:int`;
+                   rand(concl fexp),`f:int`; rand(concl gexp),`g:int`]
+     `a * f + b * (g:int)` in
+  let th1 = INT_RING (mk_eq(xsum,rhs)) in
+  let th2 = CONV_RULE(RAND_CONV(REWRITE_CONV[GSYM fexp; GSYM gexp])) th1 in
+  TRANS th2 semhyp;;
+
+let HNEON_ROW_RULE lc cbs sumth absth =
+  let chain = hneon_chain_terms lc (hneon_cb_value (last cbs)) in
+  let xs = map fst chain and cs = map snd chain in
+  let y = rand(rand(concl sumth)) in
+  let os = map (fun th -> lhand(rator(lhand(concl th)))) cbs in
+  let hr = SPECL (xs @ cs @ [y] @ os) (hinv_row_lemma lc) in
+  MP hr (end_itlist CONJ (map REFL cs @ [sumth; absth] @ cbs));;
+
+(* The Montgomery column sum: (ival a * U + ival b * V) + m * p.             *)
+let HNEON_MONT_RING_RULE xsum a b uexp vexp m p =
+  let rhs = subst [hinv_ival32 a,`a:int`; hinv_ival32 b,`b:int`;
+                   rand(concl uexp),`u:int`; rand(concl vexp),`v:int`;
+                   m,`m:int`; p,`p:int`]
+     `(a * u + b * v) + m * (p:int)` in
+  let th1 = INT_RING (mk_eq(xsum,rhs)) in
+  CONV_RULE(RAND_CONV(REWRITE_CONV[GSYM uexp; GSYM vexp])) th1;;
+
+let HNEON_MROW_RULE lc cbs xs cs c0th absth =
+  let os = map (fun th -> lhand(rator(lhand(concl th)))) cbs in
+  let hr = SPECL (xs @ cs @ os) (hinv_mrow_lemma lc) in
+  MP hr (end_itlist CONJ (map REFL cs @ [c0th; absth] @ cbs));;
+
+let hneon_mat_lfn0 l qss ms =
+  let lfn = ref undefined in
+  List.iter (fun qs -> List.iter (fun (tm,top) ->
+      let th = if top then HCB_BOUNDS_RULE(ISPEC tm CONGBOUND_ATOM)
+               else hcb_atom_split `:32` tm `&0:int` `&1073741823:int` in
+      lfn := (tm |-> th) !lfn) (hneon_inlimbs l qs)) qss;
+  List.iter (fun m ->
+     lfn := (m |-> hcb_atom_split `:32` m `--(&1073741824):int`
+                                   `&1073741824:int`) !lfn) ms;
+  !lfn;;
+
+(* The multiplier of p in a Montgomery row and the vanishing of its column   *)
+(* 0. When p == -1 (mod 2^30) column 0 is t - t rem 2^30 and the multiplier  *)
+(* is t rem 2^30; otherwise p == -c (mod 2^30) for a small c and, with       *)
+(* k = 1 / c mod 2^30, column 0 is t - ((t rem 2^30 * k) rem 2^30) * c and   *)
+(* the multiplier is (t rem 2^30 * k) rem 2^30. kopt is None or Some of the  *)
+(* theorem (c * k == 1) (mod 2^30).                                          *)
+let HINV_KMONT_C0 = prove
+ (`!a k c:int.
+     (c * k == &1) (mod (&2 pow 30))
+     ==> (a - ((a rem &2 pow 30 * k) rem &2 pow 30) * c) rem &2 pow 30 = &0`,
+  REPEAT GEN_TAC THEN REWRITE_TAC[INT_REM_EQ_0] THEN
+  MP_TAC(SPECL [`a rem &2 pow 30 * k:int`; `(&2:int) pow 30`]
+               INT_REM_MOD_SELF) THEN
+  MP_TAC(SPECL [`a:int`; `(&2:int) pow 30`] INT_REM_MOD_SELF) THEN
+  SPEC_TAC(`(a rem &2 pow 30 * k) rem &2 pow 30`,`w:int`) THEN
+  SPEC_TAC(`a rem &2 pow 30`,`r:int`) THEN
+  SPEC_TAC(`(&2:int) pow 30`,`n:int`) THEN
+  CONV_TAC INTEGER_RULE);;
+
+let hinv_kcong (c,k) =
+  let ic n = mk_comb(`(&):num->int`,mk_small_numeral n) in
+  prove(subst [ic c,`c:int`; ic k,`k:int`]
+         `(c * k:int == &1) (mod (&2 pow 30))`,
+        REWRITE_TAC[GSYM INT_REM_EQ] THEN CONV_TAC INT_REDUCE_CONV);;
+
+let hinv_mont_c0 kopt x0 =
+  match kopt with
+    None -> rand x0, SPEC (lhand x0) HINV_MONT_C0
+  | Some kth ->
+      let m = lhand(rand x0) and c = rand(rand x0) in
+      let k = rand(lhand m) in
+      m, MP (SPECL [lhand x0; k; c] HINV_KMONT_C0) kth;;
+
+(* The results for the state s: the norm and value of the new f and g, and   *)
+(* the norm and Montgomery equations of the new u and v. The assumptions     *)
+(* must include the bounds on the matrix atoms (see HNEON_MAT_PREP_TAC), the *)
+(* row equations ival a * f + ival b * g = 2^30 * y, abs y <= 2^(30 l), the  *)
+(* bounds abs u <= B, abs v <= B and B + p <= 2^(30 l).                      *)
+let hneon_results kopt l fgregs uvregs fgq uvq (ma0,mb0,ma1,mb1) (y0,y1)
+  bv pnum s asl =
+  let lc = l - 1 in
+  let defs = hneon_defs asl in
+  let lfn = HCB_LOCAL (hneon_mat_lfn0 l [fgq; uvq] [ma0;mb0;ma1;mb1]) defs in
+  let qv n = rand(concl(hneon_find_read s n asl)) in
+  let elems t = match t with
+     Comb(Comb(_,Comb(Comb(_,e3),e2)),Comb(Comb(_,e1),e0)) -> [e0;e1;e2;e3]
+   | _ -> failwith "hneon_results: elems" in
+  let rowouts regs row =
+    List.concat
+      (map (fun q -> let es = elems (qv q) in
+            [el row es; el (2+row) es]) regs) in
+  let canon regs = mk_list(map qv regs,`:int128`) in
+  let fgc = canon fgregs and uvc = canon uvregs in
+  let xsum_of xs = isum_terms (map (fun i -> let x = el i xs in
+       if i = 0 then x else mk_binop `( * ):int->int->int` (ipw (30*i))
+         x) (0--lc)) in
+  let fexp = HINV_VAL_CONV (hneon_val l fgq 0)
+  and gexp = HINV_VAL_CONV (hneon_val l fgq 1) in
+  let uexp = HINV_VAL_CONV (hneon_val l uvq 0)
+  and vexp = HINV_VAL_CONV (hneon_val l uvq 1) in
+  let ile = `(<=):int->int->bool` and iabs = `abs:int->int` in
+  let fgrow r ma mb y =
+    let cbs = map (apply lfn) (rowouts fgregs r) in
+    let chain = hneon_chain_terms lc (hneon_cb_value (last cbs)) in
+    let xs = map fst chain in
+    let sem = ASSUME(subst [hneon_val l fgq 0,`f:int`;
+                            hneon_val l fgq 1,`g:int`;
+                            ma,`a:int32`; mb,`b:int32`; y,`y:int`]
+               `ival(a:int32) * f + ival(b:int32) * g = &2 pow 30 * y`) in
+    let sumth = HNEON_ROWSUM_RULE (xsum_of xs) ma mb fexp gexp sem in
+    let absth = ASSUME(mk_binop ile (mk_comb(iabs,y)) (ipw(30*l))) in
+    let rowth = HNEON_ROW_RULE lc cbs sumth absth in
+    cbs,TRANS (HNEON_VALC (hneon_val l fgc r)) rowth in
+  let cbs0,val0 = fgrow 0 ma0 mb0 y0 and cbs1,val1 = fgrow 1 ma1 mb1 y1 in
+  let fgnorm = HNEON_NORM_THM l fgc (butlast cbs0 @ butlast cbs1) in
+  let uvrow r ma mb =
+    let cbs = map (apply lfn) (rowouts uvregs r) in
+    let chain = hneon_chain_terms lc (hneon_cb_value (last cbs)) in
+    let xs = map fst chain and cs = map snd chain in
+    let m,c0th = hinv_mont_c0 kopt (hd xs) in
+    let ringth = HNEON_MONT_RING_RULE (xsum_of xs) ma mb uexp vexp m pnum in
+    let matb = ASSUME(mk_binop ile
+        (mk_binop `(+):int->int->int`
+          (mk_comb(iabs,hinv_ival32 ma)) (mk_comb(iabs,hinv_ival32 mb)))
+        `(&2:int) pow 30`) in
+    let ub = ASSUME(mk_binop ile (mk_comb(iabs,hneon_val l uvq 0)) bv)
+    and vb = ASSUME(mk_binop ile (mk_comb(iabs,hneon_val l uvq 1)) bv) in
+    let pnn = EQT_ELIM(INT_REDUCE_CONV(mk_binop ile `&0:int` pnum)) in
+    let bpb = ASSUME(mk_binop ile (mk_binop `(+):int->int->int` bv pnum)
+                       (ipw(30*l))) in
+    let absth = MATCH_MP HINV_MONT_ABS
+                  (end_itlist CONJ [ringth; matb; ub; vb; pnn; bpb]) in
+    let mrow = HNEON_MROW_RULE lc cbs xs cs c0th absth in
+    let fin = MATCH_MP HINV_MONT_EXISTS (CONJ mrow ringth) in
+    let valc = HNEON_VALC (hneon_val l uvc r) in
+    cbs, PURE_REWRITE_RULE[SYM valc] fin in
+  let ucbs0,uv0 = uvrow 0 ma0 mb0 and ucbs1,uv1 = uvrow 1 ma1 mb1 in
+  let uvnorm = HNEON_NORM_THM l uvc (butlast ucbs0 @ butlast ucbs1) in
+  [fgnorm; val0; val1; uvnorm; uv0; uv1];;
+
+(* Add the facts that hneon_results uses: matrix atom bounds, the row        *)
+(* equations in terms of the input hinv_vals, and the bounds on y0, y1.      *)
+(* The arguments: the bound 2^kb on f and g in the assumptions, the input    *)
+(* lists, the matrix atoms (ma0,mb0,ma1,mb1) with ival ma0 = sa0 and so on,  *)
+(* the result rows y0, y1 with row equations sa0 * f + sb0 * g = 2^30 * y0   *)
+(* etc. in the assumptions.                                                  *)
+let HNEON_MAT_PREP_TAC kb (fgq,uvq) (ma0,mb0,ma1,mb1) (y0,y1) =
+  let l = 2 * length(dest_list fgq) in
+  let iv = hinv_ival32 and ile = `(<=):int->int->bool`
+  and iabs = `abs:int->int` and ip = `(+):int->int->int` in
+  let bnd = `&1073741824:int` in
+  let atomb m = [mk_binop ile (mk_comb(`(--):int->int`,bnd)) (iv m);
+                 mk_binop ile (iv m) bnd] in
+  let rowtm ma mb y =
+    subst [hneon_val l fgq 0,`f:int`; hneon_val l fgq 1,`g:int`;
+           ma,`a:int32`; mb,`b:int32`; y,`y:int`]
+     `ival(a:int32) * f + ival(b:int32) * g = &2 pow 30 * y` in
+  let sumb ma mb =
+    mk_binop ile (mk_binop ip (mk_comb(iabs,iv ma)) (mk_comb(iabs,iv mb)))
+      `(&2:int) pow 30` in
+  let yb y = mk_binop ile (mk_comb(iabs,y)) (ipw(30*l)) in
+  SUBGOAL_THEN (list_mk_conj
+    (List.concat(map atomb [ma0;mb0;ma1;mb1]) @
+     [sumb ma0 mb0; sumb ma1 mb1;
+      rowtm ma0 mb0 y0; rowtm ma1 mb1 y1]))
+  STRIP_ASSUME_TAC THENL
+   [ASM_REWRITE_TAC[] THEN
+    REPEAT(FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      let c = concl th in
+      can (term_match [] `abs(a:int) + abs b <= &2 pow 30`) c))) THEN
+    CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
+    ALL_TAC] THEN
+  MAP_EVERY (fun (ma,mb,y) ->
+    SUBGOAL_THEN (yb y) ASSUME_TAC THENL
+     [MP_TAC(SPECL [iv ma; iv mb; hneon_val l fgq 0; hneon_val l fgq 1; y;
+                    mk_small_numeral kb] HINV_ABS_ROW) THEN
+      ANTS_TAC THENL [ASM_REWRITE_TAC[]; ALL_TAC] THEN
+      CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
+      ALL_TAC]) [ma0,mb0,y0; ma1,mb1,y1];;
+
+let HNEON_FINISH_GEN_TAC kopt fgregs uvregs fgq uvq ms ys bv pnum : tactic =
+  fun (asl,w) ->
+    let s = match find_term (fun t -> match t with
+               Comb(Comb(Const("read",_),Const("PC",_)),s) -> true | _ ->
+                 false) w with
+             Comb(_,s) -> s | _ -> failwith "HNEON_FINISH_TAC: state" in
+    let l = 2 * length fgregs in
+    let res = hneon_results kopt l fgregs uvregs fgq uvq ms ys bv pnum s asl in
+    let reads = filter (fun th -> let c = concl th in is_eq c &&
+                  (match lhs c with Comb(Comb(Const("read",_),_),s') ->
+                    s' = s | _ -> false))
+                (map snd asl) in
+    (REWRITE_TAC reads THEN REWRITE_TAC res) (asl,w);;
+
+let HNEON_FINISH_TAC = HNEON_FINISH_GEN_TAC None;;
+
+let HNEON_FINISH_K_TAC ck = HNEON_FINISH_GEN_TAC (Some(hinv_kcong ck));;
+
+(* Normalizing the postcondition of the batch body. *)
+let HINV_HVAL_MUL_SYM = prove
+ (`!L qs r. hinv_val L qs r * &2 pow 30 = &2 pow 30 * hinv_val L qs r`,
+  REWRITE_TAC[INT_MUL_SYM]);;
+
+let HINV_SCALE_ROW = prove
+ (`!e a b u v:int. e * (a * u + b * v) = (e * a) * u + (e * b) * v`,
+  CONV_TAC INT_RING);;
+
+(* ------------------------------------------------------------------------- *)
+(* Tactics for the hooks in the batch body: the low 60 bits of the next f    *)
+(* and g from the limbs on the stack, the sign extensions, the recovery of   *)
+(* u and q and the moves of the next 1/f0 and g0.                            *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_LOW60_HOOK_TAC =
+  HINV_GPR_RULE_TAC (REWRITE_RULE HINV_LOW60_RULES) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE [GSYM IWORD_INT_ADD; GSYM IWORD_INT_MUL]);;
+
+let HINV_SXTW_HOOK_TAC =
+  HINV_GPR_RULE_TAC (REWRITE_RULE [HINV_SXTW_ZX]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE
+   [MATCH_MP HINV_SX_IVAL (ASSUME `ival(hu:int32) = su`);
+    MATCH_MP HINV_SX_IVAL (ASSUME `ival(hq:int32) = sq`)]);;
+
+let HINV_REC_HOOK_TAC = HINV_GPR_RULE_TAC (REWRITE_RULE HINV_REC_RULES);;
+
+let hinv_dfg = (`dn:int`,`fn:int`,`gn:int`);;
+
+let hinv_limbs =
+  [`word_subword (q0:int128) (64,32):int32`;
+   `word_subword (q0:int128) (96,32):int32`;
+   `word_subword (q1:int128) (0,32):int32`;
+   `word_subword (q1:int128) (32,32):int32`];;
+
+let HINV_VAL_IVAL_TAC =
+  W(fun (asl,w) ->
+    let ths = map (fun l -> SYM(MP (ISPEC l HINV_IVAL_NONNEG)
+                 (ASSUME(mk_binop `(<=):int->int->bool` `&0:int`
+                          (mk_comb(`ival:int32->int`,l)))))) hinv_limbs in
+    HINV_GPR_RULE_TAC(REWRITE_RULE ths));;
+
+let hinv_zf = `((fl + su * ival(word_subword (q0:int128) (64,32):int32)) +
+              sv * ival(word_subword q0 (96,32):int32)) +
+             (su * ival(word_subword (q1:int128) (0,32):int32) +
+              sv * ival(word_subword q1 (32,32):int32)) * &1073741824`
+and hinv_zg = `((gl + sq * ival(word_subword (q0:int128) (64,32):int32)) +
+              sr * ival(word_subword q0 (96,32):int32)) +
+             (sq * ival(word_subword (q1:int128) (0,32):int32) +
+              sr * ival(word_subword q1 (32,32):int32)) * &1073741824`;;
+
+(* The low 60 bits of the next f (or g) from its low limbs; qs is the list   *)
+(* of the f/g registers at the start of the batch.                           *)
+let HINV_LOW60_TAC qs =
+  MATCH_MP_TAC HINV_LOW60_LIMBS THEN
+  MAP_EVERY EXISTS_TAC [`f:int`; `g:int`;
+    `ival(word_subword (q0:int128) (0,32):int32)`;
+    `ival(word_subword (q0:int128) (32,32):int32)`] THEN
+  MP_TAC(hinv_hv_cong90 qs) THEN
+  ASM_REWRITE_TAC[HINV_LT30] THEN SIMP_TAC[];;
+
+let HINV_X23_HOOK_TAC =
+  HINV_GPR_RULE_TAC
+    (REWRITE_RULE [MATCH_MP HINV_MOVW_WORD (ASSUME `fi < 2 EXP 32`)]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE [HINV_ZX_IWORD_64_32]) THEN
+  HINV_GPR_RULE_TAC
+    (REWRITE_RULE [HINV_ZX_IWORD_32_64;
+                   INT_ARITH `&1073741824:int = &2 pow 30`]) THEN
+  HINV_GPR_RULE_TAC (REWRITE_RULE [INT_REM_REM_POW_MIN; HINV_MIN_RULES]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The loop invariant facts: the u and v rows stay congruent and bounded     *)
+(* under the scaled matrix update 2^30 * u' = 2^(30-nb) * (a*u + b*v) + mu*p *)
+(* ------------------------------------------------------------------------- *)
+
+let HINV_UV_CONG = prove
+ (`!p v0 n f g f' u v u' a b nb mu:int.
+     coprime(&2:int,p) /\ nb <= 30 /\
+     (a:int) * f + b * g = &2 pow nb * f' /\
+     (v0 * f == n * u) (mod p) /\ (v0 * g == n * v) (mod p) /\
+     &2 pow 30 * u' = &2 pow (30 - nb) * (a * u + b * v) + mu * p
+     ==> (v0 * f' == n * u') (mod p)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MATCH_MP_TAC(INTEGER_RULE
+   `!e:int. coprime(e,p) /\ (e * x == e * y) (mod p) ==> (x == y) (mod p)`) THEN
+  EXISTS_TAC `(&2:int) pow 30` THEN
+  CONJ_TAC THENL [ASM_REWRITE_TAC[INT_COPRIME_LPOW]; ALL_TAC] THEN
+  SUBGOAL_THEN `(&2:int) pow 30 = &2 pow (30 - nb) * &2 pow nb`
+  SUBST_ALL_TAC THENL
+   [REWRITE_TAC[GSYM INT_POW_ADD] THEN AP_TERM_TAC THEN ASM_ARITH_TAC;
+    ALL_TAC] THEN
+  POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o filter (fun th ->
+    let c = concl th in
+    not(is_binary "<=" c) &&
+      not(can (term_match [] `coprime(a:int,b)`) c))) THEN
+  SPEC_TAC(`(&2:int) pow (30 - nb)`,`e:int`) THEN
+  SPEC_TAC(`(&2:int) pow nb`,`m:int`) THEN
+  CONV_TAC INTEGER_RULE);;
+
+let HINV_UV_BOUND = prove
+ (`!p u v u' a b e mu B:int.
+     &0 <= e /\ e * (abs a + abs b) <= &2 pow 30 /\
+     abs u <= B /\ abs v <= B /\
+     &0 <= p /\ &0 <= mu /\ mu < &2 pow 30 /\
+     &2 pow 30 * u' = e * (a * u + b * v) + mu * p
+     ==> abs u' <= B + p`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MATCH_MP_TAC INT_LE_LCANCEL_IMP THEN EXISTS_TAC `(&2:int) pow 30` THEN
+  REWRITE_TAC[INT_LT_POW2] THEN
+  SUBGOAL_THEN `(&2:int) pow 30 * abs u' = abs(&2 pow 30 * u')` SUBST1_TAC THENL
+   [REWRITE_TAC[INT_ABS_MUL; INT_ABS_POW; INT_ABS_NUM]; ALL_TAC] THEN
+  FIRST_X_ASSUM(SUBST1_TAC o check (is_eq o concl)) THEN
+  SUBGOAL_THEN `abs(a * u + b * v:int) <= (abs a + abs b) * B` ASSUME_TAC THENL
+   [TRANS_TAC INT_LE_TRANS `abs(a:int) * abs u + abs b * abs v` THEN
+    CONJ_TAC THENL
+     [REWRITE_TAC[GSYM INT_ABS_MUL; INT_ABS_TRIANGLE]; ALL_TAC] THEN
+    REWRITE_TAC[INT_ADD_RDISTRIB] THEN MATCH_MP_TAC INT_LE_ADD2 THEN
+    CONJ_TAC THEN MATCH_MP_TAC INT_LE_LMUL THEN ASM_REWRITE_TAC[INT_ABS_POS];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `abs(e * (a * u + b * v):int) <= &2 pow 30 * B` ASSUME_TAC THENL
+   [REWRITE_TAC[INT_ABS_MUL] THEN
+    ASM_SIMP_TAC[INT_ARITH `&0 <= e ==> abs e:int = e`] THEN
+    TRANS_TAC INT_LE_TRANS `e * (abs(a:int) + abs b) * B` THEN CONJ_TAC THENL
+     [MATCH_MP_TAC INT_LE_LMUL THEN ASM_REWRITE_TAC[];
+      REWRITE_TAC[INT_MUL_ASSOC] THEN MATCH_MP_TAC INT_LE_RMUL THEN
+      ASM_REWRITE_TAC[] THEN ASM_INT_ARITH_TAC];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `&0 <= mu * p:int /\ mu * p <= &2 pow 30 * p`
+  STRIP_ASSUME_TAC THENL
+   [CONJ_TAC THENL
+     [MATCH_MP_TAC INT_LE_MUL THEN ASM_REWRITE_TAC[];
+      MATCH_MP_TAC INT_LE_RMUL THEN ASM_SIMP_TAC[INT_LT_IMP_LE]];
+    ALL_TAC] THEN
+  POP_ASSUM_LIST(MP_TAC o end_itlist CONJ) THEN
+  CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC);;
+
+let HINV_UV_DIVIDES = prove
+ (`!p u v u' a e mu:int.
+     coprime(&2:int,p) /\ p divides u /\
+     &2 pow 30 * u' = e * (a * u + &0 * v) + mu * p
+     ==> p divides u'`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  MATCH_MP_TAC(INTEGER_RULE
+   `!e:int. coprime(e,p) /\ p divides (e * x) ==> p divides x`) THEN
+  EXISTS_TAC `(&2:int) pow 30` THEN ASM_REWRITE_TAC[INT_COPRIME_LPOW] THEN
+  UNDISCH_TAC `(p:int) divides u` THEN CONV_TAC INTEGER_RULE);;
+
+let HINV_SCALED_ABS = prove
+ (`!nb x:int. nb <= 30 /\ x <= &2 pow nb ==> &2 pow (30 - nb) * x <= &2 pow 30`,
+  REPEAT STRIP_TAC THEN
+  SUBGOAL_THEN `(&2:int) pow 30 = &2 pow (30 - nb) * &2 pow nb` SUBST1_TAC THENL
+   [REWRITE_TAC[GSYM INT_POW_ADD] THEN AP_TERM_TAC THEN ASM_ARITH_TAC;
+    MATCH_MP_TAC INT_LE_LMUL THEN ASM_SIMP_TAC[INT_POW_LE; INT_POS]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* Facts and tactics for the initialization before the loop.                 *)
+(* ------------------------------------------------------------------------- *)
+
+(* The 32-bit product with a small constant, as left by a mul. *)
+let HINV_WORD_MULC_32 = prove
+ (`!x c. word(0 + val(iword x:int32) * c):int32 = iword(x * &c)`,
+  REPEAT GEN_TAC THEN
+  REWRITE_TAC[ADD_CLAUSES; WORD_IWORD; IWORD_EQ; GSYM INT_OF_NUM_MUL] THEN
+  MP_TAC(ISPEC `x:int` (INST_TYPE [`:32`,`:N`] VAL_IWORD_CONG)) THEN
+  SPEC_TAC(`(&2:int) pow dimindex(:32)`,`m:int`) THEN
+  SPEC_TAC(`&(val(iword x:int32)):int`,`y:int`) THEN
+  CONV_TAC INTEGER_RULE);;
+
+(* The initial gamma = g1 - g0 * c with c == finv * f1 (mod 2^30). *)
+let HINV_INIT_GAMMA = prove
+ (`!G B f finv c.
+     (B == G rem &2 pow 30 * &c) (mod (&2 pow 32)) /\
+     (&c == &finv * f div &2 pow 30) (mod (&2 pow 30))
+     ==> ?gm. word_zx(word_sub (iword(G div &2 pow 30)) (iword B):int32):int64 =
+              word gm /\ gm < 2 EXP 32 /\
+              (&gm ==
+               G div &2 pow 30 - G rem &2 pow 30 * &finv * f div &2 pow 30)
+              (mod (&2 pow 30))`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[GSYM IWORD_INT_SUB] THEN
+  EXISTS_TAC `val(iword(G div &2 pow 30 - B):int32)` THEN
+  REWRITE_TAC[word_zx] THEN
+  MP_TAC(ISPEC `iword(G div &2 pow 30 - B):int32` VAL_BOUND) THEN
+  REWRITE_TAC[DIMINDEX_32] THEN DISCH_THEN(fun th -> REWRITE_TAC[th]) THEN
+  MP_TAC(ISPEC `G div &2 pow 30 - B`
+         (INST_TYPE [`:32`,`:N`] VAL_IWORD_CONG)) THEN
+  REWRITE_TAC[DIMINDEX_32] THEN
+  REPEAT(POP_ASSUM MP_TAC) THEN
+  REWRITE_TAC[INT_ARITH `(&2:int) pow 32 = &4 * &2 pow 30`] THEN
+  SPEC_TAC(`&(val(iword(G div &2 pow 30 - B):int32)):int`,`x:int`) THEN
+  SPEC_TAC(`f div &2 pow 30`,`fd:int`) THEN
+  SPEC_TAC(`G div &2 pow 30`,`gd:int`) THEN
+  SPEC_TAC(`G rem &2 pow 30`,`gr:int`) THEN
+  SPEC_TAC(`(&2:int) pow 30`,`m:int`) THEN
+  CONV_TAC INTEGER_RULE);;
+
+(* The 128-bit stack words at the given offsets from the 64-bit stores. *)
+let HINV_Q_FROM_64_TAC s offs =
+  MAP_EVERY (fun k ->
+     let addr = if k = 0 then `stackpointer:int64` else
+                subst [mk_small_numeral k,`n:num`]
+                  `word_add stackpointer (word n):int64` in
+     let tm = subst [addr,`a:int64`; mk_var(s,`:armstate`),`s:armstate`]
+       `read (memory :> bytes128 a) s` in
+     MP_TAC(HINV_MEMORY_MERGE_CONV tm) THEN ASM_REWRITE_TAC[] THEN
+     DISCH_TAC) offs;;
+
+(* The f = p and g facts for the vector registers loaded at state sv. *)
+let HINV_INIT_FG_TAC L qregs pnum gtm sv (asl,w as gl) =
+  let qexprs = map (fun q -> hinv_qval asl (mk_var(sv,`:armstate`))
+                     (mk_const(q,[]))) qregs in
+  ASSUME_TAC(HINV_INIT_FG_FACTS L qexprs pnum gtm) gl;;
+
+(* ------------------------------------------------------------------------- *)
+(* The final phase: the last update of u alone (UV rows only), and helpers.  *)
+(* ------------------------------------------------------------------------- *)
+
+(* The UV-only variant of hneon_results: the facts [uvnorm; uv0; uv1].       *)
+let hneon_results_uv kopt l uvregs uvq (ma0,mb0,ma1,mb1) bv pnum s asl =
+  let lc = l - 1 in
+  let defs = hneon_defs asl in
+  let lfn = HCB_LOCAL (hneon_mat_lfn0 l [uvq] [ma0;mb0;ma1;mb1]) defs in
+  let qv n = rand(concl(hneon_find_read s n asl)) in
+  let elems t = match t with
+     Comb(Comb(_,Comb(Comb(_,e3),e2)),Comb(Comb(_,e1),e0)) -> [e0;e1;e2;e3]
+   | _ -> failwith "hneon_results_uv: elems" in
+  let rowouts regs row =
+    List.concat
+      (map (fun q -> let es = elems (qv q) in
+            [el row es; el (2+row) es]) regs) in
+  let canon regs = mk_list(map qv regs,`:int128`) in
+  let uvc = canon uvregs in
+  let xsum_of xs = isum_terms (map (fun i -> let x = el i xs in
+       if i = 0 then x else mk_binop `( * ):int->int->int` (ipw (30*i))
+         x) (0--lc)) in
+  let uexp = HINV_VAL_CONV (hneon_val l uvq 0)
+  and vexp = HINV_VAL_CONV (hneon_val l uvq 1) in
+  let ile = `(<=):int->int->bool` and iabs = `abs:int->int` in
+  let uvrow r ma mb =
+    let cbs = map (apply lfn) (rowouts uvregs r) in
+    let chain = hneon_chain_terms lc (hneon_cb_value (last cbs)) in
+    let xs = map fst chain and cs = map snd chain in
+    let m,c0th = hinv_mont_c0 kopt (hd xs) in
+    let ringth = HNEON_MONT_RING_RULE (xsum_of xs) ma mb uexp vexp m pnum in
+    let matb = ASSUME(mk_binop ile
+        (mk_binop `(+):int->int->int`
+          (mk_comb(iabs,hinv_ival32 ma)) (mk_comb(iabs,hinv_ival32 mb)))
+        `(&2:int) pow 30`) in
+    let ub = ASSUME(mk_binop ile (mk_comb(iabs,hneon_val l uvq 0)) bv)
+    and vb = ASSUME(mk_binop ile (mk_comb(iabs,hneon_val l uvq 1)) bv) in
+    let pnn = EQT_ELIM(INT_REDUCE_CONV(mk_binop ile `&0:int` pnum)) in
+    let bpb = ASSUME(mk_binop ile (mk_binop `(+):int->int->int` bv pnum)
+                       (ipw(30*l))) in
+    let absth = MATCH_MP HINV_MONT_ABS
+                  (end_itlist CONJ [ringth; matb; ub; vb; pnn; bpb]) in
+    let mrow = HNEON_MROW_RULE lc cbs xs cs c0th absth in
+    let fin = MATCH_MP HINV_MONT_EXISTS (CONJ mrow ringth) in
+    let valc = HNEON_VALC (hneon_val l uvc r) in
+    cbs, PURE_REWRITE_RULE[SYM valc] fin in
+  let ucbs0,uv0 = uvrow 0 ma0 mb0 and ucbs1,uv1 = uvrow 1 ma1 mb1 in
+  let uvnorm = HNEON_NORM_THM l uvc (butlast ucbs0 @ butlast ucbs1) in
+  [uvnorm; uv0; uv1];;
+
+(* The atom bounds for the matrix lanes from the row-sum bounds. *)
+let HNEON_PREP_UV_TAC (ma0,mb0,ma1,mb1) =
+  let iv = hinv_ival32 and ile = `(<=):int->int->bool` in
+  let bnd = `&1073741824:int` in
+  let atomb m = [mk_binop ile (mk_comb(`(--):int->int`,bnd)) (iv m);
+                 mk_binop ile (iv m) bnd] in
+  SUBGOAL_THEN (list_mk_conj (List.concat(map atomb [ma0;mb0;ma1;mb1])))
+  STRIP_ASSUME_TAC THENL
+   [REPEAT(FIRST_X_ASSUM(MP_TAC o check (fun th ->
+      can (term_match [] `abs(a:int) + abs b <= &2 pow 30`) (concl th)))) THEN
+    CONV_TAC INT_REDUCE_CONV THEN INT_ARITH_TAC;
+    ALL_TAC];;
+
+let HNEON_FINISH_UV_GEN_TAC kopt l uvregs uvq ms bv pnum : tactic =
+  fun (asl,w) ->
+    let s = match find_term (fun t -> match t with
+               Comb(Comb(Const("read",_),Const("PC",_)),s) -> true | _ ->
+                 false) w with
+             Comb(_,s) -> s | _ -> failwith "HNEON_FINISH_UV_TAC: state" in
+    let res = hneon_results_uv kopt l uvregs uvq ms bv pnum s asl in
+    let reads = filter (fun th -> let c = concl th in is_eq c &&
+                  (match lhs c with Comb(Comb(Const("read",_),_),s') ->
+                    s' = s | _ -> false))
+                (map snd asl) in
+    (REWRITE_TAC reads THEN REWRITE_TAC res) (asl,w);;
+
+let HNEON_FINISH_UV_TAC = HNEON_FINISH_UV_GEN_TAC None;;
+
+let HNEON_FINISH_UV_K_TAC ck = HNEON_FINISH_UV_GEN_TAC (Some(hinv_kcong ck));;
+
+(* The 32-bit words of the stored 128-bit values, at the given offsets. *)
+let HINV_W32_FROM_Q_TAC s offs =
+  MAP_EVERY (fun k ->
+    let addr = if k = 0 then `stackpointer:int64` else
+               subst [mk_small_numeral k,`n:num`]
+                 `word_add stackpointer (word n):int64` in
+    let tm = subst [addr,`a:int64`; mk_var(s,`:armstate`),`s:armstate`]
+       `read (memory :> bytes128 a) s` in
+    FIRST_ASSUM(MP_TAC o MATCH_MP HINV_BYTES128_W32 o
+                check (fun th -> is_eq(concl th) && lhs(concl th) = tm)) THEN
+    CONV_TAC(LAND_CONV(ONCE_DEPTH_CONV HINV_ADDR_NORM_CONV)) THEN
+    STRIP_TAC) offs;;
+
+let HINV_ADDKP_CONG = INTEGER_RULE `!x p k:int. (x + k * p == x) (mod p)`;;
+
+(* The sign mask from bit 29 of T, and the sign from the final f = +/-1. *)
+let HINV_SBFX29 = prove
+ (`!x:int64. word_sxfrom 0 (word_subword x (29,1):int64):int64 =
+             word_neg(word(bitval(bit 29 x)))`,
+  GEN_TAC THEN CONV_TAC WORD_BLAST);;
+
+let HINV_SIGN29 = prove
+ (`!t f. t rem &2 pow 30 + &1 = f rem &2 pow 30 /\ abs f = &1
+         ==> (bit 29 (iword t:int64) <=> f < &0)`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN `bit 29 (iword t:int64) <=>
+                bit 29 (iword(t rem &2 pow 30):int64)`
+  SUBST1_TAC THENL
+   [REWRITE_TAC[GSYM HINV_AND_M30_64; BIT_WORD_AND; DIMINDEX_64] THEN
+    CONV_TAC(DEPTH_CONV WORD_RED_CONV) THEN CONV_TAC NUM_REDUCE_CONV;
+    ALL_TAC] THEN
+  FIRST_X_ASSUM(DISJ_CASES_THEN SUBST_ALL_TAC o MATCH_MP
+   (INT_ARITH `abs(f:int) = &1 ==> f = &1 \/ f = -- &1`)) THEN
+  FIRST_X_ASSUM(MP_TAC o CONV_RULE INT_REDUCE_CONV) THEN
+  CONV_TAC INT_REDUCE_CONV THEN DISCH_THEN(SUBST1_TAC o MATCH_MP
+   (INT_ARITH `(x:int) + &1 = c ==> x = c - &1`)) THEN
+  CONV_TAC INT_REDUCE_CONV THEN REWRITE_TAC[GSYM WORD_IWORD] THEN
+  CONV_TAC(DEPTH_CONV WORD_RED_CONV));;
+let HINV_ZX_MASK_32 = prove
+ (`!b. word_zx(word_neg(word(bitval b)):int64):int32 =
+   word_neg(word(bitval b))`,
+  GEN_TAC THEN BOOL_CASES_TAC `b:bool` THEN REWRITE_TAC[BITVAL_CLAUSES] THEN
+  CONV_TAC WORD_REDUCE_CONV);;
+let HINV_CNEG_IWORD_32 = prove
+ (`!b x. word_sub (word_xor (iword x) (word_neg(word(bitval b))))
+                  (word_neg(word(bitval b))):int32 =
+         iword(if b then --x else x)`,
+  REPEAT GEN_TAC THEN BOOL_CASES_TAC `b:bool` THEN
+  REWRITE_TAC[BITVAL_CLAUSES; IWORD_INT_NEG] THEN
+  SPEC_TAC(`iword x:int32`,`w:int32`) THEN CONV_TAC WORD_BLAST);;
+let HINV_INSERT_JOIN = prove
+ (`!(a:int32) (b:int32).
+     (word_insert (word_zx (word_zx a:int64):int128) (64,64)
+                  (word_zx b:int64):int128) =
+     word_join (word_join (word 0:int32) b:int64)
+               (word_join (word 0:int32) a:int64)`,
+  REPEAT GEN_TAC THEN CONV_TAC WORD_BLAST);;
