@@ -55,7 +55,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(curve448_x448base)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(curve448_x448base)
         .text
-        .balign 32
+        .balign 64
 
 // Intermediate variables on the stack: the accumulator (X,Y,Z,T), the
 // selected table entry (x,y,k), the scalar word w (9 words, the top one

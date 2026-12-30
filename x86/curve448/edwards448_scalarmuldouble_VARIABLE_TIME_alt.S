@@ -43,7 +43,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(edwards448_scalarmuldouble_VARIABLE_TIME_alt)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(edwards448_scalarmuldouble_VARIABLE_TIME_alt)
         .text
-        .balign 32
+        .balign 64
 
 // Layout of the main frame. The offsets are written as numerals in the
 // code since the AWS-LC FIPS delocator rejects nested expressions.

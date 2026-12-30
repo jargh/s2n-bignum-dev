@@ -22,6 +22,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(bignum_cmul_p448)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(bignum_cmul_p448)
         .text
+        .balign 64
 
 #define z rdi
 

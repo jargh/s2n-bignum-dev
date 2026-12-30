@@ -29,7 +29,7 @@
         S2N_BN_FUNCTION_TYPE_DIRECTIVE(curve448_x448)
         S2N_BN_SYM_PRIVACY_DIRECTIVE(curve448_x448)
         .text
-        .balign 32
+        .balign 64
 
 // Size of individual field elements
 
