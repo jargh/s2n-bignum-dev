@@ -1344,6 +1344,7 @@ extern void p384_jmixadd(uint64_t p3[S2N_BIGNUM_STATIC 18],const uint64_t p1[S2N
 extern void p384_jmixadd_alt(uint64_t p3[S2N_BIGNUM_STATIC 18],const uint64_t p1[S2N_BIGNUM_STATIC 18],const uint64_t p2[S2N_BIGNUM_STATIC 12]);
 
 // Jacobian form scalar multiplication for P-384
+// On x86 the non-alt form also requires AVX2 (the _alt form needs neither BMI/ADX nor AVX2)
 // Input scalar[6], point[18]; output res[18]
 extern void p384_jscalarmul(uint64_t res[S2N_BIGNUM_STATIC 18],const uint64_t scalar[S2N_BIGNUM_STATIC 6],const uint64_t point[S2N_BIGNUM_STATIC 18]);
 extern void p384_jscalarmul_alt(uint64_t res[S2N_BIGNUM_STATIC 18],const uint64_t scalar[S2N_BIGNUM_STATIC 6],const uint64_t point[S2N_BIGNUM_STATIC 18]);
