@@ -1403,6 +1403,7 @@ extern void p521_jmixadd(uint64_t p3[27],const uint64_t p1[27],const uint64_t p2
 extern void p521_jmixadd_alt(uint64_t p3[27],const uint64_t p1[27],const uint64_t p2[18]);
 
 /* Jacobian form scalar multiplication for P-521 */
+/* On x86 the non-alt form also requires AVX2 (the _alt form needs neither BMI/ADX nor AVX2) */
 /* Input scalar[9], point[27]; output res[27] */
 extern void p521_jscalarmul(uint64_t res[27],const uint64_t scalar[9],const uint64_t point[27]);
 extern void p521_jscalarmul_alt(uint64_t res[27],const uint64_t scalar[9],const uint64_t point[27]);
