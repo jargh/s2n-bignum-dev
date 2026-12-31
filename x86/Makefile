@@ -631,6 +631,14 @@ P384_JSCALARMULDOUBLE_PROOF_UTILS = \
     proofs/utils/p384_jscalarmuldouble_chain.ml \
     $(P384_JSCALARMUL_PROOF_UTILS)
 
+# The double scalar multiplication p256_montjscalarmuldouble_VARIABLE_TIME
+# also runs a copy of the local routines of p256_montjscalarmul, whose proof
+# (with its mathematics) it loads, and uses the chain mathematics in
+# x86/proofs/utils/p256_jscalarmuldouble_chain.ml.
+P256_JSCALARMULDOUBLE_PROOF_UTILS = \
+    proofs/utils/p256_jscalarmuldouble_chain.ml \
+    $(P256_JSCALARMUL_PROOF_UTILS)
+
 curve25519/curve25519_x25519.native: curve25519/bignum_inv_p25519.native
 curve25519/curve25519_x25519_alt.native: curve25519/bignum_inv_p25519_alt.native
 curve25519/curve25519_x25519_byte.native: curve25519/bignum_inv_p25519.native
@@ -660,7 +668,8 @@ p256/p256_montjscalarmulbase.native: $(P256_SCALARMULBASE_PROOF_UTILS) \
 p256/p256_montjscalarmulbase_alt.native: $(P256_SCALARMULBASE_PROOF_UTILS) \
     p256/bignum_montmul_p256_alt.native p256/bignum_montsqr_p256_alt.native
 p256/p256_montjscalarmuldouble_VARIABLE_TIME.native: \
-    $(P256_SCALARMULDOUBLE_PROOF_UTILS) p256/p256_montjdouble.native \
+    $(P256_SCALARMULDOUBLE_PROOF_UTILS) $(P256_JSCALARMULDOUBLE_PROOF_UTILS) \
+    p256/p256_montjscalarmul.native p256/p256_montjdouble.native \
     p256/bignum_montinv_p256.native p256/bignum_montmul_p256.native \
     p256/bignum_montsqr_p256.native
 p256/p256_montjscalarmuldouble_VARIABLE_TIME_alt.native: \
