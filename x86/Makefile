@@ -566,6 +566,13 @@ P256_SCALARMULBASE_PROOF_UTILS = proofs/utils/p256_scalarmulbase_common.ml \
 P384_COMB4_PROOF_UTILS = proofs/utils/p384_comb4_common.ml \
                          ../common/p384_signed_comb.ml
 
+# The four-table comb proof p256_montjscalarmulbase uses the comb mathematics
+# in x86/proofs/utils/p256_comb4_common.ml (the P-256 instance, in the
+# Montgomery domain, of the mathematics in p384_comb4_common.ml) and the
+# P-256 specification and frame tactics of p256_scalarmulbase_common.ml.
+P256_COMB4_PROOF_UTILS = proofs/utils/p256_comb4_common.ml \
+                         ../common/p256_signed_comb.ml
+
 # The tangent-coordinate proof p384_jscalarmul uses the mathematics in
 # x86/proofs/utils/p384_jscalarmul_tangent.ml (with the field programs of
 # its code as HOL let-chains).
@@ -629,7 +636,10 @@ p256/p256_montjdouble.native: p256/bignum_montsqr_p256.native p256/bignum_montmu
 p256/p256_montjscalarmul.native: p256/p256_montjadd.native p256/p256_montjdouble.native
 p256/p256_montjscalarmul_alt.native: p256/p256_montjadd_alt.native p256/p256_montjdouble_alt.native
 p256/p256_montjscalarmulbase.native: $(P256_SCALARMULBASE_PROOF_UTILS) \
-    p256/bignum_montmul_p256.native p256/bignum_montsqr_p256.native
+    $(P256_COMB4_PROOF_UTILS) \
+    p256/bignum_add_p256.native p256/bignum_half_p256.native \
+    p256/bignum_montmul_p256.native p256/bignum_montsqr_p256.native \
+    p256/bignum_sub_p256.native
 p256/p256_montjscalarmulbase_alt.native: $(P256_SCALARMULBASE_PROOF_UTILS) \
     p256/bignum_montmul_p256_alt.native p256/bignum_montsqr_p256_alt.native
 p256/p256_montjscalarmuldouble_VARIABLE_TIME.native: \
