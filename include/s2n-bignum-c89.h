@@ -1309,6 +1309,7 @@ extern void p256_montjmixadd(uint64_t p3[12],const uint64_t p1[12],const uint64_
 extern void p256_montjmixadd_alt(uint64_t p3[12],const uint64_t p1[12],const uint64_t p2[8]);
 
 /* Montgomery-Jacobian form scalar multiplication for P-256 */
+/* On x86 the non-alt form also requires AVX2 (the _alt form needs neither BMI/ADX nor AVX2) */
 /* Input scalar[4], point[12]; output res[12] */
 extern void p256_montjscalarmul(uint64_t res[12],const uint64_t scalar[4],const uint64_t point[12]);
 extern void p256_montjscalarmul_alt(uint64_t res[12],const uint64_t scalar[4],const uint64_t point[12]);

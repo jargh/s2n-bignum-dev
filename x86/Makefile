@@ -579,6 +579,12 @@ P256_COMB4_PROOF_UTILS = proofs/utils/p256_comb4_common.ml \
 P384_JSCALARMUL_PROOF_UTILS = proofs/utils/p384_jscalarmul_tangent.ml \
                               ../common/p384_signed_comb.ml
 
+# The tangent-coordinate proof p256_montjscalarmul uses the mathematics in
+# x86/proofs/utils/p256_jscalarmul_tangent.ml (with the field programs of
+# its code as HOL let-chains).
+P256_JSCALARMUL_PROOF_UTILS = proofs/utils/p256_jscalarmul_tangent.ml \
+                              ../common/p256_signed_comb.ml
+
 # The four P-384 double scalar multiplication proofs share the proofs in
 # x86/proofs/utils/p384_scalarmuldouble_common.ml and, with the ARM ones,
 # those in common/p384_scalarmuldouble.ml, which uses
@@ -640,7 +646,11 @@ curve25519/edwards25519_scalarmuldouble_alt.native: curve25519/bignum_inv_p25519
 generic/bignum_modexp.native: generic/bignum_amontifier.native generic/bignum_amontmul.native generic/bignum_demont.native generic/bignum_mux.native
 p256/p256_montjadd.native: p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native
 p256/p256_montjdouble.native: p256/bignum_montsqr_p256.native p256/bignum_montmul_p256.native p256/bignum_sub_p256.native p256/bignum_add_p256.native
-p256/p256_montjscalarmul.native: p256/p256_montjadd.native p256/p256_montjdouble.native
+p256/p256_montjscalarmul.native: $(P256_JSCALARMUL_PROOF_UTILS) \
+    p256/bignum_add_p256.native p256/bignum_half_p256.native \
+    p256/bignum_montmul_p256.native p256/bignum_montsqr_p256.native \
+    p256/bignum_neg_p256.native p256/bignum_optneg_p256.native \
+    p256/bignum_sub_p256.native p256/bignum_triple_p256.native
 p256/p256_montjscalarmul_alt.native: p256/p256_montjadd_alt.native p256/p256_montjdouble_alt.native
 p256/p256_montjscalarmulbase.native: $(P256_SCALARMULBASE_PROOF_UTILS) \
     $(P256_COMB4_PROOF_UTILS) \

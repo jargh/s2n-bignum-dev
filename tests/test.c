@@ -21892,7 +21892,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"p256_montjdouble_alt",test_p256_montjdouble_alt);
   functionaltest(bmi,"p256_montjmixadd",test_p256_montjmixadd);
   functionaltest(all,"p256_montjmixadd_alt",test_p256_montjmixadd_alt);
-  functionaltest(bmi,"p256_montjscalarmul",test_p256_montjscalarmul);
+  functionaltest(bmi && avx2,"p256_montjscalarmul",test_p256_montjscalarmul);
   functionaltest(all,"p256_montjscalarmul_alt",test_p256_montjscalarmul_alt);
   functionaltest(bmi && avx2,"p256_montjscalarmulbase",test_p256_montjscalarmulbase);
   functionaltest(all,"p256_montjscalarmulbase_alt",test_p256_montjscalarmulbase_alt);

@@ -2193,7 +2193,7 @@ int main(int argc, char *argv[])
   timingtest(all,"p256_montjdouble_alt",call_p256_montjdouble_alt);
   timingtest(bmi,"p256_montjmixadd",call_p256_montjmixadd);
   timingtest(all,"p256_montjmixadd_alt",call_p256_montjmixadd_alt);
-  timingtest(bmi,"p256_montjscalarmul",call_p256_montjscalarmul);
+  timingtest(bmi && avx2,"p256_montjscalarmul",call_p256_montjscalarmul);
   timingtest(all,"p256_montjscalarmul_alt",call_p256_montjscalarmul_alt);
   timingtest(bmi && avx2,"p256_montjscalarmulbase",call_p256_montjscalarmulbase);
   timingtest(all,"p256_montjscalarmulbase_alt",call_p256_montjscalarmulbase_alt);
