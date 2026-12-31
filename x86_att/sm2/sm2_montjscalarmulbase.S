@@ -9,53 +9,72 @@
 //   (uint64_t res[static 12],const uint64_t scalar[static 4]);
 //
 // Given a scalar n, returns a representation of n * G where G is the
-// standard generator of the GM/T 0003-2012 elliptic curve SM2. The output
-// is in Jacobian form with its coordinates in the Montgomery domain, like
-// sm2_montjscalarmul: if priming indicates Montgomery form, i.e.
-// x' = (2^256 * x) mod p_sm2, the triple (x',y',z') represents the affine
-// point (x/z^2,y/z^3) when z' is nonzero or the point at infinity (group
-// identity) if z' = 0. If the result is the point at infinity (the scalar
-// is a multiple of n_sm2) then the output has z coordinate zero. Any
-// 256-bit scalar can be used.
+// standard generator of the GM/T 0003-2012 curve SM2. The output is in
+// Jacobian form with its coordinates in the Montgomery domain: if priming
+// indicates Montgomery form, i.e. x' = (2^256 * x) mod p_sm2, the triple
+// (x',y',z') represents the affine point (x/z^2,y/z^3) when z' is nonzero
+// or the point at infinity (group identity) if z' = 0. If the result is
+// the point at infinity (the scalar is a multiple of n_sm2) then the
+// output has z coordinate zero. Any 256-bit scalar can be used.
 //
-// The method is the folded signed multi-comb of BoringSSL (after Mike
-// Hamburg, "Fast and compact elliptic-curve cryptography", Section 3.3).
-// The scalar is reduced mod n_sm2 (one conditional subtraction) to k, and
-// folded to kf = n_sm2 - k if k > (n_sm2 - 1) / 2, else kf = k, the final
-// result being negated in the first case; so kf < 2^255. With
-// u = kf DIV 2 + 2^255, the odd number kf OR 1 is the signed-digit sum
-// sum_{p < 256} (2 * u_p - 1) * 2^p. Position p = 28 * m + 4 * t + i
-// (i < 4) is tooth t of block m (m = 0..8; 7 teeth, 8 for the top block
-// m = 8) in round i, and the comb computes, for i = 3 down to 0,
+// The method is a signed comb with four tables and eight columns, with
+// all 32 table lookups done at once by byte-plane selections:
 //
-//   acc := 2 * acc, then acc := acc + d(m,i) * G for m = 8, 7, ..., 0
+//  - The scalar is reduced to k = n mod n_sm2 (one conditional
+//    subtraction). If k is even it is replaced by K = n_sm2 - k and the
+//    result is negated at the end, else K = k, so K is odd and
+//    1 <= K <= n_sm2.
 //
-// where d(m,i) is the signed sum over the teeth of block m,
-// sum_t (2 * u_{28m+4t+i} - 1) * 2^(28m+4t), so that acc = (kf OR 1) * G
-// at the end. The first round is peeled: the accumulator starts as the
-// entry for d(8,3), selected into it with z = 1, so it is never the point
-// at infinity. Then G is subtracted if kf is even, and the result negated
-// if the scalar was folded. Flipping all the teeth of a digit negates it,
-// so the table holds the affine points d(m,i) * G (in Montgomery form)
-// only for the digits with top tooth +1 (128 for the top block, 64 for
-// each other), indexed by the other teeth; a digit with top tooth -1 uses
-// the entry of the complemented other teeth, negated. Folding keeps every
-// accumulator value distinct from the point added to it and from the
-// point at infinity (as in BoringSSL), so no mixed addition is a doubling
-// and the accumulator added to is never the point at infinity; opposite
-// points are handled by the mixed addition.
+//  - With B = (K - 1) / 2 + 2^255, K = sum_i (2 * B_i - 1) * 2^i over the
+//    256 bits B_i (i = 0..255), a representation with all digits +1 or -1.
+//    Bit i = 64 * s + 8 * u + j is tooth u (0..7) of column j (0..7) in
+//    table s (0..3).
 //
-// Each table lookup scans the 128 entries of the top block's row or the 64
-// of another block's row in full, so the timing and memory access pattern
-// do not depend on the scalar. The scan is interleaved with the point
-// operation before the addition that uses its result: groups of four
-// entries after the multiplications and squarings of the local doubling
-// and of the local mixed addition; the first two lookups are done alone.
-// The field multiplications and squarings are calls of local copies of
-// bignum_montmul_sm2 and bignum_montsqr_sm2.
+//  - Column j contributes 2^j * (T_0 + T_1 + T_2 + T_3) * G where, with
+//    b_u the tooth bits, T_s = sum_u (2 * b_u - 1) * 2^(64*s+8*u).
+//    Flipping all the bits negates T_s, so table s holds only the 128
+//    points with b_7 = 1: entry e (bits e_0..e_6) of table s is the point
+//    (2^(64*s+56) + sum_{u<7} (2 * e_u - 1) * 2^(64*s+8*u)) * G.
+//    Each entry is stored as the Montgomery forms of x/2 and y/2, the
+//    latter plus H (a raw residue) where 2 * H = 2^256 - 1 mod p_sm2, so
+//    that the negated point is the bitwise complement of the y part.
+//
+//  - The columns are accumulated by Horner's rule from the top: with A_j
+//    and B_j the sums of the points looked up for column j in tables 0
+//    and 1 and in tables 2 and 3, R_8 = 0 and R_j = 2 * R_(j+1) + A_j +
+//    B_j, so that R_0 = K * G. The state after column j is the pair
+//    U_j = R_(j+1) + A_j, V_j = R_(j+1) + B_j, and column j - 1 computes
+//    U_j + V_j = R_j and adds A_(j-1) and B_(j-1) to it. All five
+//    additions of a column share one denominator, and the state is two
+//    points over the common Jacobian z coordinate W. In fact the state
+//    holds -U_j and -V_j: column 7 negates its sums, the lower 7 columns
+//    are looked up negated, and the final addition computes
+//    -((-U_0) + (-V_0)) = R_0.
+//
+// No addition before the last is exceptional: the multipliers of G being
+// added are signed-digit numbers in disjoint 8-bit blocks with odd lowest
+// digits, so they are nonzero and distinct, and too small to be congruent
+// mod n_sm2. The final addition gives the point at infinity exactly when
+// K = n_sm2, i.e. n is a multiple of n_sm2, and then z = 0.
+//
+// The column computations are those of the ARM p384_jscalarmulbase_alt
+// (the same sequences of field operations, which are generic field
+// programs, here on p_sm2 in the Montgomery domain, in an order scheduled
+// for x86). Every field operation is a call of a local routine: copies of
+// bignum_montmul_sm2, bignum_montsqr_sm2, bignum_add_sm2,
+// bignum_sub_sm2 and bignum_half_sm2, and a negated addition without
+// the final reduction; a dot product a * b + c * d is two
+// multiplications (or squarings) and an addition. The 32 lookups are
+// done first:
+// the table is stored as byte planes (byte b of the 128 entries of a table
+// in 128 consecutive bytes), so one AVX2 pass of shuffles (vpshufb) over a
+// table selects, for each of the 32 byte positions, the bytes of the 8
+// entries needed from it, and a byte transposition gives the entries. All
+// table lookups read the whole table, and the code has no data-dependent
+// branches or memory addresses.
 //
 // This version uses the BMI2 and ADX instruction set extensions (MULX,
-// ADCX and ADOX), like bignum_montmul_sm2, and AVX2 for the table scan.
+// ADCX and ADOX), like bignum_montmul_sm2, and AVX2 for the table lookups.
 //
 // Standard x86-64 ABI: RDI = res, RSI = scalar
 // Microsoft x64 ABI:   RCX = res, RDX = scalar
@@ -70,91 +89,37 @@
         .text
         .balign 64
 
-// Intermediate variables on the stack: the accumulator, the selected table
-// entry (the next point to add), the accumulator minus G, the scalar word w
-// (5 words), the result pointer and the masks for an even and for a folded
-// scalar. The offsets are written as numerals since the AWS-LC FIPS
-// delocator rejects nested expressions.
+// The stack frame of the main code: the result pointer, the flip mask, the
+// recoded scalar B, the indices and negation masks of the lookups (16 bytes
+// per table, byte j for column j), the state (xU, yU, xV, yV, W) and the 32
+// looked-up entries, entry (j,s) of column j and table s at BUF + 512 * s
+// + 64 * j (x, then y at +32). The offsets are written as numerals since the
+// AWS-LC FIPS delocator rejects nested expressions.
+#define RES 0
+#define FLIPM 8
+#define BW 16
+#define CTL 64
+#define NEGM 128
+#define STATE 192
+#define BUF 352
 
-#define ACC 0
-#define TABENT 96
-#define TMPACC 160
-#define SCALARW 256
-#define RES 296
-#define EVENM 304
-#define FOLDM 312
+#define NSPACE 2408
 
-#define NSPACE 320
+// Offsets of the constants that follow the 32768 table bytes in the
+// read-only object sm2_montjscalarmulbase_table
 
-// The comb digit of a block. %rax = the 64 bits of w from bit 64 * q + R,
-// [%rsp+LO] and [%rsp+HI] being words q and q + 1 of w, has tooth t of the
-// block at bit 4 * t. The T teeth (7, or 8 for the top block) are gathered
-// in %ecx (tooth t at bit t). The table holds the digits with top tooth
-// set, and a digit with top tooth clear is the negation of the one with
-// all its teeth flipped. So %r9 = 1 - (top tooth) is the negation flag, the
-// entry index is idx = (%ecx XOR -r9) AND (2^(T-1) - 1), and %r8 = idx + 1
-// (the routines select entry %r8 - 1 of the window, nothing if %r8 = 0).
-
-#define combtooth(S,T)                          \
-        movq    %rax, %rdx ;                       \
-        shrq    $S, %rdx ;                         \
-        andl    $1, %edx ;                         \
-        shll    $T, %edx ;                         \
-        orl     %edx, %ecx
-
-#define combsign(T,M)                           \
-        movl    %ecx, %r9d ;                       \
-        shrl    $T, %r9d ;                         \
-        xorl    $1, %r9d ;                         \
-        movl    %r9d, %eax ;                       \
-        negl    %eax;                            \
-        xorl    %eax, %ecx ;                       \
-        andl    $M, %ecx ;                         \
-        leal    1(%rcx), %r8d
-
-#define combdigit7(LO,HI,R)                     \
-        movq    LO(%rsp), %rax ;                  \
-        movq    HI(%rsp), %rdx ;                  \
-        shrdq   $R, %rdx, %rax ;                    \
-        movl    %eax, %ecx ;                       \
-        andl    $1, %ecx ;                         \
-        combtooth(4,1);                         \
-        combtooth(8,2);                         \
-        combtooth(12,3);                        \
-        combtooth(16,4);                        \
-        combtooth(20,5);                        \
-        combtooth(24,6);                        \
-        combsign(6,63)
-
-#define combdigit8(LO,HI,R)                     \
-        movq    LO(%rsp), %rax ;                  \
-        movq    HI(%rsp), %rdx ;                  \
-        shrdq   $R, %rdx, %rax ;                    \
-        movl    %eax, %ecx ;                       \
-        andl    $1, %ecx ;                         \
-        combtooth(4,1);                         \
-        combtooth(8,2);                         \
-        combtooth(12,3);                        \
-        combtooth(16,4);                        \
-        combtooth(20,5);                        \
-        combtooth(24,6);                        \
-        combtooth(28,7);                        \
-        combsign(7,127)
-
-// Stable homes for the table pointer and the round counter. The local
-// routines preserve %rbx, %rbp and %r12-r15.
-
-#define tab %r12
-#define iter %r13
+#define KOFF 32768
+#define C70OFF 32896
+#define SHUFOFF 32928
+#define H2OFF 32960
 
 S2N_BN_SYMBOL(sm2_montjscalarmulbase):
         CFI_START
         _CET_ENDBR
 
-// The Windows version literally calls the standard ABI version, saving
-// the callee-saved registers %xmm6-xmm15. This simplifies the proofs
-// since subroutine offsets are fixed. Of these registers the table
-// scan only uses %xmm11-xmm15, but saving all ten keeps the proof simple.
+// The Windows version literally calls the standard ABI version, saving the
+// callee-saved registers %xmm6-xmm15 (the lookups use %ymm0-ymm15). This
+// simplifies the proofs since subroutine offsets are fixed.
 
 #if WINDOWS_ABI
         CFI_PUSH(%rdi)
@@ -190,8 +155,13 @@ S2N_BN_SYMBOL(sm2_montjscalarmulbase):
 
 S2N_BN_SIZE_DIRECTIVE(sm2_montjscalarmulbase)
 
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_standard)
+// The standard ABI code starts at 4 mod 64, as without this entry, so
+// that the code below is the same (and equally aligned) in both cases.
 
+        .balign 64, 0x90
+        .skip   4, 0x90
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_standard)
 Lsm2_montjscalarmulbase_standard:
         CFI_START
 #endif
@@ -212,7 +182,7 @@ Lsm2_montjscalarmulbase_standard:
         movq    %rdi, RES(%rsp)
 
 // Load the scalar and reduce it mod n_sm2 by one conditional subtraction
-// (any 256-bit number is below 2 * n_sm2): k = s - n_sm2 unless that
+// (any 256-bit number is below 2 * n_sm2): k = n - n_sm2 unless that
 // borrows
 
         movq    0(%rsi), %r8
@@ -235,431 +205,146 @@ Lsm2_montjscalarmulbase_standard:
         cmovncq %rdx, %r10
         cmovncq %rbp, %r11
 
-// Fold: if k > (n_sm2 - 1) / 2 then replace k by n_sm2 - k, remembering
-// this in the mask foldm (the result is negated at the end)
+// If k is even, replace it by K = n_sm2 - k (flip = 1), else K = k; the
+// mask -flip is saved for the final negation
 
-        movq    $0xa9ddfa049ceaa091, %rax
-        subq    %r8, %rax
-        movq    $0xb901efb590e30295, %rax
-        sbbq    %r9, %rax
-        movq    $0xffffffffffffffff, %rax
-        sbbq    %r10, %rax
-        movq    $0x7fffffff7fffffff, %rax
-        sbbq    %r11, %rax
-        sbbq    %rax, %rax
-        movq    %rax, FOLDM(%rsp)
         movq    $0x53bbf40939d54123, %rbx
         subq    %r8, %rbx
         movq    $0x7203df6b21c6052b, %rcx
         sbbq    %r9, %rcx
-        movq    $0xffffffffffffffff, %rdx
+        movq    $-1, %rdx
         sbbq    %r10, %rdx
         movq    $0xfffffffeffffffff, %rbp
         sbbq    %r11, %rbp
-        testq   %rax, %rax
+        movl    %r8d, %r14d
+        notl    %r14d
+        andl    $1, %r14d
+        negq    %r14
+        movq    %r14, FLIPM(%rsp)
+        testq   %r14, %r14
         cmovnzq %rbx, %r8
         cmovnzq %rcx, %r9
         cmovnzq %rdx, %r10
         cmovnzq %rbp, %r11
 
-// The mask evenm for an even folded scalar kf; the comb computes the odd
-// kf OR 1 and G is subtracted at the end if kf was even
-
-        movl    %r8d, %eax
-        notl    %eax
-        andl    $1, %eax
-        negq    %rax
-        movq    %rax, EVENM(%rsp)
-
-// The scalar word w = u = kf DIV 2 + 2^255 (5 words), so that
-// kf OR 1 = sum_{p < 256} (2 * u_p - 1) * 2^p
+// B = K DIV 2 + 2^255
 
         shrdq   $1, %r9, %r8
         shrdq   $1, %r10, %r9
         shrdq   $1, %r11, %r10
         shrq    $1, %r11
-        movq    $0x8000000000000000, %rax
-        orq     %rax, %r11
-        movq    %r8, SCALARW(%rsp)
-        movq    %r9, SCALARW+8(%rsp)
-        movq    %r10, SCALARW+16(%rsp)
-        movq    %r11, SCALARW+24(%rsp)
-        movq    $0,  SCALARW+32(%rsp)
+        bts     $63, %r11
+        movq    %r8, 16(%rsp)
+        movq    %r9, 24(%rsp)
+        movq    %r10, 32(%rsp)
+        movq    %r11, 40(%rsp)
 
-// Point at the table
+// The indices and negation masks of the 32 lookups
 
-        leaq    S2N_BN_SYMBOL(sm2_montjscalarmulbase_table)(%rip), tab
+        leaq    CTL(%rsp), %rdi
+        leaq    BW(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_digits)
 
-// Round i = 3 (w = u), peeled. Tooth t of block m is bit 3 + 28 * m + 4 * t
-// of w in every round, as w = u * 2^(3 - i) in round i. The accumulator
-// starts as the entry for the digit of block 8 (the top block: teeth at bits
-// 227, 231, ..., 255 of w), selected into it, with z = 1 (in Montgomery
-// form, 2^256 - p_sm2), so that it is never the point at infinity
+// The 32 lookups, 8 from each table
 
-        combdigit8(SCALARW+24,SCALARW+32,35)
-        movq    tab, %rcx
-        leaq    ACC(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_select)
-        movq    $1,  ACC+64(%rsp)
-        movl    $0xffffffff, %eax
-        movq    %rax, ACC+72(%rsp)
-        movq    $0,  ACC+80(%rsp)
-        movq    $0x0000000100000000, %rax
-        movq    %rax, ACC+88(%rsp)
+        leaq    S2N_BN_SYMBOL(sm2_montjscalarmulbase_table)(%rip), %r15
+        leaq    352(%rsp), %rdi
+        leaq    0(%r15), %rsi
+        leaq    64(%rsp), %rdx
+        leaq    128(%rsp), %rcx
+        leaq    KOFF(%r15), %r8
+        CFI_CALL(Lsm2_montjscalarmulbase_lookup)
+        leaq    864(%rsp), %rdi
+        leaq    4096(%r15), %rsi
+        leaq    80(%rsp), %rdx
+        leaq    144(%rsp), %rcx
+        leaq    KOFF(%r15), %r8
+        CFI_CALL(Lsm2_montjscalarmulbase_lookup)
+        leaq    1376(%rsp), %rdi
+        leaq    8192(%r15), %rsi
+        leaq    96(%rsp), %rdx
+        leaq    160(%rsp), %rcx
+        leaq    KOFF(%r15), %r8
+        CFI_CALL(Lsm2_montjscalarmulbase_lookup)
+        leaq    1888(%rsp), %rdi
+        leaq    12288(%r15), %rsi
+        leaq    112(%rsp), %rdx
+        leaq    176(%rsp), %rcx
+        leaq    KOFF(%r15), %r8
+        CFI_CALL(Lsm2_montjscalarmulbase_lookup)
 
-// Select the entry for the digit of block 7 (teeth at bits 199, 203, ...,
-// 223 of w)
+// Column 7, then columns 6, 5, ..., 0
 
-        combdigit7(SCALARW+24,SCALARW+32,7)
-        leaq    8192(tab), %rcx
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_select)
+        leaq    STATE(%rsp), %rdi
+        leaq    800(%rsp), %rsi
+        leaq    H2OFF(%r15), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_begin)
+        leaq    STATE(%rsp), %rdi
+        leaq    736(%rsp), %rsi
+        leaq    H2OFF(%r15), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_column)
+        leaq    STATE(%rsp), %rdi
+        leaq    672(%rsp), %rsi
+        leaq    H2OFF(%r15), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_column)
+        leaq    STATE(%rsp), %rdi
+        leaq    608(%rsp), %rsi
+        leaq    H2OFF(%r15), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_column)
+        leaq    STATE(%rsp), %rdi
+        leaq    544(%rsp), %rsi
+        leaq    H2OFF(%r15), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_column)
+        leaq    STATE(%rsp), %rdi
+        leaq    480(%rsp), %rsi
+        leaq    H2OFF(%r15), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_column)
+        leaq    STATE(%rsp), %rdi
+        leaq    416(%rsp), %rsi
+        leaq    H2OFF(%r15), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_column)
+        leaq    STATE(%rsp), %rdi
+        leaq    352(%rsp), %rsi
+        leaq    H2OFF(%r15), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_column)
 
-// Add the entry of block 7 and select the entry for the digit of block 6
-// (teeth at bits 171, 175, ..., 195 of w)
-
-        combdigit7(SCALARW+16,SCALARW+24,43)
-        leaq    12288(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 6 and select the entry for the digit of block 5
-// (teeth at bits 143, 147, ..., 167 of w)
-
-        combdigit7(SCALARW+16,SCALARW+24,15)
-        leaq    16384(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 5 and select the entry for the digit of block 4
-// (teeth at bits 115, 119, ..., 139 of w)
-
-        combdigit7(SCALARW+8,SCALARW+16,51)
-        leaq    20480(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 4 and select the entry for the digit of block 3
-// (teeth at bits 87, 91, ..., 111 of w)
-
-        combdigit7(SCALARW+8,SCALARW+16,23)
-        leaq    24576(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 3 and select the entry for the digit of block 2
-// (teeth at bits 59, 63, ..., 83 of w)
-
-        combdigit7(SCALARW,SCALARW+8,59)
-        leaq    28672(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 2 and select the entry for the digit of block 1
-// (teeth at bits 31, 35, ..., 55 of w)
-
-        combdigit7(SCALARW,SCALARW+8,31)
-        leaq    32768(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 1 and select the entry for the digit of block 0
-// (teeth at bits 3, 7, ..., 27 of w)
-
-        combdigit7(SCALARW,SCALARW+8,3)
-        leaq    36864(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 0, selecting nothing
-
-        xorl    %r8d, %r8d
-        xorl    %r9d, %r9d
-        movq    tab, %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Shift w left one bit for the next round
-
-        movq    SCALARW(%rsp), %rax
-        addq    %rax, %rax
-        movq    %rax, SCALARW(%rsp)
-        movq    SCALARW+8(%rsp), %rax
-        adcq    %rax, %rax
-        movq    %rax, SCALARW+8(%rsp)
-        movq    SCALARW+16(%rsp), %rax
-        adcq    %rax, %rax
-        movq    %rax, SCALARW+16(%rsp)
-        movq    SCALARW+24(%rsp), %rax
-        adcq    %rax, %rax
-        movq    %rax, SCALARW+24(%rsp)
-        movq    SCALARW+32(%rsp), %rax
-        adcq    %rax, %rax
-        movq    %rax, SCALARW+32(%rsp)
-
-// Main loop: rounds i = 2, ..., 0 (iter = i + 1). Each point
-// operation also selects the table entry for the next one.
-
-        movq    $3, iter
-
-Lsm2_montjscalarmulbase_loop:
-
-// Double the accumulator and select the entry for the digit of block 8 (the
-// top block: teeth at bits 227, 231, ..., 255 of w)
-
-        combdigit8(SCALARW+24,SCALARW+32,35)
-        movq    tab, %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjdouble)
-
-// Add the entry of block 8 and select the entry for the digit of block 7
-// (teeth at bits 199, 203, ..., 223 of w)
-
-        combdigit7(SCALARW+24,SCALARW+32,7)
-        leaq    8192(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 7 and select the entry for the digit of block 6
-// (teeth at bits 171, 175, ..., 195 of w)
-
-        combdigit7(SCALARW+16,SCALARW+24,43)
-        leaq    12288(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 6 and select the entry for the digit of block 5
-// (teeth at bits 143, 147, ..., 167 of w)
-
-        combdigit7(SCALARW+16,SCALARW+24,15)
-        leaq    16384(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 5 and select the entry for the digit of block 4
-// (teeth at bits 115, 119, ..., 139 of w)
-
-        combdigit7(SCALARW+8,SCALARW+16,51)
-        leaq    20480(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 4 and select the entry for the digit of block 3
-// (teeth at bits 87, 91, ..., 111 of w)
-
-        combdigit7(SCALARW+8,SCALARW+16,23)
-        leaq    24576(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 3 and select the entry for the digit of block 2
-// (teeth at bits 59, 63, ..., 83 of w)
-
-        combdigit7(SCALARW,SCALARW+8,59)
-        leaq    28672(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 2 and select the entry for the digit of block 1
-// (teeth at bits 31, 35, ..., 55 of w)
-
-        combdigit7(SCALARW,SCALARW+8,31)
-        leaq    32768(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 1 and select the entry for the digit of block 0
-// (teeth at bits 3, 7, ..., 27 of w)
-
-        combdigit7(SCALARW,SCALARW+8,3)
-        leaq    36864(tab), %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Add the entry of block 0, selecting nothing
-
-        xorl    %r8d, %r8d
-        xorl    %r9d, %r9d
-        movq    tab, %rcx
-        leaq    ACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Shift w left one bit for the next round
-
-        movq    SCALARW(%rsp), %rax
-        addq    %rax, %rax
-        movq    %rax, SCALARW(%rsp)
-        movq    SCALARW+8(%rsp), %rax
-        adcq    %rax, %rax
-        movq    %rax, SCALARW+8(%rsp)
-        movq    SCALARW+16(%rsp), %rax
-        adcq    %rax, %rax
-        movq    %rax, SCALARW+16(%rsp)
-        movq    SCALARW+24(%rsp), %rax
-        adcq    %rax, %rax
-        movq    %rax, SCALARW+24(%rsp)
-        movq    SCALARW+32(%rsp), %rax
-        adcq    %rax, %rax
-        movq    %rax, SCALARW+32(%rsp)
-
-        subq    $1, iter
-        jnz     Lsm2_montjscalarmulbase_loop
-
-// Now the accumulator is (kf OR 1) * G. Compute it minus G in tmpacc,
-// copying -G from the end of the table into tabent first
-
-        movq    40960(tab), %rax
-        movq    %rax, TABENT+0(%rsp)
-        movq    40968(tab), %rax
-        movq    %rax, TABENT+8(%rsp)
-        movq    40976(tab), %rax
-        movq    %rax, TABENT+16(%rsp)
-        movq    40984(tab), %rax
-        movq    %rax, TABENT+24(%rsp)
-        movq    40992(tab), %rax
-        movq    %rax, TABENT+32(%rsp)
-        movq    41000(tab), %rax
-        movq    %rax, TABENT+40(%rsp)
-        movq    41008(tab), %rax
-        movq    %rax, TABENT+48(%rsp)
-        movq    41016(tab), %rax
-        movq    %rax, TABENT+56(%rsp)
-        xorl    %r8d, %r8d
-        xorl    %r9d, %r9d
-        movq    tab, %rcx
-        leaq    TMPACC(%rsp), %rdi
-        leaq    ACC(%rsp), %rsi
-        leaq    TABENT(%rsp), %rdx
-        CFI_CALL(Lsm2_montjscalarmulbase_sm2_montjmixadd)
-
-// Take the accumulator minus G if kf was even
-
-        movq    EVENM(%rsp), %rax
-        testq   %rax, %rax
-        movq    ACC+0(%rsp), %rcx
-        cmovnzq TMPACC+0(%rsp), %rcx
-        movq    %rcx, ACC+0(%rsp)
-        movq    ACC+8(%rsp), %rdx
-        cmovnzq TMPACC+8(%rsp), %rdx
-        movq    %rdx, ACC+8(%rsp)
-        movq    ACC+16(%rsp), %r8
-        cmovnzq TMPACC+16(%rsp), %r8
-        movq    %r8, ACC+16(%rsp)
-        movq    ACC+24(%rsp), %r9
-        cmovnzq TMPACC+24(%rsp), %r9
-        movq    %r9, ACC+24(%rsp)
-        movq    ACC+32(%rsp), %r10
-        cmovnzq TMPACC+32(%rsp), %r10
-        movq    %r10, ACC+32(%rsp)
-        movq    ACC+40(%rsp), %r11
-        cmovnzq TMPACC+40(%rsp), %r11
-        movq    %r11, ACC+40(%rsp)
-        movq    ACC+48(%rsp), %rcx
-        cmovnzq TMPACC+48(%rsp), %rcx
-        movq    %rcx, ACC+48(%rsp)
-        movq    ACC+56(%rsp), %rdx
-        cmovnzq TMPACC+56(%rsp), %rdx
-        movq    %rdx, ACC+56(%rsp)
-        movq    ACC+64(%rsp), %r8
-        cmovnzq TMPACC+64(%rsp), %r8
-        movq    %r8, ACC+64(%rsp)
-        movq    ACC+72(%rsp), %r9
-        cmovnzq TMPACC+72(%rsp), %r9
-        movq    %r9, ACC+72(%rsp)
-        movq    ACC+80(%rsp), %r10
-        cmovnzq TMPACC+80(%rsp), %r10
-        movq    %r10, ACC+80(%rsp)
-        movq    ACC+88(%rsp), %r11
-        cmovnzq TMPACC+88(%rsp), %r11
-        movq    %r11, ACC+88(%rsp)
-
-// Negate the y coordinate (y := p_sm2 - y) if the scalar was folded and
-// y is nonzero
-
-        movq    ACC+32(%rsp), %r8
-        movq    ACC+40(%rsp), %r9
-        movq    ACC+48(%rsp), %r10
-        movq    ACC+56(%rsp), %r11
-        movq    %r8, %rax
-        orq     %r9, %rax
-        orq     %r10, %rax
-        orq     %r11, %rax
-        negq    %rax
-        sbbq    %rax, %rax
-        andq    FOLDM(%rsp), %rax
-        movq    $0xffffffffffffffff, %rbx
-        movq    $0xffffffff00000000, %rcx
-        movq    $0xffffffffffffffff, %rdx
-        movq    $0xfffffffeffffffff, %rbp
-        subq    %r8, %rbx
-        sbbq    %r9, %rcx
-        sbbq    %r10, %rdx
-        sbbq    %r11, %rbp
-        testq   %rax, %rax
-        cmovnzq %rbx, %r8
-        cmovnzq %rcx, %r9
-        cmovnzq %rdx, %r10
-        cmovnzq %rbp, %r11
-
-// Copy the result to the output
+// The final addition, written to the output
 
         movq    RES(%rsp), %rdi
-        movq    ACC+0(%rsp), %rax
-        movq    %rax, 0(%rdi)
-        movq    ACC+8(%rsp), %rax
-        movq    %rax, 8(%rdi)
-        movq    ACC+16(%rsp), %rax
-        movq    %rax, 16(%rdi)
-        movq    ACC+24(%rsp), %rax
-        movq    %rax, 24(%rdi)
-        movq    %r8, 32(%rdi)
-        movq    %r9, 40(%rdi)
-        movq    %r10, 48(%rdi)
-        movq    %r11, 56(%rdi)
-        movq    ACC+64(%rsp), %rax
-        movq    %rax, 64(%rdi)
-        movq    ACC+72(%rsp), %rax
-        movq    %rax, 72(%rdi)
-        movq    ACC+80(%rsp), %rax
-        movq    %rax, 80(%rdi)
-        movq    ACC+88(%rsp), %rax
-        movq    %rax, 88(%rdi)
+        leaq    STATE(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_last)
+
+// Negate y (p_sm2 - y) if flip = 1 and y is nonzero
+
+        movq    RES(%rsp), %rdi
+        movq    32(%rdi), %rax
+        movq    40(%rdi), %rcx
+        movq    48(%rdi), %rdx
+        movq    56(%rdi), %r8
+        movq    %rax, %r11
+        orq     %rcx, %r11
+        orq     %rdx, %r11
+        orq     %r8, %r11
+        negq    %r11
+        sbbq    %r11, %r11
+        andq    FLIPM(%rsp), %r11
+        movq    $-1, %rbx
+        movq    $0xffffffff00000000, %rbp
+        movq    $-1, %r12
+        movq    $0xfffffffeffffffff, %r13
+        subq    %rax, %rbx
+        sbbq    %rcx, %rbp
+        sbbq    %rdx, %r12
+        sbbq    %r8, %r13
+        testq   %r11, %r11
+        cmovnzq %rbx, %rax
+        cmovnzq %rbp, %rcx
+        cmovnzq %r12, %rdx
+        cmovnzq %r13, %r8
+        movq    %rax, 32(%rdi)
+        movq    %rcx, 40(%rdi)
+        movq    %rdx, 48(%rdi)
+        movq    %r8, 56(%rdi)
 
 // Restore stack and registers and return
 
@@ -679,2827 +364,1180 @@ S2N_BN_SIZE_DIRECTIVE(sm2_montjscalarmulbase)
 #endif
 
 // ****************************************************************************
-// Local point operation: the code of sm2_montjdouble with its field
-// multiplications and squarings as calls of the local copies below, and four
-// groups of four entries of the scan of the 128-entry table window [%rcx] after
-// each of its 8 multiplications and squarings. Arguments: %rdi = output point,
-// %rsi = input point, %rdx = where to store the selected entry, %rcx = window,
-// %r8 = bf (entry bf - 1 is selected, none if bf = 0), %r9 = negation flag (if
-// nonzero the stored entry has y negated, p_sm2 - y).
+// Local routine: the indices and negation masks of the 32 lookups.
+// Arguments: %rdi = output (16 bytes per table s at %rdi + 16 * s, byte j
+// the entry index for column j; the masks at %rdi + 64 + 16 * s, 0xff to
+// negate), %rsi = B (4 words). The tooth bits of column j in table s are
+// bits 64 * s + 8 * u + j of B (u = 0..7); with w the 8 tooth bits and
+// t = bit 7 of w the index is w AND 127 if t = 1 else 127 - (w AND 127),
+// and the entry is negated iff t = 1 for j < 7 and iff t = 0 for j = 7.
+// The loop over j shifts B right by one bit per column, so the tooth bits
+// are always tested at bits 64 * s + 8 * u. The 8 vectors are kept in
+// %xmm0-xmm7: each step shifts a vector right by one byte and puts the new
+// byte at the top; after 8 steps a shift by 8 more bytes puts the byte of
+// column j at byte j (bytes 8..15 zero).
 // ****************************************************************************
 
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_sm2_montjdouble)
+        .balign 64
 
-Lsm2_montjscalarmulbase_sm2_montjdouble:
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_digits)
+
+Lsm2_montjscalarmulbase_digits:
         CFI_START
-        CFI_DEC_RSP(32)
-        movq    %rcx, (%rsp)
-        movq    %r9, 8(%rsp)
-        movq    %rdx, 16(%rsp)
-// Scan setup: %ymm15 = bf in all 16-bit lanes; %ymm14 = n + 1 for the
-// next entry n, stepped by %ymm13 = 1 (all lanes); %ymm0-ymm1 accumulate
-// the selected entry, the mask %ymm12 = (%ymm14 = %ymm15) selecting the
-// two 32-byte words of each entry.
-        vmovd   %r8d, %xmm15
-        vpbroadcastw %xmm15, %ymm15
-        movl    $1, %eax
-        vmovd   %eax, %xmm13
-        vpbroadcastw %xmm13, %ymm13
-        vmovdqa %ymm13, %ymm14
-        vpxor   %ymm0, %ymm0, %ymm0
-        vpxor   %ymm1, %ymm1, %ymm1
-        CFI_PUSH(%rbx)
-        CFI_PUSH(%r12)
-        CFI_PUSH(%r13)
-        CFI_PUSH(%r14)
-        CFI_PUSH(%r15)
-        CFI_DEC_RSP(208)
-        movq    %rdi, 0xc0(%rsp)
-        movq    %rsi, 0xc8(%rsp)
-// montsqr_sm2(z2,z_1)
-        leaq    (%rsp), %rdi
-        leaq    0x40(%rsi), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montsqr_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 0..3
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   0(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   32(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   64(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   96(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   128(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   160(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   192(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   224(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 4..7
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   256(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   288(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   320(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   352(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   384(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   416(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   448(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   480(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 8..11
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   512(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   544(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   576(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   608(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   640(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   672(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   704(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   736(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 12..15
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   768(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   800(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   832(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   864(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   896(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   928(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   960(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   992(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// montsqr_sm2(y2,y_1)
-        leaq    0x20(%rsp), %rdi
-        leaq    0x20(%rsi), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montsqr_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 16..19
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1024(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1056(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1088(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1120(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1152(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1184(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1216(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1248(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 20..23
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1280(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1312(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1344(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1376(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1408(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1440(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1472(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1504(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 24..27
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1536(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1568(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1600(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1632(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1664(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1696(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1728(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1760(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 28..31
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1792(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1824(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1856(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1888(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1920(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1952(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1984(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2016(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// sub_sm2(t2,x_1,z2)
-        movq    (%rsi), %rax
-        subq    (%rsp), %rax
-        movq    0x8(%rsi), %rcx
-        sbbq    0x8(%rsp), %rcx
-        movq    0x10(%rsi), %r8
-        sbbq    0x10(%rsp), %r8
-        movq    0x18(%rsi), %r9
-        sbbq    0x18(%rsp), %r9
-        movq    $0xffffffff00000000, %r10
-        sbbq    %r11, %r11
-        andq    %r11, %r10
-        movq    %r11, %rdx
-        btr     $0x20, %rdx
-        addq    %r11, %rax
-        movq    %rax, 0x60(%rsp)
-        adcq    %r10, %rcx
-        movq    %rcx, 0x68(%rsp)
-        adcq    %r11, %r8
-        movq    %r8, 0x70(%rsp)
-        adcq    %rdx, %r9
-        movq    %r9, 0x78(%rsp)
-// weakadd_sm2(t1,x_1,z2)
-        movq    (%rsi), %rax
-        addq    (%rsp), %rax
-        movq    0x8(%rsi), %rcx
-        adcq    0x8(%rsp), %rcx
-        movq    0x10(%rsi), %r8
-        adcq    0x10(%rsp), %r8
-        movq    0x18(%rsi), %r9
-        adcq    0x18(%rsp), %r9
-        movq    $0xffffffff00000000, %r10
-        sbbq    %r11, %r11
-        andq    %r11, %r10
-        movq    %r11, %rdx
-        btr     $0x20, %rdx
-        subq    %r11, %rax
-        movq    %rax, 0x40(%rsp)
-        sbbq    %r10, %rcx
-        movq    %rcx, 0x48(%rsp)
-        sbbq    %r11, %r8
-        movq    %r8, 0x50(%rsp)
-        sbbq    %rdx, %r9
-        movq    %r9, 0x58(%rsp)
-// montmul_sm2(x2p,t1,t2)
-        leaq    0x60(%rsp), %rdx
-        leaq    0x60(%rsp), %rdi
-        leaq    0x40(%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 32..35
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2048(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2080(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2112(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2144(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2176(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2208(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2240(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2272(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 36..39
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2304(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2336(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2368(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2400(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2432(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2464(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2496(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2528(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 40..43
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2560(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2592(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2624(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2656(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2688(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2720(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2752(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2784(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 44..47
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2816(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2848(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2880(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2912(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2944(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2976(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3008(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3040(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// add_sm2(t1,y_1,z_1)
-        xorq    %r11, %r11
-        movq    0x20(%rsi), %rax
-        addq    0x40(%rsi), %rax
-        movq    0x28(%rsi), %rcx
-        adcq    0x48(%rsi), %rcx
-        movq    0x30(%rsi), %r8
-        adcq    0x50(%rsi), %r8
-        movq    0x38(%rsi), %r9
-        adcq    0x58(%rsi), %r9
-        adcq    %r11, %r11
-        subq    $0xffffffffffffffff, %rax
-        movq    $0xffffffff00000000, %r10
-        sbbq    %r10, %rcx
-        sbbq    $0xffffffffffffffff, %r8
-        movq    $0xfffffffeffffffff, %rdx
-        sbbq    %rdx, %r9
-        sbbq    $0x0, %r11
-        andq    %r11, %r10
-        andq    %r11, %rdx
-        addq    %r11, %rax
-        movq    %rax, 0x40(%rsp)
-        adcq    %r10, %rcx
-        movq    %rcx, 0x48(%rsp)
-        adcq    %r11, %r8
-        movq    %r8, 0x50(%rsp)
-        adcq    %rdx, %r9
-        movq    %r9, 0x58(%rsp)
-// montmul_sm2(xy2,x_1,y2)
-        leaq    0x20(%rsp), %rdx
-        leaq    0x80(%rsp), %rdi
-        leaq    (%rsi), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 48..51
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3072(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3104(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3136(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3168(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3200(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3232(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3264(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3296(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 52..55
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3328(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3360(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3392(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3424(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3456(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3488(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3520(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3552(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 56..59
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3584(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3616(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3648(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3680(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3712(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3744(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3776(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3808(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 60..63
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3840(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3872(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3904(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3936(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3968(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4000(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4032(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4064(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// montsqr_sm2(x4p,x2p)
-        leaq    0xa0(%rsp), %rdi
-        leaq    0x60(%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montsqr_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 64..67
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4096(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4128(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4160(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4192(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4224(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4256(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4288(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4320(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 68..71
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4352(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4384(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4416(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4448(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4480(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4512(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4544(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4576(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 72..75
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4608(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4640(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4672(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4704(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4736(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4768(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4800(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4832(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 76..79
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4864(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4896(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4928(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4960(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4992(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5024(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5056(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5088(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// montsqr_sm2(t1,t1)
-        leaq    0x40(%rsp), %rdi
-        leaq    0x40(%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montsqr_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 80..83
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5120(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5152(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5184(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5216(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5248(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5280(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5312(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5344(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 84..87
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5376(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5408(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5440(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5472(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5504(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5536(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5568(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5600(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 88..91
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5632(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5664(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5696(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5728(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5760(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5792(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5824(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5856(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 92..95
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5888(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5920(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5952(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5984(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6016(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6048(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6080(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6112(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// cmsub_sm2(d,12,xy2,9,x4p)
-        movq    $0xffffffffffffffff, %r8
-        movq    %r8, %r10
-        subq    0xa0(%rsp), %r8
-        movq    $0xffffffff00000000, %r9
-        sbbq    0xa8(%rsp), %r9
-        sbbq    0xb0(%rsp), %r10
-        movq    $0xfffffffeffffffff, %r11
-        sbbq    0xb8(%rsp), %r11
-        xorl    %r12d, %r12d
-        movq    $9, %rdx
-        mulxq   %r8, %r8, %rax
-        mulxq   %r9, %r9, %rcx
-        addq    %rax, %r9
-        mulxq   %r10, %r10, %rax
-        adcq    %rcx, %r10
-        mulxq   %r11, %r11, %rcx
-        adcq    %rax, %r11
-        adcq    %rcx, %r12
-        movq    $12, %rdx
-        xorl    %eax, %eax
-        mulxq   0x80(%rsp), %rax, %rcx
-        adcxq   %rax, %r8
-        adoxq   %rcx, %r9
-        mulxq   0x88(%rsp), %rax, %rcx
-        adcxq   %rax, %r9
-        adoxq   %rcx, %r10
-        mulxq   0x90(%rsp), %rax, %rcx
-        adcxq   %rax, %r10
-        adoxq   %rcx, %r11
-        mulxq   0x98(%rsp), %rax, %rdx
-        adcxq   %rax, %r11
-        adoxq   %r12, %rdx
-        adcq    $1, %rdx
-        movq    %rdx, %rax
-        shlq    $0x20, %rax
-        movq    %rax, %rcx
-        subq    %rdx, %rax
-        addq    %rdx, %r8
-        adcq    %rax, %r9
-        adcq    $0x0, %r10
-        adcq    %rcx, %r11
-        sbbq    %rdx, %rdx
-        notq    %rdx
-        movq    $0xffffffff00000000, %rax
-        andq    %rdx, %rax
-        movq    %rdx, %rcx
-        btr     $0x20, %rcx
-        addq    %rdx, %r8
-        movq    %r8, 0xa0(%rsp)
-        adcq    %rax, %r9
-        movq    %r9, 0xa8(%rsp)
-        adcq    %rdx, %r10
-        movq    %r10, 0xb0(%rsp)
-        adcq    %rcx, %r11
-        movq    %r11, 0xb8(%rsp)
-// sub_sm2(t1,t1,z2)
-        movq    0x40(%rsp), %rax
-        subq    (%rsp), %rax
-        movq    0x48(%rsp), %rcx
-        sbbq    0x8(%rsp), %rcx
-        movq    0x50(%rsp), %r8
-        sbbq    0x10(%rsp), %r8
-        movq    0x58(%rsp), %r9
-        sbbq    0x18(%rsp), %r9
-        movq    $0xffffffff00000000, %r10
-        sbbq    %r11, %r11
-        andq    %r11, %r10
-        movq    %r11, %rdx
-        btr     $0x20, %rdx
-        addq    %r11, %rax
-        movq    %rax, 0x40(%rsp)
-        adcq    %r10, %rcx
-        movq    %rcx, 0x48(%rsp)
-        adcq    %r11, %r8
-        movq    %r8, 0x50(%rsp)
-        adcq    %rdx, %r9
-        movq    %r9, 0x58(%rsp)
-// montsqr_sm2(y4,y2)
-        leaq    (%rsp), %rdi
-        leaq    0x20(%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montsqr_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 96..99
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6144(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6176(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6208(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6240(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6272(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6304(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6336(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6368(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 100..103
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6400(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6432(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6464(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6496(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6528(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6560(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6592(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6624(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 104..107
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6656(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6688(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6720(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6752(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6784(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6816(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6848(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6880(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 108..111
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6912(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6944(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6976(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7008(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7040(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7072(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7104(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7136(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// montmul_sm2(dx2,d,x2p)
-        leaq    0x60(%rsp), %rdx
-        leaq    0x60(%rsp), %rdi
-        leaq    0xa0(%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 112..115
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7168(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7200(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7232(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7264(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7296(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7328(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7360(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7392(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 116..119
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7424(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7456(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7488(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7520(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7552(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7584(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7616(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7648(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 120..123
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7680(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7712(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7744(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7776(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7808(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7840(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7872(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7904(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 124..127
-        movq    248(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7936(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7968(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   8000(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   8032(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   8064(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   8096(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   8128(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   8160(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// sub_sm2(z_3,t1,y2)
-        movq    0x40(%rsp), %rax
-        subq    0x20(%rsp), %rax
-        movq    0x48(%rsp), %rcx
-        sbbq    0x28(%rsp), %rcx
-        movq    0x50(%rsp), %r8
-        sbbq    0x30(%rsp), %r8
-        movq    0x58(%rsp), %r9
-        sbbq    0x38(%rsp), %r9
-        movq    $0xffffffff00000000, %r10
-        sbbq    %r11, %r11
-        andq    %r11, %r10
-        movq    %r11, %rdx
-        btr     $0x20, %rdx
-        addq    %r11, %rax
-        movq    %rax, 0x40(%rdi)
-        adcq    %r10, %rcx
-        movq    %rcx, 0x48(%rdi)
-        adcq    %r11, %r8
-        movq    %r8, 0x50(%rdi)
-        adcq    %rdx, %r9
-        movq    %r9, 0x58(%rdi)
-// cmsub41_sm2(x_3,xy2,d)
-        movq    0x98(%rsp), %r11
-        movq    %r11, %rdx
-        movq    0x90(%rsp), %r10
-        shldq   $2, %r10, %r11
-        movq    0x88(%rsp), %r9
-        shldq   $2, %r9, %r10
-        movq    0x80(%rsp), %r8
-        shldq   $2, %r8, %r9
-        shlq    $2, %r8
-        shrq    $62, %rdx
-        addq    $1, %rdx
-        subq    0xa0(%rsp), %r8
-        sbbq    0xa8(%rsp), %r9
-        sbbq    0xb0(%rsp), %r10
-        sbbq    0xb8(%rsp), %r11
-        sbbq    $0, %rdx
-        movq    %rdx, %rax
-        shlq    $0x20, %rax
-        movq    %rax, %rcx
-        subq    %rdx, %rax
-        addq    %rdx, %r8
-        adcq    %rax, %r9
-        adcq    $0x0, %r10
-        adcq    %rcx, %r11
-        sbbq    %rdx, %rdx
-        notq    %rdx
-        movq    $0xffffffff00000000, %rax
-        andq    %rdx, %rax
-        movq    %rdx, %rcx
-        btr     $0x20, %rcx
-        addq    %rdx, %r8
-        movq    %r8, (%rdi)
-        adcq    %rax, %r9
-        movq    %r9, 0x8(%rdi)
-        adcq    %rdx, %r10
-        movq    %r10, 0x10(%rdi)
-        adcq    %rcx, %r11
-        movq    %r11, 0x18(%rdi)
-// cmsub38_sm2(y_3,dx2,y4)
-        movq    $0xffffffffffffffff, %r8
-        movq    %r8, %r10
-        subq    (%rsp), %r8
-        movq    $0xffffffff00000000, %r9
-        sbbq    0x8(%rsp), %r9
-        sbbq    0x10(%rsp), %r10
-        movq    $0xfffffffeffffffff, %r11
-        sbbq    0x18(%rsp), %r11
-        movq    %r11, %r12
-        shldq   $3, %r10, %r11
-        shldq   $3, %r9, %r10
-        shldq   $3, %r8, %r9
-        shlq    $3, %r8
-        shrq    $61, %r12
-        movq    $3, %rdx
-        xorl    %eax, %eax
-        mulxq   0x60(%rsp), %rax, %rcx
-        adcxq   %rax, %r8
-        adoxq   %rcx, %r9
-        mulxq   0x68(%rsp), %rax, %rcx
-        adcxq   %rax, %r9
-        adoxq   %rcx, %r10
-        mulxq   0x70(%rsp), %rax, %rcx
-        adcxq   %rax, %r10
-        adoxq   %rcx, %r11
-        mulxq   0x78(%rsp), %rax, %rdx
-        adcxq   %rax, %r11
-        adoxq   %r12, %rdx
-        adcq    $1, %rdx
-        movq    %rdx, %rax
-        shlq    $0x20, %rax
-        movq    %rax, %rcx
-        subq    %rdx, %rax
-        addq    %rdx, %r8
-        adcq    %rax, %r9
-        adcq    $0x0, %r10
-        adcq    %rcx, %r11
-        sbbq    %rdx, %rdx
-        notq    %rdx
-        movq    $0xffffffff00000000, %rax
-        andq    %rdx, %rax
-        movq    %rdx, %rcx
-        btr     $0x20, %rcx
-        addq    %rdx, %r8
-        movq    %r8, 0x20(%rdi)
-        adcq    %rax, %r9
-        movq    %r9, 0x28(%rdi)
-        adcq    %rdx, %r10
-        movq    %r10, 0x30(%rdi)
-        adcq    %rcx, %r11
-        movq    %r11, 0x38(%rdi)
-        CFI_INC_RSP(208)
-        CFI_POP(%r15)
-        CFI_POP(%r14)
-        CFI_POP(%r13)
-        CFI_POP(%r12)
-        CFI_POP(%rbx)
-// Store the selected entry, negating its y if required:
-// y := p_sm2 - y, reduced as no table entry has y = 0
-// (%r9 = 0 if none is selected)
-        movq    16(%rsp), %rsi
-        vmovdqu %ymm0, (%rsi)
-        vmovdqu %ymm1, 32(%rsi)
-        vzeroupper
-        movq    8(%rsp), %r11
-        movq    $0xffffffffffffffff, %rax
-        subq    32(%rsi), %rax
-        movq    $0xffffffff00000000, %rcx
-        sbbq    40(%rsi), %rcx
-        movq    $0xffffffffffffffff, %rdx
-        sbbq    48(%rsi), %rdx
-        movq    $0xfffffffeffffffff, %r8
-        sbbq    56(%rsi), %r8
-        testq   %r11, %r11
-        cmovzq  32(%rsi), %rax
-        cmovzq  40(%rsi), %rcx
-        cmovzq  48(%rsi), %rdx
-        cmovzq  56(%rsi), %r8
-        movq    %rax, 32(%rsi)
-        movq    %rcx, 40(%rsi)
-        movq    %rdx, 48(%rsi)
-        movq    %r8, 56(%rsi)
-        CFI_INC_RSP(32)
+        movq    0(%rsi), %r8
+        movq    8(%rsi), %r9
+        movq    16(%rsi), %r10
+        movq    24(%rsi), %r11
+        vpxor   %xmm0, %xmm0, %xmm0
+        vpxor   %xmm1, %xmm1, %xmm1
+        vpxor   %xmm2, %xmm2, %xmm2
+        vpxor   %xmm3, %xmm3, %xmm3
+        vpxor   %xmm4, %xmm4, %xmm4
+        vpxor   %xmm5, %xmm5, %xmm5
+        vpxor   %xmm6, %xmm6, %xmm6
+        vpxor   %xmm7, %xmm7, %xmm7
+        vpxor   %xmm9, %xmm9, %xmm9
+        xorl    %esi, %esi
+Lsm2_montjscalarmulbase_digits_loop:
+        xorl    %ecx, %ecx
+        btq     $56, %r8
+        adcl    %ecx, %ecx
+        btq     $48, %r8
+        adcl    %ecx, %ecx
+        btq     $40, %r8
+        adcl    %ecx, %ecx
+        btq     $32, %r8
+        adcl    %ecx, %ecx
+        btq     $24, %r8
+        adcl    %ecx, %ecx
+        btq     $16, %r8
+        adcl    %ecx, %ecx
+        btq     $8, %r8
+        adcl    %ecx, %ecx
+        btq     $0, %r8
+        adcl    %ecx, %ecx
+        movl    %ecx, %eax
+        shrl    $7, %eax
+        subl    $1, %eax
+        xorl    %ecx, %eax
+        andl    $127, %eax
+        shlq    $56, %rax
+        vpinsrq $1, %rax, %xmm9, %xmm8
+        vpsrldq $1, %xmm0, %xmm0
+        vpor    %xmm8, %xmm0, %xmm0
+        shrl    $7, %ecx
+        negq    %rcx
+        shlq    $56, %rcx
+        vpinsrq $1, %rcx, %xmm9, %xmm8
+        vpsrldq $1, %xmm4, %xmm4
+        vpor    %xmm8, %xmm4, %xmm4
+        xorl    %ecx, %ecx
+        btq     $56, %r9
+        adcl    %ecx, %ecx
+        btq     $48, %r9
+        adcl    %ecx, %ecx
+        btq     $40, %r9
+        adcl    %ecx, %ecx
+        btq     $32, %r9
+        adcl    %ecx, %ecx
+        btq     $24, %r9
+        adcl    %ecx, %ecx
+        btq     $16, %r9
+        adcl    %ecx, %ecx
+        btq     $8, %r9
+        adcl    %ecx, %ecx
+        btq     $0, %r9
+        adcl    %ecx, %ecx
+        movl    %ecx, %eax
+        shrl    $7, %eax
+        subl    $1, %eax
+        xorl    %ecx, %eax
+        andl    $127, %eax
+        shlq    $56, %rax
+        vpinsrq $1, %rax, %xmm9, %xmm8
+        vpsrldq $1, %xmm1, %xmm1
+        vpor    %xmm8, %xmm1, %xmm1
+        shrl    $7, %ecx
+        negq    %rcx
+        shlq    $56, %rcx
+        vpinsrq $1, %rcx, %xmm9, %xmm8
+        vpsrldq $1, %xmm5, %xmm5
+        vpor    %xmm8, %xmm5, %xmm5
+        xorl    %ecx, %ecx
+        btq     $56, %r10
+        adcl    %ecx, %ecx
+        btq     $48, %r10
+        adcl    %ecx, %ecx
+        btq     $40, %r10
+        adcl    %ecx, %ecx
+        btq     $32, %r10
+        adcl    %ecx, %ecx
+        btq     $24, %r10
+        adcl    %ecx, %ecx
+        btq     $16, %r10
+        adcl    %ecx, %ecx
+        btq     $8, %r10
+        adcl    %ecx, %ecx
+        btq     $0, %r10
+        adcl    %ecx, %ecx
+        movl    %ecx, %eax
+        shrl    $7, %eax
+        subl    $1, %eax
+        xorl    %ecx, %eax
+        andl    $127, %eax
+        shlq    $56, %rax
+        vpinsrq $1, %rax, %xmm9, %xmm8
+        vpsrldq $1, %xmm2, %xmm2
+        vpor    %xmm8, %xmm2, %xmm2
+        shrl    $7, %ecx
+        negq    %rcx
+        shlq    $56, %rcx
+        vpinsrq $1, %rcx, %xmm9, %xmm8
+        vpsrldq $1, %xmm6, %xmm6
+        vpor    %xmm8, %xmm6, %xmm6
+        xorl    %ecx, %ecx
+        btq     $56, %r11
+        adcl    %ecx, %ecx
+        btq     $48, %r11
+        adcl    %ecx, %ecx
+        btq     $40, %r11
+        adcl    %ecx, %ecx
+        btq     $32, %r11
+        adcl    %ecx, %ecx
+        btq     $24, %r11
+        adcl    %ecx, %ecx
+        btq     $16, %r11
+        adcl    %ecx, %ecx
+        btq     $8, %r11
+        adcl    %ecx, %ecx
+        btq     $0, %r11
+        adcl    %ecx, %ecx
+        movl    %ecx, %eax
+        shrl    $7, %eax
+        subl    $1, %eax
+        xorl    %ecx, %eax
+        andl    $127, %eax
+        shlq    $56, %rax
+        vpinsrq $1, %rax, %xmm9, %xmm8
+        vpsrldq $1, %xmm3, %xmm3
+        vpor    %xmm8, %xmm3, %xmm3
+        shrl    $7, %ecx
+        negq    %rcx
+        shlq    $56, %rcx
+        vpinsrq $1, %rcx, %xmm9, %xmm8
+        vpsrldq $1, %xmm7, %xmm7
+        vpor    %xmm8, %xmm7, %xmm7
+        shrdq   $1, %r9, %r8
+        shrdq   $1, %r10, %r9
+        shrdq   $1, %r11, %r10
+        shrq    $1, %r11
+        addq    $1, %rsi
+        cmpq    $8, %rsi
+        jne     Lsm2_montjscalarmulbase_digits_loop
+        movq    $0xff00000000000000, %rax
+        vpinsrq $0, %rax, %xmm9, %xmm8
+        vpsrldq $8, %xmm0, %xmm0
+        vmovdqu %xmm0, 0(%rdi)
+        vpsrldq $8, %xmm1, %xmm1
+        vmovdqu %xmm1, 16(%rdi)
+        vpsrldq $8, %xmm2, %xmm2
+        vmovdqu %xmm2, 32(%rdi)
+        vpsrldq $8, %xmm3, %xmm3
+        vmovdqu %xmm3, 48(%rdi)
+        vpsrldq $8, %xmm4, %xmm4
+        vpxor   %xmm8, %xmm4, %xmm4
+        vmovdqu %xmm4, 64(%rdi)
+        vpsrldq $8, %xmm5, %xmm5
+        vpxor   %xmm8, %xmm5, %xmm5
+        vmovdqu %xmm5, 80(%rdi)
+        vpsrldq $8, %xmm6, %xmm6
+        vpxor   %xmm8, %xmm6, %xmm6
+        vmovdqu %xmm6, 96(%rdi)
+        vpsrldq $8, %xmm7, %xmm7
+        vpxor   %xmm8, %xmm7, %xmm7
+        vmovdqu %xmm7, 112(%rdi)
         CFI_RET
 
-S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_sm2_montjdouble)
+S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_digits)
 
 // ****************************************************************************
-// Local point operation: the code of sm2_montjmixadd with its field
-// multiplications and squarings as calls of the local copies below (its
-// almost-Montgomery squarings amontsqr_sm2 as calls of the fully reducing
-// bignum_montsqr_sm2) and without the final multiplex for z_1 = 0, the
-// accumulator never being the point at infinity, and the scan of the 64-entry
-// table window [%rcx] in groups of four entries: two after each of its first 6
-// multiplications and squarings and one after each of the next 4. Arguments:
-// %rdi = output point, %rsi = input point, %rdx = affine point to add, over which
-// the selected entry is stored after its use, %rcx = window, %r8 = bf (entry bf
-// - 1 is selected, none if bf = 0), %r9 = negation flag (if nonzero the stored
-// entry has y negated, p_sm2 - y).
+// Local routine: the 8 lookups of one table. Arguments: %rdi = output
+// (entry j at %rdi + 64 * j, x then y at + 32), %rsi = the x byte planes
+// of the table (plane b, byte b of the 128 entries, at %rsi + 128 * b,
+// b = 0..31; the y planes follow at + 16384), %rdx = the 16 index bytes,
+// %rcx = the 16 negation mask bytes, %r8 = the constants KOFF.. of the
+// table object. One pass over the 64 planes selects, in each of the 16
+// byte lanes, the byte of the entry of that lane's index: the plane is
+// taken as 8 groups of 16 bytes, vpshufb with the control (idx XOR 16 g)
+// + 0x70 picks byte idx - 16 g of group g if idx lies in it and gives 0
+// otherwise, and the 8 results are combined by XOR. The y bytes are
+// complemented under the mask. The selected bytes (32 per plane, x and
+// y) are stored in a frame of 32 rows, and transposed in 2 blocks of 16
+// planes by the local routine transpose (only lanes 0..7 are used).
 // ****************************************************************************
 
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_sm2_montjmixadd)
+        .balign 64
 
-Lsm2_montjscalarmulbase_sm2_montjmixadd:
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_lookup)
+
+Lsm2_montjscalarmulbase_lookup:
         CFI_START
-        CFI_DEC_RSP(32)
-        movq    %rcx, (%rsp)
-        movq    %r9, 8(%rsp)
-        movq    %rdx, 16(%rsp)
-// Scan setup, as in the local doubling
-        vmovd   %r8d, %xmm15
-        vpbroadcastw %xmm15, %ymm15
-        movl    $1, %eax
-        vmovd   %eax, %xmm13
-        vpbroadcastw %xmm13, %ymm13
-        vmovdqa %ymm13, %ymm14
-        vpxor   %ymm0, %ymm0, %ymm0
-        vpxor   %ymm1, %ymm1, %ymm1
+        CFI_DEC_RSP(1032)
+        vmovdqu (%rdx), %xmm0
+        vinserti128 $1, %xmm0, %ymm0, %ymm0
+        vpxor   %xmm7, %xmm7, %xmm7
+        vmovdqu (%rcx), %xmm6
+        vinserti128 $1, %xmm6, %ymm7, %ymm7
+        vpxor   0(%r8), %ymm0, %ymm8
+        vpaddb  128(%r8), %ymm8, %ymm8
+        vpxor   32(%r8), %ymm0, %ymm9
+        vpaddb  128(%r8), %ymm9, %ymm9
+        vpxor   64(%r8), %ymm0, %ymm10
+        vpaddb  128(%r8), %ymm10, %ymm10
+        vpxor   96(%r8), %ymm0, %ymm11
+        vpaddb  128(%r8), %ymm11, %ymm11
+        movq    %rsp, %rdx
+        movl    $32, %ecx
+Lsm2_montjscalarmulbase_lookup_loop:
+        vmovdqu 0(%rsi), %ymm1
+        vpshufb %ymm8, %ymm1, %ymm1
+        vmovdqu 32(%rsi), %ymm3
+        vpshufb %ymm9, %ymm3, %ymm3
+        vpxor   %ymm3, %ymm1, %ymm1
+        vmovdqu 64(%rsi), %ymm3
+        vpshufb %ymm10, %ymm3, %ymm3
+        vpxor   %ymm3, %ymm1, %ymm1
+        vmovdqu 96(%rsi), %ymm3
+        vpshufb %ymm11, %ymm3, %ymm3
+        vpxor   %ymm3, %ymm1, %ymm1
+        vmovdqu 16384(%rsi), %ymm2
+        vpshufb %ymm8, %ymm2, %ymm2
+        vmovdqu 16416(%rsi), %ymm4
+        vpshufb %ymm9, %ymm4, %ymm4
+        vpxor   %ymm4, %ymm2, %ymm2
+        vmovdqu 16448(%rsi), %ymm4
+        vpshufb %ymm10, %ymm4, %ymm4
+        vpxor   %ymm4, %ymm2, %ymm2
+        vmovdqu 16480(%rsi), %ymm4
+        vpshufb %ymm11, %ymm4, %ymm4
+        vpxor   %ymm4, %ymm2, %ymm2
+        vperm2i128 $0x20, %ymm2, %ymm1, %ymm3
+        vperm2i128 $0x31, %ymm2, %ymm1, %ymm4
+        vpxor   %ymm4, %ymm3, %ymm3
+        vpxor   %ymm7, %ymm3, %ymm3
+        vmovdqu %ymm3, (%rdx)
+        addq    $128, %rsi
+        addq    $32, %rdx
+        subl    $1, %ecx
+        jnz     Lsm2_montjscalarmulbase_lookup_loop
+        leaq    160(%r8), %rdx
+        leaq    0(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_transpose)
+        addq    $16, %rdi
+        leaq    512(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_transpose)
+        vzeroupper
+        CFI_INC_RSP(1032)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_lookup)
+
+// ****************************************************************************
+// Local routine: byte transposition of 16 rows of 32 bytes. Arguments:
+// %rsi = the rows (row r at %rsi + 32 * r), %rdi = the output, %rdx = the
+// byte shuffle SHUF3. For w = 0..7 the 16 bytes w of the low halves of
+// rows 0..15 are stored at %rdi + 64 * w and those of the high halves at
+// %rdi + 64 * w + 32. In each half: 4 x 4 dword transposes of each group
+// of four rows, a fixed byte shuffle within each dword quadruple, and
+// 4 x 4 dword transposes again. Only the vector registers %ymm0-ymm5 and
+// %ymm15 are modified (and the frame).
+// ****************************************************************************
+
+        .balign 64
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_transpose)
+
+Lsm2_montjscalarmulbase_transpose:
+        CFI_START
+        CFI_DEC_RSP(264)
+        vmovdqu (%rdx), %ymm15
+        vmovdqu 0(%rsi), %ymm0
+        vmovdqu 32(%rsi), %ymm1
+        vmovdqu 64(%rsi), %ymm2
+        vmovdqu 96(%rsi), %ymm3
+        vpshufd $0xb1, %ymm1, %ymm4
+        vpshufd $0xb1, %ymm0, %ymm5
+        vpblendd $0xaa, %ymm4, %ymm0, %ymm0
+        vpblendd $0xaa, %ymm1, %ymm5, %ymm1
+        vpshufd $0xb1, %ymm3, %ymm4
+        vpshufd $0xb1, %ymm2, %ymm5
+        vpblendd $0xaa, %ymm4, %ymm2, %ymm2
+        vpblendd $0xaa, %ymm3, %ymm5, %ymm3
+        vpunpcklqdq %ymm2, %ymm0, %ymm4
+        vpunpckhqdq %ymm2, %ymm0, %ymm2
+        vpunpcklqdq %ymm3, %ymm1, %ymm5
+        vpunpckhqdq %ymm3, %ymm1, %ymm3
+        vmovdqa %ymm4, %ymm0
+        vmovdqa %ymm5, %ymm1
+        vpshufb %ymm15, %ymm0, %ymm0
+        vmovdqu %ymm0, 0(%rsp)
+        vpshufb %ymm15, %ymm1, %ymm1
+        vmovdqu %ymm1, 32(%rsp)
+        vmovdqu 128(%rsi), %ymm0
+        vmovdqu 160(%rsi), %ymm1
+        vmovdqu 192(%rsi), %ymm2
+        vmovdqu 224(%rsi), %ymm3
+        vpshufd $0xb1, %ymm1, %ymm4
+        vpshufd $0xb1, %ymm0, %ymm5
+        vpblendd $0xaa, %ymm4, %ymm0, %ymm0
+        vpblendd $0xaa, %ymm1, %ymm5, %ymm1
+        vpshufd $0xb1, %ymm3, %ymm4
+        vpshufd $0xb1, %ymm2, %ymm5
+        vpblendd $0xaa, %ymm4, %ymm2, %ymm2
+        vpblendd $0xaa, %ymm3, %ymm5, %ymm3
+        vpunpcklqdq %ymm2, %ymm0, %ymm4
+        vpunpckhqdq %ymm2, %ymm0, %ymm2
+        vpunpcklqdq %ymm3, %ymm1, %ymm5
+        vpunpckhqdq %ymm3, %ymm1, %ymm3
+        vmovdqa %ymm4, %ymm0
+        vmovdqa %ymm5, %ymm1
+        vpshufb %ymm15, %ymm0, %ymm0
+        vmovdqu %ymm0, 64(%rsp)
+        vpshufb %ymm15, %ymm1, %ymm1
+        vmovdqu %ymm1, 96(%rsp)
+        vmovdqu 256(%rsi), %ymm0
+        vmovdqu 288(%rsi), %ymm1
+        vmovdqu 320(%rsi), %ymm2
+        vmovdqu 352(%rsi), %ymm3
+        vpshufd $0xb1, %ymm1, %ymm4
+        vpshufd $0xb1, %ymm0, %ymm5
+        vpblendd $0xaa, %ymm4, %ymm0, %ymm0
+        vpblendd $0xaa, %ymm1, %ymm5, %ymm1
+        vpshufd $0xb1, %ymm3, %ymm4
+        vpshufd $0xb1, %ymm2, %ymm5
+        vpblendd $0xaa, %ymm4, %ymm2, %ymm2
+        vpblendd $0xaa, %ymm3, %ymm5, %ymm3
+        vpunpcklqdq %ymm2, %ymm0, %ymm4
+        vpunpckhqdq %ymm2, %ymm0, %ymm2
+        vpunpcklqdq %ymm3, %ymm1, %ymm5
+        vpunpckhqdq %ymm3, %ymm1, %ymm3
+        vmovdqa %ymm4, %ymm0
+        vmovdqa %ymm5, %ymm1
+        vpshufb %ymm15, %ymm0, %ymm0
+        vmovdqu %ymm0, 128(%rsp)
+        vpshufb %ymm15, %ymm1, %ymm1
+        vmovdqu %ymm1, 160(%rsp)
+        vmovdqu 384(%rsi), %ymm0
+        vmovdqu 416(%rsi), %ymm1
+        vmovdqu 448(%rsi), %ymm2
+        vmovdqu 480(%rsi), %ymm3
+        vpshufd $0xb1, %ymm1, %ymm4
+        vpshufd $0xb1, %ymm0, %ymm5
+        vpblendd $0xaa, %ymm4, %ymm0, %ymm0
+        vpblendd $0xaa, %ymm1, %ymm5, %ymm1
+        vpshufd $0xb1, %ymm3, %ymm4
+        vpshufd $0xb1, %ymm2, %ymm5
+        vpblendd $0xaa, %ymm4, %ymm2, %ymm2
+        vpblendd $0xaa, %ymm3, %ymm5, %ymm3
+        vpunpcklqdq %ymm2, %ymm0, %ymm4
+        vpunpckhqdq %ymm2, %ymm0, %ymm2
+        vpunpcklqdq %ymm3, %ymm1, %ymm5
+        vpunpckhqdq %ymm3, %ymm1, %ymm3
+        vmovdqa %ymm4, %ymm0
+        vmovdqa %ymm5, %ymm1
+        vpshufb %ymm15, %ymm0, %ymm0
+        vmovdqu %ymm0, 192(%rsp)
+        vpshufb %ymm15, %ymm1, %ymm1
+        vmovdqu %ymm1, 224(%rsp)
+        vmovdqu 0(%rsp), %ymm0
+        vmovdqu 64(%rsp), %ymm1
+        vmovdqu 128(%rsp), %ymm2
+        vmovdqu 192(%rsp), %ymm3
+        vpshufd $0xb1, %ymm1, %ymm4
+        vpshufd $0xb1, %ymm0, %ymm5
+        vpblendd $0xaa, %ymm4, %ymm0, %ymm0
+        vpblendd $0xaa, %ymm1, %ymm5, %ymm1
+        vpshufd $0xb1, %ymm3, %ymm4
+        vpshufd $0xb1, %ymm2, %ymm5
+        vpblendd $0xaa, %ymm4, %ymm2, %ymm2
+        vpblendd $0xaa, %ymm3, %ymm5, %ymm3
+        vpunpcklqdq %ymm2, %ymm0, %ymm4
+        vpunpckhqdq %ymm2, %ymm0, %ymm2
+        vpunpcklqdq %ymm3, %ymm1, %ymm5
+        vpunpckhqdq %ymm3, %ymm1, %ymm3
+        vmovdqa %ymm4, %ymm0
+        vmovdqa %ymm5, %ymm1
+        vmovdqu %xmm0, 0(%rdi)
+        vextracti128 $1, %ymm0, 32(%rdi)
+        vmovdqu %xmm1, 64(%rdi)
+        vextracti128 $1, %ymm1, 96(%rdi)
+        vmovdqu %xmm2, 128(%rdi)
+        vextracti128 $1, %ymm2, 160(%rdi)
+        vmovdqu %xmm3, 192(%rdi)
+        vextracti128 $1, %ymm3, 224(%rdi)
+        vmovdqu 32(%rsp), %ymm0
+        vmovdqu 96(%rsp), %ymm1
+        vmovdqu 160(%rsp), %ymm2
+        vmovdqu 224(%rsp), %ymm3
+        vpshufd $0xb1, %ymm1, %ymm4
+        vpshufd $0xb1, %ymm0, %ymm5
+        vpblendd $0xaa, %ymm4, %ymm0, %ymm0
+        vpblendd $0xaa, %ymm1, %ymm5, %ymm1
+        vpshufd $0xb1, %ymm3, %ymm4
+        vpshufd $0xb1, %ymm2, %ymm5
+        vpblendd $0xaa, %ymm4, %ymm2, %ymm2
+        vpblendd $0xaa, %ymm3, %ymm5, %ymm3
+        vpunpcklqdq %ymm2, %ymm0, %ymm4
+        vpunpckhqdq %ymm2, %ymm0, %ymm2
+        vpunpcklqdq %ymm3, %ymm1, %ymm5
+        vpunpckhqdq %ymm3, %ymm1, %ymm3
+        vmovdqa %ymm4, %ymm0
+        vmovdqa %ymm5, %ymm1
+        vmovdqu %xmm0, 256(%rdi)
+        vextracti128 $1, %ymm0, 288(%rdi)
+        vmovdqu %xmm1, 320(%rdi)
+        vextracti128 $1, %ymm1, 352(%rdi)
+        vmovdqu %xmm2, 384(%rdi)
+        vextracti128 $1, %ymm2, 416(%rdi)
+        vmovdqu %xmm3, 448(%rdi)
+        vextracti128 $1, %ymm3, 480(%rdi)
+        CFI_INC_RSP(264)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_transpose)
+
+// ****************************************************************************
+// Local routine: column 7 (ARM's p384_comb_begin0 and p384_comb_begin1,
+// as generic field programs). Arguments: %rdi = the state (xU, yU, xV,
+// yV, W, 32 bytes each), %rsi = the four entries of column 7 (x_s at
+// %rsi + 512 * s, y_s at + 32), %rdx = h2 = (2^256 - 1) MOD p.
+// ****************************************************************************
+
+        .balign 64
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_begin)
+
+Lsm2_montjscalarmulbase_begin:
+        CFI_START
         CFI_PUSH(%rbx)
         CFI_PUSH(%rbp)
         CFI_PUSH(%r12)
-        CFI_PUSH(%r13)
-        CFI_PUSH(%r14)
-        CFI_PUSH(%r15)
-        CFI_DEC_RSP(208)
-        movq    %rdx, %rbp
-        movq    %rdi, 0xc0(%rsp)
-        movq    %rsi, 0xc8(%rsp)
-// amontsqr_sm2(zp2,z_1)
-        leaq    (%rsp), %rdi
-        leaq    0x40(%rsi), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montsqr_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 0..3
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   0(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   32(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   64(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   96(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   128(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   160(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   192(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   224(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 4..7
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   256(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   288(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   320(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   352(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   384(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   416(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   448(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   480(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// montmul_sm2(y2a,z_1,y_2)
-        leaq    0x20(%rbp), %rdx
-        leaq    0x20(%rsp), %rdi
-        leaq    0x40(%rsi), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 8..11
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   512(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   544(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   576(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   608(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   640(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   672(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   704(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   736(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 12..15
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   768(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   800(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   832(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   864(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   896(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   928(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   960(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   992(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// montmul_sm2(x2a,zp2,x_2)
-        leaq    (%rbp), %rdx
-        leaq    0x40(%rsp), %rdi
-        leaq    (%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 16..19
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1024(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1056(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1088(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1120(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1152(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1184(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1216(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1248(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 20..23
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1280(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1312(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1344(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1376(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1408(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1440(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1472(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1504(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// montmul_sm2(y2a,zp2,y2a)
-        leaq    0x20(%rsp), %rdx
-        leaq    0x20(%rsp), %rdi
-        leaq    (%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 24..27
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1536(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1568(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1600(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1632(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1664(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1696(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1728(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1760(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 28..31
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1792(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1824(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1856(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1888(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1920(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1952(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1984(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2016(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// sub_sm2(xd,x2a,x_1)
-        movq    0x40(%rsp), %rax
-        subq    (%rsi), %rax
-        movq    0x48(%rsp), %rcx
-        sbbq    0x8(%rsi), %rcx
-        movq    0x50(%rsp), %r8
-        sbbq    0x10(%rsi), %r8
-        movq    0x58(%rsp), %r9
-        sbbq    0x18(%rsi), %r9
-        movq    $0xffffffff00000000, %r10
-        sbbq    %r11, %r11
-        andq    %r11, %r10
-        movq    %r11, %rdx
-        btr     $0x20, %rdx
-        addq    %r11, %rax
-        movq    %rax, 0xa0(%rsp)
-        adcq    %r10, %rcx
-        movq    %rcx, 0xa8(%rsp)
-        adcq    %r11, %r8
-        movq    %r8, 0xb0(%rsp)
-        adcq    %rdx, %r9
-        movq    %r9, 0xb8(%rsp)
-// sub_sm2(yd,y2a,y_1)
-        movq    0x20(%rsp), %rax
-        subq    0x20(%rsi), %rax
-        movq    0x28(%rsp), %rcx
-        sbbq    0x28(%rsi), %rcx
-        movq    0x30(%rsp), %r8
-        sbbq    0x30(%rsi), %r8
-        movq    0x38(%rsp), %r9
-        sbbq    0x38(%rsi), %r9
-        movq    $0xffffffff00000000, %r10
-        sbbq    %r11, %r11
-        andq    %r11, %r10
-        movq    %r11, %rdx
-        btr     $0x20, %rdx
-        addq    %r11, %rax
-        movq    %rax, 0x20(%rsp)
-        adcq    %r10, %rcx
-        movq    %rcx, 0x28(%rsp)
-        adcq    %r11, %r8
-        movq    %r8, 0x30(%rsp)
-        adcq    %rdx, %r9
-        movq    %r9, 0x38(%rsp)
-// amontsqr_sm2(zz,xd)
-        leaq    0x60(%rsp), %rdi
-        leaq    0xa0(%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montsqr_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 32..35
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2048(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2080(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2112(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2144(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2176(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2208(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2240(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2272(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 36..39
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2304(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2336(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2368(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2400(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2432(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2464(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2496(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2528(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// montsqr_sm2(ww,yd)
-        leaq    (%rsp), %rdi
-        leaq    0x20(%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montsqr_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 40..43
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2560(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2592(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2624(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2656(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2688(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2720(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2752(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2784(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 44..47
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2816(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2848(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2880(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2912(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2944(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2976(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3008(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3040(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// montmul_sm2(zzx1,zz,x_1)
-        leaq    (%rsi), %rdx
-        leaq    0x80(%rsp), %rdi
-        leaq    0x60(%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 48..51
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3072(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3104(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3136(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3168(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3200(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3232(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3264(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3296(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// montmul_sm2(zzx2,zz,x2a)
-        leaq    0x40(%rsp), %rdx
-        leaq    0x40(%rsp), %rdi
-        leaq    0x60(%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 52..55
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3328(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3360(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3392(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3424(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3456(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3488(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3520(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3552(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// sub_sm2(resx,ww,zzx1)
-        movq    (%rsp), %rax
-        subq    0x80(%rsp), %rax
-        movq    0x8(%rsp), %rcx
-        sbbq    0x88(%rsp), %rcx
-        movq    0x10(%rsp), %r8
-        sbbq    0x90(%rsp), %r8
-        movq    0x18(%rsp), %r9
-        sbbq    0x98(%rsp), %r9
-        movq    $0xffffffff00000000, %r10
-        sbbq    %r11, %r11
-        andq    %r11, %r10
-        movq    %r11, %rdx
-        btr     $0x20, %rdx
-        addq    %r11, %rax
-        movq    %rax, (%rsp)
-        adcq    %r10, %rcx
-        movq    %rcx, 0x8(%rsp)
-        adcq    %r11, %r8
-        movq    %r8, 0x10(%rsp)
-        adcq    %rdx, %r9
-        movq    %r9, 0x18(%rsp)
-// sub_sm2(t1,zzx2,zzx1)
-        movq    0x40(%rsp), %rax
-        subq    0x80(%rsp), %rax
-        movq    0x48(%rsp), %rcx
-        sbbq    0x88(%rsp), %rcx
-        movq    0x50(%rsp), %r8
-        sbbq    0x90(%rsp), %r8
-        movq    0x58(%rsp), %r9
-        sbbq    0x98(%rsp), %r9
-        movq    $0xffffffff00000000, %r10
-        sbbq    %r11, %r11
-        andq    %r11, %r10
-        movq    %r11, %rdx
-        btr     $0x20, %rdx
-        addq    %r11, %rax
-        movq    %rax, 0x60(%rsp)
-        adcq    %r10, %rcx
-        movq    %rcx, 0x68(%rsp)
-        adcq    %r11, %r8
-        movq    %r8, 0x70(%rsp)
-        adcq    %rdx, %r9
-        movq    %r9, 0x78(%rsp)
-// montmul_sm2(resz,xd,z_1)
-        leaq    0x40(%rsi), %rdx
-        leaq    0xa0(%rsp), %rdi
-        leaq    0xa0(%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 56..59
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3584(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3616(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3648(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3680(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3712(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3744(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3776(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3808(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// sub_sm2(resx,resx,zzx2)
-        movq    (%rsp), %rax
-        subq    0x40(%rsp), %rax
-        movq    0x8(%rsp), %rcx
-        sbbq    0x48(%rsp), %rcx
-        movq    0x10(%rsp), %r8
-        sbbq    0x50(%rsp), %r8
-        movq    0x18(%rsp), %r9
-        sbbq    0x58(%rsp), %r9
-        movq    $0xffffffff00000000, %r10
-        sbbq    %r11, %r11
-        andq    %r11, %r10
-        movq    %r11, %rdx
-        btr     $0x20, %rdx
-        addq    %r11, %rax
-        movq    %rax, (%rsp)
-        adcq    %r10, %rcx
-        movq    %rcx, 0x8(%rsp)
-        adcq    %r11, %r8
-        movq    %r8, 0x10(%rsp)
-        adcq    %rdx, %r9
-        movq    %r9, 0x18(%rsp)
-// sub_sm2(t2,zzx1,resx)
-        movq    0x80(%rsp), %rax
-        subq    (%rsp), %rax
-        movq    0x88(%rsp), %rcx
-        sbbq    0x8(%rsp), %rcx
-        movq    0x90(%rsp), %r8
-        sbbq    0x10(%rsp), %r8
-        movq    0x98(%rsp), %r9
-        sbbq    0x18(%rsp), %r9
-        movq    $0xffffffff00000000, %r10
-        sbbq    %r11, %r11
-        andq    %r11, %r10
-        movq    %r11, %rdx
-        btr     $0x20, %rdx
-        addq    %r11, %rax
-        movq    %rax, 0x80(%rsp)
-        adcq    %r10, %rcx
-        movq    %rcx, 0x88(%rsp)
-        adcq    %r11, %r8
-        movq    %r8, 0x90(%rsp)
-        adcq    %rdx, %r9
-        movq    %r9, 0x98(%rsp)
-// montmul_sm2(t1,t1,y_1)
-        leaq    0x20(%rsi), %rdx
-        leaq    0x60(%rsp), %rdi
-        leaq    0x60(%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// Table scan, entries 60..63
-        movq    256(%rsp), %rax
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3840(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3872(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3904(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3936(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3968(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4000(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4032(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4064(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// montmul_sm2(t2,yd,t2)
-        leaq    0x80(%rsp), %rdx
-        leaq    0x80(%rsp), %rdi
-        leaq    0x20(%rsp), %rsi
-        CFI_CALL(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
-        movq    0xc0(%rsp), %rdi
-        movq    0xc8(%rsp), %rsi
-// sub_sm2(resy,t2,t1)
-        movq    0x80(%rsp), %rax
-        subq    0x60(%rsp), %rax
-        movq    0x88(%rsp), %rcx
-        sbbq    0x68(%rsp), %rcx
-        movq    0x90(%rsp), %r8
-        sbbq    0x70(%rsp), %r8
-        movq    0x98(%rsp), %r9
-        sbbq    0x78(%rsp), %r9
-        movq    $0xffffffff00000000, %r10
-        sbbq    %r11, %r11
-        andq    %r11, %r10
-        movq    %r11, %rdx
-        btr     $0x20, %rdx
-        addq    %r11, %rax
-        movq    %rax, 0x80(%rsp)
-        adcq    %r10, %rcx
-        movq    %rcx, 0x88(%rsp)
-        adcq    %r11, %r8
-        movq    %r8, 0x90(%rsp)
-        adcq    %rdx, %r9
-        movq    %r9, 0x98(%rsp)
-        movq    (%rsp), %r8
-        movq    0x8(%rsp), %r9
-        movq    0x10(%rsp), %r10
-        movq    0x18(%rsp), %r11
-        movq    %r8, (%rdi)
-        movq    %r9, 0x8(%rdi)
-        movq    %r10, 0x10(%rdi)
-        movq    %r11, 0x18(%rdi)
-        movq    0x80(%rsp), %r8
-        movq    0x88(%rsp), %r9
-        movq    0x90(%rsp), %r10
-        movq    0x98(%rsp), %r11
-        movq    %r8, 0x20(%rdi)
-        movq    %r9, 0x28(%rdi)
-        movq    %r10, 0x30(%rdi)
-        movq    %r11, 0x38(%rdi)
-        movq    0xa0(%rsp), %r8
-        movq    0xa8(%rsp), %r9
-        movq    0xb0(%rsp), %r10
-        movq    0xb8(%rsp), %r11
-        movq    %r8, 0x40(%rdi)
-        movq    %r9, 0x48(%rdi)
-        movq    %r10, 0x50(%rdi)
-        movq    %r11, 0x58(%rdi)
-        CFI_INC_RSP(208)
-        CFI_POP(%r15)
-        CFI_POP(%r14)
-        CFI_POP(%r13)
+        CFI_DEC_RSP(384)
+        movq    %rdi, %rbx
+        movq    %rsi, %rbp
+        movq    %rdx, %r12
+// lB = sub x1 x0
+        leaq    0(%rsp), %rdi
+        leaq    512(%rbp), %rsi
+        leaq    0(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// LA = sub x3 x2
+        leaq    32(%rsp), %rdi
+        leaq    1536(%rbp), %rsi
+        leaq    1024(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// X01_ = add x0 x1
+        leaq    64(%rsp), %rdi
+        leaq    0(%rbp), %rsi
+        leaq    512(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// X23_ = add x2 x3
+        leaq    96(%rsp), %rdi
+        leaq    1024(%rbp), %rsi
+        leaq    1536(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// dd6 = sub v1 v0
+        leaq    128(%rsp), %rdi
+        leaq    544(%rbp), %rsi
+        leaq    32(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// W = mul LA dd0
+        leaq    128(%rbx), %rdi
+        leaq    32(%rsp), %rsi
+        leaq    0(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// mA = mul LA dd6
+        leaq    160(%rsp), %rdi
+        leaq    32(%rsp), %rsi
+        leaq    128(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// W2_ = mul W dd1
+        leaq    32(%rsp), %rdi
+        leaq    128(%rbx), %rsi
+        leaq    128(%rbx), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// mA2 = mul mA dd7
+        leaq    128(%rsp), %rdi
+        leaq    160(%rsp), %rsi
+        leaq    160(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// W3_ = mul W dd2
+        leaq    192(%rsp), %rdi
+        leaq    128(%rbx), %rsi
+        leaq    32(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// tA = mul X01_ dd3
+        leaq    224(%rsp), %rdi
+        leaq    64(%rsp), %rsi
+        leaq    32(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// tB = mul X23_ dd4
+        leaq    64(%rsp), %rdi
+        leaq    96(%rsp), %rsi
+        leaq    32(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// eB = sub v3 v2
+        leaq    32(%rsp), %rdi
+        leaq    1568(%rbp), %rsi
+        leaq    1056(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// sA0 = add v0 v1
+        leaq    96(%rsp), %rdi
+        leaq    32(%rbp), %rsi
+        leaq    544(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// sB0 = add v2 v3
+        leaq    256(%rsp), %rdi
+        leaq    1056(%rbp), %rsi
+        leaq    1568(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// xA0 = sub mA2 tA
+        leaq    288(%rsp), %rdi
+        leaq    128(%rsp), %rsi
+        leaq    224(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// mB = mul lB eB
+        leaq    128(%rsp), %rdi
+        leaq    0(%rsp), %rsi
+        leaq    32(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// xU = sub xA0 tA
+        leaq    0(%rbx), %rdi
+        leaq    288(%rsp), %rsi
+        leaq    224(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// sA = sub sA0 h2
+        leaq    0(%rsp), %rdi
+        leaq    96(%rsp), %rsi
+        movq    %r12, %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// sB = sub sB0 h2
+        leaq    32(%rsp), %rdi
+        leaq    256(%rsp), %rsi
+        movq    %r12, %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// xAt = sub xU tA
+        leaq    96(%rsp), %rdi
+        leaq    0(%rbx), %rsi
+        leaq    224(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// yU = dot sA W3_ mA xAt
+        leaq    320(%rsp), %rdi
+        leaq    0(%rsp), %rsi
+        leaq    192(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    352(%rsp), %rdi
+        leaq    160(%rsp), %rsi
+        leaq    96(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    32(%rbx), %rdi
+        leaq    320(%rsp), %rsi
+        leaq    352(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// mB2 = sqr mB
+        leaq    0(%rsp), %rdi
+        leaq    128(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_sqr)
+// xB0 = sub mB2 tB
+        leaq    96(%rsp), %rdi
+        leaq    0(%rsp), %rsi
+        leaq    64(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// xV = sub xB0 tB
+        leaq    64(%rbx), %rdi
+        leaq    96(%rsp), %rsi
+        leaq    64(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// xBt = sub xV tB
+        leaq    0(%rsp), %rdi
+        leaq    64(%rbx), %rsi
+        leaq    64(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// yV = dot sB W3_ mB xBt
+        leaq    320(%rsp), %rdi
+        leaq    32(%rsp), %rsi
+        leaq    192(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    352(%rsp), %rdi
+        leaq    128(%rsp), %rsi
+        leaq    0(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    96(%rbx), %rdi
+        leaq    320(%rsp), %rsi
+        leaq    352(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+        CFI_INC_RSP(384)
         CFI_POP(%r12)
         CFI_POP(%rbp)
         CFI_POP(%rbx)
-// Store the selected entry, negating its y if required:
-// y := p_sm2 - y, reduced as no table entry has y = 0
-// (%r9 = 0 if none is selected)
-        movq    16(%rsp), %rsi
-        vmovdqu %ymm0, (%rsi)
-        vmovdqu %ymm1, 32(%rsi)
-        vzeroupper
-        movq    8(%rsp), %r11
-        movq    $0xffffffffffffffff, %rax
-        subq    32(%rsi), %rax
-        movq    $0xffffffff00000000, %rcx
-        sbbq    40(%rsi), %rcx
-        movq    $0xffffffffffffffff, %rdx
-        sbbq    48(%rsi), %rdx
-        movq    $0xfffffffeffffffff, %r8
-        sbbq    56(%rsi), %r8
-        testq   %r11, %r11
-        cmovzq  32(%rsi), %rax
-        cmovzq  40(%rsi), %rcx
-        cmovzq  48(%rsi), %rdx
-        cmovzq  56(%rsi), %r8
-        movq    %rax, 32(%rsi)
-        movq    %rcx, 40(%rsi)
-        movq    %rdx, 48(%rsi)
-        movq    %r8, 56(%rsi)
-        CFI_INC_RSP(32)
         CFI_RET
 
-S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_sm2_montjmixadd)
+S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_begin)
 
 // ****************************************************************************
-// Local selection: the scan of a 128-entry window [%rcx], selecting entry
-// %r8 - 1 (none if %r8 = 0), stored at [%rdx] with its y negated if %r9 is
-// nonzero, exactly as in the point operations above. It makes the two
-// lookups of the first round, of block 8 (128 entries) and of block 7
-// (the window then also covers block 6, and %r8 <= 64).
+// Local routine: one column (ARM's p384_comb_stage0 and p384_comb_stage1),
+// updating the state. Arguments: %rdi = the state (xU, yU, xV, yV, W),
+// %rsi = the four entries of the column, %rdx = h2.
 // ****************************************************************************
 
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_select)
+        .balign 64
 
-Lsm2_montjscalarmulbase_select:
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_column)
+
+Lsm2_montjscalarmulbase_column:
         CFI_START
-// Scan setup, as in the local doubling
-        vmovd   %r8d, %xmm15
-        vpbroadcastw %xmm15, %ymm15
-        movl    $1, %eax
-        vmovd   %eax, %xmm13
-        vpbroadcastw %xmm13, %ymm13
-        vmovdqa %ymm13, %ymm14
-        vpxor   %ymm0, %ymm0, %ymm0
-        vpxor   %ymm1, %ymm1, %ymm1
-        movq    %rcx, %rax
-// Table scan, entries 0..3
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   0(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   32(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   64(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   96(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   128(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   160(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   192(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   224(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 4..7
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   256(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   288(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   320(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   352(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   384(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   416(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   448(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   480(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 8..11
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   512(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   544(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   576(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   608(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   640(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   672(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   704(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   736(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 12..15
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   768(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   800(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   832(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   864(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   896(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   928(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   960(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   992(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 16..19
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1024(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1056(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1088(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1120(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1152(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1184(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1216(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1248(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 20..23
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1280(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1312(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1344(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1376(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1408(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1440(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1472(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1504(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 24..27
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1536(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1568(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1600(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1632(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1664(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1696(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1728(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1760(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 28..31
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1792(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1824(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1856(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1888(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1920(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   1952(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   1984(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2016(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 32..35
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2048(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2080(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2112(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2144(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2176(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2208(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2240(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2272(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 36..39
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2304(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2336(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2368(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2400(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2432(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2464(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2496(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2528(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 40..43
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2560(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2592(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2624(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2656(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2688(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2720(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2752(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2784(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 44..47
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2816(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2848(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2880(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2912(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   2944(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   2976(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3008(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3040(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 48..51
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3072(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3104(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3136(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3168(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3200(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3232(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3264(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3296(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 52..55
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3328(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3360(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3392(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3424(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3456(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3488(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3520(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3552(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 56..59
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3584(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3616(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3648(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3680(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3712(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3744(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3776(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3808(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 60..63
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3840(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3872(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3904(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   3936(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   3968(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4000(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4032(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4064(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 64..67
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4096(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4128(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4160(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4192(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4224(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4256(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4288(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4320(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 68..71
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4352(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4384(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4416(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4448(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4480(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4512(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4544(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4576(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 72..75
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4608(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4640(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4672(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4704(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4736(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4768(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4800(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4832(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 76..79
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4864(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4896(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4928(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   4960(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   4992(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5024(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5056(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5088(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 80..83
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5120(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5152(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5184(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5216(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5248(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5280(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5312(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5344(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 84..87
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5376(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5408(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5440(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5472(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5504(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5536(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5568(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5600(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 88..91
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5632(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5664(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5696(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5728(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5760(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5792(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5824(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5856(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 92..95
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5888(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5920(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   5952(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   5984(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6016(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6048(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6080(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6112(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 96..99
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6144(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6176(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6208(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6240(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6272(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6304(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6336(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6368(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 100..103
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6400(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6432(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6464(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6496(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6528(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6560(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6592(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6624(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 104..107
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6656(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6688(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6720(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6752(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6784(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6816(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6848(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6880(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 108..111
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6912(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   6944(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   6976(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7008(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7040(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7072(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7104(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7136(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 112..115
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7168(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7200(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7232(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7264(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7296(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7328(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7360(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7392(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 116..119
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7424(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7456(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7488(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7520(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7552(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7584(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7616(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7648(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 120..123
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7680(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7712(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7744(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7776(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7808(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7840(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7872(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7904(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Table scan, entries 124..127
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   7936(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   7968(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   8000(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   8032(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   8064(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   8096(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-        vpcmpeqw %ymm15, %ymm14, %ymm12
-        vpaddw  %ymm13, %ymm14, %ymm14
-        vpand   8128(%rax), %ymm12, %ymm11
-        vpxor   %ymm0, %ymm11, %ymm0
-        vpand   8160(%rax), %ymm12, %ymm11
-        vpxor   %ymm1, %ymm11, %ymm1
-// Store the selected entry, negating its y if required
-        movq    %rdx, %rsi
-        vmovdqu %ymm0, (%rsi)
-        vmovdqu %ymm1, 32(%rsi)
-        vzeroupper
-        movq    %r9, %r11
-        movq    $0xffffffffffffffff, %rax
-        subq    32(%rsi), %rax
-        movq    $0xffffffff00000000, %rcx
-        sbbq    40(%rsi), %rcx
-        movq    $0xffffffffffffffff, %rdx
-        sbbq    48(%rsi), %rdx
-        movq    $0xfffffffeffffffff, %r8
-        sbbq    56(%rsi), %r8
-        testq   %r11, %r11
-        cmovzq  32(%rsi), %rax
-        cmovzq  40(%rsi), %rcx
-        cmovzq  48(%rsi), %rdx
-        cmovzq  56(%rsi), %r8
-        movq    %rax, 32(%rsi)
-        movq    %rcx, 40(%rsi)
-        movq    %rdx, 48(%rsi)
-        movq    %r8, 56(%rsi)
+        CFI_PUSH(%rbx)
+        CFI_PUSH(%rbp)
+        CFI_PUSH(%r12)
+        CFI_DEC_RSP(576)
+        movq    %rdi, %rbx
+        movq    %rsi, %rbp
+        movq    %rdx, %r12
+// eA = sub v1 v0
+        leaq    0(%rsp), %rdi
+        leaq    544(%rbp), %rsi
+        leaq    32(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// eB = sub v3 v2
+        leaq    32(%rsp), %rdi
+        leaq    1568(%rbp), %rsi
+        leaq    1056(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// sA0 = add v0 v1
+        leaq    64(%rsp), %rdi
+        leaq    32(%rbp), %rsi
+        leaq    544(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// sB0 = add v2 v3
+        leaq    96(%rsp), %rdi
+        leaq    1056(%rbp), %rsi
+        leaq    1568(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// d0 = sub x1 x0
+        leaq    128(%rsp), %rdi
+        leaq    512(%rbp), %rsi
+        leaq    0(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// d1 = sub x3 x2
+        leaq    160(%rsp), %rdi
+        leaq    1536(%rbp), %rsi
+        leaq    1024(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// d = sub xV xU
+        leaq    192(%rsp), %rdi
+        leaq    64(%rbx), %rsi
+        leaq    0(%rbx), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// ee = sub yV yU
+        leaq    224(%rsp), %rdi
+        leaq    96(%rbx), %rsi
+        leaq    32(%rbx), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// sU = add xU xV
+        leaq    256(%rsp), %rdi
+        leaq    0(%rbx), %rsi
+        leaq    64(%rbx), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// x01 = add x0 x1
+        leaq    288(%rsp), %rdi
+        leaq    0(%rbp), %rsi
+        leaq    512(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// x23 = add x2 x3
+        leaq    320(%rsp), %rdi
+        leaq    1024(%rbp), %rsi
+        leaq    1536(%rbp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// sY = add yU yV
+        leaq    352(%rsp), %rdi
+        leaq    32(%rbx), %rsi
+        leaq    96(%rbx), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// g = mul d0 d1
+        leaq    384(%rsp), %rdi
+        leaq    128(%rsp), %rsi
+        leaq    160(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// Z = mul W d
+        leaq    416(%rsp), %rdi
+        leaq    128(%rbx), %rsi
+        leaq    192(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// sA = sub sA0 h2
+        leaq    448(%rsp), %rdi
+        leaq    64(%rsp), %rsi
+        movq    %r12, %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// sB = sub sB0 h2
+        leaq    64(%rsp), %rdi
+        leaq    96(%rsp), %rsi
+        movq    %r12, %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// lA = mul d1 Z
+        leaq    96(%rsp), %rdi
+        leaq    160(%rsp), %rsi
+        leaq    416(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// lB = mul d0 Z
+        leaq    160(%rsp), %rdi
+        leaq    128(%rsp), %rsi
+        leaq    416(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// Q = mul d g
+        leaq    128(%rsp), %rdi
+        leaq    192(%rsp), %rsi
+        leaq    384(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// mR = mul ee g
+        leaq    192(%rsp), %rdi
+        leaq    224(%rsp), %rsi
+        leaq    384(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// mA = mul lA eA
+        leaq    224(%rsp), %rdi
+        leaq    96(%rsp), %rsi
+        leaq    0(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// mB = mul lB eB
+        leaq    0(%rsp), %rdi
+        leaq    160(%rsp), %rsi
+        leaq    32(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// W' = mul W Q
+        leaq    32(%rsp), %rdi
+        leaq    128(%rbx), %rsi
+        leaq    128(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// Q2_ = sqr Q
+        leaq    96(%rsp), %rdi
+        leaq    128(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_sqr)
+// f0 = half Q2_
+        leaq    160(%rsp), %rdi
+        leaq    96(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_half)
+// W2_ = sqr W'
+        leaq    96(%rsp), %rdi
+        leaq    32(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_sqr)
+// mA2 = sqr mA
+        leaq    384(%rsp), %rdi
+        leaq    224(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_sqr)
+// f1 = mul Q f0
+        leaq    416(%rsp), %rdi
+        leaq    128(%rsp), %rsi
+        leaq    160(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// tR1 = mul sU f0
+        leaq    128(%rsp), %rdi
+        leaq    256(%rsp), %rsi
+        leaq    160(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// W3_ = mul W' W2_
+        leaq    160(%rsp), %rdi
+        leaq    32(%rsp), %rsi
+        leaq    96(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// tA = mul x01 W2_
+        leaq    256(%rsp), %rdi
+        leaq    288(%rsp), %rsi
+        leaq    96(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// tB = mul x23 W2_
+        leaq    288(%rsp), %rdi
+        leaq    320(%rsp), %rsi
+        leaq    96(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// xA0 = sub mA2 tA
+        leaq    96(%rsp), %rdi
+        leaq    384(%rsp), %rsi
+        leaq    256(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// xA = sub xA0 tA
+        leaq    320(%rsp), %rdi
+        leaq    96(%rsp), %rsi
+        leaq    256(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// xAt = sub xA tA
+        leaq    96(%rsp), %rdi
+        leaq    320(%rsp), %rsi
+        leaq    256(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// mB2 = sqr mB
+        leaq    256(%rsp), %rdi
+        leaq    0(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_sqr)
+// yA = dot sA W3_ mA xAt
+        leaq    512(%rsp), %rdi
+        leaq    448(%rsp), %rsi
+        leaq    160(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    544(%rsp), %rdi
+        leaq    224(%rsp), %rsi
+        leaq    96(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    384(%rsp), %rdi
+        leaq    512(%rsp), %rsi
+        leaq    544(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// mR2 = sqr mR
+        leaq    96(%rsp), %rdi
+        leaq    192(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_sqr)
+// xB0 = sub mB2 tB
+        leaq    224(%rsp), %rdi
+        leaq    256(%rsp), %rsi
+        leaq    288(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// xR0 = sub mR2 tR1
+        leaq    256(%rsp), %rdi
+        leaq    96(%rsp), %rsi
+        leaq    128(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// xB = sub xB0 tB
+        leaq    96(%rsp), %rdi
+        leaq    224(%rsp), %rsi
+        leaq    288(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// xR = sub xR0 tR1
+        leaq    224(%rsp), %rdi
+        leaq    256(%rsp), %rsi
+        leaq    128(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// xBt = sub xB tB
+        leaq    256(%rsp), %rdi
+        leaq    96(%rsp), %rsi
+        leaq    288(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// xRt = sub xR tR1
+        leaq    288(%rsp), %rdi
+        leaq    224(%rsp), %rsi
+        leaq    128(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// a = sub xA xR
+        leaq    128(%rsp), %rdi
+        leaq    320(%rsp), %rsi
+        leaq    224(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// b = sub xB xR
+        leaq    448(%rsp), %rdi
+        leaq    96(%rsp), %rsi
+        leaq    224(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// nAR = nadd xA xR
+        leaq    480(%rsp), %rdi
+        leaq    320(%rsp), %rsi
+        leaq    224(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_nadd)
+// nBR = nadd xB xR
+        leaq    320(%rsp), %rdi
+        leaq    96(%rsp), %rsi
+        leaq    224(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_nadd)
+// yB = dot sB W3_ mB xBt
+        leaq    512(%rsp), %rdi
+        leaq    64(%rsp), %rsi
+        leaq    160(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    544(%rsp), %rdi
+        leaq    0(%rsp), %rsi
+        leaq    256(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    96(%rsp), %rdi
+        leaq    512(%rsp), %rsi
+        leaq    544(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// yR = dot mR xRt f1 sY
+        leaq    512(%rsp), %rdi
+        leaq    192(%rsp), %rsi
+        leaq    288(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    544(%rsp), %rdi
+        leaq    416(%rsp), %rsi
+        leaq    352(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    0(%rsp), %rdi
+        leaq    512(%rsp), %rsi
+        leaq    544(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// PP = mul a b
+        leaq    64(%rsp), %rdi
+        leaq    128(%rsp), %rsi
+        leaq    448(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// f1n = sqr PP
+        leaq    160(%rsp), %rdi
+        leaq    64(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_sqr)
+// W' = mul W PP
+        leaq    128(%rbx), %rdi
+        leaq    32(%rsp), %rsi
+        leaq    64(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// dA = sub yR yA
+        leaq    32(%rsp), %rdi
+        leaq    0(%rsp), %rsi
+        leaq    384(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// dB = sub yR yB
+        leaq    192(%rsp), %rdi
+        leaq    0(%rsp), %rsi
+        leaq    96(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// mU = mul dA b
+        leaq    96(%rsp), %rdi
+        leaq    32(%rsp), %rsi
+        leaq    448(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// mV = mul dB a
+        leaq    32(%rsp), %rdi
+        leaq    192(%rsp), %rsi
+        leaq    128(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// n1 = mul xR f1n
+        leaq    128(%rsp), %rdi
+        leaq    224(%rsp), %rsi
+        leaq    160(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// P3 = mul PP f1n
+        leaq    192(%rsp), %rdi
+        leaq    64(%rsp), %rsi
+        leaq    160(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// xU = dot nAR f1n mU mU
+        leaq    512(%rsp), %rdi
+        leaq    480(%rsp), %rsi
+        leaq    160(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    544(%rsp), %rdi
+        leaq    96(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_sqr)
+        leaq    0(%rbx), %rdi
+        leaq    512(%rsp), %rsi
+        leaq    544(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// xV = dot nBR f1n mV mV
+        leaq    512(%rsp), %rdi
+        leaq    320(%rsp), %rsi
+        leaq    160(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    544(%rsp), %rdi
+        leaq    32(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_sqr)
+        leaq    64(%rbx), %rdi
+        leaq    512(%rsp), %rsi
+        leaq    544(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// nUn = sub n1 xU
+        leaq    64(%rsp), %rdi
+        leaq    128(%rsp), %rsi
+        leaq    0(%rbx), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// nVn = sub n1 xV
+        leaq    160(%rsp), %rdi
+        leaq    128(%rsp), %rsi
+        leaq    64(%rbx), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// yU = dot yR P3 mU nUn
+        leaq    512(%rsp), %rdi
+        leaq    0(%rsp), %rsi
+        leaq    192(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    544(%rsp), %rdi
+        leaq    96(%rsp), %rsi
+        leaq    64(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    32(%rbx), %rdi
+        leaq    512(%rsp), %rsi
+        leaq    544(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// yV = dot yR P3 mV nVn
+        leaq    512(%rsp), %rdi
+        leaq    0(%rsp), %rsi
+        leaq    192(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    544(%rsp), %rdi
+        leaq    32(%rsp), %rsi
+        leaq    160(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+        leaq    96(%rbx), %rdi
+        leaq    512(%rsp), %rsi
+        leaq    544(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+        CFI_INC_RSP(576)
+        CFI_POP(%r12)
+        CFI_POP(%rbp)
+        CFI_POP(%rbx)
         CFI_RET
 
-S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_select)
+S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_column)
 
 // ****************************************************************************
-// Local copies of bignum_montmul_sm2 and bignum_montsqr_sm2
+// Local routine: the final addition (ARM's p384_comb_last) of the two
+// points of the state. Arguments: %rdi = the output (X, Y, Z), %rsi = the
+// state.
 // ****************************************************************************
 
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
+        .balign 64
 
-Lsm2_montjscalarmulbase_bignum_montmul_sm2:
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_last)
+
+Lsm2_montjscalarmulbase_last:
+        CFI_START
+        CFI_PUSH(%rbx)
+        CFI_PUSH(%rbp)
+        CFI_DEC_RSP(296)
+        movq    %rdi, %rbp
+        movq    %rsi, %rbx
+// d = sub xV xU
+        leaq    0(%rsp), %rdi
+        leaq    64(%rbx), %rsi
+        leaq    0(%rbx), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// e = sub yV yU
+        leaq    32(%rsp), %rdi
+        leaq    96(%rbx), %rsi
+        leaq    32(%rbx), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// sU = add xU xV
+        leaq    64(%rsp), %rdi
+        leaq    0(%rbx), %rsi
+        leaq    64(%rbx), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// sY = add yU yV
+        leaq    96(%rsp), %rdi
+        leaq    32(%rbx), %rsi
+        leaq    96(%rbx), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+// q = sqr d
+        leaq    128(%rsp), %rdi
+        leaq    0(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_sqr)
+// ZZ = mul W d
+        leaq    64(%rbp), %rdi
+        leaq    128(%rbx), %rsi
+        leaq    0(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// e2 = sqr e
+        leaq    160(%rsp), %rdi
+        leaq    32(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_sqr)
+// u = mul d sY
+        leaq    192(%rsp), %rdi
+        leaq    0(%rsp), %rsi
+        leaq    96(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// c = half q
+        leaq    0(%rsp), %rdi
+        leaq    128(%rsp), %rsi
+        CFI_CALL(Lsm2_montjscalarmulbase_half)
+// t1 = mul c sU
+        leaq    96(%rsp), %rdi
+        leaq    0(%rsp), %rsi
+        leaq    64(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// oo = mul u c
+        leaq    64(%rsp), %rdi
+        leaq    192(%rsp), %rsi
+        leaq    0(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// X0_ = sub e2 t1
+        leaq    0(%rsp), %rdi
+        leaq    160(%rsp), %rsi
+        leaq    96(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// XX = sub X0_ t1
+        leaq    0(%rbp), %rdi
+        leaq    0(%rsp), %rsi
+        leaq    96(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// Xt = sub XX t1
+        leaq    0(%rsp), %rdi
+        leaq    0(%rbp), %rsi
+        leaq    96(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_sub)
+// Y0 = mul e Xt
+        leaq    96(%rsp), %rdi
+        leaq    32(%rsp), %rsi
+        leaq    0(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_mul)
+// YY = add Y0 oo
+        leaq    32(%rbp), %rdi
+        leaq    96(%rsp), %rsi
+        leaq    64(%rsp), %rdx
+        CFI_CALL(Lsm2_montjscalarmulbase_add)
+        CFI_INC_RSP(296)
+        CFI_POP(%rbp)
+        CFI_POP(%rbx)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_last)
+
+// ****************************************************************************
+// Local routine: z = p - (x + y) if x + y <= p, else 2 * p - (x + y),
+// for x, y < p (so 0 <= z <= p). Arguments: %rdi = z, %rsi = x, %rdx = y.
+// ****************************************************************************
+
+        .balign 64
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_nadd)
+
+Lsm2_montjscalarmulbase_nadd:
+        CFI_START
+        movq    0(%rsi), %rax
+        addq    0(%rdx), %rax
+        movq    8(%rsi), %rcx
+        adcq    8(%rdx), %rcx
+        movq    16(%rsi), %r8
+        adcq    16(%rdx), %r8
+        movq    24(%rsi), %r9
+        adcq    24(%rdx), %r9
+        sbbq    %r11, %r11
+        movq    $-1, %r10
+        subq    %rax, %r10
+        movq    $0xffffffff00000000, %rax
+        sbbq    %rcx, %rax
+        movq    $-1, %rcx
+        sbbq    %r8, %rcx
+        movq    $0xfffffffeffffffff, %r8
+        sbbq    %r9, %r8
+        sbbq    $0, %r11
+        movq    $0xffffffff00000000, %r9
+        andq    %r11, %r9
+        movq    $0xfffffffeffffffff, %rdx
+        andq    %r11, %rdx
+        addq    %r11, %r10
+        adcq    %r9, %rax
+        adcq    %r11, %rcx
+        adcq    %rdx, %r8
+        movq    %r10, 0(%rdi)
+        movq    %rax, 8(%rdi)
+        movq    %rcx, 16(%rdi)
+        movq    %r8, 24(%rdi)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_nadd)
+
+// ****************************************************************************
+// Local copy of bignum_montmul_sm2
+// ****************************************************************************
+
+        .balign 64
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_mul)
+
+Lsm2_montjscalarmulbase_mul:
         CFI_START
         CFI_PUSH(%rbx)
         CFI_PUSH(%rbp)
@@ -3511,55 +1549,55 @@ Lsm2_montjscalarmulbase_bignum_montmul_sm2:
         xorl    %ebp, %ebp
         movq    (%rcx), %rdx
         mulxq   (%rsi), %r8, %r9
-        mulxq   0x8(%rsi), %rax, %r10
+        mulxq   8(%rsi), %rax, %r10
         addq    %rax, %r9
-        mulxq   0x10(%rsi), %rax, %r11
+        mulxq   16(%rsi), %rax, %r11
         adcq    %rax, %r10
-        mulxq   0x18(%rsi), %rax, %r12
+        mulxq   24(%rsi), %rax, %r12
         adcq    %rax, %r11
         adcq    %rbp, %r12
         xorl    %ebp, %ebp
-        movq    0x8(%rcx), %rdx
+        movq    8(%rcx), %rdx
         mulxq   (%rsi), %rax, %rbx
         adcxq   %rax, %r9
         adoxq   %rbx, %r10
-        mulxq   0x8(%rsi), %rax, %rbx
+        mulxq   8(%rsi), %rax, %rbx
         adcxq   %rax, %r10
         adoxq   %rbx, %r11
-        mulxq   0x10(%rsi), %rax, %rbx
+        mulxq   16(%rsi), %rax, %rbx
         adcxq   %rax, %r11
         adoxq   %rbx, %r12
-        mulxq   0x18(%rsi), %rax, %r13
+        mulxq   24(%rsi), %rax, %r13
         adcxq   %rax, %r12
         adoxq   %rbp, %r13
         adcxq   %rbp, %r13
         xorl    %ebp, %ebp
-        movq    0x10(%rcx), %rdx
+        movq    16(%rcx), %rdx
         mulxq   (%rsi), %rax, %rbx
         adcxq   %rax, %r10
         adoxq   %rbx, %r11
-        mulxq   0x8(%rsi), %rax, %rbx
+        mulxq   8(%rsi), %rax, %rbx
         adcxq   %rax, %r11
         adoxq   %rbx, %r12
-        mulxq   0x10(%rsi), %rax, %rbx
+        mulxq   16(%rsi), %rax, %rbx
         adcxq   %rax, %r12
         adoxq   %rbx, %r13
-        mulxq   0x18(%rsi), %rax, %r14
+        mulxq   24(%rsi), %rax, %r14
         adcxq   %rax, %r13
         adoxq   %rbp, %r14
         adcxq   %rbp, %r14
         xorl    %ebp, %ebp
-        movq    0x18(%rcx), %rdx
+        movq    24(%rcx), %rdx
         mulxq   (%rsi), %rax, %rbx
         adcxq   %rax, %r11
         adoxq   %rbx, %r12
-        mulxq   0x8(%rsi), %rax, %rbx
+        mulxq   8(%rsi), %rax, %rbx
         adcxq   %rax, %r12
         adoxq   %rbx, %r13
-        mulxq   0x10(%rsi), %rax, %rbx
+        mulxq   16(%rsi), %rax, %rbx
         adcxq   %rax, %r13
         adoxq   %rbx, %r14
-        mulxq   0x18(%rsi), %rax, %r15
+        mulxq   24(%rsi), %rax, %r15
         adcxq   %rax, %r14
         adoxq   %rbp, %r15
         adcxq   %rbp, %r15
@@ -3621,7 +1659,7 @@ Lsm2_montjscalarmulbase_bignum_montmul_sm2:
         movl    $0x00000000FFFFFFFF, %edx
         xorl    %ebp, %ebp
         addq    %r12, %rcx
-        leaq    0x1(%rdx), %r11
+        leaq    1(%rdx), %r11
         adcq    %r13, %rdx
         leaq    -1(%rbp), %r8
         adcq    %r14, %rbp
@@ -3632,9 +1670,9 @@ Lsm2_montjscalarmulbase_bignum_montmul_sm2:
         cmovcq  %rbp, %r14
         cmovcq  %r11, %r15
         movq    %r12, (%rdi)
-        movq    %r13, 0x8(%rdi)
-        movq    %r14, 0x10(%rdi)
-        movq    %r15, 0x18(%rdi)
+        movq    %r13, 8(%rdi)
+        movq    %r14, 16(%rdi)
+        movq    %r15, 24(%rdi)
         CFI_POP(%r15)
         CFI_POP(%r14)
         CFI_POP(%r13)
@@ -3643,11 +1681,17 @@ Lsm2_montjscalarmulbase_bignum_montmul_sm2:
         CFI_POP(%rbx)
         CFI_RET
 
-S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_bignum_montmul_sm2)
+S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_mul)
 
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_bignum_montsqr_sm2)
+// ****************************************************************************
+// Local copy of bignum_montsqr_sm2
+// ****************************************************************************
 
-Lsm2_montjscalarmulbase_bignum_montsqr_sm2:
+        .balign 64
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_sqr)
+
+Lsm2_montjscalarmulbase_sqr:
         CFI_START
         CFI_PUSH(%rbx)
         CFI_PUSH(%rbp)
@@ -3657,19 +1701,19 @@ Lsm2_montjscalarmulbase_bignum_montsqr_sm2:
         CFI_PUSH(%r15)
         movq    (%rsi), %rdx
         mulxq   %rdx, %r8, %r15
-        mulxq   0x8(%rsi), %r9, %r10
-        mulxq   0x18(%rsi), %r11, %r12
-        movq    0x10(%rsi), %rdx
-        mulxq   0x18(%rsi), %r13, %r14
+        mulxq   8(%rsi), %r9, %r10
+        mulxq   24(%rsi), %r11, %r12
+        movq    16(%rsi), %rdx
+        mulxq   24(%rsi), %r13, %r14
         xorl    %ebp, %ebp
         mulxq   (%rsi), %rax, %rbx
         adcxq   %rax, %r10
         adoxq   %rbx, %r11
-        mulxq   0x8(%rsi), %rax, %rbx
+        mulxq   8(%rsi), %rax, %rbx
         adcxq   %rax, %r11
         adoxq   %rbx, %r12
-        movq    0x18(%rsi), %rdx
-        mulxq   0x8(%rsi), %rax, %rbx
+        movq    24(%rsi), %rdx
+        mulxq   8(%rsi), %rax, %rbx
         adcxq   %rax, %r12
         adoxq   %rbx, %r13
         adcxq   %rbp, %r13
@@ -3678,19 +1722,19 @@ Lsm2_montjscalarmulbase_bignum_montsqr_sm2:
         xorl    %ebp, %ebp
         adcxq   %r9, %r9
         adoxq   %r15, %r9
-        movq    0x8(%rsi), %rdx
+        movq    8(%rsi), %rdx
         mulxq   %rdx, %rax, %rdx
         adcxq   %r10, %r10
         adoxq   %rax, %r10
         adcxq   %r11, %r11
         adoxq   %rdx, %r11
-        movq    0x10(%rsi), %rdx
+        movq    16(%rsi), %rdx
         mulxq   %rdx, %rax, %rdx
         adcxq   %r12, %r12
         adoxq   %rax, %r12
         adcxq   %r13, %r13
         adoxq   %rdx, %r13
-        movq    0x18(%rsi), %rdx
+        movq    24(%rsi), %rdx
         mulxq   %rdx, %rax, %r15
         adcxq   %r14, %r14
         adoxq   %rax, %r14
@@ -3754,7 +1798,7 @@ Lsm2_montjscalarmulbase_bignum_montsqr_sm2:
         movl    $0x00000000FFFFFFFF, %edx
         xorl    %ebp, %ebp
         addq    %r12, %rcx
-        leaq    0x1(%rdx), %r11
+        leaq    1(%rdx), %r11
         adcq    %r13, %rdx
         leaq    -1(%rbp), %r8
         adcq    %r14, %rbp
@@ -3765,9 +1809,9 @@ Lsm2_montjscalarmulbase_bignum_montsqr_sm2:
         cmovcq  %rbp, %r14
         cmovcq  %r11, %r15
         movq    %r12, (%rdi)
-        movq    %r13, 0x8(%rdi)
-        movq    %r14, 0x10(%rdi)
-        movq    %r15, 0x18(%rdi)
+        movq    %r13, 8(%rdi)
+        movq    %r14, 16(%rdi)
+        movq    %r15, 24(%rdi)
         CFI_POP(%r15)
         CFI_POP(%r14)
         CFI_POP(%r13)
@@ -3776,26 +1820,140 @@ Lsm2_montjscalarmulbase_bignum_montsqr_sm2:
         CFI_POP(%rbx)
         CFI_RET
 
-S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_bignum_montsqr_sm2)
+S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_sqr)
+
+// ****************************************************************************
+// Local copy of bignum_add_sm2
+// ****************************************************************************
+
+        .balign 64
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_add)
+
+Lsm2_montjscalarmulbase_add:
+        CFI_START
+        xorq    %r11, %r11
+        movq    (%rsi), %rax
+        addq    (%rdx), %rax
+        movq    8(%rsi), %rcx
+        adcq    8(%rdx), %rcx
+        movq    16(%rsi), %r8
+        adcq    16(%rdx), %r8
+        movq    24(%rsi), %r9
+        adcq    24(%rdx), %r9
+        adcq    %r11, %r11
+        subq    $-1, %rax
+        movq    $0xffffffff00000000, %r10
+        sbbq    %r10, %rcx
+        sbbq    $-1, %r8
+        movq    $0xfffffffeffffffff, %rdx
+        sbbq    %rdx, %r9
+        sbbq    $0, %r11
+        andq    %r11, %r10
+        andq    %r11, %rdx
+        addq    %r11, %rax
+        movq    %rax, (%rdi)
+        adcq    %r10, %rcx
+        movq    %rcx, 8(%rdi)
+        adcq    %r11, %r8
+        movq    %r8, 16(%rdi)
+        adcq    %rdx, %r9
+        movq    %r9, 24(%rdi)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_add)
+
+// ****************************************************************************
+// Local copy of bignum_sub_sm2
+// ****************************************************************************
+
+        .balign 64
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_sub)
+
+Lsm2_montjscalarmulbase_sub:
+        CFI_START
+        movq    (%rsi), %rax
+        subq    (%rdx), %rax
+        movq    8(%rsi), %rcx
+        sbbq    8(%rdx), %rcx
+        movq    16(%rsi), %r8
+        sbbq    16(%rdx), %r8
+        movq    24(%rsi), %r9
+        sbbq    24(%rdx), %r9
+        movq    $0xffffffff00000000, %r10
+        sbbq    %r11, %r11
+        andq    %r11, %r10
+        movq    %r11, %rdx
+        btr     $32, %rdx
+        addq    %r11, %rax
+        movq    %rax, (%rdi)
+        adcq    %r10, %rcx
+        movq    %rcx, 8(%rdi)
+        adcq    %r11, %r8
+        movq    %r8, 16(%rdi)
+        adcq    %rdx, %r9
+        movq    %r9, 24(%rdi)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_sub)
+
+// ****************************************************************************
+// Local copy of bignum_half_sm2
+// ****************************************************************************
+
+        .balign 64
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lsm2_montjscalarmulbase_half)
+
+Lsm2_montjscalarmulbase_half:
+        CFI_START
+        movq    (%rsi), %rax
+        movl    $1, %ecx
+        andq    %rax, %rcx
+        negq    %rcx
+        movq    $0xffffffff00000000, %rdx
+        andq    %rcx, %rdx
+        movq    %rcx, %r8
+        movq    $0xfffffffeffffffff, %r9
+        andq    %rcx, %r9
+        addq    %rax, %rcx
+        adcq    8(%rsi), %rdx
+        adcq    16(%rsi), %r8
+        adcq    24(%rsi), %r9
+        sbbq    %rax, %rax
+        shrdq   $1, %rdx, %rcx
+        movq    %rcx, (%rdi)
+        shrdq   $1, %r8, %rdx
+        movq    %rdx, 8(%rdi)
+        shrdq   $1, %r9, %r8
+        movq    %r8, 16(%rdi)
+        shrdq   $1, %rax, %r9
+        movq    %r9, 24(%rdi)
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_half)
 
 #if defined(__linux__) && defined(__ELF__)
 .section .note.GNU-stack, "", %progbits
 #endif
 
 // ****************************************************************************
-// The precomputed table (read-only): 640 affine points 2^(28 * m) * c * G
-// in Montgomery form (x * 2^256 mod p_sm2, then y likewise, 4 little-endian
-// words each), in the order of use: the 128 entries of the top block m = 8,
-// then the 64 entries of each block m = 7, 6, ..., 0, followed by -G (for
-// the final correction), 41024 bytes in all. Entry idx of block m has
-// c = 2^(4 * (T - 1)) + sum_{t < T - 1} (2 * bit t of idx - 1) * 2^(4 * t),
-// T = 8 teeth for the top block and 7 for the others.
+// The read-only object sm2_montjscalarmulbase_table (32992 bytes): the four
+// tables, then the constants of the lookups and h2. Table s (s = 0..3)
+// holds the 128 entries (x/2, y/2 + H) described above, in Montgomery
+// form, as byte planes: byte b (b = 0..31) of the x part of entry e at
+// 4096 * s + 128 * b + e, and of the y part at 16384 + 4096 * s +
+// 128 * b + e. The constants: at KOFF the four 32-byte vectors [16 * 2g in
+// all bytes | 16 * (2g + 1) in all bytes] (g = 0..3), at C70OFF 32 bytes
+// 0x70, at SHUFOFF the byte shuffle of the transposition, at H2OFF
+// h2 = (2^256 - 1) MOD p_sm2.
 // ****************************************************************************
 
 #if defined(__ELF__)
 .section .rodata
 .type S2N_BN_SYMBOL(sm2_montjscalarmulbase_table), %object
-.size S2N_BN_SYMBOL(sm2_montjscalarmulbase_table), 41024
+.size S2N_BN_SYMBOL(sm2_montjscalarmulbase_table), 32992
 #elif defined(__APPLE__)
 .const_data
 #endif
@@ -3803,1304 +1961,2074 @@ S2N_BN_SIZE_DIRECTIVE(Lsm2_montjscalarmulbase_bignum_montsqr_sm2)
         .balign 64
 S2N_BN_SYMBOL(sm2_montjscalarmulbase_table):
 
-// Block 8: 128 entries
-        .quad   0xf9ffeccf89e26d5a, 0x4917d00fef760b67, 0xe96c0a941e5e6ca6, 0xfb07b369877341e9
-        .quad   0x851d5b9c774d7e9e, 0x685bf18bbb8001bf, 0x2ec7d4da2c66c1c0, 0x01816b348b37e0a9
-        .quad   0x5f60a5ca363975f9, 0x553da64e6a3d5f20, 0x611380441ec25e1c, 0x954b8a414ea451e4
-        .quad   0xcb509b35ab82487c, 0x1d4ab296d75fe812, 0xe8f7b1cae28a49b1, 0x114425919973cd54
-        .quad   0x33e88a0c68cfcc82, 0x66e723d2c7e366d1, 0x69c00d8ca1c495f9, 0x869631cdbf6b27fa
-        .quad   0xb8ef3b0c7d247f14, 0x03482e29cacd7b5d, 0x62fd292ffc112df4, 0x6e026cf60360f550
-        .quad   0x563fafcb74354873, 0x571a85ada814996f, 0x545b56998c53336e, 0xaa16d0241eaf3974
-        .quad   0x724d70ba6dcb44fc, 0x08543dfff4e5d34b, 0x926bd5a788606522, 0xd82adeb3725d1439
-        .quad   0xef0758e211bf4b80, 0x6c3383167d5fa14e, 0x86a6b60c207ef6dc, 0x044716a7247b7811
-        .quad   0xefa5fe723ed63a20, 0x168ce76f812a208d, 0xb5ee4c7b1f9e8298, 0xc36216eff36933c4
-        .quad   0x13a386df2c7b7629, 0x0dd80cb99fffd9ad, 0x37b7c5dcda8b7f97, 0xe6fd8204546871b9
-        .quad   0xddc404516181923d, 0xc262c068d5abc4de, 0xf322a74c7cd930cc, 0xf3c0294f2eb88d46
-        .quad   0x0e6de8bbe1928105, 0xe80f8ca5483969a9, 0xc6df262b191ae16e, 0x336b284c42281c4a
-        .quad   0x780003d76b4215a4, 0xbfdbf5dbd28f5f25, 0xf2456d72190660b3, 0x705bfb1f80de1d1e
-        .quad   0x51cd4dd3e48ce939, 0xc75fd0bd94cfa85b, 0xe68b81ac8f6c7865, 0x523719d717d8e0c4
-        .quad   0x472a90a5487c4bc0, 0xc42ac8753fdef4e1, 0x5a8d3f4782ef1bdf, 0x33179378ca64357c
-        .quad   0xa12abc71959a3c2c, 0x8f5bc247f254dc22, 0x6fc801f5cd3ca447, 0x4bfef6aaf1e3bd2a
-        .quad   0x63792f92e7effde0, 0x3f6c168173bdf5f7, 0xa5f56a9a39c70ca1, 0xae6c15cd0d847f78
-        .quad   0x92790faa6f246740, 0x8fb1f3182a0e7027, 0x65008c31ef608e23, 0x3e4d96e0a21bb9c2
-        .quad   0x0b6b3d6b781f5c72, 0xdd7fa0d968fbae6c, 0x411aa9cc998393f1, 0xceab3940d7e9c335
-        .quad   0x1b7276e674100005, 0xe79ec8c2882d69ed, 0xfd9ceafe90552f35, 0x5445616049a76a16
-        .quad   0xe1d9991abbf176b5, 0x09c55d5c915f35f0, 0xf548d2e3ead5a475, 0x536a6d9aee5cb08f
-        .quad   0x73da3cde680cad36, 0x28d27dd41e1b59cd, 0x58160b91b2e5ceab, 0x838fbe49e3ef2559
-        .quad   0x3aa70741754ed442, 0x8bb9be7efcb67135, 0x28a009da319cf934, 0x165e91aa720473f9
-        .quad   0x8dd1959fd0164292, 0x1c6aa6c4dbed3439, 0xd1dad90820370ac5, 0x09927016005f3326
-        .quad   0xca8bafc78917c646, 0x926e74ae5ebc012d, 0x644a79a821befd33, 0x198837b5eebae037
-        .quad   0x7e613c3c4421fb43, 0x133db16590b0948e, 0xd849a08f448ae469, 0x1cbc8a180a1196fd
-        .quad   0xfc0fc3ac8bd1f7b1, 0xb0f47265e3ee318e, 0x205b040082c36c80, 0x69929ac3c19e7ca2
-        .quad   0xbd7f39edaba8bdf9, 0xd4bb6ad0faf478c1, 0x2cdbf8b2de7a9205, 0x0c2b33c3aeddd0f9
-        .quad   0x4798e75469ee6b83, 0x5caf261ca4a5addd, 0x2b792a196f76c07a, 0x20f9cddbee3642f1
-        .quad   0x5768f4e11368a4f7, 0x5468dbd13f967f9a, 0x40a08c5daab90566, 0x9820b63ab0a982a9
-        .quad   0x0655818e74ca83f3, 0xe5b4dedfb2e118dd, 0x1be81fdedbad335d, 0xb75262e45ab861b3
-        .quad   0xeb0e2b1e18df9b83, 0x626d4da606b9332c, 0x8d82cc9da71734e4, 0x41a508ddc745754f
-        .quad   0x99d93b6071c74923, 0x04bf22cb157b3224, 0x4297f1ce71781976, 0x6493692b5b6b252c
-        .quad   0x91f96324176e4c6b, 0x29c904010ef5b6f8, 0x3f2a4ab79251293e, 0x293b8a1d70e3a252
-        .quad   0xee1b2dee4d8daff7, 0x8f0115099fe731da, 0x1799a5a1b62ba6c0, 0x5b6e1631be9c15bf
-        .quad   0x839ac23f80b7dbce, 0xbfd29839cb8a1bf7, 0xa0b537357cfb0c21, 0x935be3ffdfa6128e
-        .quad   0x1307a767d8dde197, 0xd40ebaf06a9f5583, 0x719985266a78522e, 0xed6799828e274dfc
-        .quad   0x0d7eb49c27ef0771, 0x3e63f27f8d3fdb08, 0x6b66fe15ba976a15, 0x33db160e7fdb3eb3
-        .quad   0x222d0fc515cb57e8, 0x23cd75127c81ee44, 0x73411893f6896a4b, 0xc526ecd9c2ecfe14
-        .quad   0xb0dddd714731698a, 0x7ead50bc56c6441b, 0xdd18505535257605, 0x2bee05e8db706862
-        .quad   0x506616ab0532435f, 0xc46cb16da8e1a84b, 0xcaba1c43ee5d19be, 0xb284621ea40dd7fe
-        .quad   0xaf0aea0553739ee6, 0x76bf51972be4e7eb, 0xb22699abec867149, 0x052be22606664bec
-        .quad   0x4a51b945f37c0193, 0x09419857f995ab5d, 0x649f163ae28856e2, 0x0cb9045f5b3e6bc0
-        .quad   0x2237329b592c5a9e, 0xfb73ac0250857ead, 0x01b98ecc937edb25, 0x84e7975258b09ced
-        .quad   0x137fecc4fe04855f, 0x1a4170d6c93ce43e, 0x5a27e28727409cf6, 0x2cd52e6a3266a9e1
-        .quad   0x4680a23bedc0b8a1, 0xb89d0c1d4f48d2fc, 0x05bacb466816ad80, 0x4873a3905e5e0fc8
-        .quad   0xcf6ab797441fb346, 0x5d58da50d2089e75, 0x6a4d0534bd73fe4a, 0x9467d31e13e46993
-        .quad   0x5cdada73058d374a, 0x04d4704e37c3f3c8, 0x3e242628893f93ad, 0x5099651bec92fe1f
-        .quad   0xba3a66195d75ad8c, 0x7ccdd01fe1d158b0, 0x65dd7b78ae0070f1, 0x697f817adb0d2155
-        .quad   0x8d9f604d9ad9472d, 0xc2784c3746081970, 0x7dc848181a2d6bad, 0xecbdb61e03e3cc90
-        .quad   0x974c2dd823f77270, 0x4b310924983efab3, 0xa411bd0620746922, 0xff477b8d9f51e0d7
-        .quad   0x3f7554f89bda742c, 0xa104ba47b6775dbf, 0xac2c9afb3679eb7a, 0xbad1a0066be9e09b
-        .quad   0xe57de4ee7e7042cc, 0x80c1ccde215dff07, 0xab0f956ffb4152f5, 0x81d9c5438345170f
-        .quad   0x02216d34fa6a2cfb, 0x57d9847786d4010d, 0xfbfd8bc5e16e9c36, 0x6b2804e09c8f1396
-        .quad   0x606644123c310e56, 0xa840182bd8dc1892, 0xf70e63ea1f0d803a, 0xd0e2a404912a1b0e
-        .quad   0xa118864c8663d056, 0x02ef7030c08feda2, 0xe376bdc7e3a49cd7, 0x39bc7fc2ec210a33
-        .quad   0x6cd142750e10705b, 0x77ebf2b04654e983, 0x9ab3c0bfb25b37f9, 0xd7f89c6acb1c95aa
-        .quad   0xaeb764bff4db796b, 0x9004b8b423336e6f, 0xfe46df19bbe8ae2f, 0x6e64e017e408e0b6
-        .quad   0x3c87bd5d094c2399, 0x4f02c4588ba68164, 0x59740f237ab7d4c5, 0x518517a959b6dc63
-        .quad   0x6168912cb27503b2, 0xe8e7b3947ce88c1b, 0x029b88bee8f6ce73, 0x388dc3a4ae591de3
-        .quad   0x4918284090df4bc0, 0x78e0fbf86ca9d47d, 0xccc428853a0fc482, 0x472e359e8f8aed72
-        .quad   0xe6eb53c80162d31b, 0xbecb97386c23655c, 0x5a321d3ff04f5e6f, 0xb909337b8ec097ec
-        .quad   0x3603fed336fde6dc, 0x7d11c64d13dc04bd, 0x922eb2dc21d9c691, 0x8a6c3c9f0bd087a4
-        .quad   0x17b749edfd69ea38, 0xebd38c1a24bde92f, 0x2af34ab7ce45bb99, 0x1eda317f3e26e4f0
-        .quad   0x231ac92c3ba5bb28, 0x8c571cbaf997cfb7, 0x1e86a8f7c65ed332, 0x8efa6e8f70afb956
-        .quad   0xf450db39431151fd, 0x303078243a641e68, 0xdde582e665cf499e, 0xff876f80fc2ff6da
-        .quad   0x2b30abdd5362f8e0, 0xa50d7386d25056c0, 0xa91a158bb1d36c18, 0x093e03edd46163ff
-        .quad   0x253413c8abc99e90, 0x363ad359c4b74dde, 0xa83b77b0cff39251, 0x41b344f9b1ab5236
-        .quad   0x6d78f01346b3ceef, 0x4f1bb2b62381001d, 0xf2a31ed2dce7060d, 0x3f361416ab89feca
-        .quad   0x36276be4fb1cafb5, 0xb2c127dc9dcbda2a, 0x2f7e3793b19b4875, 0x9429d23fb4615226
-        .quad   0xeaa5618e7b08443e, 0x5cc9e7fdd7d76620, 0xe6a2dd35833422a2, 0xf0f5f3e3f8f67e52
-        .quad   0x8b45b7a08446861d, 0xa06b042ba4deae13, 0x4f22eed5381537f0, 0x24450b3b1ab40505
-        .quad   0x3e36b89002dd7617, 0xcea1cd4ca0d6ff9b, 0x6fd1acbf35b3e0c5, 0x8facac080637231c
-        .quad   0xf1e98e17bd024ae0, 0xe48a4d8d7bb77427, 0x397be3aff0db5886, 0x3282eebd20cb144d
-        .quad   0x8da64ed766d33eec, 0x782f33f75764278e, 0xc6dc294a165226c7, 0x07a54b22b8847895
-        .quad   0x12a8c713bde7d53a, 0x50f33f0cecb65d27, 0x93beab037c195582, 0x2202384f80621100
-        .quad   0xcd7c1d1cc38e0238, 0xea89c0928f9a404d, 0x19004a8f0e680167, 0x749d799be312c161
-        .quad   0x4a54b4bbc91022e0, 0x7eb0b1281422988d, 0xa0026bc38621a54d, 0x7a5e244a89290eba
-        .quad   0x97ee9cc33d88b5a8, 0xbef3dcbaaaf70319, 0xb4fc2eb750c29ef9, 0x53f5fb8a9556b083
-        .quad   0x25c38e0d7a6176ce, 0x1d43e359047d5b29, 0xb6f9fa280aa0d709, 0xdd324b4e163b0afe
-        .quad   0x6f40e3883f452662, 0xc35e1da2a9ec0111, 0x071b00c1a7be76d1, 0xebe6499a64dc0acf
-        .quad   0x13ebe130b5418a66, 0x66fb1f5fa9804601, 0xc4c89bf8ac5860d9, 0x9451d9c29b3084ec
-        .quad   0x821332fdb33f7d43, 0xc318aeb3c9f70f6c, 0xbf8d41d71a817527, 0x5a0ecc4c546cedce
-        .quad   0x9355856fee4cb3f1, 0xa0b922d9f18fa8d1, 0xadf13637b6ba19f6, 0x96f54dd073c45c90
-        .quad   0x420448d9d8261262, 0x903cd2064dc2f523, 0x1a307457abaaad64, 0x3eef0cf061dbd3d6
-        .quad   0xfd8eae5a235336dc, 0xdc050cb31aa23e65, 0x0d508d78a24a9bed, 0x0702cb62940e16a4
-        .quad   0x6066c5ceb2ff9833, 0x04bf8df34f8cb524, 0x44fc801e035f2e4f, 0x4aa770d433f93106
-        .quad   0x2493654308faa7d0, 0x32276202d9791e6d, 0xbadede1cd179c5a4, 0x500d870a14d01bfc
-        .quad   0x89c12430e5114c77, 0x98f4337c488189da, 0x270ef91cda8fe835, 0x1f0690f6482790c7
-        .quad   0x06e1f47854752f85, 0xb88b47a6ae93ce5c, 0x0ddc2748ae7c8ffb, 0x0621bfb0de1a9e60
-        .quad   0x8b9963aea9c07adf, 0x59804a8e7e7f3203, 0x64ae493a7369d33f, 0xdbb79b5659819941
-        .quad   0x41bf3a17f24aad66, 0x4db7c6fd91b26f5c, 0x0c92c0f9c083eed4, 0xca8446b9b84efc50
-        .quad   0x1595dbefc7eec81e, 0xf2a02ece3b9133da, 0xcf7cef269f40af72, 0xd3899fa304353981
-        .quad   0xabb31bbca2f12806, 0x6b68b1afabdbd4c6, 0xde920a3e0f65c2b1, 0x1d8c2eb0e6640614
-        .quad   0xb57fb670bcbba832, 0x8e3ea7e4c379f586, 0x9960d83100907086, 0xc41cacace81bb906
-        .quad   0xe822814761fe079f, 0xfab2c69c0c7fbd0e, 0x654e09805639b2a9, 0x15f6b9890a2c2452
-        .quad   0xaea757b417eeb6f6, 0xfce9ec63610f963a, 0x027e0fde3243a9aa, 0xdf56b36593c757df
-        .quad   0x7acd06eeec2d71fe, 0x49e4f94816189ac1, 0x6306695e4b4cd621, 0x31b52f0a4817334d
-        .quad   0x24980731b91f684a, 0x355b015f02de539e, 0x8a7e12bbf868bc06, 0xa377e7993519f0ec
-        .quad   0x0456fadc3c75c809, 0x0399baa6b7f8b2a9, 0xc0451f37366178e2, 0x3c641e63717281b5
-        .quad   0x5b9d7dce81a5284e, 0xd80c38a8f69ab114, 0x55dec39a3c0c5051, 0x40f5f26d08eb21c8
-        .quad   0x90693fedcc2b5262, 0xb57f72b5d3e3f9a7, 0xdec7a5f4a92a0d63, 0x5dfea3774687a4db
-        .quad   0xe692dc22ee20f36c, 0xe209c3bf78726bf0, 0xfa2987a9ed8543ec, 0x3ca1cab430f84ff0
-        .quad   0x751017fe7b218fd4, 0x535883646b45b040, 0xf3377e8dd6f7cedf, 0x7bb2730546ba24b6
-        .quad   0x7775981a9324898f, 0x9feb92abdd494b5d, 0x15e9162411133b85, 0x8457b73b50a429d5
-        .quad   0x555965ba9934f1dc, 0x4e9193bb7f7e8db6, 0x199cf3deaabb9eb3, 0x993b4ba0d0f53afd
-        .quad   0x4f6d06a770943801, 0xe0e9ecce421616a9, 0x263bae10f141174a, 0xa353a36377d1e827
-        .quad   0x13990183dd741fc0, 0x63ee558cefcc2851, 0x2b59a133277d295c, 0x35d643341051bde7
-        .quad   0x51c3e6bafdff3c4a, 0x1e4fe81aebfb1a26, 0xcd2ac8c8e027f95d, 0xeb3843a39776215d
-        .quad   0x554cced8f259d38b, 0xb1be3bd734c8a976, 0xb679e6d9d39b1e5b, 0xeacec54761113a1f
-        .quad   0x86895e8d4531e2ca, 0x685f3e85162cfc19, 0xa1a387b95179cd4c, 0x7df35d864c3a8288
-        .quad   0x9b06dc19f3a61f1c, 0x059b46c1f584bdc1, 0x7d986361f228323b, 0xb5f52eb838b03c14
-        .quad   0xbd66e6113e4efec2, 0xff75ca902d2ebda9, 0x73616b6443eb4e90, 0xfa4a524ea9f0b410
-        .quad   0xee5c8102be241df4, 0x0f56024a4d0a828f, 0xd5b3ba2eab21382f, 0x6caa838c34784514
-        .quad   0x0bf31542ed649343, 0xbc57ebaffaa83187, 0x0a45c31229b1e242, 0x9c2766d61fedfc00
-        .quad   0xc0987c876abeb898, 0x3adb7a0535d106bd, 0xf0bb41f2ee07ba73, 0x4d8d32fa97290a45
-        .quad   0x6ec094d69d4e93d5, 0xd58984a638a14c61, 0xb9bea348e0b8be5c, 0x26edada6795a8e93
-        .quad   0x4f6e81e673a26b4f, 0xab0f86bf1141636b, 0x104f871530abdd06, 0x6e3ce073eef61537
-        .quad   0x5d4e70a4d95e790d, 0x5c274f2e305d8f56, 0x07b2c0b8817360fe, 0x239cba078d8db749
-        .quad   0x190477f59fefb8af, 0x425c728f58c09568, 0x22639bb3196c1cb5, 0xe16df2dc1987f21d
-        .quad   0xc5160347dd0169cc, 0x58f6c9196d0207cd, 0xc00e2710c04e2d36, 0x12b374e8e4ac4c39
-        .quad   0xdf8446f58962bda0, 0xe98f916e56a028f5, 0x27a9b37ff7fecfb5, 0xfd931e701f351cf1
-        .quad   0x6d9e2a801f983bef, 0x15d51f62924abdd5, 0xc9c953d08375da79, 0x5adcc9c8dc5467f6
-        .quad   0x6712ece1a7988c01, 0x09ea1364f7b4983f, 0x573998a1c362fd93, 0x905d98fa8abf8ce1
-        .quad   0xc4eb7c4f5e53896d, 0x34d04c7a35dab23e, 0x02bf648278a192f8, 0xdde908a0a60f5621
-        .quad   0x4dc637e1c6487e04, 0xec00e31628e1562a, 0xbbdf63e8403344f3, 0xbbbefde3879cf62f
-        .quad   0x2f67968441067bb3, 0xac4a993cc19968dc, 0x0af7d387f08c1a54, 0x9276c0269b05441c
-        .quad   0x983f5e2a115d5315, 0x439d40b4395ab516, 0x46830b684116ec34, 0xd67f1b1f14f355e6
-        .quad   0xac0648afbbafbbf4, 0x7a63476d440e8d75, 0x4191ed786f0ecd0f, 0xc595e039e55f877b
-        .quad   0xef489c7ad0e1f331, 0xc67b1095fcf1f390, 0x41386e5e19744135, 0xe65ff5adbba897a2
-        .quad   0x532e7f15939f5f20, 0x36c75f846c9d9549, 0xd20c9723a8d7a56d, 0xe4f0672550bdf04d
-        .quad   0x978a412c7f350f33, 0x7138e9408cc2f998, 0x69d071fa3ea6d2ff, 0x5cdb6d64740a43ee
-        .quad   0xb186f5631c3df0ca, 0xe55b0bdb394dd657, 0xe270adc5d3b83dc0, 0x99ee4728a7a4700a
-        .quad   0x598b7930c8c0f0ca, 0xcc5e7d425678b3b0, 0x4c7061c20a113ae7, 0xba3c7ab9f71e19e6
-        .quad   0x5c940fe21267c95b, 0xa079f41d0a9a4137, 0x35c3715dd517135c, 0xe8a9c29477f7d579
-        .quad   0xa9690a1f4d0eff88, 0xf98185740f20489c, 0xc3f6496536341cd5, 0x95d5f800339565f5
-        .quad   0xe5ce2943de18e398, 0xd5cf1b46996dbe7d, 0xbeaf37d28db3adb3, 0xa0b1f6bc22720a17
-        .quad   0x8347b9e1f7b49814, 0xa3f96818c40fa094, 0xe9abc04aaef1292d, 0xf1301fa0e57070a8
-        .quad   0x6d7b9cb5aadf0208, 0x73fc50eecdf7f486, 0x60df99323dfeb1d0, 0x90803acf760f1021
-        .quad   0xc171c229ebcd1fbf, 0xb4f0aa7c285faac6, 0xd5d6a45987cebfbd, 0x81a7c630fdbc20c2
-        .quad   0x6804b9c112ce826d, 0x7ddaf7f3d1749701, 0x3483ff246b0e6b4c, 0x519cc68742f9faec
-        .quad   0x5190f807c0260062, 0x95273d1d4b0c9581, 0x685f5aaa132ed088, 0xc2265a9a9879679e
-        .quad   0xe847718249bbc676, 0x4ece4d42da3b0a26, 0x66a71fcffe25bc71, 0x40389f8ca6bda9a1
-        .quad   0x0da0a8583effc3fb, 0xe7e166d76cb05f77, 0x89102012b4897dc6, 0xb8ecf9254089213b
-        .quad   0xbbd4217d0cc7cb3e, 0xb393d3b6578b2d92, 0x75053dcffe29e729, 0xef5a9b60d7c37e59
-        .quad   0x585efb0e12b6e093, 0x4954c65b424026d1, 0x1d50baf5ce419d27, 0xfdbae5803d9d7b26
-        .quad   0x83365194cbea4f71, 0x32e4c584386cfcdb, 0xf9f806753dfd4628, 0xea9866571e1a0f76
-        .quad   0xdd4cf164c36204e0, 0x7b0f58e6093d5082, 0x9db53cd53a94c9fe, 0xb2b485407e036401
-        .quad   0xb3f68d8fd47c9232, 0x1af94fe06e10fcd0, 0xb0c6fe3d54be6641, 0x8d22bba2c7ae5d01
-        .quad   0xc571546f1a15d43a, 0xba4272bc03031e48, 0x9d86c1bf7f91f262, 0xb2ea38012c70b4b2
-        .quad   0x738bbfa7b359a853, 0xca8488b727b1f685, 0xe6ab5a63396fdfcb, 0x2beb241e553c7eba
-        .quad   0xaf564274223e74f5, 0xa158e971d65a4039, 0x36bc6cba38aba228, 0xeab6cb91322aebdf
-        .quad   0x91e231aea2e37c61, 0x6e68275a911d203e, 0x385bae306036dd9d, 0x0c0acf550da4a30f
-        .quad   0x7fdb24be5d4b2fb6, 0x608e8510cba14488, 0xb8fcb2d770632b15, 0x32e7e2406d65dcbd
-        .quad   0x68393e8ef5a2c574, 0xe3808c6f72fe9275, 0x75fb3046970041b7, 0xda14af286d8870ff
-        .quad   0x7ccd05e81c5ce670, 0x0ee3d2f5f7add1c3, 0x07086f78231e5ca9, 0x904231d55a1eac11
-        .quad   0x365d63d607cedeba, 0xa1690606cbce0e0e, 0xe2602071f938ef61, 0x1eddba1d50db7049
-        .quad   0x24a80dac41bd0c27, 0xc5232ee8dec53e7d, 0xff320e2ececeaa6c, 0xdce34bd510fcdcea
-        .quad   0x942d9fa0b574c390, 0xdbd0a541979fc5c7, 0xec07fcd11f46e0a6, 0x199e7d2673825d44
-        .quad   0xe9ddbeca6ba8c6af, 0x07885e8ccffd4a24, 0x028892c876756180, 0xf7a72b829097a971
-        .quad   0x642c09bed9effa7d, 0xce5982ea144811bd, 0xf269768c5c9be866, 0xde5128e416dbe07a
-        .quad   0xcf40bcb98be19dba, 0xc2ee7d056e4ceafb, 0xdf5b6aa636c066c5, 0x01ca583e1a78551e
-        .quad   0xd8a3af7230615779, 0x0025d0ed92ab1980, 0x8782bb538be75d98, 0xa686b4bfc668a975
-        .quad   0x8280876ec9bac4be, 0xdcaab54bd61ca1da, 0xa63cf5e0afbbf162, 0x86d685deb70372f2
-        .quad   0x9229386e3bc48746, 0x94f7318677d4339b, 0xd74a5410f0700f9e, 0x330f9a0262025fcc
-        .quad   0xfd2bf12978467213, 0x63fc7cc1a25bd6dd, 0xdb15adec0792733f, 0x0ce84db6bf0480c9
-        .quad   0x9520a69adff54201, 0xf49ab8531c28c339, 0x4733f771e811204a, 0x8992003e11dce475
-        .quad   0x3e0131c89a1dc6b9, 0xea4894411fd87bba, 0xa983832381e9c91d, 0x0ad3d00a09da2ea0
-        .quad   0xe87fc5bae5086419, 0x9154247af6fb0dce, 0x8df3fda4a8811022, 0x8970fa46f065f2b8
-        .quad   0x5b8a29eaf868ed44, 0x7240e48d0b0b748c, 0xb69ae7bdf06ebf16, 0xca468f9149744f7a
-        .quad   0x0f187d5c3973eeae, 0x8d477599dee05329, 0x4b22e5ec9e99aaed, 0x208d7682945da53b
-        .quad   0xd8dbf3cc3fceae95, 0xc2987d102e122392, 0x0a1b248674b72de6, 0xf491e084b9b26553
-        .quad   0xe6c6d104b8c62aab, 0xa3eeb9e1b15384d6, 0x7b0572df31c5a256, 0x24decd67367d8f84
-        .quad   0x75bd8d56609fd703, 0xc7ecdbefc492f0e4, 0xd733e039f168d416, 0x697f47ce71bf4994
-        .quad   0xad15aa67ff2be832, 0x044ede9dab9fdeb3, 0x07f3a4c1454e4f0e, 0x70e91474dc47b175
-        .quad   0x52e860a05af11e49, 0x4f682b235e6af1d4, 0x4a6108b78e54c67f, 0xc6158fcac05d9007
-        .quad   0x7e533da8d608997f, 0xf89ad90c17518248, 0x8a8473d871615f67, 0x02c8715fc722dc09
-        .quad   0x572572183c5a9b1c, 0xa5f4332a7cca77b3, 0xdb0cce76ee1e2e5d, 0x6d01afb81b4295a1
-        .quad   0x047a2e0730dca6f3, 0xf5e73d0558b582a2, 0x89c209cdb00fd85b, 0xb456e7c2272f6d59
-        .quad   0x9bdaf863d49fbc95, 0x3a21115058e74ee8, 0xb4ff9385ebe1f2ca, 0x047addd8fceeb4cf
-        .quad   0xb273d0e1f6ae411c, 0x5d9bff3a35661a4b, 0x0cf6e66f83cae527, 0xcce8df956243f5a7
-        .quad   0xb6a2c9646e5058af, 0x32e1e721aff5b66d, 0x996833060e182c68, 0xddec5c6d3eb8197d
-        .quad   0x235eef5c64d7c405, 0x05b09ed567272758, 0xd1e4dd14d4576ae0, 0x3aced090aeac1ce4
-        .quad   0xf035ec209444a04b, 0x2a107d2f0b109408, 0xccd842a0c691f062, 0x6122a0a179323060
-        .quad   0x712b9257528969a9, 0x2d1d1fee6b623fa5, 0x362a425e0f374be2, 0xcd0d7d0c72141328
-        .quad   0xe23c8bbcd04ef3bd, 0x786d460f35266086, 0xbe40077afb7a1b27, 0x4c362b5d6bedb11b
-        .quad   0x00c777eafef25181, 0xffc43f992390933b, 0xc10c1f231f98be18, 0xc21a0e92a80858a0
-        .quad   0x0dd7aaef12c12cde, 0xf2d80c7341cc8ea3, 0x7afb4dcb8296fc5f, 0xcb46029f6d28ecad
-        .quad   0x6583268966e07f20, 0xbeaf1e17d7655428, 0xd80c693bf7dc74c8, 0x8c0a60fcfd5fbd81
-        .quad   0x25e2d0fcb3471541, 0x66a9d8c2f1d7063d, 0x68f311a74e1a1c76, 0x624608891129364a
-        .quad   0x8693b658cddc88dc, 0x5f60aa710bd638e8, 0x28f45deb0dec2455, 0x7ff86968edc15ae5
-        .quad   0x1ff8efb22030fdb9, 0xb1bcec0b370ca7af, 0x50e42b9f2af096d0, 0xb8adb95f6c4fddff
-        .quad   0x1d68ccb62f53f331, 0x2bb7c731e6afc535, 0x73eaa727e9ad7ebf, 0x90c562fae4a17396
-        .quad   0xc825d4e3a5d2671f, 0x347dc498837b4508, 0x0bec4c8ad233ebf3, 0x0bb27ad33bab7194
-        .quad   0x419f91d33b845246, 0x33d9701b1f306fa2, 0x7281a44555de68ba, 0xaa897b2fc5bc3208
-        .quad   0xe307dd7868308904, 0x812f782cab58a1e5, 0xaa1fee5fa1ca5f90, 0x95be2ab3d5c2d6fb
-        .quad   0x067a62af31ce57f3, 0x8187cb08f3872a74, 0xed4d444322a83593, 0x4e860610b27531fe
-        .quad   0xb6674df7abf9348f, 0x88518f3f26178324, 0x3072061ea4d5ab60, 0xff378a6e582b5082
-        .quad   0x23ac1d9a5fc2a2b9, 0xd537a6255cdd27ed, 0xa2fe02c2c82a3349, 0x384c0f09c6581733
-        .quad   0x2a4b96bcb865184b, 0x56cd40445be4ed27, 0xaf6a61a8fc9235b2, 0x65fcb1f1e0bfd703
-        .quad   0xa2301419e98c3d09, 0xd0c6a8cfb5dc5f3a, 0x848c4727cf019b1b, 0xe43f860edc317170
-        .quad   0x4ac46867ec8ea03c, 0x6f3f381ddfc7604c, 0x3a6f5b30c4f81ae7, 0xe88c7467f0b1758a
-        .quad   0xae72976d87e6f1af, 0x59ec332e2140c5f8, 0xef95e30d573595d5, 0x76a7fcba8d7d7b45
-        .quad   0xc411c241aa2deb97, 0xcebb8a804b8caed7, 0xc488ad8ea749b165, 0xc669a1fc00c77a61
-        .quad   0xea283d568948d953, 0x62fa0ec451187440, 0xe05eb8c98165fa39, 0x072e84efa3275326
-        .quad   0x91ce84f666d490c8, 0x957cf858db61f3af, 0xb521b1ce888129b7, 0xdca608226a94af93
-        .quad   0x7b28a7daa3c488ef, 0x86d90023deb45480, 0x7d22f14ae34ebf25, 0x273adf7f2c067261
-        .quad   0xcaee208a5c0549bc, 0x560d75d6341e5654, 0x61778f4336c8cb80, 0xc49e8b0891bed150
-        .quad   0xe07e81a102d9e007, 0x3ece157902ef4314, 0xf15a446f025e2c36, 0x875b7574150e2493
-        .quad   0x99334e037a259088, 0x1d21a05f334a644b, 0x3953c8153feb7f3c, 0x678af3403b73cb1f
-        .quad   0x1f93ae10522d941b, 0x26a648734ba1627e, 0xeb1c72121630376e, 0x845586b31937dc85
-        .quad   0xca1116a99704047a, 0x4e1b47d51a603c7e, 0x7c110761a08db532, 0xcf5f2764af099177
-        .quad   0x8b48c9ba336f4c13, 0x48ae68312e24d9c4, 0x794f157467423642, 0xc63cc5f1cdaa66c3
-        .quad   0x692a59eebd53758f, 0xe5736abf05f97988, 0x816295fda1ed52d6, 0x679ed8693054c7ca
-        .quad   0x4334d7f1d25e4f73, 0xdc14ad604ad705f5, 0xf26d8a12602e768f, 0xfc68e1d92e97662b
-        .quad   0x3825e9a2ccddc433, 0x3ed1cb83f8f12cf0, 0x885ac0d62adcecc9, 0xc42bf9e76a4713d1
-        .quad   0x24014727d8a735c9, 0xbae635c8d5c3d0a7, 0x8a5d1f3ab29267e0, 0x5b5f4eae5b4fda7d
-        .quad   0x2f3a96d5ecab27a0, 0xc5f8714025546576, 0x4d94af80fccad105, 0x348b4da05f6702c8
-        .quad   0xdf4dd3f8a0110432, 0x78e644b266264fc5, 0xcccdc704273d077f, 0xe3c2f9c5c8bdbd2c
-        .quad   0x54d32c4ec6477f1e, 0x9c30b1d711790b06, 0xe7baee047ea45af2, 0x2590cdf7e3cff805
-        .quad   0x130c688c60f58383, 0x34198f3f2ffda899, 0x445c392877323e34, 0x74db7d98c46576c2
-        .quad   0x95049ec7bc646797, 0x0a19a73587ac1953, 0x5065571108855d19, 0x54395cf8e5ba5555
-        .quad   0xe9b7fc6f02e57d25, 0x3ff35ffe74ee6924, 0x61f2ec2e1d91b66f, 0x5efd2a4b103df79f
-        .quad   0x6f8737c9df1e275b, 0x2b6d7206efd3c63d, 0x9830cd0b34f2277c, 0xb8cfe3c57a2a01cb
-        .quad   0x7249d9231f1d6ba8, 0x740a9dd867706e0d, 0xeae90b3e81ed5538, 0xd634b9e973aa9efa
-        .quad   0xbdde9701d0085dd7, 0xbcae9314e0b2e42b, 0xe202cdb0d223442e, 0x9e9dbc09c85a4444
-        .quad   0xcbdc1b1f2d676136, 0x8befb5d3e210f57a, 0x8a900166f1d43817, 0x3851f2b51eed2b7c
-        .quad   0xcbd61452164ed27b, 0xff99058845000c35, 0x4dcf3aa595d0db98, 0xb6a20e9dafcc568c
-        .quad   0x8d6763e44e3a8d05, 0xfa96fa79d2bb5d5a, 0xe150662f51927552, 0x66df172fb069016a
-        .quad   0x56431ee1c8d542aa, 0xe107cd9c088c1e44, 0x453608bd81b29e86, 0xef76181009514e0b
-        .quad   0x6a1678c2c31d317a, 0x1b27a3bc0e6c043c, 0x61baad23b4a9b370, 0xf7115168d45c064c
-        .quad   0x77d5a1383d0fa71c, 0xe1e9cd3ca2831ed1, 0x5ab3d4f5cab37fce, 0x742c71ad21d5f19e
-        .quad   0xd1b93442c1aaf04f, 0xe399da509a7dfda7, 0xced76c4777ae93e9, 0x3baa9895386e4038
-        .quad   0x06a2ea0cdbd5b75f, 0x408cfa336cbde583, 0x1b2b7d28f14370b2, 0xf7fe45a1544a3b2f
-        .quad   0x830fb6463b6f845b, 0x21280e4d7fa76076, 0xc7432467c14dbd06, 0x5a922081023cda75
-        .quad   0x7ccb0ed0fa52a6f5, 0x19b5f6c787a5a794, 0x98ca8c63e4498243, 0x2e5725c9420de9ac
-        .quad   0x6056bf90f66b130d, 0x589876b31b0f7a5a, 0xe8f8427563bd1317, 0xc0013d78ceae09f6
-        .quad   0x1ac643929a563bb3, 0xb6052ac6a444d10f, 0x64b2dec42fa657cc, 0x047b6d0d582ad1ac
-        .quad   0xc50ab171000c0c86, 0x75a7a6ecfe5bf35b, 0xe6bacbe5535dda1a, 0xfe476512121c5e7f
-        .quad   0x804e7d419db801c7, 0x08f7d25c093508f9, 0x8b56062a4521648f, 0x86df4ee6fd88f96f
-        .quad   0xadea7ffe1b8bd9cf, 0xb4b55fd2236744d7, 0x0cb266c4ccb184e7, 0xcbee6e381c460f00
-        .quad   0x25731c75e356e1b0, 0x53baad3e59fc583e, 0x48f19ae16b37faa4, 0x7b425ee513181718
-        .quad   0x410781f894520aa4, 0xe3ad8e2ba06e8d2c, 0x0b2ee92e164f25ae, 0xf6d28a9543eabcd3
-        .quad   0x320c031c3fc14c43, 0x865757452b900a8c, 0x4ebb7b1fdec5e637, 0x6bd5c813966a319d
-        .quad   0x4108e1ce2c552b49, 0x267c979e3e7ece78, 0xd0919b6a0ee9438e, 0x5dc2ca0e5a96de63
-        .quad   0xac4e159d16f7fd48, 0xd41a4b684df63203, 0x6b41d1ee4c983685, 0x2f155e0aaae11c93
-        .quad   0x1bdc22ec2766c804, 0xd5db1fd3993c50c4, 0x9c37de8ec0b87fa9, 0x7485c84219db8f4d
-        .quad   0x483a01a178a36383, 0xebd5e2f859c92a38, 0x39003bd8c3b1c0c1, 0x56394c520e1cc36e
-        .quad   0xde801456df3a6cda, 0xd67c5f15d97651f7, 0xb7efa47094326596, 0x485503a64801a9cd
-        .quad   0x5762aac070f8045d, 0xa3b1edf3de7beead, 0x08e9e689898f893f, 0xed5fc70eff79c325
-        .quad   0x34baa5416dd01d89, 0x3b40c21771a246c5, 0x7cd2aeb6736f5164, 0x862cc587aabd78f4
-        .quad   0x6fbc8164eaafb199, 0x6c706dc3ce9c09ea, 0x55a6c95c1f74bfee, 0x616e40be435adf22
-        .quad   0xc3a7d52d87c5d157, 0xb19b5166b6252949, 0x1b0def7af1578afd, 0x82b473e21a07c0fc
-        .quad   0x3ee030ed8b2a1cbb, 0xc9318d29e992c22c, 0x770656069c048b8c, 0x7c5701bc379dd550
-        .quad   0x2c2b0a624af64b5f, 0xe5f33acd4cf088f6, 0x2b3bcb773b80bb94, 0x3c80f7145e93e01e
-
-// Block 7: 64 entries
-        .quad   0x1a8488b2098442be, 0x9a66bff6200b70ea, 0x72f611cdb5f80abf, 0x2e16c864ea11ba21
-        .quad   0x17ec1b0bcae7f995, 0xd8ee43a5fe523ba7, 0xa854071fa9648682, 0xac14847365fee7e2
-        .quad   0x6d726d7346c23e57, 0xf11ac02529e05dde, 0x9caace3791ae9a1a, 0x23140ab57575d495
-        .quad   0x3c955f14ba1777f2, 0x2973218f3faa6606, 0xaa14cd4d69fb78a1, 0xa644cd9f9d1465f8
-        .quad   0xb9b35646aabeae9c, 0x9b60542ef54257da, 0x777fcf293fe900ae, 0xdd76637cf6397ae8
-        .quad   0x5bbcfb7ccb79da3e, 0x876851c9a6d3ce78, 0xde552c7ee368f8ed, 0x6f8c8969afc172b2
-        .quad   0x5cbb2febe9ff52d3, 0xe1a36d33e4b1475d, 0xe9ac5747868e99d2, 0x558338c7e502a4e7
-        .quad   0xc3c2ac3b33fe3d1a, 0xe5b1ed5755dbae07, 0xd5c5594f3432921b, 0xe8b5c35b6cf213f8
-        .quad   0x5cd7dcb70475931c, 0x2dbb2a3a9b159b87, 0xb3771252d2c75f6b, 0x1cb9e9543c37a9b8
-        .quad   0xefde164c5f53b07a, 0x068706949d38abf4, 0x0c55598b3d283ecf, 0xc61e98335233f74c
-        .quad   0x3fed3109f0ab5fb8, 0xc4838198363101d6, 0xb89598fd51b52d4d, 0x53abaeeb4240e9fb
-        .quad   0x0bd9347ca91a3ffe, 0xbeb2919b63ebcd7e, 0xd4256bb8f2dcd99e, 0xd796f34dbf229fe3
-        .quad   0xeee0f0b20c70a2bf, 0xd06577421a3ae8a1, 0x35a0817608d0758f, 0xedcdb8e3981c5495
-        .quad   0xe07ba93b8c274cc6, 0xcda769196a01e4c0, 0xe379965043cea18d, 0x709468f3ae6f877b
-        .quad   0x69f32db4728803e1, 0x5409c3c4a276f238, 0x06f0cc5aa99b2e76, 0x86a36274dcd3631f
-        .quad   0x31e6bb9ef28b1630, 0xd5b0027d21c5bfda, 0x38e49d1f25c1eda6, 0x52213da0fe8d9880
-        .quad   0x474b573eff99ca3a, 0x7befa3a9ec0ea481, 0x9ae9be46183d82eb, 0x2e49855733f5a48d
-        .quad   0x973097f3c2b1f379, 0x035b20ffd85e406e, 0x4f3bb8dcdc584a3e, 0xb6efa293bd2cf288
-        .quad   0xfca86360e852c979, 0x91d687387b57c764, 0x4fd91dba9d4bbe2d, 0x5cbaaa1770c5c8a7
-        .quad   0x8e2794a3487f5a1d, 0x7b85c46fd46dcca5, 0xdf7f305e72eed58c, 0x9d4ddc610250ebb3
-        .quad   0xd886dfaf5b833625, 0x4b2d6cf9323ec4fc, 0x645dd7071ecb7f7b, 0xe58ffda1a702ff54
-        .quad   0x2603e59a4dc31f2e, 0xedc72d8f6075c29e, 0xe06b574221e9e2f5, 0xb187009df1ea2f72
-        .quad   0x0d0b5c3de7a64ee2, 0xf48efa490fdf6c51, 0xbf40b18052d60447, 0xe4545c3fa4c25e70
-        .quad   0xbba9bb5eeee95202, 0x274117079cadc50d, 0x18bd3f2e80fe924d, 0xc15859092f99decb
-        .quad   0x4fcc39acedfb23e7, 0x029695d72ed9bc83, 0xa72b10d00ffe49bb, 0x3bbad9d4af7150cb
-        .quad   0x02222916fbbdc864, 0x33b58ad9e5794995, 0x9bc0384d5871f8cb, 0x0c2e3ffa9eeb1c10
-        .quad   0x98daa94068ca3982, 0xd05692c8ad3125d5, 0x2cdf4a01eb8116de, 0xaa7ec16d01e40d9e
-        .quad   0x432fba43d892abe0, 0x249f68e4d6090aad, 0xdb0c5596e8ead9f5, 0x1913917ed67fac19
-        .quad   0xc2ec5192ad57f607, 0xf356dd27865264f0, 0x9a5ad7b45265e573, 0x7265f10b3a02b8c7
-        .quad   0x20b1857f7a98dc38, 0xe176acf7d97a09bd, 0xd646a1c1dcadbfdf, 0x62a563d4757c724b
-        .quad   0xa25b9e18bfee441d, 0x50a002f3df3de63c, 0x41e455dcb40124c4, 0x9661b82de6a84a3f
-        .quad   0x638917695e2a1d7f, 0xfffe80afd4097bac, 0xb01b8eadb9955446, 0xb4ca39d762d1c997
-        .quad   0x2777641c57f9205f, 0xa05c17c31fe1d795, 0x0d656d03edd10971, 0x11b2a96f96fe3bce
-        .quad   0x31a1cdd4217b17d4, 0xe35970eb0781be75, 0x85b7037cdc274c4f, 0x116feb12baf079c9
-        .quad   0x8c58bc0ccef1cc6f, 0xb53ac89bc25bc738, 0x32cf734f7fb7b35d, 0x29a190a41b63864c
-        .quad   0xfa95c50558ab9cb0, 0xeeedf8dd799808fd, 0x8e41d4b053a4d72d, 0x1896cab17c48d2ee
-        .quad   0x254f16c5f8622289, 0xd2afdbb8b35963ea, 0x7fa87f1550cd84bf, 0x4f56323350d47b35
-        .quad   0xa453650592f2048c, 0xe9836c0e87f00eb1, 0x9dca7af15a108612, 0xbd04cbf0caaa94a5
-        .quad   0x6cb97c82e332a68b, 0x2ffaf52ebbafb587, 0xe245cab3e139a83c, 0xc2cc298f02614f5a
-        .quad   0xd0f664d0fcf247a8, 0x4dd0c986aba2f8be, 0xf11d19d6efb739e3, 0xffda0f42c2c9441e
-        .quad   0x61fde4ea077f75ff, 0x239a29b1b6e75915, 0xc9bc7239b9eb0641, 0x3bdfeb2eb0a8424a
-        .quad   0x298a32973c467ba7, 0xce1444eba6b96678, 0xf53831ce7cd308f4, 0xe5242c03079f3b7e
-        .quad   0x5319e1ca262f7bd9, 0xff8c2ba569b00d39, 0x8f079d556237f27c, 0xb6a29ebdf9e001e9
-        .quad   0x442c40e60ea0ebe6, 0x637b2120e28ef54c, 0xfa2f74502c3378d5, 0xf788a025ec4f6270
-        .quad   0x6e95f24d7021474d, 0xf3e7a6d223220503, 0x3dd0778116742298, 0xe555bb64ae711967
-        .quad   0x3298787ef7c86734, 0x73ccc7d4d8cc653b, 0x584c300eda1e2958, 0x494814655bc76dd9
-        .quad   0x368cd1b6b10ee3d8, 0x4cefa034127a054d, 0x3a7609c27d922293, 0xcaf5824ace572337
-        .quad   0xe0a15cedeeaa0ba3, 0x0299f6c010dfac4c, 0xefcfb945c911403b, 0x66bfa27daf2847ad
-        .quad   0x88574b9a1c52fc9a, 0xb6aac209bf37a590, 0x9b30bc557f5a0fd0, 0xb2f8fa832831c4f9
-        .quad   0x34eb5f7e0caedca5, 0x01ade81a81fb3c74, 0xa18035f22d86e674, 0x8c4ce92a266413ac
-        .quad   0x3f5b02b7067e9247, 0xd46e1ef44608c282, 0xb2200635e0a7b0b0, 0x2f4b2273fada87db
-        .quad   0x5ea20367f426b601, 0xe0aa44ffd50f0d2a, 0x731f2849349ec8ea, 0xc497e2e615d78f97
-        .quad   0x554282913d5f64e3, 0x94aaa5ab91ff23e9, 0x25f6f942f760a5b9, 0xccebeadaee12dc86
-        .quad   0x09d3ff960ea7cc9b, 0xf9a7699dba332599, 0x48c75338016ffa6e, 0xf3a9511739ece0b9
-        .quad   0x72964fbd77455512, 0x846aafc715883864, 0xcf3519abbf96b8eb, 0xf932a29b588ebb4d
-        .quad   0xf6a76233ead5c3af, 0x18144db93af6c9bd, 0x9350672a64edb64d, 0xb8da643109721ebd
-        .quad   0x23432fb8065f642f, 0xd73d9850f0afe2a9, 0x21f3e602f9e171da, 0xf14f44aabb103cad
-        .quad   0x8ec10c25a54fbae0, 0x10e67aa660f98c2e, 0x39a769435c6a022a, 0xc8d0d467fa79c985
-        .quad   0xaffc8c643eff73c6, 0x91ecff5f62d654f3, 0xc1447d97032d81db, 0x5d865d5b90d5e6f8
-        .quad   0x7ba4f2dc50e68030, 0xbf0bc3cd849e80a0, 0xe5520f4c377912c1, 0x218cca4707ddf9f6
-        .quad   0x1fd9ccba98c754ff, 0x8cea46194bbf6ca3, 0x649d188d08936a78, 0xdb499f14e59605c4
-        .quad   0x28af7910489508cd, 0x0867b9230c32c785, 0xf4c0dcdedffd7f84, 0xd4a5e268b59037ba
-        .quad   0x6637cf53df88a737, 0x4cc526dae1bde97f, 0xe49b93218443d3e0, 0xcab801253e6c7639
-        .quad   0xee3d731e01a14277, 0x54d9d5bcc215192e, 0x3c9356423c338441, 0x16118cc9ee805ecb
-        .quad   0x00bc1455ccb9ab27, 0x9cbf35867162aa55, 0x25077b66542a8eea, 0x3d0b551900885847
-        .quad   0x70498ef373bbe938, 0x1eee5ea91f2adf83, 0x70d713b73cf4f87d, 0xb26592a3cbeab6db
-        .quad   0xd560b0c89bcf5d0e, 0xcf893458290c2df9, 0x82e6df308a6a3a5a, 0xa68a484bc3f799bb
-        .quad   0xfbe68cdbd2ef225d, 0x6af0306aed8b8984, 0x23e3d105370cfd3c, 0x75e6c429246d41a5
-        .quad   0xeb188102d853ca80, 0x932dfeac1941f921, 0x10f74c6df186383d, 0xafc1718f38ab0b8b
-        .quad   0x2a00c397f0caf6a3, 0xee577992fa057053, 0xef01ab6227ffa6d4, 0x61e258a9ae255d42
-        .quad   0x0e93cab22d9d8589, 0xf29c64e18aa345b2, 0xde2db7a4214d8cf9, 0xd5d35f700fa8267a
-        .quad   0x5182cdb07a89cc7e, 0xd26de8d044617830, 0x6ae6b87d126d4258, 0x9b90989882dc4f2f
-        .quad   0x2d0e0d2b0c9c28dc, 0x767a42082f11d73e, 0xcfad204861202c23, 0x69bdb6aa8532d8bc
-        .quad   0x9bd236f86c0e88cb, 0x9a98ac8921f5d660, 0x73528e7af2ca2430, 0x5bfd419b25afe967
-        .quad   0x79f729ccfdb975ab, 0xc2546ed9e6836918, 0x94407eba4f89b4b9, 0x8e0bf66d81aaa8f1
-        .quad   0x8521e69f4918c8db, 0xd0d05ff69591afe7, 0x8c2211e27b1a38b2, 0x471f58dc52179bb1
-        .quad   0x217b540e7aacc4d3, 0x052f471c7d136791, 0xb45607e3657c7904, 0x5c80c1894623c510
-        .quad   0x3e66c89fe3e1fe0e, 0x66bb493a155b6bfa, 0xc4cde1c6021a183b, 0x18394c8176298b8a
-        .quad   0xd14c274e56cf3742, 0x6ec284b44f4c88d1, 0x9da31bda0afb4b07, 0xfdbed5faa0648909
-        .quad   0xcda63ea964a3dff5, 0x8dbbd936bec99aba, 0x6126073ee6d5b445, 0xc1c15e08d097d674
-        .quad   0x7be951f1a209797d, 0x106e481023796e23, 0x49e80deed9ce3e6b, 0x01f4bf23d20f35af
-        .quad   0xee15425208ec8821, 0xc5b9e051a85bb811, 0xe13261c104e2c016, 0x61b5686a3ea2a1de
-        .quad   0x0cffb9a87e41dd85, 0x99b3d239143a6754, 0x2c73ef98ac08ba9a, 0xb71412a97e39f9ff
-        .quad   0xde3cb306bd6b602a, 0x0289dfc96265f990, 0x8b241b871b29bc44, 0x35879ef37a09a80a
-        .quad   0xd771413d6b562e0d, 0x5a0cbfe495c04bc8, 0x05fb82044d09205b, 0x965d6d3e6db15fbf
-        .quad   0x1a2d71fc90ae3e2f, 0xf27f815615c89f11, 0xefc75032399bc747, 0xdb53c7df06d6ab9a
-        .quad   0xbf790a1fc4835daf, 0x674899b8a47b7175, 0x4f574d30153a2c2c, 0x30046522c2325fab
-        .quad   0x414a9704f8707ba0, 0xb2342b04096dc917, 0x8b8b0f496b6016e9, 0x039c1d8139e0126b
-        .quad   0xf80248fc8997a27d, 0x9d52bb66d0d2e811, 0xe2fe8337c21e0a60, 0x27e14306867b65df
-        .quad   0x1db9ef7a7c845ce0, 0x1393418c22ad3488, 0x46dfa9088ceb43ea, 0xd8e519f204eae8aa
-        .quad   0xdfc9a7e2da7c4469, 0x9730f11cc0d1ef5d, 0xe355f48a856b8f1c, 0x8122b9e5d1f8a484
-        .quad   0x13b957032a79f2d6, 0xa255f171ec7aad84, 0x3628c05671616b67, 0x07cf17e75bbcfad1
-        .quad   0xac9c1cebe58d60b3, 0x8f75297f522391cb, 0xac640515522f71c8, 0x17d33f9c69c61a82
-        .quad   0x31b59654e592d221, 0x32897b9c6fe9929e, 0x311bb534fd7dda62, 0x50915fb21fc3479f
-        .quad   0xa241cc930257e958, 0xe546ebe5f63ca453, 0xb3f279f41b8b0717, 0xd8c482219fa9e7b7
-        .quad   0x23b7a9f9d27ab54f, 0xb864dc84f1638bf0, 0x0a1d717a3af8196b, 0x7289752f0edcfbda
-        .quad   0x957c8b9cb1ed9e7b, 0xaa1bac1d7da2bb8e, 0xcee825bafb54975a, 0x77e4807a6f499e84
-        .quad   0xd9541895a10ad90f, 0x485037fd5c551572, 0x1f210dfd783bf139, 0xa7c63966397f504d
-        .quad   0x0dd23f3db71d77f0, 0x39ffd61eb2aad4c8, 0x37891247a5573157, 0xf34f33ef33d583f3
-        .quad   0xf1adbbf931a7ae32, 0xb02a97e5ea8f579b, 0xef9e7e1180266f6e, 0x0581a034b7e269a1
-        .quad   0xc2c38f2337ab4b29, 0xfedc6427cff361f0, 0x438fce5e8a0c5f4d, 0x2623911395df8de6
-        .quad   0x2f3a93338040c7a6, 0x822e9e2186234aad, 0x1d2015f1e72284d6, 0x7bc9c30a9656fed5
-        .quad   0x12a431382f0dd246, 0x9bc2f3fd5564fab2, 0x6bc28710da0408bf, 0x67c847570a66e3be
-        .quad   0xaf38027797bb7b74, 0xc2c9fafe2cb5a55f, 0x8b6a320a61ee5fda, 0x0504cee49e66b490
-        .quad   0xca040874dff80612, 0xe56f590e917bcdfc, 0x4ba56a00ff48fd16, 0x8b67dfd9147208f1
-        .quad   0x487763d6751b6498, 0x694c9606d3b268da, 0x861a267898ce68fb, 0xf296382ef79a9ce2
-        .quad   0x79b73324bfad1393, 0xf3aab548073266c6, 0x2f173eb13a37d172, 0x1234da7df45b0f3b
-        .quad   0x7b67cb1e00afee6b, 0x0903de8733bb9c78, 0x1768dd2b0fcb5cff, 0x591bc893c5c09f65
-        .quad   0xd149758b5d8fb4e5, 0x60e767abfb1e0523, 0xe5f2ec1bc6403a40, 0x8b7f11821e61c42f
-        .quad   0x48291aa39b663c15, 0x50db19ad983586aa, 0x7d99a676f7a8743d, 0x55c696c4e415d9fa
-        .quad   0x11e9d47319e02535, 0x52d289abdbdaf8c5, 0x6874cd9c696fa299, 0xf8b9325f075eab15
-        .quad   0xbf3291786980bb76, 0xb44ca25b530d3678, 0xf91318054a4d2388, 0xb2efea538d399dd8
-        .quad   0xe5725b6e5b3a43c0, 0x446a4fff51be3e89, 0xefd83123ee29b874, 0xa2eeed0581ec3f40
-        .quad   0x0ea9ccb6c5272f87, 0x061f7f610d962032, 0xf1c30dac2876cc23, 0x0962f53060d6bfdf
-        .quad   0x89c394296fe05072, 0xb32fd88ffdbdf4ca, 0xe9b6bf7d89ebd51a, 0x73755d1efc8db0fb
-        .quad   0x4d57e8a39f27bd9c, 0x766ee0e3fb9129b4, 0x804249add752201d, 0x6f30cb41cc960866
-        .quad   0x44fe6fe7781557b1, 0xb88551b4703684f5, 0xc28d66269b3902bf, 0xa1ab90c6fa9eca40
-        .quad   0x4bcf10d38912fe32, 0xeecdac7a9b6f1abb, 0x65a7a6b4b96ae4f4, 0xa5d81d1ada8f8e8b
-        .quad   0xdfb5056de4f808cd, 0xe907ab5f4382c473, 0x18df12a1e8cdc3af, 0x8174428845223e59
-        .quad   0xd7ac1c1130348a3c, 0x6a4bfe37a0ce9c5a, 0x69f56937f67a8669, 0x67a5d442e9c1c2ab
-        .quad   0x0f99f5bda86e1d0c, 0xacb9949c4b152cb0, 0x6c005d3d7bbe4a1e, 0xf79d7cd916f5e93c
-        .quad   0x26b2478ee603e515, 0x81f54dd39de656d0, 0xac6aa0f1c08e4999, 0xf2142780430b8ced
-        .quad   0x139d3c4950f0f510, 0x097b7369fd8a8502, 0x69d3c5c4612087e0, 0x9a70492a91331f8f
-        .quad   0x07ea99a57212b8d3, 0x696382a5c9acdae8, 0x8b6ec120249e4ad7, 0x5e6d846bf9765747
-        .quad   0x612955829264c3db, 0x2400c1e88f4e3b38, 0x8baf37b6e4726667, 0x1d9d31aa420785bd
-        .quad   0xa4e27ba86710969f, 0x139a4945d4c23266, 0x761f0d3359bc8f62, 0xbac24777c02c423b
-        .quad   0x543641d0ebab23fd, 0x0e64f3d4420fbf13, 0x8ee21346e208f335, 0x87760f1e59ace44f
-        .quad   0x85ab5bf6a0825527, 0x98db20d7173352bd, 0xe1c87d1140bc419c, 0x32a8427f1a3b6c82
-
-// Block 6: 64 entries
-        .quad   0xb393541875308e9e, 0x0a1af325b97a13b5, 0xdd5e0ee2905a1935, 0x179e66f04fafcad1
-        .quad   0xf17786f17bcb40a2, 0x696ab7da4725cb38, 0x23face0281e52660, 0x6cca8a8230f9e786
-        .quad   0x85f32cbdc5cbc181, 0xee66bf27668a157d, 0x89ecff8972665c34, 0xc971d6b8319597ca
-        .quad   0x13e9135d270ed7d0, 0xd0d19b1cbe29132c, 0xdf10f41c3041e9bb, 0x6603158c01d89732
-        .quad   0x713d70dd56ad1c59, 0xfcaa4e0b1beba0ec, 0xf5857af0247a0e7b, 0x8d7082ceca6cf227
-        .quad   0x5f09668ec8d805ce, 0x95596b89ffb5bf36, 0x303e65ce2f344c77, 0x8d89ba7cf8794881
-        .quad   0xc9263932c1c3a3bf, 0xb86a6301d55d7ef9, 0x4fc6804b6db859f7, 0xed8672948794c655
-        .quad   0x4cd4e0242317f8a6, 0x26146d319c04848c, 0x541a48bd8831da47, 0xe284178905585b7b
-        .quad   0x894b1d43570e1a79, 0x6a228f0b88de6060, 0x907727b314edb589, 0x603c42a43d8d8797
-        .quad   0xb928f2cbcdee6b13, 0xb1a05c9eeea9ce76, 0xcd9b40a75bba852b, 0x4476eb9775d7f6f3
-        .quad   0x6a53be8dcecb0b53, 0x977cd8660f0bd632, 0x594601c75718df8b, 0x5231187ecf9725d5
-        .quad   0x61541011966775c0, 0xa584e4a08518c9fa, 0xccf7b49680aadca4, 0x2fd1d76008d7b483
-        .quad   0xcddea2b23b6f035a, 0x7d99d16c4ce6fc9a, 0xd6a4e1192adf7a14, 0x913b6f8bc310bc20
-        .quad   0xed21bc1e790c041e, 0x8356069b186cb6e2, 0x37a5f69407d61fcc, 0xa48be1b6b39cdc1f
-        .quad   0x7000ca7b786fc416, 0x7b559da2ffa6de56, 0x011e339a080ea193, 0x119a8629d5caa5b6
-        .quad   0xb04e45736a6b3a01, 0x82d8f17a785f8466, 0xb6403a2cffbe65d9, 0x0357e5e9b7e522fb
-        .quad   0x3c86151f41d99c0a, 0x1cfd74c8c6664785, 0xe4d66a10f27956fd, 0x4c957041f5983fd9
-        .quad   0xb058af45128446d7, 0x3c346809aa7552ba, 0x6865f9df60e496a0, 0xa6ad7ba4cb5f8587
-        .quad   0xff684ba80a586898, 0x14321ab54b666f80, 0x696de9a2ff16afe9, 0x11c48d2263720e75
-        .quad   0x33297a16f595b09f, 0xda942d869b0b0321, 0x7e05c34c3fba0cd4, 0x59a40aad14f176ea
-        .quad   0x5c85b11697a3523a, 0xc60b9938ec2ce639, 0x3d540f49bc5cdb68, 0xd96c1c08340541ec
-        .quad   0x66da5ff88c379d39, 0x52622172dccf9e9a, 0xdf0b4bd2775a7799, 0x05c414f4e1f79b39
-        .quad   0xd24e90ecffa400de, 0x7d00d0db57176815, 0x3ff9381622b4423f, 0x650133b211f2a7d4
-        .quad   0x50910ef6d0be726d, 0x83c9283e9e2730ba, 0x780c63244af36cad, 0x59ae7b94988e9cfc
-        .quad   0x7183da2f4d34089a, 0x5c1350d7152f4546, 0x73607b8e3b1bac85, 0xcbd6e5ff55d64b11
-        .quad   0xa3646d480a7047f1, 0x18d35cfe6ef97cd9, 0x65cfcdfc43fa27aa, 0xcdd8084b0c630ebf
-        .quad   0x1092804dc45d6d76, 0x5342ab3c6a30fdde, 0xe31bef08a879dd5c, 0xff1ade64bc10db63
-        .quad   0x487e25d5fe113e5e, 0x87c46aa95eb5aa0d, 0xe886e5ebd1bdefa9, 0x9f965df0f53514f0
-        .quad   0xe4c8dfcf5c183edc, 0xb7edde2323e90963, 0xb5a75a51895501e0, 0xbc4ddea813d6f041
-        .quad   0x4cf2b640ead78ab7, 0xb3129acd524f469f, 0xdc61c53eb5a729a1, 0xef4bc799d8e7de45
-        .quad   0xfb7fb1eb272cf7b4, 0xd8b7f03f77ebebfa, 0x7b9a6c70de3d6129, 0x6c1a2fa7fdbba962
-        .quad   0xe0ac5f265de1105b, 0xeffa3d808103323d, 0x770a59c5965bbc6e, 0x449dfc19c2ad5f7c
-        .quad   0xb7447fc056d0a80c, 0x65b10990df4d375f, 0x7fe9eee9c428c96a, 0xaafaaab3041a18fd
-        .quad   0x51ce5e61a898af7c, 0xfabf15cad779e5b6, 0x9c6c5b5aba25e973, 0xc4cbc7bb048ef2e0
-        .quad   0xf548cab41cf06e8b, 0xd17a6a25530f07fd, 0x17300507885dac7f, 0x2a7e326e7cf17523
-        .quad   0x3998c056c93b2fca, 0x461cec7bb0fc1acf, 0x24126d6875c312a6, 0xb35d44250144e157
-        .quad   0xca66b4a0d2a34dae, 0xcc0672d13140262d, 0xe30b5f01f508576f, 0x24260ff180c9a79a
-        .quad   0x093e6274a288435b, 0x25fb1ba9ff339bec, 0xe81150ca5d2ef5a7, 0x5b0a08b09f161e8e
-        .quad   0xafc1a01c23a289e2, 0x50433d128ad81b8a, 0x5765d442980d75cc, 0x6fac20da02b20624
-        .quad   0x59bf10cccc192378, 0x3a9016f6f2b314e6, 0xa6fd18de124dd8db, 0x09c57c5f582780fb
-        .quad   0x74cd7e2e8e974f32, 0x8a7c939fdf9ed4b2, 0xe3d566429bcb03ab, 0x3a331d1f0b760b75
-        .quad   0x04cac38976abc675, 0xadb7e4eb94e6203e, 0x636cb5944d3453b4, 0x7489635dce541055
-        .quad   0xf18bac7d56e9e4cc, 0xef7d208afc8f1790, 0x6c77982b0e92f374, 0x0e8ba3c6b587612d
-        .quad   0xadd6ab99d395371b, 0x6b78c0d37386ec0f, 0x4ea3b2b3e2c6aadd, 0x0140f2922d7f8dc8
-        .quad   0x08ffdb90a0f2eed7, 0xe1c6d3a12b1b49bc, 0x715a23767eca48bd, 0xb6c4d3d55fe2e760
-        .quad   0x68ca6b1512aa866b, 0xef81b420889ab847, 0x57010c095ab5998b, 0xf052f822f763aaf7
-        .quad   0xbde2093188f4d61b, 0x0fb7b7c1e13bcb2a, 0x4caa36f887679498, 0x998d3e27b20b175c
-        .quad   0x9012eeeb89fef455, 0x1bd1fb809b96e4ae, 0xbc7e6d16df0496e6, 0xe434780f8447cc7a
-        .quad   0x5579f0cfaad8a4ee, 0x7c628c0cecf33fbc, 0x9d9f4745149d2833, 0xf5ee81770caf1fe2
-        .quad   0xe7d3b0239453e3c3, 0xfac97830a64f4bb8, 0x6885838bfee6e3df, 0x53de9211d43441f0
-        .quad   0x771b6ab8e9abcbf0, 0x0af62a3e3b2ff215, 0x2c9f2d517711cd36, 0xe985c586c4e8bef4
-        .quad   0x86777ef54c5192e9, 0x6e3cf4bdaf4c65fd, 0x5180fff66339283d, 0x521418616a427167
-        .quad   0xda2a25aac2b4b9ea, 0x72e9cf214daa9ca8, 0xcd85e616183d49b7, 0xad3943661a9da217
-        .quad   0x8550efdfeced9fdf, 0xc5c67b5eb5639a7d, 0xf45a922c45d7d30d, 0xf120d27af8476580
-        .quad   0x8e76257151ee8010, 0x2dc1e15979ca93ef, 0x0056f8cd7e81a497, 0xd67817b8cd02bacd
-        .quad   0x341bf1acf3600c64, 0xda86ae2be9d7a471, 0xaa2a0560cfbcadf1, 0x56022e063761386f
-        .quad   0xc925655d2ed3d451, 0xc732a9ba6290cb03, 0x24d66e02a33283e6, 0xf8f7da411cae80c1
-        .quad   0x0f8b33acfe388c26, 0xed07c049e5a6e0a6, 0x5c30571098584a2b, 0x5ed8aec0deb1bd9a
-        .quad   0x506724b7c8e13290, 0x4a87c696a92f1336, 0xe802c60739ceafc8, 0x5a7b187f8427cd00
-        .quad   0x4dbfbd5ce971741c, 0xa0d18022ffb05e80, 0x91604b68f4576380, 0x7f1e6cab8c5d03e8
-        .quad   0xc1260a2d95bab8f5, 0x8a1e58b849d7e4a8, 0x72d54e5a183a5555, 0xc32791d7cf5b14bb
-        .quad   0x09bed2d636ae172f, 0xc13843885e0be46f, 0x03f56e37deef96b2, 0x95d778d90f7732eb
-        .quad   0x03d05de6630b481a, 0x179989f9c5089710, 0xe601f879274a2fb3, 0xdae6dfd4c9c6d188
-        .quad   0xba2a249624d37db5, 0x9ab9d21bc2ab0353, 0x6c7fd8d8db9e9df9, 0xa37da3d9a086feb1
-        .quad   0x05eb88be9c8812d4, 0x229765dc93b9d95a, 0x950c5ecf210452e3, 0x70392caf392acd05
-        .quad   0xac34e60d8e8e2466, 0x29c7d294cf0dbf62, 0xfa27f596144cb44f, 0x55ed6e6ab9437c29
-        .quad   0xfc8b8d6f6b49c550, 0xceb62e1d7d74d3d8, 0xa47c42b25903358e, 0x3c9b3a8492d39459
-        .quad   0x25ec2e2dd3c12df8, 0x55d12ca475d66442, 0x1fbbf2e281207d5a, 0x9f58ce8a1d987eb7
-        .quad   0xa12d162271bcdf1d, 0x180e73e8492f6fd1, 0xcdd91d9629351631, 0x63a26b8797c1c4a7
-        .quad   0x987d0d02fe032812, 0xf1fba9d3b83b555e, 0x2d649b050442151b, 0x1c35f7395a706ab6
-        .quad   0xabd1c3ab69dd6b78, 0x05c6a8d8f8505419, 0xfa5f3e9586cc5e5a, 0xa4e8e1dbfbe23417
-        .quad   0xe6186023072a71fb, 0xff2b5fa723d26475, 0x93ff1dd7b88e97c8, 0xbda91bb7afd971d8
-        .quad   0x4562d7a5095ad58f, 0x999badf3119812ef, 0xafc67a08b9d979cb, 0x8747f7f04a0458a4
-        .quad   0x79ce4c0c0ef11d1a, 0x891dc27f0645290e, 0xddd48c52009d8f34, 0xac8ce46e0017d2cb
-        .quad   0x9bb4d560173c6a22, 0xdd72b45696401c58, 0xd21d2caac5ebaaa1, 0x81cbdebdf15b27d3
-        .quad   0x927ebe6ac3f20658, 0x756eafb8ce4f05c4, 0x44051ce2bbd1cfb3, 0x32923d21831fa7ec
-        .quad   0xe73fee4582831cbc, 0x76ca6ddc1b4f61d4, 0x0699cdbf0cb2a41d, 0xb4c0fa495c884a14
-        .quad   0xae46fa94b379a25d, 0x4533824daa15ec7e, 0xcd2e16a8ba5574f7, 0x63af02d30f3b7492
-        .quad   0x2df01696605f51ed, 0x53dc5f9112953caa, 0xec60d32916340c8f, 0xd1cb9537ff912efc
-        .quad   0xd49c319a18f1f2c8, 0x97fc28dc2c4b98ba, 0x4536082599c9d853, 0xbd1e9fbb2707732f
-        .quad   0x09bdc6f5dcab003a, 0x05888680d769fe1c, 0xc59d6cbd4b881809, 0x05454bf5c44dfcbe
-        .quad   0x57b237cb2c4dfb55, 0xcbe4984a42963081, 0x72dc5989ff7ddfae, 0xb4c6f939f059e0a8
-        .quad   0x90b9170c16f83d82, 0x33b8ed9738aa9264, 0x034ea63ec0ff2abf, 0x997c86630e39b544
-        .quad   0x65acb6d6c6c4fcfd, 0xc77297b14178e958, 0x60ef0a1e7e9c6420, 0x5ace70d67aa87d1e
-        .quad   0xacaaea5a69554373, 0xb92437b374da7d74, 0x9a6c6eaf6d741259, 0x71fa965f13b259c3
-        .quad   0x450792ce8a62b3d8, 0xc958e514f32615cf, 0x6f32cba8606cff2b, 0xb19b507675c11af2
-        .quad   0xf3cf2b7bbcea5991, 0x2bfe789aff178c1d, 0xbe32307421303cff, 0x82075c3b26d4c8ef
-        .quad   0x632fbff0442ea5ee, 0x4c5372ce45f3e72b, 0xce637266cf0f9091, 0x7b6606d222078d85
-        .quad   0xc6f6b66d61a7f15c, 0x03a7d67122e92c4f, 0x8bf65257467809a1, 0x815f82cfbd238f68
-        .quad   0x0b3329652bf1bfd6, 0xb98d2205aba854b1, 0xd40b95c06ca665b7, 0xf9a3d076f8945824
-        .quad   0x5796be20c83b94ff, 0x402964fcda239445, 0x9eb0354dd63cf8dd, 0x369049e76cb09db4
-        .quad   0xa7251c48a99a62a3, 0x27fe24ea5e14b31b, 0x9c8f36e069a5419e, 0x8a49c4d0fecf3789
-        .quad   0x59a30edc60a992b7, 0x2e8d416fedd432c7, 0x45b22410eedfae7a, 0x54be693021547884
-        .quad   0x392d503e133d1af8, 0x8eaabdd3022a77f1, 0x19f4481d40ce6d05, 0x45906e7547ab044f
-        .quad   0x8013a80c4141e1b2, 0x3c6d81b434785ad3, 0x839c8f570bf29dbb, 0xcd4ff8d210cbd8ac
-        .quad   0x857fe39ada4d4101, 0x7c017770ed82603a, 0xe7fd39352dfeae2d, 0x92430632734e8cc7
-        .quad   0x64f52ff8ad1081b2, 0x9c9093cf17b1b683, 0xa1afa13b943f12e5, 0xde676bd9ba18dd9e
-        .quad   0x1826ed0218758962, 0x650f45fb8fe7123e, 0x9b507b042cd5cf6a, 0x2373b536423d1dae
-        .quad   0xac80d8fd7c7d9f93, 0x381016d296a6840e, 0x6c6cc64605c4de06, 0x4cbca587cd0287fa
-        .quad   0xe1277bffdd32e6aa, 0x2c538fd655024857, 0xf4320390d0ac5023, 0x61071fa41fe33aaa
-        .quad   0x7d41c21b078ac155, 0x90f37b9f69dd5651, 0x7c76a44317872545, 0x429a29538139933a
-        .quad   0xab2d84ffb3e0b92c, 0xce3c3b48616d0849, 0x45289136d0f5f49b, 0x399930cd904f2f21
-        .quad   0xbba83c074bb7b7c8, 0x9acf43daa0edb9e1, 0x1016bd7291321689, 0x60a8dbeadce649af
-        .quad   0xe06860a49b14f74f, 0x764d0354e33cf6f7, 0xf54951f96567b793, 0x659b3f4d540bb321
-        .quad   0x913327d38f4215a1, 0x824d8159f4cd5ab4, 0xd01009aaedc1db2d, 0xd4414281aec7d376
-        .quad   0x3a93572054e932fb, 0xd26aea5a19a37b99, 0xae8013bfec289abc, 0xce293541723d7524
-        .quad   0x00e1a8f368f95e15, 0x85c9c23aee91db1e, 0x8145c43923be4729, 0x941681b34e1d8476
-        .quad   0xee0db74bd7d173b3, 0xa9076467bc8ca397, 0x81ccbbb776d677af, 0x8b642f160da4b016
-        .quad   0xf4f2c59ad3a4e8ce, 0x9e67a485395a45d3, 0x6d64ea09c0135d79, 0x9179150795388521
-        .quad   0x662d260aa66e574f, 0xaa777b47f5d9fd0a, 0xfdcc6a3c267375bd, 0x000fcd55fb4f3914
-        .quad   0x04de73feda7caf6d, 0xe8b5254a597b915e, 0xec446eaa9ad1b7b2, 0x3ffaac0441175343
-        .quad   0x5a91ca960f8734a5, 0x427f023e7be1ebe9, 0x51ba59614d29c540, 0xb5b59409aba205c6
-        .quad   0x9879750f0e15a701, 0x79fbcd94352af24b, 0x5c4b1d2db7591284, 0x697de43737752edc
-        .quad   0x07b46e58eeacf7d7, 0x418094f15914c542, 0x2834a38df3bd9acf, 0xce3948f6ac47839f
-        .quad   0x218f75d11ca23326, 0x47810d2daf4991c0, 0x6a932ea7c3ce4284, 0xa7ac1f1c1f10f187
-        .quad   0xf1369421ded53091, 0x4f06a46dfe44af27, 0xab9b1c91b213454c, 0x5b578ebef3860042
-        .quad   0x1ca2e506c32504cc, 0x4b4eef3d2c383ee0, 0x6531eac4005b3671, 0x77a62ad3ffd43e6c
-        .quad   0x3bb427fe6ea64ccb, 0xe90fc976bdc9930c, 0xe202354eede1e62b, 0x1feeb2cc6e9db1f7
-        .quad   0x8863356b1b706aa2, 0xf21600d7fac4b1ab, 0x35613b65de10eab5, 0x4c3d4ad2af29127c
-        .quad   0x6f77f00d4c682a3c, 0x808d54f96132e742, 0x2a99a27f25e38f79, 0x46d3dbcde41d8b5e
-        .quad   0xea665f1bed22fe35, 0xffa29db7ad54f3a1, 0x7f32f3590468dacc, 0x3e4d6b09943b7732
-        .quad   0x754da703e02af186, 0xd40c8c3113305748, 0x4d4ab9e551a86917, 0x57e6dbf0fc7b8dac
-        .quad   0x64cbfe68f34e1098, 0xbea37d4d2b4241f7, 0x973a5c9d606fa822, 0x9bc7f9bd43ab1fd4
-        .quad   0x60311092384cf602, 0x2e37ab4ad1ab4c7d, 0x25614c02d0a687bb, 0x01fcace1bd4b7ef3
-        .quad   0x8e3f6fc519bf3616, 0x996f989bb5e6117b, 0x04ecf4d3e370f56f, 0xede9c18fd78f105d
-        .quad   0x3a2bc94ddd22a456, 0xeeec473ecc260d6b, 0x29012f039626c7d1, 0x15a812fd229bc301
-        .quad   0x5298d9e35eed5c0a, 0xa78c53fcda1ab469, 0x91129411cdbe9d4f, 0xebe8438289207dcb
-        .quad   0xec945375444b60c8, 0x5e7109df4af2d1a0, 0xa9dcd2e843167e91, 0x67bd3e317e77d3ac
-
-// Block 5: 64 entries
-        .quad   0x013b6da710bf1051, 0xf87574430b968dd7, 0x112108094d0528b1, 0x0b768e8bf511246e
-        .quad   0x2315067b79ac6b24, 0xe88ea1cbc2213eb8, 0xe751124540c018de, 0x2c2de5cf7a9661d3
-        .quad   0x632beae3d8a4a4bf, 0x7425f516a749ff6e, 0x65833cf8ac29608d, 0x539432cc95722aff
-        .quad   0x9a86a530fa979614, 0x2c0dcf0eb8a9f963, 0x04e255028ec3b03a, 0xa15bed0a2a2f4758
-        .quad   0xf9b81ca03f55aa05, 0x503e2a8e16a864fb, 0xc659ba6ce85266bd, 0xa7994fea8511fb39
-        .quad   0x6f6df4f84184645f, 0x9d42a9441eddd5e7, 0xfb7f5129ebf57625, 0x0525012ad87ae20c
-        .quad   0x4acc2480df63dd1b, 0x2e817d1cb12b5799, 0x6c9589ee28b99dc6, 0xa8f3a428b21f22b2
-        .quad   0xee3aaf5c60352627, 0x014c730371e1ad84, 0xf8829c9a20f3b00e, 0x357578cf619077c7
-        .quad   0x24b1e4bf23bde3e2, 0x88b1067bca3913ed, 0x9bec13614687850d, 0x40b888284ebd595c
-        .quad   0x9fd7c1574990de93, 0x9eb62d694a34699d, 0x18a979bfe033be8d, 0xb59a954a034aef6b
-        .quad   0xad758cee94f744e0, 0x63b85faf1cfbe4c4, 0xf24650eb0183f5af, 0x111a3c0b3538ce74
-        .quad   0x0840f4dfdb5b3b4c, 0x51e8ed265d90d03c, 0xb31b8cc924f44941, 0x01d030711f131a49
-        .quad   0x5c1e4647a110f654, 0x4dc9d06a55af8283, 0x160bee67fb64ce41, 0xe0fc9ac6073f0f3b
-        .quad   0x18f9bdd2caa3793c, 0x72511e1000cada06, 0xc24ddb4f60d7a00c, 0x66d53525dbf024dd
-        .quad   0x19513294ac07399f, 0x5f5cfcf903b112f5, 0xc046dce2145e5ba3, 0xaf1a48b8595c5cef
-        .quad   0xced169429cd2e2df, 0x0ddd9ab66d225c1d, 0xba0e6178a7e3f8ca, 0xc2529826c27b2f17
-        .quad   0x5a29077daeba174b, 0x7237f02bca14a129, 0x5af1836e25f723fb, 0x5d609e0daff76e91
-        .quad   0x588b7af23574791e, 0x46f9fa18f4ec78cf, 0x9ae2114d5ce41076, 0x93658641ae378d49
-        .quad   0x518a490fd5d06431, 0x3b608c89322faf97, 0xc6a0c3c2b05d5f68, 0xf2b9a1c63b5cc37d
-        .quad   0xdb080df0cacae0a9, 0xa4ee037ff72dbd67, 0x73613e2f590f7bc1, 0xb49e6894a1173b84
-        .quad   0xe74b3412d78c0980, 0x94fec480e5cc8309, 0xd780d65526578e5d, 0xe91d13f8cc0ff41e
-        .quad   0x66aa0ef3ee89c9ac, 0xb0241922bde09a0b, 0x28e51f73e79d280f, 0x3fb66985b846bd03
-        .quad   0x5829cac313678759, 0x9073c49dc9dbe80e, 0xb0668dd74845745f, 0xc833596fdb409724
-        .quad   0x89e00a9ef8b23e3c, 0x71459b6294460109, 0x031b22b76bd5684a, 0x2638ce6efb2f0ed4
-        .quad   0x996b638fecb8c427, 0x86b184de1f4638f7, 0xa7546c2a84514a1e, 0xaae05b80362f5e3b
-        .quad   0xa51e457e4f941c0e, 0xa1900d293d811e12, 0xcfa374c742e96dc9, 0x29bc5ea4a0163989
-        .quad   0xd159251202e7da8d, 0x0da11c9c38dc2565, 0x86b5cf4e2800a6ea, 0xe42c92cca578a5bf
-        .quad   0x9a28ec17204bad56, 0x195fdb61c76b3138, 0x3a140fd52acfa4b4, 0x1b63b7757f4bf16f
-        .quad   0xa78025c7c2ea723a, 0xd33deecf06ca951d, 0x6491451cdc10bf80, 0xf81049eb1a0fc137
-        .quad   0x9e84266232d6e071, 0xbbc9d0e3145317bf, 0x38e8ccf4327cd14f, 0x601cc7b63847c555
-        .quad   0x1674b379ae29a979, 0x73e3b660cf249a04, 0x50abae36ec82f015, 0x07320163f84421e5
-        .quad   0x7f543bb52b2c700e, 0xa49d60e0593affe3, 0x7c6b9226afa00036, 0x342a16c3e1e41926
-        .quad   0x32ec86ae96d2fadb, 0x4594480e5adc245a, 0xe15bc85962d0c2d2, 0x4d1a10a85827eb88
-        .quad   0x74a9d7de6be8ca5b, 0x7b6fa2d602a97695, 0xf48e47687aecb2e4, 0x5b4956a0f476e8c0
-        .quad   0x32d796ba2281e314, 0xdcc8182e657adbcc, 0x3993057a9d9d0514, 0x390648aec2b57bf1
-        .quad   0xe1e01be6a60822c3, 0x583e267a36ee52ce, 0x472d6efe871a0ef6, 0x87160297466b32ac
-        .quad   0x088131ece29b9f6a, 0xe116258b87681156, 0x335a334d9072395b, 0x776e25a48880c193
-        .quad   0x6e443a0688ff44ac, 0xb6bb961b13e60747, 0x7519f16010e28d7e, 0xa55638c28599957a
-        .quad   0x7a8215e1d2a07e61, 0xbdc441e7fff489b4, 0x7fec7042b6332496, 0x5b0c46ee99420e69
-        .quad   0x3ec79f2b8d286e62, 0x788211a259b229ea, 0x0865f31644cd0b35, 0x125dfc720ed96df1
-        .quad   0x1b41f8d7f85080cb, 0x0b74a42662343bd5, 0xb713b53770c04fd6, 0xcf01cfa8e315cd7e
-        .quad   0xcd88c89a51813de3, 0x792452faf978deb6, 0xe506b35a53639fd3, 0x2f93a81f1d8beaf7
-        .quad   0x8c54ce50cac0fd36, 0x3b5b0ab78d0b421f, 0x22611905d0f09f79, 0x421cbdfc59dccf6a
-        .quad   0x37562d0753e73a15, 0x81d36452c6e2d6fa, 0xe82169e608891a97, 0x4dab01ce9056e708
-        .quad   0x0dbdd79780fb3c62, 0x165def346fa6157d, 0xb29949106984aaf5, 0x83f656ea43c51292
-        .quad   0x8f9218b4d4521ecf, 0xf28ed7b035c35f33, 0x526ab9397e13b92b, 0x36b0c542ad5a0563
-        .quad   0x3a495c4fa7ca4335, 0x7321307adee05a9a, 0x59fc4e7cfdfc6e6a, 0xe710826c95e6857b
-        .quad   0xbba8c382f709ae4c, 0xb0055bc64e7d13f6, 0x47af41cb4287001b, 0xb8192033b5965716
-        .quad   0x463b0341efa32950, 0x4377cbf16f3d65ab, 0x6cfffcefb22a053a, 0x5f848c9f2920e630
-        .quad   0xf06443b0e626cdbf, 0x055086f0b6052042, 0x307f0dda421416f1, 0x761d2f43ec917606
-        .quad   0x901c4bcccb90bbf5, 0xdce05d100623a092, 0xe6d397d8207f4956, 0xd93c595dbbefe3be
-        .quad   0x0447012ad9f479f9, 0x56ad84d53517721d, 0x32e6db7447adf9f2, 0x53b1a43a6296a3c2
-        .quad   0x375fbc34f2b02422, 0x8f2dc4321751ea30, 0x70b6ed6b2975ce4e, 0xd943e6a8c6227ff9
-        .quad   0xde6731d7e6bb860c, 0x1e0be84e16434a78, 0x2acb3619f55aee46, 0xf8bb4c8259364726
-        .quad   0xfa8035b09216e697, 0x2dbc9820289a0910, 0x9b538ae30b1a29dd, 0xa4c43c73d8d390c8
-        .quad   0x33ee27c7a031bcef, 0x2c9d8cf1099e55b1, 0xba53d2b3ae1148b0, 0xe9a51c51f8cb1ef7
-        .quad   0xd0f8ab0e76e94062, 0x5f0e768751b58ff8, 0x488d5ed93b0c00d6, 0x77788369983914dc
-        .quad   0xf404b747df8338e1, 0xc8ea13283ed0a75b, 0x4b8a040244f1ead7, 0x38f9aad2e5723f75
-        .quad   0xa04fa64e116d4278, 0x9a34454bfd564554, 0x2b625e2c1b68a988, 0x238ed57d1a8a4d81
-        .quad   0xe29ea6bffabd2355, 0x6d44d8114fa11cd5, 0x1cb65b17e5ed7fb3, 0xdf858ba7d5423573
-        .quad   0xa7ac6a559696102c, 0x066b4877cd08dc57, 0x406dcf8834263eb3, 0x58969e1c395944ea
-        .quad   0x0a46f49015bbb317, 0x19234efefd4867b7, 0x902e205738655ad4, 0x5522a07e731e4573
-        .quad   0x9b042cdbb67174e6, 0x4b5bb0e7e22eabf0, 0x7d19d21be44b847f, 0x9fe9e7aae971b316
-        .quad   0x96c378fde85da2d6, 0x07ed1d48708bbba1, 0xcca1a2e517f0a53a, 0x126ab4661dc638fb
-        .quad   0x3d084ea5f5dbbfbd, 0xd98630206a642c08, 0xc1bcdacba27a26c2, 0xa71e6a52ebbf5ba1
-        .quad   0xe93c5405e28809ac, 0x2e15a1a34ed27efd, 0xa04d213f41af6069, 0xcceef5df1dd253d3
-        .quad   0x33180626a3846309, 0x5a55d9cac47b7c78, 0x172f22e52c94e8f4, 0xdebd96092d83ff30
-        .quad   0x9a0e7c130ba96df7, 0x512301eef2858003, 0xa1cedbc426f00527, 0xd12412fc7b975375
-        .quad   0x6e2e21f8fea00a1c, 0x42686aaa862a44ab, 0xc3daf803ca6a3c60, 0x5b94e600afde0362
-        .quad   0x75daecba981fd639, 0x66f6eca18fb1d12b, 0x8de212d1d570ec32, 0x88805c846e2174ce
-        .quad   0x37e3de96e42093d8, 0x52c8342bb895cdd8, 0x111fd755ce857ea1, 0xfc5e1974935a7439
-        .quad   0x8c4ca8b4a4b83088, 0x6743d3c5ea7dc915, 0x865d1b90ef1fa3c9, 0x6748c845e70818cf
-        .quad   0xc836f5a851cd46db, 0x69c6d7c2b7c9c0e5, 0x5858f5f57a801a75, 0x057f5e61dc61a1c1
-        .quad   0xdc8ea56d4b1ee2e9, 0x3b14dc6ca1b6184b, 0x94e5c102a18cf300, 0x10cc41d7dba18e29
-        .quad   0x6d26773e26b194a1, 0x407d0874745d4155, 0x2a395c65fe009dfb, 0x7825f0a3dbf1fe71
-        .quad   0xcecb49b4f8050b4e, 0xb83207a1f56db1aa, 0x1c750c0b8c753820, 0xd5a95b1dc2c9d8a5
-        .quad   0xc71d595e876efc19, 0xc3f8ff2efdae3fd6, 0x1981c62dd7afd48d, 0x9f5440e8917f38b2
-        .quad   0x63f0281fb3c7f848, 0xf64c462fbdf225cf, 0x97d0dc5e1b5b903d, 0x38785a529d134e9a
-        .quad   0x6418a5cf46c0bc18, 0x66702aff2ffd88b8, 0xe2f4584fde7dd967, 0xc82725dcdf219949
-        .quad   0x82a71420a8a821ba, 0xdef850efd417adeb, 0x891b3fc07a38bf97, 0xe3f396d814d614da
-        .quad   0x6dff3e0fd1316fcb, 0xeaad9c9b56405d19, 0xdb134b0eaf917fd6, 0x0ef1eb6229454bb3
-        .quad   0x1713b81dca6cf194, 0x080b10694d40ab01, 0xeb84f02a64c38e66, 0x483b2267d13a50c1
-        .quad   0x5e93e32ab2a9282b, 0x8e436c8bcded17f4, 0x1212ad8bdc46f6bf, 0x392818b90ebaf1cd
-        .quad   0x00b24b86dd6aa402, 0x4274994554e072be, 0xe0275fd1c85314ce, 0x1b5c02604a8e225c
-        .quad   0x389f729a872aa362, 0xddb4442addb7d751, 0xaa4b14be00163b5b, 0xcc96f9f9f7ed5868
-        .quad   0x37518872280d84d2, 0x0264396be89f86e2, 0xe00785c77c2226b8, 0x43e754ab383b25a8
-        .quad   0xd9a2e999f1c9c4f2, 0x9f904112bd5a774d, 0x547729b655e935a2, 0x8b1af851624f19df
-        .quad   0x8432a24ccf380b1c, 0x4ca688abfe8c7a90, 0x25fa19c512ce8909, 0x76ab75a425e7362c
-        .quad   0x8eca8c419afd9b3f, 0x57fb970aca98c43e, 0x9d22b52e96ae075d, 0xa0313b991ae174c5
-        .quad   0xd69fc72024dbddfa, 0xae93bdbd4dfe846c, 0x8be4cb144416b9ea, 0x31425b4c25876389
-        .quad   0x24dcca0512ff2cc5, 0x38379b700b6d6c8f, 0x949564f1920d133e, 0xb5d5f6e50bf3ff80
-        .quad   0xa6eaaffe2a0651fe, 0x4176b0e2bb9b46de, 0x90dfb6241c9250b1, 0x1a196c2c4946b5df
-        .quad   0x0faaa70badc1bb65, 0x91fbdb0cff820038, 0xcecb07258d0feb03, 0xd2e5f957093c10f1
-        .quad   0xae782574371d01b9, 0xdca6c72f3778d2ae, 0x6da1af1d292d6782, 0xb18c18141eca00ba
-        .quad   0xfc06fdf68ba8e4cc, 0x6f769d64ff6ba27c, 0x5c27a6a1601971f2, 0x1ba1f7ffdb83aadc
-        .quad   0xf39807c4fd22aa59, 0x7079b78efecaf4c4, 0x87e98ff52c2b7f0d, 0xf051cfd4524ac906
-        .quad   0xf89957ddd235eb0c, 0xf30961825cf22760, 0x5dd6af15f64fb78e, 0xfaaa836a8a2282b7
-        .quad   0xfb04fe15493b1ce7, 0x90e248ae13005fd8, 0x330d6100977cf808, 0x625928e03e12e71a
-        .quad   0x66bc2f07d81a619c, 0x0a47404472bcfa01, 0x27b4ea8a52830833, 0xb259e62f9e401f5a
-        .quad   0x7748c935e8307711, 0xb2177500d76f2d89, 0x74233860bcbe3003, 0x2a64e0e58986fd89
-        .quad   0x11c351cf64b1ab00, 0xa52f3fa7cd79fd90, 0x9778a3f87fb7467c, 0x60517cd2928204f5
-        .quad   0x1529717627e5462e, 0x046fc190e8a475ad, 0xbfea5e36debb0ab0, 0x303c38550abdc854
-        .quad   0x5ffdca6700e34c4c, 0x50e52112d1e5ecc1, 0x46fb35424b0b5987, 0x1ae6723c00c5fb8d
-        .quad   0x5aad59a29daf2bdd, 0x258eb5aab6df9b3d, 0x4b7bdc2a27a5c70b, 0x9ad568a0bb7b1652
-        .quad   0x2d313ada670b38b8, 0xf6c56766c9b852a9, 0x327c69084224520c, 0x137331ce1a2dc19a
-        .quad   0x64896cbde5b77a7b, 0x2fd3b3eb2238ef7e, 0x5811ee6c761f8e14, 0x851d85e71b0d9136
-        .quad   0xfd74a6124a577a8d, 0x7d893f4192ae048d, 0x4d501cef1be97768, 0x5ab7344cc0104020
-        .quad   0xb15318eadc47d016, 0x5cbd3d80893ed902, 0xc41532e453604921, 0x21f65d8b0008879d
-        .quad   0x7e24040de2f46e6b, 0xa838fe33af4b173a, 0x8be03d10f088a1cd, 0x639b74006450059f
-        .quad   0x443d74af08444288, 0xdd84f461b1ba650b, 0x4eeed57df1e0ceaf, 0xb11b01a6b35159e0
-        .quad   0x4f6da88e45654779, 0x09e7786efd4b2eeb, 0x372340f6fbe9a326, 0xa7ae2e348d67d304
-        .quad   0xc492a3fe9d0ff058, 0xf68b8f9d260cb755, 0x3c537e6e5d7c9157, 0xe5ccd0220b073bba
-        .quad   0xdecfb8e98d883b3e, 0xe06361afd929edc8, 0x192413583ebdf6b8, 0x682bb0cb678d9a74
-        .quad   0xdc76cfc24a6fb756, 0x82f745fafa45f927, 0xb986da141a23e742, 0xeba9b05ea3491b11
-        .quad   0x61e8368b47663e9c, 0xf34e297bfa73b2ae, 0x90eb25c6e25902c4, 0x559a38299251d0f3
-        .quad   0x46f93e3ab9fff0f4, 0x681f144beb319228, 0xb94eda6313eebe31, 0xa4b25ca7f617e58a
-        .quad   0xfd42cb420e258e18, 0x78fa09a1460e0c4b, 0x734bf93b65579d00, 0xdaec20381bd834e8
-        .quad   0xe520f0c8f59fd8cf, 0xf6c63d6b4e30f1b4, 0x2f88abf81607925a, 0x7f84daac8f6a4fd4
-        .quad   0x918fdf7a0b66a8d2, 0x80c929dfb53c5137, 0x10d6bb3e6a6097f6, 0x2d42289d1d3a1419
-        .quad   0xf907735b52ec5915, 0x83d56e6dcaebe220, 0xd92b67453b6c8753, 0xa940c73c5969b101
-        .quad   0x101572567cc32ef1, 0x24d8511aa5f9fb6a, 0x28e293fd10406037, 0x69a1000dcd78fcfe
-        .quad   0x34a5c8ba0d6e9f46, 0x7883b30599b78acd, 0x3e71e059c4242882, 0xd36e1ea1e76213c2
-        .quad   0xeff53d071d8e8b93, 0x7c4caad03f801cc0, 0x420201054ae2d2b3, 0x299d22116ff00d9f
-        .quad   0x3cef7d21d2633e70, 0x06f6282bc1ed6393, 0x8262785e06abaaac, 0x41393216a410372e
-        .quad   0xebc8035e01495d21, 0x013e1225f700b11a, 0x474d9af835ed0081, 0xc1a362dda53ad411
-        .quad   0xa3f250710b5e81b0, 0x49f53a54df05d1a1, 0xa90c399395adf90e, 0xc19ca436a4cb10ec
-        .quad   0xeac7db5812c3bada, 0x43c43702a128ff20, 0x897637925334e11d, 0x4cdd8c2c73932bca
-        .quad   0xac2c41bc3c801324, 0xf9ff0181da90b19e, 0x2c586fd060526275, 0x067ec34b9d35b1b6
-
-// Block 4: 64 entries
-        .quad   0x1a099704da419313, 0x55a6acffe3b039e7, 0xfcf96c7d2dd07f92, 0x7e5854312306ac02
-        .quad   0x3fd1ee9d7a313039, 0x308335605e20ba94, 0x6a63449eb8c29749, 0x273b1c1eec56ca8f
-        .quad   0x1d4dda68886316dd, 0x37604ccb3d0e2c4a, 0x50636431fb3da674, 0xa067b9e7e56e8d70
-        .quad   0xc700ed674c41a86a, 0x1990e1bde1a5ebd5, 0x31f855d46a428cb3, 0xa54f6c7197e7bdfb
-        .quad   0xbfbc51722601d12c, 0xb0b13a0bede57dd3, 0xc371e9cd2b2d726b, 0xbb7151eeb811bfaa
-        .quad   0x65f8c12c423fc5ed, 0x5078ebd48babc028, 0x82882c077405ee6f, 0x37de382cbc852afe
-        .quad   0x72cb14c0b1bc9dd6, 0x3faba547f69085cb, 0xd4df110e5b199ded, 0x8a5d19d76014610b
-        .quad   0x95f4e47603038112, 0x4be17d94bed904da, 0x9b188c15c9ab0960, 0x26e512901f564441
-        .quad   0x8311f29fb49b1c09, 0xe3b82bc0e2223596, 0xa262320f3ff17fa2, 0xa1abf5bbebcc3237
-        .quad   0xb788d9f652f92f2b, 0x7d08d02c0f3619e1, 0x82f26ed3477c06d9, 0x680d6ffa3f8cc538
-        .quad   0x377c07ea46cd927b, 0x2e935b3b55e9611e, 0xacf6f012efba2050, 0xb6fecd0f3d846020
-        .quad   0xe666676aef1e10f8, 0xe8a977dad512a798, 0x7f7edd64612cded0, 0xe2dfc69b19ec7769
-        .quad   0xf1b7b62cc34bb1b2, 0x8a153ce1972bd9d6, 0xf115d2e7023378c6, 0x9678a392481d8860
-        .quad   0x1b60c318283eb242, 0xb2e9a76f84252e3c, 0x7c0d0bdd909f8e4f, 0x0d0df09934fe3af6
-        .quad   0x3d886715c7cb3da4, 0x13a4af3a1eda152f, 0xb0cf11408e860fc5, 0xee57016f4bf02e8f
-        .quad   0x0f8b0163c7542610, 0xccba157076176012, 0x9f180f3c46f2aa8d, 0x70893abfebe8ab3e
-        .quad   0xeee6be112fb276cc, 0x9f8d07f5ca753442, 0x3ee069d1b9e9ba30, 0xb26403b455aef680
-        .quad   0xb4769186bf808717, 0x8cba009fdf5b7e95, 0x6e66595e4ac2bd20, 0xf26a37967c552896
-        .quad   0x666171f2820b5f2a, 0x9c449630e2eb6ed1, 0xebe1e2cf60661ceb, 0xa3196fb1db5c9bac
-        .quad   0xd5f0c757360c61c8, 0xfcc2f00becaa79f6, 0xdc38f53c4a143e17, 0x8bcb46d4f701378d
-        .quad   0x0def6c8718d6f242, 0xd5ab18e7103146a4, 0x313531a5b1dd9f3f, 0x9175701e0fe64628
-        .quad   0x397f687cd4effa3a, 0xca93a2e5056c9611, 0x4f591d6729917fa7, 0xbe019e5f296b9cb8
-        .quad   0x598a829b89d6be58, 0x38afc37594440a12, 0x14a8fe574f2c7b3b, 0xef40cdb9b7da3c7f
-        .quad   0x06a054cbae291e4b, 0xe837bef919fba8ae, 0xc5a0b2f8b8be06ed, 0x4e6449050de1e9d2
-        .quad   0x41fc373398579940, 0x74a408b0536cfb19, 0x422496fae662607c, 0x2b178c1f09707115
-        .quad   0x191bfd3585c73511, 0x73d440e8adb30dcc, 0xc67e8a645186e058, 0xc5bead4c91628ff6
-        .quad   0xa67704ae232a3bc5, 0x27c772f8b21e2e82, 0xd40e7378e4ccf39e, 0xf0beca4fb84bbd71
-        .quad   0x94ade57c0dbdfb84, 0xb25928780ebf5f09, 0xd7c5ebb5b0a256dc, 0xcf72e2d5e5b4ffef
-        .quad   0x2c1478e6f1eef31d, 0xcc9b65fa7f31248e, 0x9f7797e0de3cee06, 0xddecd982c9e649a8
-        .quad   0x925e4157185bfeb7, 0xdd88656d46400e44, 0x49f32bd9da00a1f2, 0xfea5587f6aa03d07
-        .quad   0xef8273b1adec4f42, 0x23aad569377d36de, 0x97359870db5b8ae6, 0x99e3b1e6d07f06e4
-        .quad   0xc551d5093f68c9ad, 0xb3e678b6f6e3beb0, 0xfdd0162f049376f3, 0xcaf73043e0726d82
-        .quad   0x4fd677582c6780ed, 0x5a701fb9452c9e31, 0x1a2ab808b746bafa, 0x385f2d1fcbcd9c7e
-        .quad   0x23de235ee2fba275, 0x87afb4e56e215b41, 0x03b6beb001393f2f, 0xca335f13bdf57a9b
-        .quad   0xf14e0cedc6f9cd14, 0xc955dd7c986948a6, 0x2c75ecf39c4126bd, 0x63d76df77312d760
-        .quad   0x85f0d302b0c04a45, 0xe47385de6c1a783b, 0x4eb3c32c7b76cde0, 0xd50d7e1faaefb8a5
-        .quad   0x5a1f4770ae9712a7, 0x72281ff0d3a51c10, 0x4719996d73156ea9, 0xbde8b5eb7367312a
-        .quad   0x22d05737aadc16ab, 0x6e916517de278af1, 0x5d87c8fd58c1b634, 0x23873c0383d1949f
-        .quad   0x8ce60600167efb28, 0x0bfa195b536687de, 0xbd8cdba09ced5e54, 0x8c46b6c1bf65ea40
-        .quad   0x33d065696dc48799, 0x78f53c90d0a8f56f, 0x20d41c059881a344, 0xc42a4388772259f8
-        .quad   0x252c4a36bd535af3, 0x0ef005e288326c24, 0x9311da7f45227812, 0x9ae81868966a06cd
-        .quad   0x9d827371d4ae498e, 0x9185262cb4ce7016, 0x252518fdaf97abc4, 0x3cff8f597f5c25e1
-        .quad   0x57e63520b2177f3e, 0x5e0eed0e930652ed, 0x4d4c1fc98a1f088f, 0xb4493ca01bddbc42
-        .quad   0xab1a6ca2bc15bad6, 0xb58802ebbfba6343, 0x102e0f8642b8a3c3, 0xc209c309ebb19c2b
-        .quad   0x7b27281109bb1216, 0x7ce1c00d874e543c, 0x461483122bf44239, 0x1263c2047c54a5fa
-        .quad   0x9066eaa9dbe3c084, 0x2d298101bcd38b67, 0x722a00f7c6e0fb35, 0x6b426d1d977d3e1f
-        .quad   0x1053cef71846e1c2, 0x9067ac45162852d7, 0x2b599041c7f79994, 0x9c10d8bfef60d85c
-        .quad   0xa31fe7187761ab92, 0x3148a3fcb71d7d72, 0xbd3ebbddac91155e, 0x733a53710e54c31b
-        .quad   0xbb27e8e737785785, 0x14febfbeae6743d9, 0xb7e6b8ddfb0bd13b, 0x16d8d530c0139727
-        .quad   0x4d3ee60cac4c0019, 0x2bb98af3e14bdd2e, 0x32915167c9b2fde1, 0xbe5290e87900215d
-        .quad   0xce858c677bcfc8ed, 0xde4c4e0e5d3ddbd1, 0x8f3ece9fab0c045a, 0x49bea6293628ca4d
-        .quad   0xbe976834d9f2d53b, 0xe859a57734cf8b05, 0xa0ee3dcce5c3095a, 0xeb22c17e479b5374
-        .quad   0xef23d28cdb9db17d, 0x90f6b1a821f4a6f2, 0xe7d9e4107a44ac4c, 0xf230cf624756797e
-        .quad   0xfcdc1c366fc58ed3, 0x9ed06722125c7d10, 0xfd3b4d582fa5a8f9, 0x744d8322063e4a16
-        .quad   0x2eb0d6ba4f954b71, 0xa2a4bb8d0038e457, 0x604a5c2935080a94, 0x5589eda0c91901fe
-        .quad   0xccf764781dc95d84, 0x2048c8b481c3bbeb, 0xa92f5f9ab06fa11a, 0xecc140b400508c88
-        .quad   0x3f874d785edb8f12, 0x1dcf6f45ab0b298d, 0xa014813465f863a7, 0x43947afb233f7861
-        .quad   0xe985fa63e8569353, 0xd6c598763f760a93, 0x2655c6cc28a08128, 0xc2e66a037384ec43
-        .quad   0xb6d7c91528d33659, 0x150ce63afb2f8715, 0x7fcb7163b46a77c8, 0x266b6947d7daa5dc
-        .quad   0xe445337881063d78, 0xf04d2a3848b5020e, 0x684059ea54b8dfd2, 0x89eac53f70ba9106
-        .quad   0xe76246fea0af117f, 0x3d3bd5f87325a694, 0x8fc3a031d6bce06a, 0xa5af42b871aa8eb1
-        .quad   0x447f325cf9c39126, 0x4f89f5773f0f3019, 0x7de92f5c50f940ee, 0xfed3bb5cd98485ce
-        .quad   0x35ea8c51aa20cc64, 0x1d3c022939d11194, 0x35bef2032636ad60, 0xbf0b6d1be5cfb0ea
-        .quad   0xdfdf493925da68e7, 0xa2263099f9b4c467, 0x6fac2cc85ec7452a, 0xa45738eee6b59d2c
-        .quad   0x53a0c635835c31b9, 0x014fff567441934a, 0x1aed3e64fb125dc5, 0xbd7cb7625b22fc87
-        .quad   0x74310a01ec698cdf, 0x491a6211f2bc30b4, 0xbfad73cb7c8cdebe, 0x1d70d9e7302f3ae4
-        .quad   0x4cf2981092ddbba1, 0xbdda161cf736f159, 0x7c05fcaabed2525d, 0xcdcd3e6071ec40c3
-        .quad   0xbad45a33e984245a, 0x088b6af53efe7bfa, 0x9415fe6cb2eb17ed, 0xa1cbd422a4099414
-        .quad   0x2435b3bd565c556e, 0x5895dfb91d4be381, 0x591221807b75fcc8, 0x46199979eec943ff
-        .quad   0xb2678de98c0bd4a1, 0x98b631279dd56cf7, 0x1576602e59b2d0db, 0x5be99a17f59d1cb0
-        .quad   0xf8fca7aef20150cf, 0xc3a67e8dcd0a97dc, 0x90475ac320c4d77e, 0x43ba5f6d2d2aba26
-        .quad   0x4900b7cedb08cc89, 0x706fc7c7444f63cf, 0x5607914e0cea97bd, 0x8bc048d6c30e728b
-        .quad   0x2a2253527331ecdd, 0x155d79f8056d78ac, 0x464123f9cb77ceee, 0x92753b51478a11b2
-        .quad   0xf2c26087753d17b1, 0x369c950dfbf5f961, 0x73d1b11f0de21c37, 0x08cd44c02a125910
-        .quad   0x740ba62e8fed2d5e, 0xedea3c0168707a0c, 0x8a0345ac08567d42, 0x7b501b1da7a1ae98
-        .quad   0x47392dd3d2cf49e0, 0x110b5cb129b36b88, 0x06d77d57af9776f4, 0x696fc0cfbeb5a2ca
-        .quad   0x2425c77f15fc4c65, 0x45260b06323c6926, 0x0eef700b8f238226, 0xd569597143cd1089
-        .quad   0xcaed80eb614cabc8, 0x8a61831649579dc5, 0x5e40e04ecd821fa9, 0x966676d5ddbe739d
-        .quad   0x776f63e12ed6472c, 0x01f75f854e624824, 0x8f4f38a2b13b3c58, 0x63bd458574c296b6
-        .quad   0xc356adcffd81be70, 0xf1cba3b5216bcb97, 0x21884b121ff26f8b, 0x47fbde4df7f54f9f
-        .quad   0xde9416529853d67f, 0x5482e57d47115083, 0x980a4f9e1cadc6d7, 0x5a4fd07da8a83488
-        .quad   0x39e421603638b49f, 0x16a99c6c20a0d14c, 0x201a59e0e0973248, 0xe7041d8a5dd217ae
-        .quad   0x37c06b757cb565ef, 0xc4e6e1fe35857ff6, 0xd50e371f20044cb0, 0xf6fbda520c310a6b
-        .quad   0xe2a5abacf2e7af92, 0xff5945e50513959d, 0x38d9f64610ea32be, 0xf947084152c4d269
-        .quad   0xf63df1da673ab829, 0xa4a4bcc8135e048a, 0x257beac981f1810b, 0x392240b596f1a317
-        .quad   0x32d527d5343a2fed, 0xda5e5602404297e8, 0xd2fe307c0f3d9a5d, 0xc1fcb0d05c7a2228
-        .quad   0xa05e0070fb4347e7, 0xbe0eec08e4d87b8d, 0x06c7113957742e6c, 0xf4f4f86b996a6f89
-        .quad   0xda133c3bcf590da6, 0xc84902499393e22f, 0xcdb2f9e3d4676969, 0xf6ba3ef777283aee
-        .quad   0xba316631be34a124, 0x6cf6b5f7efcc511a, 0x5e1981640262a9c0, 0xdaedd70779e14d86
-        .quad   0x218a4e2d970f8c17, 0x82e98181931632c8, 0x787bf58aed37a326, 0xb2ce287e509f53a8
-        .quad   0xa13d0739317da649, 0x3b0cd9f4d9dbdb14, 0xcf7ec8ad46ead638, 0xaae79fb801b53c61
-        .quad   0x2e311a27219aaaa4, 0x5e8373c10fea06c2, 0x8616cbcd09d5dd64, 0x7542b592e688feca
-        .quad   0x6b847f09edcbc9c3, 0x26150782cddf00a5, 0x875dc67b332330d9, 0x99a420d835bc6ba9
-        .quad   0x91c6aa06a84daf59, 0xab74d9926fea9d2a, 0xb1d01af8e2919433, 0x9e420a6079ea6df2
-        .quad   0x8424923d45024a17, 0xffba1d5e41d7e933, 0xb74868d86af407d0, 0x775c04b65245a8d8
-        .quad   0x72799bae74733b67, 0x4441500f5ac66519, 0x6574c504e7e72bd2, 0xc940ac13a730bad4
-        .quad   0x2ee54f3214e619fd, 0x50cdd6ba5165216f, 0x0f7f38f296b65a95, 0x513879f3a8e06040
-        .quad   0xe9749eb71deb8d31, 0x9b81fcd4a35dc425, 0x4e8eafd8c229d4ee, 0xa8e0230a9523fee6
-        .quad   0xd5f535c95a7a0599, 0xd497c3f1e4782787, 0xd7ff07e1135c2cf6, 0xf66d660d8db2e4e8
-        .quad   0x122ced50728497c3, 0x35516ad00bc1da21, 0x48ca2c4bddb45d22, 0x67e7b03117aae563
-        .quad   0xd39c1694cb4936cc, 0xb0abab2af46337c0, 0x8fd77d6a27a64ec0, 0xdb549d7d1ec12074
-        .quad   0x5f302107d1dcf65e, 0xa85a340b6edf21ac, 0x778294598e107b58, 0x3a7fc8510da3a91e
-        .quad   0xa0e4dc485b14c156, 0xdaf59e2a39347daf, 0xe2685818638b2d14, 0x2e869c4b1ab99129
-        .quad   0xf403566b42d46e79, 0x50ae79624642a4ec, 0x6e3b4dd94b4a4c24, 0xe7a5d08525d63476
-        .quad   0x1e8bf0165ab123f6, 0x3c7a143e4658a47a, 0x8e21aad20358974a, 0x0426ed1865df3593
-        .quad   0x5df21add371e9030, 0x2ccbd130a929be36, 0x5fbef49aca923e0c, 0x9d52ca3d2673b5ca
-        .quad   0x0338ec92287a0410, 0xcf33c042b8ad2566, 0xb05839bf9fcba4d5, 0x06cd811962e737ec
-        .quad   0xe6dd894aa2e303b9, 0x855ece83fa3e5735, 0x2b11057eb7bfd2de, 0xa8ca5ade6917b4be
-        .quad   0xd86e9530f29e0807, 0x60b71f52cc99d333, 0x9d51fdef71599ab1, 0x5ad30b232cb1f233
-        .quad   0xae56b7da50a6868d, 0xf2e71c0f95e2180b, 0x3b73e68c6e8045cf, 0xc04dace8c4b37d2f
-        .quad   0x4f983a3cc59fcc49, 0xb163e75bed39424e, 0x68fd423c15bf7ea0, 0xe6f89c20c174166d
-        .quad   0xcc7b4bc3f177dfa6, 0x21fd45d94d3f8bb4, 0xd71e44c8fe67925b, 0xde887e089ca9aad3
-        .quad   0xe99e7ec190633098, 0x4ff5d231073da820, 0x5026bdfc089d978e, 0xec17e7fcbe3dd0ba
-        .quad   0xca4ba0e5bdceee2a, 0xdefd02a3b8bfda74, 0x284b40b916f335d9, 0x4e547f4d96ffb123
-        .quad   0x30c545894fc6848f, 0x7cd806c30e2b9acb, 0x569c8fe3a1851c48, 0xbefb6a59d967f043
-        .quad   0xf63896c4e9003e47, 0xbb6ce66acd3e6747, 0x1ecb3ed0f81d519e, 0xbb2bd0b04a4885a1
-        .quad   0x094353d430991e49, 0x744424816fefa66e, 0x8305344cd1cf8dfc, 0x80ed57c3daf3e668
-        .quad   0x03c6fed7428a1bd2, 0x7c5f45d4a0fdc4fc, 0x3c536afb1e6734e3, 0x569061425d494fb2
-        .quad   0x70e6f142afa1c748, 0x3a6ab6a37ac3710e, 0x153b80acacbaacfe, 0xab0e782a4d94079a
-        .quad   0x3697b89221bd41d2, 0x34f1c14ea8db9082, 0x5aa497a0a438f16b, 0xd821826e559f8f7b
-        .quad   0xd9c4a26bb34fc41e, 0x8a9b0517736eb3fc, 0xc42cc930abf4b5b6, 0xba9dd83bbbcf22d8
-        .quad   0x7d755530935cb8d7, 0xa774d2987266a185, 0x13c538b8e0a6fb9f, 0xb34f9a8531a3979a
-        .quad   0x6b8ac2e5bb31583f, 0xf549b26d34e6b925, 0x4fa14fde73641d55, 0xb401e6d490f628e0
-        .quad   0xc317387676200178, 0xc417642b5aa01970, 0x06dd489f903b71c4, 0x13df864021c4e722
-        .quad   0x5f46472bda339da1, 0x96894da6d083f489, 0xa77f645127df1030, 0x391c8d306c1b9915
-        .quad   0x56bb09ff01fd4d38, 0x3363c094287f3975, 0xab2dcbf55dbbf4cb, 0xdc5db23bc09985d1
-        .quad   0x89ebf50c020d46f3, 0xfa53a62db73f1529, 0xba071989f45443db, 0xdd2c4d36c51bba0f
-        .quad   0x2d495b455e1a3b56, 0x781c3eddbe1b3897, 0x47886b71eace1c31, 0x463b2961afb30ee6
-
-// Block 3: 64 entries
-        .quad   0xd628d392ef24df9c, 0xa9c6c2343b98856a, 0x901b5430896839ed, 0xee627c3b8dde9f6a
-        .quad   0x9f4a3057202a82b8, 0xb572c8faad96d54a, 0x5b0434a2e6f6e9a3, 0xb43730439afbd01f
-        .quad   0xb9db4c7e48c98ea7, 0x9b55d373e404faea, 0x7f269dfc40091ce9, 0xfd5e475d3149a322
-        .quad   0x2712f3ffbd88309e, 0xee9c23e8d4ba2feb, 0x9ec6f8d6de11c7a3, 0xbc60c95cc293fe2b
-        .quad   0xdd374af516d242b5, 0x237a925992afcbf2, 0x7f04473407fa4a3e, 0xe74e87e464088890
-        .quad   0xf0b67de5303fc4c5, 0x0c7f626448df2740, 0xffb1062ac365b4b8, 0x9f8b8dbea1700b94
-        .quad   0xceb62fb35879e471, 0xe3f4c79f2a338ac1, 0xa931bccfda685450, 0xcf9c1bce6087bb49
-        .quad   0xce39d96ff76dac0a, 0x2ea69b20de3e4f41, 0xf7a61650fb8b4ebc, 0x52c98aebca22246a
-        .quad   0x7417bed424f6b252, 0xbfebad7722f0e103, 0x3aa969d9e85e298d, 0xd0a4acd97a888d5b
-        .quad   0x988836e519e2918f, 0x0acdce319538e200, 0xf106e43e278b0c30, 0x675591165e4481aa
-        .quad   0x3ff3b24da9bf43f3, 0x4586b18f6b819458, 0xf3fddce99d5fa189, 0x947153ba2903c06d
-        .quad   0x139565d59630dcfc, 0x30ab413f36395da4, 0x8e241daf6919dec6, 0xdcfce0e9ff590fc0
-        .quad   0x99c6b92d4a478c16, 0x0ed5d2c90115e8d4, 0x5326dcbf7978af5d, 0x15bddca2a5414354
-        .quad   0x8da6ff4cdf666854, 0x719935941a0539f2, 0xa32ab0e7dd8ec7b4, 0xa9b04347b7ae7a8f
-        .quad   0x7815df0ccc5ea40e, 0x4bfb3e243541ebda, 0x8a3efa0fe5a70cb8, 0x5cea8c267ee4905b
-        .quad   0xac78d73d1dab8510, 0xc103583ce43b8bf9, 0x83a822228e4e6b55, 0x5b956a79b6d65cd6
-        .quad   0x208199572ff82cb6, 0xdff86af8e0550937, 0x8faa5b5ec22a7433, 0x820b052139e219f9
-        .quad   0xcd85fb95e74ad0c6, 0x1327b3f1d8373ad7, 0x91ca8037dd7961e9, 0xf9011fa00f6a8558
-        .quad   0xbf5382c9436bf280, 0xb9622e7b7ac73457, 0x2c608123ee1989c3, 0xaea43fe0259b944c
-        .quad   0x7ce91a648f4eb48c, 0xfd613220f4007715, 0x188c2a15cb2724c7, 0xf704529dc9234cf2
-        .quad   0x0f735b9eea409c21, 0x08c85cf0f9cc23b6, 0x991f8c166b070790, 0x71e11a06740f829f
-        .quad   0x04eca5f56d2f9ff0, 0x16db76bd97fd005c, 0xc13db89940284cf7, 0x6d63ce3ac6b47d05
-        .quad   0x0045fe929303808b, 0xc4abb2322462826e, 0xb2342083574348f8, 0x156c14801afd940e
-        .quad   0xd34491460290daec, 0x89f2c9e0c382ff17, 0x8fa16fe230cce3f5, 0x02236b07dfde3b12
-        .quad   0x4c664f730162e346, 0x0e45534d9eec91ab, 0xd6687d70d95ce9f1, 0xecdf6aed86a8ce4b
-        .quad   0x74350c3d03cae17c, 0xebfddf2a2ece378a, 0x6fd64d653564ef1a, 0x89d9777028f993ff
-        .quad   0x320819ae3f6dc9ea, 0x9b00be1a6f65d9a3, 0x2f5e86ddbad2dd02, 0xd74117cd4517560d
-        .quad   0x63775fcee786f0e8, 0xd43612b3ebfbd4fa, 0x957387c0443f8861, 0xd9e153137e6a190e
-        .quad   0x4255f7a45daf80b5, 0xd845f168d1eabd14, 0xf6661a0bfdd58c6c, 0xbecc5b47cfa437d2
-        .quad   0x22a79db981580eef, 0x9136bc238a2323c8, 0x672f0c950e703c1f, 0xea2010f1db097da9
-        .quad   0x3127da244ab33bc2, 0x1512bef59a749ad7, 0xe9495bc1733ed654, 0x88b4c629119013ac
-        .quad   0xdae3244a3edd4c97, 0x4eb6af55345a1ea7, 0xb7353d38d17ad868, 0x68cd3d353aef2e3f
-        .quad   0x1e5c82fa69ef4991, 0xe49f8c620886d31d, 0x209f6443f424a5d8, 0x31657bd27ac6c9bd
-        .quad   0x87d48bdc172aa8ee, 0xc52027a67e717fc7, 0xceec493a548ac534, 0xb7b05026c0787366
-        .quad   0x4395cecdc4b6e5c6, 0xb7fd2b6f763d3934, 0x6b28061451b293de, 0x8b76c594442a3311
-        .quad   0x223026b6a21f9825, 0x197eb4c88a570a89, 0x6870f2473e8de30f, 0xa05e4f0c011fc701
-        .quad   0x91a5480fd79c77f4, 0x02966c4ddf58bac1, 0x964ade6d3c69fa61, 0xb9fb03e6d1210850
-        .quad   0xccda87441c5edee5, 0x31cb8212b79a6f5c, 0x1046210bbef329c7, 0xbc1b9defcaf4a5e4
-        .quad   0xba52b81f41836b2b, 0xc7b7900953621098, 0xa1794526601c1fe5, 0x8c241532557bb2c8
-        .quad   0x73922665c0dce57b, 0xa97d57c3a7f54c62, 0x8158311e1a5e44b3, 0x18ff2e36e2aba5c1
-        .quad   0x519144faef308dbe, 0x369e998788366136, 0x998edb94a258a4d5, 0xd667c84489d0258a
-        .quad   0x3a97d3e48a704140, 0xe5cad41a3c00b857, 0x4b2c92f55d8a9610, 0x0b7b806d4deb1524
-        .quad   0xf874339b29f8010b, 0xf8a120219320388b, 0x871730f414f93641, 0xebe28f0a64c44757
-        .quad   0xa72ec816e89023cb, 0xbd390bffb6feac41, 0x095d3495e0080d1c, 0x911636a18b5f94b2
-        .quad   0xe4eb9fcb3fae8a23, 0x2f99fcfa11c1ac14, 0x8ff4987fd0a87bc2, 0x99f08290f5f7a20c
-        .quad   0xcc5b8a3e037582c8, 0xd4df75c8cd5da8b9, 0xd68a4f84142cc4a3, 0x351371598e382bf6
-        .quad   0xe06f3893205e0c1d, 0x0b0118631976da19, 0xe5200823e944cc6d, 0x1249848bb6dabc8d
-        .quad   0x695cb8e51d671549, 0xde9444dcb336e318, 0xaf57b20103164afe, 0x91451fd5e82071ce
-        .quad   0xc7951af94da5e88c, 0x9f6c8821f365758b, 0xea59d993cdb8e314, 0x285a2828495916ae
-        .quad   0x8dbc65e63381d7bc, 0x166800424fb83fd7, 0x86227cacbfff424d, 0xebfbdf3aeb8eb864
-        .quad   0xc4fe5dc1664259d7, 0x15547d8ece896735, 0x142f3f7e5c2b2180, 0x61a5ea53a6815bb2
-        .quad   0xc641aa819f2c8ac6, 0x42fe24bebd357f8a, 0x5dda094a8414438a, 0x76e1d7fc9b04f395
-        .quad   0x4470630a5e2e87f5, 0x6ec6237996b3f300, 0x60bb89b70d5ffa37, 0x2488f4bd591c4b2d
-        .quad   0xaf4820f4bf5d812e, 0x0db5dd38de6fba58, 0x6dd2b1b52e1dfec0, 0x10554f39c36f604f
-        .quad   0xf1221731a2daf98e, 0xec605f5c88b355bc, 0xbf263546de235638, 0x6e2da0795e7f8472
-        .quad   0xe72bba4e4ddc0e0e, 0x7e543905cc1fc07d, 0xbc19a9b3e5c1c7c0, 0x650cec0b01be08ce
-        .quad   0x1b230a84277d5e53, 0xb61ebc49580517e5, 0xefa0d8c73c01fe63, 0x2c19dd8f449c6c7c
-        .quad   0x924fa3b0b969f625, 0x5000270893a69609, 0x6fd97c7ccb3ff267, 0x029260561c38cf70
-        .quad   0xb5c6085c1d2b0c96, 0xa4e95b32d417fc7b, 0x7c865c714a245633, 0xf2a59b065fbb735f
-        .quad   0xf087627be36c74cd, 0x3d7b93824a1491a0, 0xd522194c23432ebe, 0xb2b59bc5bab4f275
-        .quad   0x5addeba2dc81a7d0, 0x241a684d67336a85, 0x1597e26c34a6aa08, 0xca14d1587eb69697
-        .quad   0x87612c4c51a08c7d, 0x628808073a8bd15d, 0x7b9481158f321c07, 0x1da17ba1a7b0f980
-        .quad   0x528fd4dd1f4720f7, 0x39ea6702f9b06f03, 0x5eee2d3f84d55813, 0x280200a240dab879
-        .quad   0x82e9098e5d5c0977, 0xf386151cce27a2a8, 0xdcf0a2fd8df6e175, 0xe7880026bb99a6e3
-        .quad   0x2fd47d45cc23c026, 0x3e607b8dab3e0bbe, 0x8b7b6c3ee223ae9d, 0x07a1e5a44b5cc502
-        .quad   0x0413e88ff4af009e, 0x333ccf851354d815, 0xac2ed3f16ad4b72b, 0x4e33e2057751c8a8
-        .quad   0x96335348ee0cf8f9, 0x9fbb5a9c9b951fe6, 0x79286d9577469574, 0x2e7baf0d3f3203e7
-        .quad   0x41ba0b4899915107, 0x579cbc45afbd7c4e, 0xb2fdb17422fd49cc, 0x9d915939438909ca
-        .quad   0x134dd8654a7c2189, 0x5a7526da6ac891fe, 0x58f3e8e24822af02, 0x5c0f2951346c9919
-        .quad   0xca47d7c3d8361cb6, 0xba3f927f48247375, 0xcc913baed79b1332, 0x0ff71a7a4a8cedab
-        .quad   0xb04d942538553c6d, 0xf94c11ca70aec3bf, 0x464ca2efb45a507d, 0x05bc43dc2f07d606
-        .quad   0xc45ed55058e7f560, 0x587fe290ed1dd5f4, 0x788a37a9836436ff, 0x17da1ccbdb09778d
-        .quad   0xd3ed75ca5970a3f3, 0x74f6a0b47370e98d, 0x7819f66479c6e57a, 0x1fc948e1322ebfde
-        .quad   0xe1a8cd6f638dadb5, 0x0728572d94e8a36d, 0x5e121c35a74b5d52, 0x694632fe4d95bb81
-        .quad   0x9a545a39b177b86b, 0xdad21d45682c3511, 0xbf17dc81cfb18b71, 0x3f3ae4e619390a20
-        .quad   0xc8ab0c976772534d, 0x45c49cf61030ac60, 0xe55bb9719c374e22, 0xf7ef46ed6725a4e8
-        .quad   0x1d3ae1551f32ab39, 0x98c035e3d40cc3a1, 0x41f7bf7cfca2bada, 0xd9adc43ab0d0e287
-        .quad   0x54dbe28f41836574, 0xa3109f7c4c460f86, 0x308e0dfb1adc9133, 0x4d70e39c604c4c6e
-        .quad   0x20e723ff2941c8c1, 0x927048457e86150e, 0xc3a08683682cb289, 0x473860ec0acc861c
-        .quad   0x16b4a473d29cef42, 0x830fc53e3031a29b, 0x0ccc8444ce21f3ed, 0xce04c6bf3569f11d
-        .quad   0xb10079b2c61b623c, 0x9c7617c1a2c3b8a0, 0x580518714f6695dc, 0xe35f03ae85d0e322
-        .quad   0x23d724eead307c20, 0x8f9110968cc8ed09, 0x88e3f1787bc6e176, 0x2440bc483d6eca42
-        .quad   0xa02e021b41f1a2db, 0x9e07221ef1b1a20e, 0x1b09d58f8e4b1914, 0x47fed7b4baea638f
-        .quad   0x8b7165bff73eeb53, 0xfd06b7cdae4e081f, 0x9fc97c12b30cfd5a, 0xbee1646b30d9140c
-        .quad   0x369b4695c0db362f, 0xda1a136103baf128, 0x8cee17dbea6c397a, 0x2bb72e6c84b9248d
-        .quad   0x6527d3300d1f238b, 0x7627b6125e3112fd, 0x6f6744ca57976eaa, 0x3532eef3f793e7cb
-        .quad   0x6020214b88aec01b, 0xef1b69888405e55a, 0x741150fee15b05d0, 0x55b1411dd506245b
-        .quad   0xc1408f9b1c453257, 0x664bdb9631e1e668, 0x479f6dafadd36d30, 0x7536dd3c8c891186
-        .quad   0xf579c1d43f0d3324, 0x868c4d28498d31ec, 0xe2e877f151e57328, 0xc0e613c1c1acd62d
-        .quad   0x8cb1ecec2e45cbc7, 0xc3ce315e7b31fc91, 0xa1a3b0948c9b5f97, 0x8025214274c773df
-        .quad   0xb227d05461f485f7, 0xd6a7bd4db993c2e2, 0x452202f4c58593be, 0xa64fd956d29b00b6
-        .quad   0x5ce16dc1e5f389cf, 0xd74839b1eb984475, 0x72d241098f7144a2, 0x83900fb03d516e8a
-        .quad   0xb7eb6dcc1628a811, 0xad7a3aa7e5a52c40, 0xc3cf275a59a2dc2a, 0x1749334fe8148131
-        .quad   0x103018e4b7d030af, 0x37464aa466626ba2, 0x50185c3f45c2a38e, 0xb37e914127f990a8
-        .quad   0x9461bd4c5212f6c6, 0xdc902c679fffc826, 0xebf524145265b196, 0x47f7b205de152eb8
-        .quad   0xa3c5b5ab2086584d, 0x92ad4fdbed1ba2c7, 0x59f8d4292fd2ff97, 0xda7f79825d2aa8eb
-        .quad   0x7acac481d842ccd9, 0x6cbb107d2707e589, 0xbb1fa023ddb4fbd9, 0xf8787b39b6f37fcd
-        .quad   0x99626e846e690e1f, 0x4fb1b4851a94958e, 0x879b179b9d7df506, 0xe3927b878accd9c4
-        .quad   0xc27c26eeebb69683, 0x9f408cfcbc3230ba, 0x5d91cb9a50f102c3, 0x5f095cb53315dd4d
-        .quad   0xa95de9135ac28ccc, 0xfdd1babfa8425edb, 0x30b08d941595ab65, 0x26df228510e9321a
-        .quad   0x41387290bc0a5a11, 0xda8f0029ccc195df, 0xe412aaf02e8d8ed1, 0x71681b7c80481eb5
-        .quad   0xabd2654089e363c5, 0xe73a75375e9397c7, 0x80b16312127da8f0, 0xc1085a01d525a19b
-        .quad   0x903f3a2fd566895f, 0xa754baa4f51e9bbc, 0xb3ae54509051b8d8, 0x5b4da6ce1f912b09
-        .quad   0x8ebeb74526b52b74, 0xcb9752808251097d, 0x8fd2fd2b14f13fb7, 0x7e9e3420ea8c90fd
-        .quad   0x2d06a6b157d1ae16, 0x63e4eb8b11927080, 0xe09342638ec7a647, 0xad3c99312062da50
-        .quad   0xad0ad6b481954609, 0xdc81c563a57486b9, 0xf5b233054540846f, 0xfe9d31d665c2aefb
-        .quad   0x02d9c81fcf86024a, 0x713572b1930b0c53, 0x832120bf19b354c6, 0x1b07c1bcbf4a9506
-        .quad   0xa5b37dbed23ee55f, 0xacb48cba3e67034d, 0x131b11e6fdec72d0, 0xb16c4630e0044e4e
-        .quad   0x26f92df1ce5808d5, 0x9a52fe45924c9d49, 0x342d6d17e84d868c, 0xc3a40cd37b2310e0
-        .quad   0xf2b89c819757c657, 0x889cd56f49510d25, 0xcde22e5b3c85c841, 0xd2134ef5df01f203
-        .quad   0xcbebf09b66bb1963, 0x0f2ae32d3bbae330, 0x669da221f9a8b0b7, 0x416bbf3a667f5406
-        .quad   0x264a34205c8af711, 0xfc8d016666c8677e, 0x82120c1cedca25f5, 0x5711945338dc9b0d
-        .quad   0x052b1a7a1afea360, 0x3bed322aa2f1a56e, 0xcdccf92dcefc130a, 0xa4bfb69426d338ad
-        .quad   0x1712f1bfeafae472, 0x53a07197bc577b6b, 0xbe693cbc2ca688bd, 0xfd588df7bdc009af
-        .quad   0x6415026826331b18, 0x2b1b9ff33075012a, 0xccc4441c511a62aa, 0x49455262c0403830
-        .quad   0xadf4eee95849c2a2, 0xc46cb1f1497a3ffd, 0x68bd5574077d3aa2, 0x4b9b3196de5973e3
-        .quad   0xd6ae45833f341ff6, 0x579de6cf69d66b27, 0x598cc12df86159c9, 0xba274c3ef292a438
-        .quad   0x0b17603264fab71b, 0xd10bd401c0055774, 0x5aa58ef6d5d0e4c9, 0x415614585bf3053f
-        .quad   0x9df6ba9f65e7f7aa, 0x1e919568dcaf4402, 0x1923b34587e3c391, 0x1ed324d8187fa49b
-        .quad   0x9ece31a1a90f4495, 0x7475c5537d22f1e8, 0xbbd9aa2929deac3b, 0x81aa5c34fefe021f
-        .quad   0xfb00cd8be6a02940, 0xbe5a3004f4037ce2, 0xe45e0ea37ee563bd, 0xd36cd0e1d95de68e
-        .quad   0xcdec77cf7a3ce27f, 0x55eeda105228da7d, 0xc8933181950c037b, 0xa7c1d5acc9319c8f
-        .quad   0x41766a54cbc20bba, 0x2ae264f215e81349, 0x1022bd9b700e7f44, 0x61475958d138a9c1
-        .quad   0x798839fc58e40f1f, 0xfdff957b43ec2bae, 0xd6d140a89dd8331a, 0xed5937141a14964e
-        .quad   0x614a422d9792589f, 0x6582ad9e9b3b51f0, 0x56f42fc1a8e4ae22, 0xfbdf80ccde775a03
-        .quad   0xaca20627b56c4f82, 0xf44077fab7a8cb19, 0x39648548528e8ea6, 0xf04b8bab5a3239b7
-        .quad   0x32a79b64d010dd1a, 0x345b0c31e7efc381, 0x18fa7d7458ecfae2, 0x37f540ab52c7a0ee
-        .quad   0xba3389658dc3e460, 0x7206bab6d702f659, 0x27565f60a625df94, 0x4e14607a17388e40
-
-// Block 2: 64 entries
-        .quad   0xcaa7352174c16044, 0x8fb21318deda1e2b, 0x86b887dc7f26be02, 0x0d8acaa8269d08ba
-        .quad   0x3bbb36971211baef, 0x043aec3d8e762cba, 0xeeb0028a3352d3a4, 0xcf9609fbf4bdc88e
-        .quad   0xb3c17ff4090ce351, 0x8f3f036f9467d3b3, 0x2ac94c4282d8e939, 0x5dc3acdbb86585d0
-        .quad   0xefb088d05758f858, 0xe0dbef05e6a58f7d, 0x177715da57c14312, 0xc27770e47e90e593
-        .quad   0xef1fc78cc405e3bc, 0x89640ba9909d99fd, 0x0db04c1debfe6dc8, 0xc617e06a092b51ab
-        .quad   0xb4041c346fed58be, 0xd6fe80768b6b411f, 0x5744bfb202769bcb, 0xc8e33e766aac3fb8
-        .quad   0xeac54b9827fe1161, 0xc97805ccc870534c, 0xd3f7f26e31229006, 0x1e1c1c0573f9fcc9
-        .quad   0x50ee3a064bd20ba6, 0x8bb3fb9ee1ba32f6, 0xb1cc50b8a30b1db9, 0xaa23b971d2a0f1af
-        .quad   0x67547d9914e5e7de, 0x219d9ccdac312e98, 0x3b3eb33a0d2e4310, 0x48fb775131414a72
-        .quad   0x1d0eb211d9ddb6a2, 0x6396cf13e4dfecbf, 0x04baaad5de5ea619, 0x4b6a53edf49bb219
-        .quad   0xf80b40c1da0d130e, 0x77e109554bcc0fe5, 0x3b4de2995a78aeea, 0x1f55f90d0a04c729
-        .quad   0x9a3496a7a9f37c81, 0x9946eb5b3faecf25, 0x46bd31e260607c70, 0xb44355b890786233
-        .quad   0x375493cafc19a205, 0x3f5aec01b5009b92, 0x8dde091df4457d6f, 0x4baefd098c956c68
-        .quad   0xdb8869d66f615006, 0x722a451222f19c44, 0xa67c2967200947f0, 0xb4c11948ff7defea
-        .quad   0x479bad9424da435a, 0x0f4c97daa5e2e60e, 0xf774350abeafe2a7, 0x91cf36f6ea56d683
-        .quad   0x462962cad1fdc94d, 0x897789dc55bef5a5, 0x85e7c41124db803c, 0x30e3be4df3ae6e08
-        .quad   0x6d5847f573604636, 0x66f1d8d92814c47b, 0x5cd3c7876668c62a, 0xeef95bd3034199df
-        .quad   0x7ff557c7c0b9d6b7, 0x87853b6c136bca91, 0xb770b32d7d32059c, 0xcd9ec4d8f0273804
-        .quad   0xf15c406e184168d5, 0xa3cb4fa2fcf1a222, 0x5159a5a5b688e30b, 0xe1a789cd1c967ae5
-        .quad   0xbedad838aa5ca6be, 0xc381db66fc573898, 0xbbbe35e65c0fc508, 0x6a5c5e9f7c85712f
-        .quad   0x13c549cf81b85046, 0x592434fc8b984672, 0xa6956dc9e26af36d, 0x035fa57d7e2bbbe0
-        .quad   0xc83fbb17403ade48, 0x7a387d7d1e5c260c, 0x156f115a53b23095, 0x775b003707b0215f
-        .quad   0x226bec0f759f3e41, 0x6274c60567a55a44, 0x853a7a3aac0be93c, 0x51b77ae70ba50158
-        .quad   0xfd67303216723470, 0x1a9d47d0fdb2418e, 0xb8f2437c40e42242, 0xff8622c95c18e376
-        .quad   0x1ac5105c9a5be275, 0x6b9e398e74c9b254, 0x869e9dbc213ae042, 0x81e1e63008166893
-        .quad   0x0fd67d4777c26d47, 0x0d4f1f42efe64958, 0x90441067d1e641b8, 0x82f24d711984c6b7
-        .quad   0xa92242383d8abf00, 0x8e319107a5c5605b, 0x9ccc0cccf365c564, 0xe7512b43bc72334a
-        .quad   0x7bcd00f97a5b14d7, 0x443c94866c3f2661, 0xb394f1b222ee3cad, 0x2efad08fc4048ee1
-        .quad   0xbd549ee0528dec79, 0x8fabd19bd2288503, 0x7aaff46c7b3b413f, 0x384c7cd4a456c3e8
-        .quad   0xb42c924a55d7c48f, 0x8eb4b7ecfa4f4a77, 0xb228ac611a658c5c, 0xb10b41a353eb028d
-        .quad   0x0b38dd6c75fdd3d4, 0xffa138d4d5667604, 0x626b1d0490e8e5f9, 0x81ea23b707de48ea
-        .quad   0xf53df64e1f9c5b75, 0x81ee797572be20ef, 0xd56e32ca3a87847c, 0x31e46aa1d3e8b657
-        .quad   0xec291908a01043e8, 0xb81629e31f96d340, 0x505e369d3f7c5b36, 0xb9ca7ef3ee9f384b
-        .quad   0x33fd3c1080eb1d70, 0x3534a3e74dea169a, 0x9a1cb6ed35629c9a, 0x91ed1b9430f243fc
-        .quad   0x569f81b79dcf10c3, 0xf1fd25acf856f5be, 0xa2a78fa3f274818b, 0xd1cd530107ee4db1
-        .quad   0x49a2d42e13ba50e1, 0x23cd80bcae172443, 0x8134427e0e567aef, 0x9b3b94b20a888097
-        .quad   0x8e238480d058447c, 0xe4a8e69c4dff88be, 0xc5f39287da6722f1, 0xb63c75ea3770cee8
-        .quad   0x129f1df253a13d7b, 0x4c99e0f49bcc9208, 0x6402146f4d39feaf, 0x4cacfc2131fd2961
-        .quad   0xeaa3d940bf74f363, 0x982aab3ce953066e, 0xcff0018bb3f92a9a, 0xceac1057aabcb46e
-        .quad   0x020e67d5556bf5ad, 0x52b08ebdf9186708, 0xd5ac8b69bda63a85, 0x9e078427a936bdbd
-        .quad   0xe78300fa91fe74f2, 0xf9d911ff0fc40bcb, 0x61ba67a26f75f3f2, 0x8ca125e6c4891c20
-        .quad   0x79c0d771c7d06d56, 0xaa340532b71f5990, 0x3ddd57b2fee9e609, 0x17ccee85098e3051
-        .quad   0x1e4e8a92afa827e2, 0xe3bd9a8b4b0cc090, 0xe14f283500b72ad2, 0x515ce38a63edccb7
-        .quad   0x19a84f612d6f15ca, 0x55a33392818c425a, 0x60e0aed4e63ce463, 0x4efeab9ae679f9e6
-        .quad   0xc847c49c5ca302e2, 0x8854bfe7b71464d2, 0x2cc20a32564d034f, 0x6e7095a771a99f64
-        .quad   0x85e916f2d86abe0b, 0xfb7998d18fdb008c, 0xffa4a2523fb1ecc5, 0x9c9ab8364b86c1e3
-        .quad   0x9341eaed7ba19433, 0x6f1e110f9d159762, 0x10c63736e57622f4, 0xb9d8495fb9c0e268
-        .quad   0x98a2cdeb8e623bd4, 0x7fae5b78dfaeb433, 0x1f6455d610c57fca, 0xb23da1402eefa8d5
-        .quad   0xef7ceea3c96acdc7, 0xb55fdb17a7fc847c, 0xbf9a519e88e92b7b, 0xc420b06d320f4487
-        .quad   0x49c6e86f9ba59135, 0x1f9e8e520afd34a3, 0x25290c6f1d51cfe9, 0xa39817dd5e86742f
-        .quad   0x07cc3ecee6d00fff, 0xc8ee11ce90b6524b, 0x6662cd146d792dba, 0x24950fe16351dd8c
-        .quad   0x5d42b9117e86959d, 0xb5a99f67cc7c8726, 0x9ce9722bcf02d137, 0xa494bf1a4b7c82ff
-        .quad   0xd8ca4bca1fb6bbd8, 0x0e2ace508270839c, 0x2f88cc4c00dfd33e, 0xc014603f9b33570e
-        .quad   0x4da318478bf62899, 0x1f404f300e7f4ada, 0x77690a74f9549a60, 0x2a2a75f7be485ffd
-        .quad   0xe6fd7cd803134ffe, 0xbbf27f549db5f082, 0xabaa6de381230a86, 0x83a79b31f8c44749
-        .quad   0xfc801c40df79c012, 0x830446b577bd7d4a, 0x5afcecad87f1740e, 0x95577bcfe7f36792
-        .quad   0x97608f7e0f2dfc98, 0x6710395c58501f23, 0x7483240ad811f113, 0x54dd1549ebac7d27
-        .quad   0xd9a7a63f4641f991, 0xdeb7efde1dbb09ae, 0x36e5af60266f83c3, 0x5580340d0b1ad2dc
-        .quad   0x0c78ce7323fa5ee7, 0x2eee3017154ea1a5, 0x77bcff368f1f28b5, 0x6eea6187c52e649b
-        .quad   0x7653b704cac2ed4f, 0x28e76efceb454798, 0xc1d16945dfe4e873, 0xe65b10070da7eaf7
-        .quad   0x0cb2801bf23388a7, 0x9a17df3a557e1d0c, 0x23630d85e73bb9fd, 0x57cce1a65cba6b7d
-        .quad   0x10cf426ecba206dc, 0xc3806a3cc1793585, 0x46e729f17ae172b3, 0x7474e3e2271a0575
-        .quad   0xd87471a483a4e9c5, 0x822c367f42401adb, 0x7441b7823b665b39, 0x76b216d8c0c15a69
-        .quad   0x51f8ecb2511e92a0, 0xa42661908098bdba, 0x4c5f18a79823ef1d, 0x0dc541d39fe87315
-        .quad   0xf5e95f46ddb1cf16, 0x6047c2bef986b308, 0x14802828d4607c52, 0xbe6eebb1f00480ae
-        .quad   0x798114408218022e, 0x6316bf8734642fad, 0x64ab63b8e435dc76, 0x7555dd7c6f02a22f
-        .quad   0x75f72762b9e49f4c, 0x63947aa1e036d934, 0x596f3c77e44ad5fa, 0xd7955953a0e04c9f
-        .quad   0x6af45594661aa815, 0xf64a1fa6676886dd, 0x80acc062cfe9fa33, 0xe786a787941f0553
-        .quad   0x1f2feb9ca6c73736, 0xafaba0f1427e50ef, 0x8947b6f86a283b17, 0x160523a94b638763
-        .quad   0xca28e9927845f8ef, 0xd8e88a8468e819c6, 0xee38c0d91873b5f2, 0xd899da6ad32c4a67
-        .quad   0x07cf5e360a05731b, 0x52b858e84542fd23, 0xb04273aa47eb4052, 0xa15698697e72b81b
-        .quad   0xdfbe1d04223cbfb0, 0xc373ec06f61d5526, 0xef9129196894616c, 0x1dd7752f227763b2
-        .quad   0xe515364a16f370bd, 0xbaa19dc24ea79339, 0xa8f3254a988b0e46, 0xb55dd9d9b9b30bc5
-        .quad   0xf93de26bd6448a7b, 0x8721ca3f1e6c7eeb, 0x6e6259d3fab9eb6b, 0xaf1493b1b0d456ca
-        .quad   0xb8cf44197d0a2121, 0x38107fc615b78714, 0x14939990932cec53, 0x2d06554dde385ee0
-        .quad   0x5ad5c6d54fe1a56f, 0x7fc882737f7308a0, 0x6d56be046480f7d4, 0xf438fc35abc53ccf
-        .quad   0xed4f9e58b78f42b0, 0xce62e9e5fe0360d9, 0x8b5db7305de3b26c, 0x5b9fea280249aa16
-        .quad   0xb7c11026ea270864, 0x16857f516bbec11d, 0x129948f0320fabae, 0xea4c9983dee6cf4d
-        .quad   0x2f013b713ae193be, 0x4a2448a8497e74fa, 0x52d431eddf3414b8, 0x4041582e58387806
-        .quad   0x80f8a8077a7d6a0f, 0xeafbf7b31b5dec12, 0x906e4c3a7b623ad2, 0x491d2a91e3d29d5e
-        .quad   0xb5a9e213fc9fda5d, 0x8bcf7f31adf0a627, 0x5bd93f549a853722, 0x6b97c1cc884aa9d2
-        .quad   0x52c3e5ac5a3cf9a0, 0x4f494e6c047b5af8, 0x4c7cc82ffe0d83df, 0x95edb70eb128e7cb
-        .quad   0xab658d244d7e3156, 0xd9267cf97636435e, 0xfc9166ce6084e9aa, 0x67dcd8f578cc151d
-        .quad   0x3e60840b1b759a81, 0x52916701d56666e0, 0x5dcf6a83aba84876, 0xaef99d151eb3ad67
-        .quad   0x331b1ef4156a5f7f, 0xe8c55e75bac7a366, 0x099f53242a49f5d1, 0x9dc2977ef00b2a33
-        .quad   0x5ff9d9234b1e172e, 0xc4944af59cf40a59, 0x177dfc1294d3377c, 0x014583863ecf8a64
-        .quad   0x1415798452ec37b1, 0x2e037cc834905c7b, 0xbf47898da39c3e4d, 0xabfbcf9fb611b5f4
-        .quad   0x044ffca249fca97c, 0xb0538be36ab20159, 0xfc046ce90e4788ec, 0x8ea63aba7a1e6467
-        .quad   0x8088193a21a554c0, 0xf8e3cd8e4cff5eec, 0x60be4a9d5b0e2cd7, 0xf186808b07bc7579
-        .quad   0x994c123200e767e9, 0xd00252710eec5aed, 0x52242d47dcdea5cf, 0x2343c7ab4943850f
-        .quad   0xdd03f53ab0b442d6, 0x211b191b7fa52fce, 0x308dec89fc3168b4, 0x0464b0b6967c2ec2
-        .quad   0x05ef0d1f2e12b115, 0x131b9af4f0829a1d, 0x8292e7e08dfa6fd6, 0x7679396150a2fe50
-        .quad   0x6140d4d600242c49, 0xddd21afdba020a59, 0x9787e8415d372198, 0x31bd145d767699c5
-        .quad   0x992b7d871ea1e31a, 0x167f8f4dab982ecd, 0x9092cbc567acffe0, 0x62fc6669a922bcaa
-        .quad   0x55067bb998434445, 0xeb210d041145b7f1, 0xf412a1d96059a5de, 0x5d500d7d2580a136
-        .quad   0x34580db4c7b2cfbe, 0x114866b1fd807474, 0x639e079e4db968ab, 0x4585799a9cec9523
-        .quad   0x9bb690385f1b221d, 0x160311085faabee3, 0x85b69f7f373a99db, 0x7eaea3a9d2aaf990
-        .quad   0x6a749dde7c723cef, 0xc9b6c347f7c2f83a, 0xac067efbf83caa1d, 0x7f61ea3cf573e30b
-        .quad   0xd7eb2688f4ceaa9b, 0x434c33b6bfa1f272, 0x3da5297a365aaf33, 0x36101bbf8ff79515
-        .quad   0x6c7d56bd9ceefe56, 0x8ebdbb85a0b3372e, 0x7ad0933d6cda125a, 0xee19acc4d566a410
-        .quad   0x649200ef94f41407, 0xd92188583c3673f1, 0xcb9e4adb4829926d, 0xe8def814bd912f72
-        .quad   0xb76f5ca4cd611d5c, 0xf3ab76985618fac2, 0xce15fedf24b7d07c, 0x00b1b88c34cc4b48
-        .quad   0xba512918814fea73, 0x4d612a52d5f03b3e, 0xd35caf11707cf649, 0x5a05bff2e73c58da
-        .quad   0xbd2f76c3e4e225b0, 0x45728bbf5cfbc987, 0x10cd360c5f0551b9, 0x3dfc2195054f94a9
-        .quad   0x678b55175319a579, 0x0e1ab805ccc69eb8, 0xcbff3c4bf0ab2bf5, 0x22ccaef3063833f4
-        .quad   0x887b49c955fd7a8e, 0x1294e8594f7139e9, 0x83e8ac7942d8e04f, 0xfc648ba83ed7c954
-        .quad   0x94e536c8b8b99ce9, 0x5f8fa2d4f8d2b66c, 0x3d7c26e4d037051e, 0xc0eab24ed2a877f9
-        .quad   0x2c6b7567106a33dd, 0x6a6070633a419c5f, 0x1d3fb25892da1b6a, 0xa4f0bcbcea929eb9
-        .quad   0x62b4cc084dcd9078, 0xffad853bfff05181, 0xedf276a44292f458, 0xb67dfe1ac0059baf
-        .quad   0x6ed4d14222292928, 0xf704f170c02270bb, 0x4867e9dddbc653a0, 0xe1cf11d8ebbf7d15
-        .quad   0xc5bf842b1a606e6b, 0xa37eb3a0cba13952, 0x9dcddd65d4141c3a, 0xea82d402bcb6ee49
-        .quad   0x893ed449435708b5, 0x15c51aedab8ebec2, 0xd5903c3becb85e01, 0x0a707de8d8847a15
-        .quad   0xae83d239de5b9599, 0xff6f632ff890f524, 0xc169a0658ef12edb, 0xfa2c3629e17f484b
-        .quad   0x34d668b89d87c51c, 0x1ab00edbc7da5d57, 0xf4c257d5cd241138, 0x8948bd799e5d5c7f
-        .quad   0xf24f8292110efa68, 0xd1e97c22775313b3, 0xe91cbce0d96b58b2, 0x3c7494cd4b41d555
-        .quad   0x8052115e102ea81b, 0x4efd2f2216b8f607, 0x4032c16d3365907c, 0x92d01825e102ba9b
-        .quad   0x8d62da87249da242, 0x4afc28f5223eaa13, 0x8d4d947744147701, 0x3dc123d98447a1f6
-        .quad   0x645a5c0985a84c90, 0xb8898fcfd3ba6359, 0xa83f34238c2ac77d, 0x4b4d87cb95414fad
-        .quad   0x03d9d739c8059804, 0x89ab56e6699d8b9d, 0x982905bd9d3820d9, 0xbae40d0cf0c53367
-        .quad   0x4231db51a8a668e9, 0xb6f6b44b6fb580b1, 0x54c1e61abb38d616, 0x24ffef6eb512e133
-        .quad   0x708c55c548597398, 0x2a2bc65d5d48d2b7, 0x01cad248970f47b1, 0x8cde464151a77c2e
-        .quad   0x13944d300e1e7f50, 0x3ab9f9adb3ec5499, 0x87287d8f71a9306e, 0xa44e07de32112097
-        .quad   0x4a69fa70f91f41b6, 0xb44802e0c017bcf5, 0xd2026f9b6a900c31, 0xd327fb906d641219
-        .quad   0x8a305394f95878fb, 0x062c6fec3644a10c, 0xd651a2da17a501b7, 0x6df0e871e1c55d8e
-        .quad   0x58257ef697a02219, 0x6f37fb49150f28cf, 0xa7ed6353ded082d7, 0xf7a9b075a3880421
-        .quad   0x49682d53fb0b754a, 0xc283e5f8ad5ee460, 0x69877d3952525bf2, 0x4e7f0a073ae07b5d
-        .quad   0x7369637e65c7bfc5, 0x1345d4e3ee868f3e, 0xbbcc4b2b121436f4, 0xb24225cf0d1bd681
-        .quad   0x38e25ebf578c3ddc, 0x680953b9f1fc8e77, 0x24f34dbc5ad1d712, 0x46fa8adef8ff6281
-
-// Block 1: 64 entries
-        .quad   0xf3c830aa8173e2fc, 0xaee9306f08cfb38d, 0x3ce3fd8e0efb10bf, 0x9690d6e855ef7222
-        .quad   0x42cb611dbf739142, 0x24f6ad05412f5659, 0x55bb10ca7b5b46dc, 0x53ecc611170f1b8c
-        .quad   0x87c0c4acb9e63fb5, 0xad701af2e1ac59cf, 0x0f1b11683189adb4, 0x3cb82668939fc4d0
-        .quad   0x5d92f86b769ec809, 0x22d0a5206199a41f, 0x949678a70382ffa6, 0x21c7209f792d6ffb
-        .quad   0xfd3ffdc78500e3c4, 0x0e3f76d1027b7778, 0x3001bbe619327f82, 0xe853483ad5d1f896
-        .quad   0x50782c971982ae2d, 0x1c87e1f232b84870, 0xa61f5c0e51ba5372, 0x6edd90a88e770a37
-        .quad   0x3f908c269b987e3a, 0x2770744634515eb6, 0x3f998be390a2920f, 0xbe7d498f170bcc32
-        .quad   0x29db4e0a3eedcb35, 0xd035f8b1ef6cde76, 0xee67dac96cb02de0, 0x507518acc0622e52
-        .quad   0x9ab257f459793194, 0x979e68acc4208dfe, 0x539d4f1cbb32ce8b, 0xe0991bea041ff7f9
-        .quad   0x06cde6e450b37ed5, 0xecb7c4fa9ea369ea, 0xb131783203bb7c06, 0xccb53375a66e145e
-        .quad   0xaa4ec2d5b131bece, 0x1e67bc673a0edda5, 0xf08fcce7c3f0203d, 0x894153c4bfb4fddd
-        .quad   0xd0afca8129ed9885, 0x4cfbe2a4c8749b52, 0x4b73bcb084682418, 0xd932e6243bf50c15
-        .quad   0xf7ac0270afa3c727, 0x2bd9efb63c1dedcb, 0xa983b9cc81cd27af, 0x85888c0592853a24
-        .quad   0x1714569738487e70, 0x0cc004aea8988c75, 0x967d73e1a1b287cc, 0x56793636ecf24319
-        .quad   0x82812e34c781b8e8, 0x046c2e8375bf200c, 0xead06cdc6061c27d, 0xb3d0bbd78dbb82d5
-        .quad   0xa855ddaf6e7c4b55, 0x46510a5138f90fb9, 0x8c609b6a451c3e61, 0x4f42dd8af48105ea
-        .quad   0x9b87be168ec19c07, 0x25e6be87b44c16da, 0x687f885f00054545, 0xdf08ec99611d3e1f
-        .quad   0x3e8fc41573c84693, 0xef112addd955c59f, 0xa5dfa6b39ed15f48, 0x746732b74ec7b906
-        .quad   0xf23ccac517e8a1b1, 0xb567e719e12d2a6d, 0xc1c1f969282e54c1, 0x5da8e9697bc84221
-        .quad   0xc7bb0fd37667e070, 0x2332a86fc3c3c1d1, 0x03c1cd3bb2dc2e5b, 0xe93ddb79c964c797
-        .quad   0x7123e94741e1bf9f, 0x0a9063cddff48a90, 0x6fed8fe06424d415, 0x39a9981e49bf7fa6
-        .quad   0xd6739e4199156bb2, 0xb3492746e3d911e7, 0x69fad6aae3778873, 0xf3ab739fb30159fd
-        .quad   0x2fd860837900e8e0, 0x76585586edbef170, 0xd4a6be19d016b023, 0x6358750cb3270fb7
-        .quad   0xadf223542cdd4fa3, 0x2431ea8fdbd01b71, 0xe27ab363f9d2660a, 0xf2323e8ad5adf40a
-        .quad   0x26cbb915f980b10f, 0xc06a15c5e41d10cb, 0x501fe7323533202d, 0x498d312599f24152
-        .quad   0x12ea3b52e746e769, 0x2a585bd4db3744b5, 0xe22f2c3f61fcbb45, 0x66ee858f51ee5af3
-        .quad   0x0d06146d19df2361, 0x5174bf8b8194b00f, 0x8be57e3787f7a73d, 0xec9714519ab20eb9
-        .quad   0xb9a2c1b30574c708, 0xdedc31bde276ec95, 0xf714e7882591d11f, 0xe5db129d8477f584
-        .quad   0xdbee7354fd0e5692, 0xc481aaba7d7aabb2, 0x838145e60ecf23fd, 0xc99a7ca454530fe3
-        .quad   0x26120db65e487fc8, 0x81bced5bd7619068, 0x2124470215995090, 0x578b7b71743cd584
-        .quad   0x389648f0c921ebed, 0x04bedfb993d6b2ec, 0x40d8591cb7b63739, 0x3de25ac8f4757aaf
-        .quad   0xcae5327d6ec0d6a8, 0x4de030447d0e5b98, 0x8f47cb78c5afe1d0, 0xa1b36353d8d6386e
-        .quad   0x02200e7b4c37f7ad, 0x61c9342b9f44a240, 0xb59acd89ebb26215, 0x78e71ac609966f81
-        .quad   0x0f5f1d45e1b34c41, 0x6287571efaff4072, 0x56b20248cf680e8c, 0x7ca2a1b3be616f3f
-        .quad   0xcf306972666e7404, 0x6decf0ca541e04dd, 0x241d1baa6b15e0f5, 0x4fdd5cb086c931ba
-        .quad   0xa8b0597abaa9066b, 0xc71ed5144bc9800f, 0xb257dc187895e1c9, 0x26f11419601f68e9
-        .quad   0xe10a77e072beab32, 0x5f5d27c01effa368, 0x17f2c53650d5b2bf, 0x2f14d1429b5101dd
-        .quad   0x62226fa90c94d631, 0x4c6950ac9c467701, 0x51504e35d22bd2d7, 0x0d2700f811d58b4e
-        .quad   0x389892637d33c86f, 0xc11595500377abca, 0xbdeb49cc7e110928, 0x5cd3d45023643190
-        .quad   0x3415ae795e9b854b, 0xe1d01dbfdec7713c, 0xc4a6e390ef419ddb, 0xced14b88b6cb17fb
-        .quad   0xaf56d26d77f9202b, 0x000711095f9dea1a, 0x038784e1a16050e3, 0x15bf5db5c7530d29
-        .quad   0xb95502670ab84ec8, 0x5a392e3b30fcc270, 0x3c3797df97c69baa, 0xb73ffdfa35248277
-        .quad   0x9fea609e2246b1dd, 0x81542c9234d177d6, 0x2fbf71dc215d5989, 0x1fb0f99249e5cc25
-        .quad   0xb95c44676cd25857, 0x4ae76baa63da273e, 0x5bb128bf11cd5bc7, 0x6b7243029a0d8e9e
-        .quad   0x4e177619205fa544, 0x52a62366e5a8949a, 0x3c6e14452693021b, 0x4d8d3356dc92e8b2
-        .quad   0xd367a3d55e2f1fc1, 0x800ee047403966d4, 0x8d97b6bea6a1bd2d, 0x13a86e8b95f79eb5
-        .quad   0x3d9f64b1f611f697, 0xfec8d0f3e2241732, 0xce3aa98807c74721, 0xf1fb6494b59257f3
-        .quad   0x5a7cdde8d7e1015b, 0xa05e733483c7d430, 0x5af0a08e16f553a4, 0x648b7d467548b0c9
-        .quad   0x96816dc4d9451132, 0x6c4e59d9854ff335, 0x19217df27fc6ca00, 0x0baadc864228b28b
-        .quad   0x0b2b239bfcbc79b3, 0xbff50738899d9668, 0xf75ea7c550381008, 0xae4c1413518624b4
-        .quad   0x7acacbdf15f1a49f, 0xeb3b0427a69ef82b, 0x53a75b1551e62de4, 0xd9cd9b7ee50b815f
-        .quad   0x22fbe0f311087061, 0x056a9001ba113c3d, 0x0a83ff3b96f17670, 0x4fe57a5af1e50661
-        .quad   0xf9e86a9c4b78a949, 0xe109c7880997c3a2, 0xd61d201326bddaca, 0x181552d6a44ba719
-        .quad   0x69b74bf9d2c57c82, 0x0e4677d4bc2a2cd1, 0x64b59e18b35bf24a, 0xb59b753187564bc2
-        .quad   0x6a53ee903f1eddac, 0xf3eac176a4ad2a2b, 0x66c45213da514aa5, 0x7efe68db499c6b03
-        .quad   0x4efaa99cfa0176bb, 0xac84d88d93ffbd2c, 0x74a6e2a32213732c, 0xf0474abbe9144731
-        .quad   0x82b073998f152752, 0x339e9af1c143ddc6, 0x05dd350abfb8f5fe, 0xd149421b3887bbf9
-        .quad   0x3d87bb5c121a1e7a, 0xf66ebceaf5c8048b, 0xe0f8f35231a5e039, 0xa8f4f5780eba4254
-        .quad   0xcaef95ff3a6b2d80, 0xdcc3e6f565905536, 0x93ebde55c24b3e28, 0x8b4912cda44ef786
-        .quad   0xab6f76cdf6d2568f, 0x2bc6b92c8b32a79a, 0x2863fd2b910f26df, 0x4ef027bb3a0ce1a5
-        .quad   0xbf12f6dc7f4fbc27, 0x281e41e471448a29, 0x90688a0324e58e20, 0xb79dd08894cb1985
-        .quad   0x4c518eefe800a7b4, 0xf63099c9f13a466d, 0x664b1dad8e7a860d, 0x8af5cdd74bdbdca7
-        .quad   0xd01f13c22f05873f, 0x3fa94e123b35b984, 0x6eb9efe3f66d75b5, 0xcb108732b8aa3eb9
-        .quad   0xf4520caadc5d7fe4, 0x15ca610753ff662c, 0xc981f73a87adeda7, 0xcda48a712d9a33d6
-        .quad   0x569596cef49a9102, 0x82f521e380c219e0, 0xcb850f3b34ec7001, 0x7e2c2265f2eeef3f
-        .quad   0x450eb2e0ef5c557f, 0x17e529204c9420c1, 0xc8079d7019bb4d55, 0x9885c30530e533af
-        .quad   0xae6c366329881701, 0x437b196663ea1373, 0xd1bea649cabbb9da, 0x0479ac8299ad0332
-        .quad   0x83e593ad946f5bc2, 0x77edeaead61a97e1, 0x262c1203e742e457, 0x4afce972356c9c51
-        .quad   0x083eac440d07d499, 0xf5c03922d4c4e4e6, 0xd5ac88abf2787c86, 0x07db287ff80aa189
-        .quad   0x8d2d2c6d7d341606, 0x7b04c9deb3cc18d3, 0xa980f55c411166c1, 0x6b97030423deb602
-        .quad   0x1fea15c07bbc2010, 0xaa80e82551a24674, 0xbcb39ef7fa412a8a, 0x3f9b7e8ee0c1363a
-        .quad   0xfb5d0fe1f1e9a435, 0x1e89b63a88302992, 0xee582e0271a81ae0, 0x25cec190d88321e3
-        .quad   0x41c80fd6c356f38a, 0xae1ce6927fb7245c, 0xfa7272f4d179cffc, 0xe8deaca4866c2820
-        .quad   0x033b7fedea065c6d, 0x012663caa1adf36d, 0x4c4e45824ce94d69, 0xa2d80ed8c89d46f4
-        .quad   0xa3f0fdf7436fc3f9, 0x2737c0a50e4781fb, 0x6d76d0190a7a9149, 0x300b4a742cb8ae09
-        .quad   0x3ea5b313a7c9ffd7, 0x2181ef3aa3b53721, 0x48c56e9b27acb4a1, 0xda3789b3137a9ec4
-        .quad   0xa0069babeb6917e3, 0xaa0149e282cd631a, 0xec619ec241aee35b, 0x6949c3d5d9c19fe2
-        .quad   0x58e244dbf4e9f4cc, 0x15127ba96a1c3944, 0x1d975706424f5700, 0xa43f4ad21f183174
-        .quad   0x3e11dfb564d7e54d, 0x6aab0efddaefdbe8, 0xc62082b0548e9f63, 0xd0b9e4901338dcdb
-        .quad   0x0922041df76be22f, 0x9a0159f03851b207, 0x64fe27ae2ae4083a, 0xdbdb0d0fa40bc614
-        .quad   0x9cc617c4aa162d88, 0x73674db28d2adfed, 0x98501d9643d87e38, 0x5e8dc12dbb057659
-        .quad   0xec1d121c176f8b4d, 0x4b1054eac2ba10e0, 0x4790927c1eff6902, 0xd29e82d1df11a642
-        .quad   0x14ce093542328ef4, 0xb0088184d1846455, 0x4a04f0dc47021feb, 0x2a5843bea902312d
-        .quad   0x73ce75030a149a49, 0x3eeff0dd34fd6020, 0xba7634bec327b3d7, 0x859519a1c4350000
-        .quad   0xc09cb7235a8289db, 0x065b59a9e5513e16, 0xa611511f5cb36263, 0x605439f0cc4ec181
-        .quad   0xc5c90c78b8741daf, 0x0ca612dff4bd03d5, 0x33ec60c0abf0ccf8, 0xf5047698879ffa1d
-        .quad   0xe60064682196d82b, 0xfca7f5623d9cc006, 0x8d8241e7f5789df3, 0xb6294eb1323f516c
-        .quad   0x054e1360be28fcec, 0x8b3a802be99ce646, 0x42ed1f0b3ca3d420, 0xf40d5f6736a1fc74
-        .quad   0x0a308ae7754dc944, 0xcb809971b556068c, 0x7b541e8654cbb2b5, 0xc13843b4bfc3c01e
-        .quad   0x2d1ee328f93386e3, 0x7deb872efb2953f9, 0xf0c5e58ec8268acb, 0x9a6cb3092a28c9b9
-        .quad   0x4121e5faf8fccddc, 0xa1230561f4e3462b, 0x1432f6d2ef744c12, 0xe436f5f32e605d6e
-        .quad   0x4a75d009f9c4d63c, 0x258ab775771d0f4f, 0x50e22ba6e1e628a4, 0x0fd8bc8297f2175d
-        .quad   0x32dd5a5394ca4f77, 0x3affbca6fcf4c4ed, 0x9c6ad4abb41a976f, 0xf18b9fec68bd5490
-        .quad   0x5727520dde627013, 0xbf3c0355cb843d40, 0xa31844264bb305f4, 0xe4b51f0f1a5e05a9
-        .quad   0x35b727f98628c869, 0x54dd7c9ddb318694, 0x8b1e35541f1af4b1, 0x0d54f222d80fb25c
-        .quad   0xe33eb2f59a0ebed9, 0x440b5d5ad2fb4e7f, 0x5dd492cb723e90c4, 0xaaadd930d553faac
-        .quad   0xf1ddda607ad48a46, 0x75ce50c33f9b171a, 0x8db1044859d601ed, 0xe08ff633c3435f71
-        .quad   0x2cd32a6b5ba61e83, 0xf44f1cc22984ba53, 0xea9d69305c238f9f, 0xa304f47f9c695931
-        .quad   0x302fd293748c259b, 0x78322079440f21b8, 0x9433c55d273e5240, 0x514544f080ed61e9
-        .quad   0xd52ac159ca3e2752, 0x115111be42245637, 0xad2bfbb8fa869ea3, 0x499f4ef536e56fb5
-        .quad   0xdaf494924bbbca3f, 0x787782168e137a77, 0x4e6ccc51cb31662a, 0x3e229145dfe9b938
-        .quad   0x60a4e9a22c7f8313, 0x5d240ad3e44270cd, 0x4fb2313178657d2f, 0xcdf2ab7c79827e77
-        .quad   0x66e0c5cf754407c4, 0x8518bf5e542179f4, 0x567fc0fa0b95ebbc, 0x783bcb42e65e17ee
-        .quad   0xd0e67c4c3389da10, 0x2a3dad2552940935, 0x99e70d1a6d80f9b7, 0xfa21e0f2a6186dd2
-        .quad   0x7537e8e2c3b140d1, 0x97d31fa5beefab82, 0xbe18fb7355d05b7a, 0x63e89c7d717400c1
-        .quad   0x8e2964f48d46c519, 0x76cda0657962ff6c, 0xf39c15149838ebbf, 0x6add9325c6e50291
-        .quad   0xa47abef79a34a913, 0xf58fce260a3f85dc, 0x019178cbff2d6b50, 0x57a8ded6f005fc38
-        .quad   0xd43443faa8a973dc, 0xd2625e67484c8e6a, 0x2df2d3942e0104f4, 0x70401f480b5f8ff7
-        .quad   0xd84d8f99755486e6, 0x7877983272680ea8, 0xd519d4c9c2f7eec7, 0x82f9fc9f94b12d50
-        .quad   0xbfbda56eda22f497, 0xab8bf64b56592757, 0xdaaa77f34c161068, 0xb731acfe876792ff
-        .quad   0xf2bd5a793494fcd0, 0x53d85feffbb0eca2, 0xdc8c44f36f4ee3b6, 0xda4aca7654a60981
-        .quad   0x5a9eb233f9f978c8, 0xc89411bad46743fd, 0x37567aca8c4cf436, 0x9306a9d59cd6a609
-        .quad   0xe4c6f0994e326ba7, 0x325a7e2e773329f8, 0x6d38cc0408b06384, 0xbcd4d0c24698af0f
-        .quad   0x87399759feb61505, 0x23bbbd62d6de2eff, 0x737e6d6dd275a7c4, 0x67fb815032644c97
-        .quad   0x3233e9a2ad195a7b, 0x206a4f9b7f75586d, 0xa451cf075ca09bfc, 0x7bda288105275e9c
-        .quad   0x75873cd3ecfbfad7, 0x04caccc1e6cfc3e6, 0x31a14bf167646681, 0xa573ea36dc7d4833
-        .quad   0x988b2090041c5c32, 0xfd627aece640d256, 0xc697d6d216334e9d, 0x48df5fc6ddf6733d
-        .quad   0x60a98b6e1a217530, 0xd0901bc89ac47141, 0xddc780577599da9e, 0xbcfe25a12b4ce673
-        .quad   0x49ba0f808d1ed7ad, 0x16bdef44d1cbd721, 0xaf52e22696b6b729, 0xd35544bb2509d4f8
-        .quad   0x4c5c6a3feee61369, 0x8d65e56f3faf3d0a, 0x5a0c7e76b52d91ca, 0x591ac99702a7330c
-        .quad   0xb14a9696b43f0a37, 0xf169e1d80e24dbed, 0xdfd4c2f2d2c0253a, 0xa0190a19a1bb97a5
-        .quad   0x84baeb132a940c72, 0x1e005ee3e93bb1e8, 0x2203fb639d4bfb72, 0x1d20274e7203ccd3
-        .quad   0x922e638deba52ae0, 0x46ee46c6d50e9280, 0xb1802af79fdbab15, 0xafffba4a1ae61e50
-        .quad   0x8c658d48f5f17f0e, 0x935d8a514bb40007, 0x3e0fb04a19382744, 0x5faa8b5d7d457ebc
-        .quad   0x8565ca5fad14c1d8, 0xf5fc89607a155270, 0x7526658df99dda5d, 0x445d2ecd79ee6d4f
-        .quad   0x4eb98655bc0b5638, 0xb5f1c2603d7f9000, 0x004df1d646f4b026, 0x3372bd86d3c5a960
-        .quad   0x03e39e022c67351c, 0x989f42e566bf887e, 0x6fcfe6968d50a021, 0x79082e2a6680889c
-        .quad   0xc987503e612b0d5d, 0x23deeb8f32b39bac, 0x118354835a76e51b, 0x5f6de2e4a64c5225
-
-// Block 0: 64 entries
-        .quad   0x9c241c56aa2c7889, 0xc1dc83be24630253, 0x64e2f4a80a3c2ed8, 0x5af48f4113c73526
-        .quad   0x19b6311782473f76, 0x5f4236498fa00d0f, 0xa70c1dfc79d4d3d3, 0x217178ac7a1a2a68
-        .quad   0xa7d22fc162623121, 0xbd585d93d3877b33, 0x7d14916d65fed106, 0xa2e630f20807e567
-        .quad   0x303d3b3e1e701e5b, 0xe686131ac0a66e74, 0x1f5381646bb3b2d7, 0xdde56c655be1ab60
-        .quad   0x0ee8b1047aff173c, 0x6d4d3eef4371b60c, 0x7cdf719491ae20a4, 0x309aa8abc6d1828f
-        .quad   0x5418d274d9dc5aeb, 0xeee0d280b50c05c5, 0x8322d6d74600328a, 0x37877e3adc3bb8dc
-        .quad   0xe24103055aab8bbd, 0x3136983ab55fddf8, 0xcfee958c64e8a1e9, 0xd2b4faef876c097f
-        .quad   0x3a5d70bcff033cb7, 0x0651ff1bc897fd95, 0x9b60a4b167f6607b, 0x8e1af8b8213d0a88
-        .quad   0x2956a32c08c64936, 0x40a61be7fde03bdf, 0x8569d78d3bdda3c8, 0xde8587ae0476ef20
-        .quad   0x612be85aa9d4466c, 0x4cba6f8c07313316, 0x8b696d27ce3099d2, 0x285850d79582ceea
-        .quad   0x085f2fd6e140bf18, 0xae9da2d5d58ff6c0, 0xfbe277da6a0fb414, 0xd2b9eaed6b465326
-        .quad   0xf255c56904460dc8, 0xca8199deba4dbff7, 0x70fb5d91c99338a7, 0x923d9272a590392e
-        .quad   0x1af7a66339647464, 0x21edd77f6ca23b3b, 0x7d89a70ea294ad4b, 0xd8ebabe87834e720
-        .quad   0x7455454a3a71c5bf, 0x96c5c3b180a4f691, 0x8fe2059faafc55cf, 0x543af784a743cbc7
-        .quad   0x7a371345b3b19b97, 0xbbbe50c0a90d5f7b, 0xe204e961fcf6d860, 0x19e04077085d05c8
-        .quad   0x42eb3464fb0e0a5b, 0x250191c096f3af96, 0x63fd01b4a4690d8f, 0xfb5beb5dcce3af3b
-        .quad   0x975af9292f35acc5, 0x536c7df125210fc9, 0xb4579b0ef33ca872, 0x10b9f13bfc11738c
-        .quad   0xa7720ddc120aba10, 0x956e2193c0fc5cac, 0x6caa1dfdaf8e3296, 0x6c41f3ce90363cc9
-        .quad   0xb666395499a795d7, 0x69f206402b505c6e, 0xa2fd7ae9429aea82, 0x5bfe4fac9d335913
-        .quad   0x4d0a5cd0bc71146d, 0xe6136afd2f6e395b, 0xcd17178a10d41651, 0x7e2042202a47ca0e
-        .quad   0x85627c84a4c6e433, 0x001f51d5c142c0bd, 0xbefd229c0918fb96, 0x39cfdbc73fe63b29
-        .quad   0xc713f3e455562ee6, 0x6753875de82d1877, 0x87d3c2f0c6a38483, 0xcb13fda8ba44aa7e
-        .quad   0x7905eba4a91b5d11, 0x8a53d017c7214f79, 0xaf69344ee2baaeb0, 0xa13dc43e8a7dec49
-        .quad   0x66e65979932f99e3, 0x00ff69fc597b68b3, 0xae48f8be6389fb8d, 0xdafbce3b91a88d55
-        .quad   0x51a1e59820218612, 0xd190b0c36bc8d9f2, 0xe16ffd318961f93e, 0xea3be43ffa3f682c
-        .quad   0x8d99cbc33096353e, 0xad007ae106f3e12e, 0x5fee5f6456181e0b, 0x871d0ce5f06f3f68
-        .quad   0xef6d8c3a366cd07f, 0x5be61debd40ceab2, 0xf3c44f6c70fcfcda, 0x2e65f859844aef93
-        .quad   0xa0ac4ec0c86a26a6, 0xf7f127f1bb3da003, 0xa1447c2a6961ac9d, 0x795269013c252540
-        .quad   0xb594eff9c1004081, 0x054cc13d7c11bf1d, 0x9b0fc170b7ae0352, 0xbdf0baee0882d624
-        .quad   0x690edbb48479d577, 0xcafcdbc774d75043, 0x2b9f434f19567a4c, 0x90577510e325b226
-        .quad   0xe1c25800e35c30a1, 0xf738e11f3dcb284e, 0x808282c2b7b2219f, 0x71660f6f6029c9a5
-        .quad   0xdc403fb3c17f14b0, 0x2c18a84a1bd5971c, 0x8d6d668029909272, 0xc66cefdd96bbdbbc
-        .quad   0x5f9a2f16ca81295d, 0x36fd92b7a7787dc6, 0xc6eb61118cd57987, 0x48773ea37375aea1
-        .quad   0x1ccdd02fde8f7173, 0x7b359959a9beb2cc, 0xfdfc0bcff94dffad, 0x94c184c85ded3411
-        .quad   0xbf4d73e7c470b2c7, 0x21fa7226aaeed359, 0x8d1e7319d82dc782, 0x523bcd0511f49750
-        .quad   0x98813c87d95262fc, 0xa94ba773b43117a1, 0xd6f1a25e99820b5f, 0x39c497d262fbf5e8
-        .quad   0x6654cdf069227ad6, 0xd83e861d2481edf1, 0xc5207a6db40da4c0, 0xe0474747d8eac2f6
-        .quad   0x210b262def525a27, 0x0ea98a54b8ec7a03, 0xb967e43b03a2e49e, 0x8650d7ce83e9bcf6
-        .quad   0x36144434b2c6df42, 0xa72fbd06938dd119, 0x1d4182ee7fdcaf7a, 0x39b4884b7516d3cc
-        .quad   0xb76d768d8519132b, 0xed44ac1e57d0f895, 0x923ad22ba92596c5, 0x6bda06515e591138
-        .quad   0xdc94ff8c28b6db99, 0x75700f7d9f33b776, 0x100db9f0056b6ff9, 0xcf96c4daa2053166
-        .quad   0x4a2de09674e54aec, 0xe535a17c53477b2e, 0x285a27aa11e55430, 0xe3ff6c910f23250f
-        .quad   0x9486986805bcf61f, 0xcf46e2a0103ad8df, 0x0ddfd8766000fa26, 0xf7f2ad71fe6c19c3
-        .quad   0xeb82f838f3760fa9, 0xfe59823c4b8c7a79, 0x27ed1c4cc06326b0, 0x636a3de1c294e49f
-        .quad   0xbf87d491faf83ca7, 0xfa6944be3e9383fc, 0xa65ea512ce2b07a1, 0x97aaa2beb2c0afd6
-        .quad   0x373814d6fad76489, 0xafcf1de84d6afa29, 0x78647c4095568a6a, 0x9c029bb9e0b0a03e
-        .quad   0xd9bdd13949e60493, 0xb02431f27ea9f078, 0x91d57cce706e6d0a, 0x35f758ccf5521593
-        .quad   0x85e392f8e0a54953, 0x1ae92e5bb080e193, 0xad08148e4f6879ea, 0x73107058d95eeb8a
-        .quad   0xee28ed6bba6b2dd7, 0x8613812e428f5895, 0xacd53e6e8498cdf5, 0x27f81ad2860a38b5
-        .quad   0x8709929e1bf9153f, 0x60441de12fae5317, 0xb17eefb4f7e4c9db, 0x6b3edab3ad61699b
-        .quad   0xaaf11e68a5cae375, 0x54aa3560ce2a7d51, 0x99b62cc196365aff, 0x17358c5874f1117a
-        .quad   0x3f6d7a374535a32f, 0x46b41eb14e0d4efc, 0xe81ef15250e09a7d, 0x0da09fbef684536f
-        .quad   0x92446e688c2bd6e4, 0xc9a65cdaafc60bc5, 0xa7838412ee2afa28, 0x401b3276d87a489c
-        .quad   0x1771b7efd78cbafe, 0x72ea028f421bbf2c, 0xd0f40061716b98b6, 0x826c28f8c86da856
-        .quad   0x2b11f388e2edb96a, 0xdba5f47ab78e6027, 0x7f580861d952f527, 0x9cfcf021d028761a
-        .quad   0x224973b8d3f9553f, 0xf6fc5bb588351fd1, 0x49003fc0f909015c, 0x1bb69658227aa748
-        .quad   0x437d9f178de348d2, 0x5d4dac1f2c7a111b, 0x37c7c1b79eb42e40, 0xdc6054bb616c6c51
-        .quad   0x1f0e20b3a4db8fda, 0x5cdd70347d03e514, 0x163a33bcbbdcdc85, 0x52569ffb49dec48f
-        .quad   0x6b3c13f2d05a8523, 0xc428d634a610a4a3, 0x03d4bae5e11e6ddc, 0x2d30f9f19236d840
-        .quad   0x59cb3e5b56853e87, 0xde67a19c0bc73a5c, 0x5e4670239aec8dbb, 0xb4e9768a463274f4
-        .quad   0x3a31685e23468d20, 0x3d196fcf9740a8a6, 0xf9bb00f1ab961a1e, 0x331ca4dfa28d0be5
-        .quad   0x83c81060db71abb2, 0x558beb58e24c083e, 0xef244b5cc665649f, 0x33f3356470582f19
-        .quad   0x4fae86ca5214db1b, 0x0834255caa388be2, 0xc47dee2a87df46f9, 0x70ba7e5e6da1e889
-        .quad   0x328f07ed1b8a26b1, 0x68c48dd73602d547, 0xf90836047a8f9e62, 0xdf6505f5b0dcf7fe
-        .quad   0xc53660f55f789b4d, 0x33e84f479643e911, 0x3e8a81b6a94f4a6a, 0x8d3d4314603a86a3
-        .quad   0xf9e0441d0192a750, 0xdb8bd39db4d285d5, 0x865e49a862c680e5, 0x7066a429ef44cce2
-        .quad   0x2dcc84e1d41fe06d, 0xb7544b9f6f9be4ef, 0x284773f61d9f694a, 0x3ab89c5e60bf1945
-        .quad   0x6417da7e19f53a1c, 0x724cf0bbef2f1be8, 0xabb4154069dde93d, 0xf2dea244677b285e
-        .quad   0xeffb518055129e7f, 0xa818ee5ae190f840, 0x3257f4188038c143, 0x768b0422d67901cc
-        .quad   0x7b7f24af6f47fbce, 0xccca8b79fa12571c, 0x7149f24c1b14eb58, 0xd64362b25173fc96
-        .quad   0xec5f72092b96e0e9, 0xb806d985e2534691, 0xafd052d9897cebea, 0x5f8e420445a86da7
-        .quad   0x464c4992b9418aba, 0x53bd6e38a65a86f1, 0x3092c024d69132dd, 0x6ed8111ddbb2684d
-        .quad   0xe17342189976ae62, 0xd494b2bfd09fb5a5, 0xe2d7d98db0531b6c, 0xfb0d68bdc83e36fc
-        .quad   0x36b77f53002a51fa, 0x277c4165eccd457a, 0xba964ef7d2937814, 0x5b9bd5594d918a71
-        .quad   0x7d15e12372610b62, 0xbc9417448da27334, 0x2d7e5799a6e78f68, 0x59e4c62ba99a4f50
-        .quad   0x9c72cd42ce65c9c4, 0x5bffe242464ca7c9, 0x15f159f4b724de12, 0x1c8df4322ef9a1b2
-        .quad   0xc4c24b3c5992fd16, 0x52f607b45facf728, 0xe3764c32272396c3, 0xb8970c3070a6855d
-        .quad   0xaf9ff16ffd2dff49, 0x5c6d37d0262943bf, 0x9637fc65582a27c1, 0xeef8c453a4866714
-        .quad   0x48b6e8b18d1a0ad4, 0x488b469ce22af18b, 0xc5a07368c73a1804, 0x5d5d943c03f95030
-        .quad   0x6938fe95b06d8487, 0x7327330ad15074e3, 0x350b62190af5bb6a, 0x6323bb691098af4a
-        .quad   0x0a34d8d0e65c5d68, 0xdfaf658dfd069fe2, 0x01d7bd726b632c64, 0x20eb62108cded409
-        .quad   0x47f88b10d6da286b, 0x2f392affe72202b9, 0xad02efb497f18b1f, 0xd63a3b5b30812e8b
-        .quad   0xa36212cb2f07d24c, 0xe534f0cf3dbb5f86, 0x906b2e02b7c4a513, 0x2657aa618198f0a7
-        .quad   0x93440e9d3294c159, 0x2a42370851ed4917, 0x8286eafd1cc7ff7a, 0x8d0e04cd15244dca
-        .quad   0x91a9beb67a9b3840, 0x9836016a8ef311fd, 0x7ffc06bba06d052a, 0x18c70961c81434d4
-        .quad   0xe0aec0456f83b91a, 0x89f2ba3283124630, 0xc9bfa73d8940457f, 0x201c6f3b53d8edc2
-        .quad   0xb3bad75080df56fa, 0x7861fe69aac954bc, 0x699e3253260f7232, 0xadda4cd4e5616dce
-        .quad   0x759fd91f51f72f00, 0x6c1c2533e2adb0b5, 0xa14252e4f75e3a81, 0xe98878e88d9f271e
-        .quad   0xfd404cba0dba4a64, 0x7dd92ae8ce0781fa, 0xfb07b9e08b49b953, 0x4a559520e4017d51
-        .quad   0x9399c9f0a3911ec3, 0x0004e7359bb91bdb, 0xeef2fde1977d453e, 0x9bcf8987a13fbb5c
-        .quad   0xaff4c185e6910763, 0x24cf8b207822c3ba, 0x159ab9c7fb7e8b8a, 0xe92826146a1fb96b
-        .quad   0x73b02ed9f347a444, 0x8466ed077f024b71, 0xdf6c3fc1a42ebc51, 0x0005c34f978c32e6
-        .quad   0x9e637cfa11318170, 0x1ceb1d5f979216b6, 0xed703b83d031166f, 0xf6c46060cea88efb
-        .quad   0x53eb1c2f33b1b658, 0x4ee785b7d2b48c7b, 0x062daeb1422034fb, 0xa13861f4d0784b26
-        .quad   0xbb510b539f19ad2e, 0xe3161aa98cb1f2ea, 0xd93606a1b6f1fc3c, 0x1b2022ae7ab4cab7
-        .quad   0x407df535e35d719f, 0x5c71656aece60207, 0xe5d8285d5de8adfc, 0x6c0adc20ebcea41e
-        .quad   0x2b5d913a32d07430, 0x8be12f9b7828a957, 0xde1be3281b218bd2, 0x4fd8f26d1fd2182e
-        .quad   0x757d2b8d0c8a3320, 0x777edfb05484a891, 0xd89b1577f0010eac, 0x94a2d9bb9cc3b016
-        .quad   0xe10623be645390c7, 0xbd06fa931a27a9d7, 0xbb64cdc8d233c9ab, 0xb922f8942a896412
-        .quad   0x8d4db3bb9bd6f59f, 0x01b4780856b81c4e, 0xb0e3afc4d35f7ea0, 0x94d7a86365a111d9
-        .quad   0x905ed77bf4284c7b, 0x12c21d4d1caeb6d3, 0x01c51774d799b3bb, 0xa278d66397a70077
-        .quad   0x8870183397e2f8d0, 0x48c7843f176d16e0, 0xa403b53d66ecf2c6, 0x2fd3fe8910a20d2c
-        .quad   0xcd48e173c68f8b52, 0x54ede688d28fdd1a, 0x4e95ba7b4aed5af2, 0x40d8d37485ddf7ce
-        .quad   0xfd670a128ad4db41, 0x4ca61fe3d7365375, 0x2e58c6751203bf8b, 0x31cfbda1ca19ad16
-        .quad   0x04963281eb590444, 0x9c6ba0b606ed573f, 0x01bc4f07ca3b22c6, 0x4b3338e1da3ef0df
-        .quad   0x858cbbf4b4c8c0c8, 0x5b04520568035967, 0xebfa76122d566a40, 0x0395e75ae94dfaae
-        .quad   0x44221cf0fb5ae3f4, 0x4a952a16dd855471, 0x6ce33c2f01798642, 0x50cf3e471bb2a5ff
-        .quad   0xf026bf2bf744dde0, 0x551f51fab88489d8, 0x4eec190b888826c5, 0xff8a15b7ffb61a90
-        .quad   0x98de696f25c5a1eb, 0xeebf28b4817322e5, 0xcf720ce20ebe4328, 0x8c480c82826f304e
-        .quad   0xd549d01f78e12e64, 0xc799238fb8e29d47, 0xf571ad3ac9aff865, 0x0c2de378640a48a8
-        .quad   0x70a28e9de3b6e28e, 0x42e4a574933cc44e, 0x35a64da6108d15f7, 0x1c83f3c7b6f837d3
-        .quad   0xda4b8e63d7a24d71, 0xc1838d2df9218c62, 0x422851b5a8559427, 0x6ca432739fa1157d
-        .quad   0x7248700efc2f49ba, 0x53e4ebe9b3cc3076, 0xa09cb508c9aa70ee, 0xd2c3a936ab23d398
-        .quad   0x5185787bc524667e, 0x5e2ee8d2577aba5c, 0xadcddbfc01636e2d, 0x4d1441e92ac5c076
-        .quad   0x922565b3c14a8ec3, 0xa0a005b0b91874e4, 0x5b3795d1dd851bb8, 0xa19a696ded4ce7ad
-        .quad   0xcac423b97a81088a, 0xd3c142d9eedede9d, 0x61012d7061eceac0, 0x8b57a83187c1824b
-        .quad   0xe64d191734c98166, 0x79d404daf7a088ec, 0x5ca7683d92513c48, 0xfa41c5cd23b92f62
-        .quad   0x57f535fd31e9a560, 0x8a2b91ee6b717c79, 0x2929f1046c697b08, 0x00d049b9b9d18d48
-        .quad   0x15a0794283a42997, 0x35600c31d2e0cdff, 0x8b75bd00a6e456d8, 0xe751c018de935205
-        .quad   0x0df3d1ab13f31ed4, 0xdc5975a27d89ea43, 0x8993797ea039a007, 0x756d80b3dfe52df1
-        .quad   0x9d5805544dc6bffd, 0x50b81aeb57d5f1f8, 0xd862c2845a21ccad, 0xf5b2dba4f4a406ff
-        .quad   0xcd990c0dc5b1dc8a, 0x58976d8b35dfc016, 0x991fe98e8d418bc9, 0x3c0b861a742c314f
-        .quad   0x126253370a0eb4dd, 0xb492eabe888d130d, 0x1f2cdc46c4a90d4b, 0x372c2f41b2ef3184
-        .quad   0x8a3e759336e3c57f, 0x47a02f5a7967fa10, 0xaa6aaa8a1e7e995e, 0xc6f19112188c91a7
-        .quad   0x6eb62349c2b5c4db, 0x67672c89a25cc889, 0x6e78752945e01da8, 0xf1d8114b5bdc21a0
-        .quad   0x574fcaee38d4aecb, 0x510374228b489068, 0xf45aab828e651171, 0x84fab462473a93db
-        .quad   0x5a326d033b102330, 0xb576be28ed8bfb08, 0x7df960175877084b, 0x8b5edd5662b0d190
-        .quad   0x6abbe838336495ad, 0xaaa93181a88ad524, 0x74f024a05e95ad70, 0x78ee42b34d08e54d
-
-// -G
-        .quad   0x61328990f418029e, 0x3e7981eddca6c050, 0xd6a1ed99ac24c3c3, 0x91167a5ee1c13b05
-        .quad   0x3ecab1a6c3d2f222, 0x3e0a1a8672cd6a06, 0x72b304f991d5b707, 0x9c329a2a7e28ca42
+// x planes of table 0
+        .quad   0x874941132e146cfc, 0x10289de43d6e84f8
+        .quad   0xd73afc7591c77499, 0x212018eb7dbb68e6
+        .quad   0x3524827810e669c2, 0x082027ba4d86b8ea
+        .quad   0x132fbc1f5636a361, 0x2d1b9db6055452ba
+        .quad   0xe40a1c2ff99e36b4, 0x26e1f043492dee7e
+        .quad   0x61f65715b012fb26, 0x309d1c683256493d
+        .quad   0x6b4bf3ed97dcc709, 0xabae9395fd10c441
+        .quad   0xfcb17d03633006e6, 0xe123a6d96e0454d5
+        .quad   0xd5e6bef1f0e7c978, 0xd943a8b2216e36b8
+        .quad   0x7bd46aca1fc1abbc, 0x43614c38b588c0ac
+        .quad   0xb49eb75a34c7637c, 0xc175c1ba7880dce4
+        .quad   0x7f69e1aad68d6b56, 0x65af002fe0a81bdc
+        .quad   0xad57b41ec7d25d70, 0xe8d0ccfc51b6e5bf
+        .quad   0x77380cd92842d920, 0x7b690da86b25017d
+        .quad   0xab5e315bc5f4096e, 0x72cea1ed9c496b54
+        .quad   0x7bf23dedf5bc6ba7, 0x3a563d99c8836310
+        .quad   0xa4cc90625f51e4c9, 0x15040afa4418c6c4
+        .quad   0x4ab3d70b4d746db7, 0x0658a3ebd29919b1
+        .quad   0x030406ba13a493b0, 0x6ef8d5e2317c1f7c
+        .quad   0xc3ab18d7192cb2dc, 0x16c7566a3f3f5da9
+        .quad   0xed6e747f98e1d981, 0xbe45a1116798fd50
+        .quad   0x8d4562d94a3c6768, 0x297d631d71bfea2f
+        .quad   0x9fb7e4fd97a6f0f2, 0x1e9ab74d55c28f53
+        .quad   0x219b4a1676450c30, 0xda867ff6b816059f
+        .quad   0xa2e5b03e1c340e8f, 0x8cebe0b96fa02b45
+        .quad   0x58a75c273d49f65c, 0xc46c471c8e440cad
+        .quad   0x70503597898782d9, 0x73b5398b99fd1d2f
+        .quad   0xb23cd357bea27786, 0xc8d69e75555d81c6
+        .quad   0x9c8d476b86808472, 0xaf9d3801a23fb86a
+        .quad   0x4cf62a07e49dd3b6, 0x9c8f3f821deea183
+        .quad   0xb750179381ea3f6a, 0x5fc878f668d73dd3
+        .quad   0xb6d7f1b812e2d5e9, 0x34d75782aae52ee7
+        .quad   0x06cfd3cd2ee9f524, 0x5d17c809e03f5114
+        .quad   0xdb487ec5d3a5c829, 0x8fc6158718099dcb
+        .quad   0x36dd4d62208853aa, 0x482022ffcc7fcb2b
+        .quad   0x06ec99289278cbdd, 0xca47f15931890329
+        .quad   0x9611544ff5a49ebf, 0x05146d7fc94b69e4
+        .quad   0x8d2d18dcaf730903, 0xb998d89f7e2045bd
+        .quad   0x8ed6b6e4ea2acfe6, 0x6d8ae1d8a69b30fb
+        .quad   0x738f8e4ed202abad, 0xb62aba326b4ff980
+        .quad   0xf8d75187dd8e9312, 0xc5a8df717a9e0607
+        .quad   0x3a9cb713e1fa9a20, 0x854a65c8ee147406
+        .quad   0xbdb2eee788906d48, 0x28b38ca5e8c2d1bc
+        .quad   0x49d10be7d3043c57, 0x9ef497a104fc1982
+        .quad   0x093e3985961454c7, 0xea27fe0c7eb9f225
+        .quad   0xf7008095b221e16f, 0x99c7f5b471fa496b
+        .quad   0x05d2423ded396cee, 0x345cf8ae452cb5fe
+        .quad   0x5bda689555e5f9e0, 0x891cd7570271bd6c
+        .quad   0xbfc2f87a7cb7e787, 0x341460c1e22d3dfe
+        .quad   0x2afb08d01891988c, 0x651046f3a2158fc9
+        .quad   0x73e2c8b61f455625, 0x3b72a3b951236d20
+        .quad   0xff1205aa398d4381, 0xe18d6489bb316d0c
+        .quad   0xc7160beba2aab569, 0x9197824d361bed30
+        .quad   0x69025f2ab8fa097c, 0xcf5cda33c6ce58e6
+        .quad   0x01d9d21c2a58a4e0, 0x2a5d82a90c7e0c47
+        .quad   0xe8369bee615481a1, 0xa46c8c3c2ed882da
+        .quad   0x7c3c3abda589366f, 0x1c0e8fc73ed83d71
+        .quad   0x45fd518ac959fc4d, 0xbe12547579610b45
+        .quad   0x579a5ac837a17b6c, 0x9c21a71a971122cd
+        .quad   0xa4adb77c8d0bf80b, 0x7ef9b75096e63ec9
+        .quad   0xac36d237e8d7505f, 0x4f9369b91415ef2c
+        .quad   0xc16ccd155af49826, 0x30f5420edf036b89
+        .quad   0x41ecdb0a0ca4d14d, 0xd6ada8ed69e2276d
+        .quad   0x4acd2eeeb4f954e7, 0xaa584d552a1eef7d
+        .quad   0xc834ffe88b47c4e9, 0x3a5b6ba714c83f7d
+        .quad   0x2906930cefdb5bf8, 0xc76a47c00176455d
+        .quad   0xe48a1beef7d96b00, 0x419233e8968bc764
+        .quad   0xa05ef5eb58314f80, 0x5bde6b0fc88d961b
+        .quad   0x770ba36508aaa0a6, 0x2a082eda8aa15689
+        .quad   0xc3a7bab4bc070ff7, 0x42fafdf45d16d20c
+        .quad   0x9bf713d481cac8b6, 0x3089877fc0436c2a
+        .quad   0x5bcc62e5453fd44b, 0x68a2c38c6637d7ff
+        .quad   0x3a669a9c6a80208d, 0x797f8be9bc31bb40
+        .quad   0x38e2273f3500b660, 0x214c610c7ce24b8d
+        .quad   0x1ec187b9f5f0d9e7, 0x1cb593e1817eabbd
+        .quad   0xa665b3eff3f0d958, 0x9153393b52f45466
+        .quad   0x7496bbd243d9f509, 0xcb544a4816c835a7
+        .quad   0xcc5378cc218330a1, 0x61ec4ba348756f75
+        .quad   0x753ff4427d56edc7, 0x35806fcaecba78af
+        .quad   0x3f4ff71578426b7d, 0x0d54e4a6762010df
+        .quad   0xbd39f0aca27ce815, 0x8c3452d29221db52
+        .quad   0xc584e0264dbe322a, 0x2c12c53428c05d4a
+        .quad   0x2a6c5a85d2f0b81d, 0x46b3409249fb5884
+        .quad   0xe9d5409a24583919, 0xcd8c3e4b5dd57deb
+        .quad   0xad1a1f6b2aae7dc2, 0x13df0710defd90ff
+        .quad   0x2f960c5e9b49172a, 0x444e62043f11dbeb
+        .quad   0x3c09379662666c5b, 0xe8a7f6c5b2ba5639
+        .quad   0x4d6e873f898f3ac7, 0xbc5f149a0abc3d6e
+        .quad   0xc9501787bf7d8a54, 0x4ed2190837414936
+        .quad   0x59d01db9f8c8ae91, 0x7d10ad6100be541c
+        .quad   0x10610c601f6a70fe, 0x96fb405c4b17ff9a
+        .quad   0x9dee8573349854ff, 0x6cbcebe8b505ec9e
+        .quad   0x0e2453c4e7d70c25, 0xb3dbeaa1a36f56fc
+        .quad   0xfcc46c5f6203a9ff, 0x668d76d57e7b2344
+        .quad   0xcc2923345d4318c6, 0x7600acdb2e21370b
+        .quad   0xe95540e8745fcf94, 0x2e870868002273d8
+        .quad   0xd236991b5e2ddc4c, 0x1dd3bf0c64fe9548
+        .quad   0xd9d9ed9eef34fa9a, 0x9d6a3391b76c7b9a
+        .quad   0x546ff89463b54875, 0xbdc364ecc5599eae
+        .quad   0x6b56e8f04d7e6f10, 0x0c74cdae93ffe589
+        .quad   0x6a422dc4a1d85a25, 0xd6cfcba16f461a73
+        .quad   0xd6185505416c4637, 0x3532bd90f880bfb5
+        .quad   0x8e7711c83e118e22, 0xd7c6ca460568b7b2
+        .quad   0x6b0d269bdf63dd78, 0x8bacf647f9fe8612
+        .quad   0x7d17a5c86e755478, 0xcbfa0aa305073744
+        .quad   0x184279bb64828b10, 0x68d36ff9912be3d1
+        .quad   0xe2315dac6779d597, 0xd106f699f97e911f
+        .quad   0x6493c0af1f7f2d0c, 0xd227ee1e20c6193f
+        .quad   0xd143261f2cbd5fc2, 0x8e441174e271b1a2
+        .quad   0x7e079920412350ac, 0xda1e8aa0dafe3224
+        .quad   0x89dd219b78203fe9, 0xb0afdaed8cfa4b63
+        .quad   0xc6e4eb07cb91bceb, 0xb786f5a0ddabe03d
+        .quad   0xd19f7350bd5720b1, 0x66724721374c833b
+        .quad   0x1c0075b254f2afdc, 0x006ce6bacca78b3a
+        .quad   0x2fb26c58fe711c6c, 0x16e77d1a7b5f2662
+        .quad   0xd1581e8ebd8a9446, 0xbbdceacb7d8a1baf
+        .quad   0x3acd323f6ad3ca46, 0xbbe6032a3260f8bd
+        .quad   0x0aaab52cd1ea13e7, 0xd8e2d7d90cc1ec6a
+        .quad   0x4aa0f15888b07166, 0x9eed1115c0aad503
+        .quad   0xee7ae444a5a2389c, 0xdc5850928ae9aea7
+        .quad   0x4f05c668d2043f2b, 0x9f641bf10e4b6963
+        .quad   0x320431713ba7de66, 0x58a63e76747a671b
+        .quad   0xc69ccdbd4af56887, 0x0719c26d3fd20577
+        .quad   0x61b362eed2fae6ea, 0x13f4b319fdb8bf7d
+        .quad   0x0c04a07340718677, 0x42811310730df791
+        .quad   0x048bcccd0597c788, 0x7b14bffc1bc69693
+        .quad   0x9aa94c2619428185, 0xd2f86000ef87e734
+        .quad   0x0aa5e03fd34b446c, 0x879f105b4d494c55
+        .quad   0x4f0828fe97d101ef, 0x6a1553e3a05b7d4f
+        .quad   0xc39e67efa73a6166, 0x209b079f5c527e2b
+        .quad   0xde313087b6cb7471, 0x8128897a807de4af
+        .quad   0x4da9894d32276baf, 0xa0ed26d0d674c5c0
+        .quad   0xf64869fcd54010b5, 0x6d6941bcf97b8964
+        .quad   0x5d62fe0d549b675d, 0xc9cefac19c67e995
+        .quad   0xed1fb897ca5d50f9, 0x9620d3585f90c76d
+        .quad   0x4eaa86350cd925e6, 0x914303f4ed1e0dcd
+        .quad   0x5b54468dda996fe1, 0xa02827ccbcd41cf1
+        .quad   0x3a318072870a4a2f, 0xa3c4cee36c0cf796
+        .quad   0xf0a179cd94d6dee8, 0xdfeac9dc0ab97277
+        .quad   0x7787a926ae022fbc, 0xf18e9e851500fe94
+        .quad   0x946b328212e15318, 0x363c239eaf6b0394
+        .quad   0x21b3e5b8a3c24b43, 0xfaf5b14af2d76274
+        .quad   0xf2dbe163f66dac4a, 0x29d04089477545f7
+        .quad   0xbdad70230caab4df, 0x4751e5c07170a880
+        .quad   0xd77ed922b0f31156, 0x1507e703652f192c
+        .quad   0x27dae89e6b23f79a, 0x2ac7b1f89e4bba5e
+        .quad   0xe70d2879a42e5c72, 0xcf21fc8faca88ae2
+        .quad   0x193e4b0e3a6b523f, 0xe5f016f5650e4113
+        .quad   0x3f78f37f38e49c25, 0x6bd06bf81e360589
+        .quad   0x5f19d417278bb0fa, 0x0de60a4e337c34a6
+        .quad   0x5195f2c6a60cb7ed, 0x93248eb9dbd5dbc5
+        .quad   0x727a3b9c65020d48, 0x61ba2da92f97e935
+        .quad   0x72074f1733b21679, 0x0799b849320a2552
+        .quad   0x7e60353ef6f846b2, 0xdceff25ddce28406
+        .quad   0xe57d72f106f927c2, 0xda6eab9189022a12
+        .quad   0x2520f27186c1c99b, 0xabe4b2827393a07d
+        .quad   0x89e58d06f0adce18, 0x855c827501f1bd5e
+        .quad   0x48841c978676adc3, 0x59cb7612aefc2c0a
+        .quad   0x67d126a87d34895a, 0x8fb52b36e572d14f
+        .quad   0x247bdaff4066c8a7, 0xd91429d9ea4b5cf3
+        .quad   0x73910c973195bb6d, 0xdd0d6e4ce65216ae
+        .quad   0x2bff74218def3027, 0x7bd1c40d7405f4bc
+        .quad   0xd9b461c941b73884, 0x77541740769d6cab
+        .quad   0x88b06d12e6faa7ab, 0x9338ddd240d7c075
+        .quad   0x98aa2a79fc19348d, 0x8d9ec9291f1db62c
+        .quad   0x496199c041c12645, 0x1ac29ae788b6ffc0
+        .quad   0xd50bcaa8e20e1b35, 0x166a210f17698ada
+        .quad   0x0a9cc471a7ecd3fb, 0x487f062c4518c125
+        .quad   0xccc936a69de92eed, 0xd62010e31183a985
+        .quad   0x437ac5a5bb9f69a8, 0x56f7565e42ffd054
+        .quad   0x266ac0e76a289114, 0xe4c2c2fdc8e82f7c
+        .quad   0xf449a2d05c9fbeb5, 0x9e2f1cf200cac6b2
+        .quad   0x36452731ad04f32d, 0xda316a28de7130f8
+        .quad   0x62d998394cd35053, 0x329742814a6f81f8
+        .quad   0x9dd3a9089d82ad68, 0xcf416d67403b0a62
+        .quad   0x457c0cd889d877f8, 0x3e8342c013c0dc7b
+        .quad   0x6df852372a725f81, 0x5ddf0269c726f54d
+        .quad   0x3dc219e2effa3136, 0x5d4586ff8ad921bd
+        .quad   0xac52ed52a31d5271, 0x0d03d3e54d297334
+        .quad   0x79c306cd1d2eb587, 0x2e0a7338e547cccc
+        .quad   0x781c9b947e90ec3c, 0x55085a32e4057420
+        .quad   0xbb9c3ac30f6843e5, 0xeb0ed489f341ec19
+        .quad   0x13098527de7a71ab, 0x66e84dd656d0b186
+        .quad   0xb8e39b5efab6e4a3, 0xc9940a2da7f91bb6
+        .quad   0x01b35b4fde6db8ac, 0x38710633528bfbf6
+        .quad   0x8dceffa4ed06e86e, 0xcb7b871af1c7c07c
+        .quad   0xe225880b50a20493, 0xdef51773be89a32c
+        .quad   0x7a1b7282df320af0, 0x9f7eada64b752aaf
+        .quad   0x7a5d8a494432c6fb, 0x1a4a34a05213b673
+        .quad   0x96ea9d516fb6804a, 0x102cb2b3ae5ac3cc
+        .quad   0xf3b36b8d779f3593, 0x03b93e338644aab1
+        .quad   0x2d3656b3e6a6921b, 0xafb568d16b3b1e6b
+        .quad   0x2995c18df888ab4d, 0x7097bb23c4522712
+        .quad   0x8d7e4b194998e1dc, 0xa019dbc0db0c1ec1
+        .quad   0x43fa317435ca491c, 0x9fb2761ee36cc0bb
+        .quad   0x358d8039df4acc8a, 0x81a7054d2b2f3fd9
+        .quad   0xf69a8240675fe258, 0x04e1f271ff28a99d
+        .quad   0x7996af12d50072fc, 0xbd33e3724853ae2b
+        .quad   0x6838f3d35ab77857, 0xa5d6b721429b582e
+        .quad   0xb89595ceff7cf75b, 0x7c8804f41d22f26c
+        .quad   0xafa5ad39dae8ee9b, 0x5e04672c646d360a
+        .quad   0x0b66736680f8a702, 0xbfa21260c772bb50
+        .quad   0x88c50f51ed946195, 0xb65a5e170265e133
+        .quad   0xcf83ad0cfcc63ffc, 0xf3859fef9b5bcb28
+        .quad   0xb33ad662a1f8209c, 0xfdcdf55178851a47
+        .quad   0x11cd892d2ed856c6, 0x49acedef897e20d5
+        .quad   0x6b1ea9f44c65f3c8, 0x87da6d6b15a5819d
+        .quad   0xc042e64add5ce2b3, 0x22ab82279ed6fb4e
+        .quad   0x4246d38898fc46dc, 0x4b6b9debaa7dc666
+        .quad   0xfef8d713ec89c7d2, 0x84c3495192ff2f6e
+        .quad   0x883ee85084620e28, 0x36327c4e0d6df29f
+        .quad   0x348cfffce3745c8c, 0x1f8550baa99e0009
+        .quad   0xcfd336558d7ece37, 0xa3764fda12f4a6de
+        .quad   0xeaddc0f3af8524ea, 0x1f02844c1dfbc0e5
+        .quad   0x025b2e2a1d1ad909, 0xc7210995725f44eb
+        .quad   0xa73bb8601a502768, 0x91e436d6d5a79a25
+        .quad   0x6671d4f2d865b874, 0x70cf61acbd39826e
+        .quad   0xcae6b95cc32174ff, 0x9308088965a4c915
+        .quad   0x3aae6e46504967c6, 0x17c7d0aeb0cd4c26
+        .quad   0x64ffaec30c6e0256, 0xebe4838a21521c09
+        .quad   0xb891447c1200c599, 0x013bf9c24f119e67
+        .quad   0x83881ae0db92e617, 0xc0b65887fd9b4d2d
+        .quad   0x00f5aafd53be0602, 0xf81f654556606834
+        .quad   0x38ad79f2ccbfd4af, 0xeead3e44bb09c37f
+        .quad   0xf933f6a3f5e0321e, 0x9fc76a9ce0b31b52
+        .quad   0xe1e14029fe812763, 0xf34f78a820569659
+        .quad   0x210226e2cc5586d4, 0x6c0f219133c92831
+        .quad   0x02493818260949b3, 0x420c712fe8a7eff3
+        .quad   0x31292b663956d86d, 0x70c5c9e5531a9993
+        .quad   0xf596262b867d8875, 0x228230e26a2bdf90
+        .quad   0x041a015da9fa7427, 0xb4b70430a051de02
+        .quad   0x6da4164cc75525a6, 0xe9a3734aad8f8a19
+        .quad   0x70c4247b126f790f, 0x160337e47ba13063
+        .quad   0x7dd5f9046f90b12d, 0x58222073ea871fae
+        .quad   0xcae779f0a426f227, 0xf1f18fedcda3dc66
+        .quad   0xa06bf808ea77732a, 0xa61522653a3cf5cf
+        .quad   0x119bbc7c381f5bbb, 0x91824358336903a9
+        .quad   0x69b65ccfdce05542, 0x680a7d7de0e292b2
+        .quad   0x7bb3de0ec5e091a2, 0x905ffc26063739f6
+        .quad   0x8492f6881078cf7b, 0x7517e129bf277b4e
+        .quad   0x3d0e30cc4f8a173d, 0x3759242a1d6e3372
+        .quad   0x69dfc1a216da611c, 0x94f18195da3fe871
+        .quad   0xcd993cf5eb151a56, 0x73c7ad1f669a2ceb
+        .quad   0xb965030694319398, 0xcc503249c7384cbb
+        .quad   0x0944a7391e4016f3, 0x35fe5b4f23c5910b
+        .quad   0x54d75f3185bcf728, 0x72c6e2c3bf72a1bd
+        .quad   0xdae31410ca9bece5, 0x63322a3acb4cff07
+        .quad   0x847927fc270c3949, 0x57cb3f74215a4072
+        .quad   0x781880acd8b527d8, 0x65103a67e18278a2
+        .quad   0x357e4618ebd367a7, 0x32ab95cb2ac7fe7a
+        .quad   0x4dcc9ad835f84e3e, 0x0db9cea782cd5220
+        .quad   0x0d67b0e6a652c327, 0x3a6a6370d0681ede
+        .quad   0xe3672ab4aaffc8b9, 0x7dada0337b81ad7f
+        .quad   0xfd6126aea020030a, 0x4daa3772f34a23c8
+        .quad   0x4f92dc84210b85cf, 0x6a397e3bf4d6ab24
+        .quad   0x2a4f988b460bf153, 0xdcfd408c4eea9cf1
+// x planes of table 1
+        .quad   0x43ccd95c36c3e5d3, 0x7c9a5b7713ef6d62
+        .quad   0x01f58a83c0fedafb, 0x8edce85b1ae7fb55
+        .quad   0x251c3fbba2a21c04, 0x4239a7277b637747
+        .quad   0xa664ead9d8cbc79b, 0x73dcf3c7f00b46e8
+        .quad   0x574edced186234d8, 0xaa273b01fe992063
+        .quad   0xaf8702ce6adf8426, 0x7ab30205dfaf3760
+        .quad   0x5a3f78577d3c7ef4, 0x9a0f93263a7cc9e2
+        .quad   0x66de8e7b9e76fe8e, 0x43827b9fd494597e
+        .quad   0xbf6636db8cf465b1, 0x9cf093553f9b75db
+        .quad   0xd03165b3d90885d5, 0x564da6a6801bd4a1
+        .quad   0xe1f05fd78a6d45da, 0x93aa22b969979a14
+        .quad   0x3bff9b9f995b1ce6, 0x4bac22406a96305c
+        .quad   0x5552f2f0a804607c, 0x5a74dd519e8ecd4b
+        .quad   0x5db4ca0bd1dd459c, 0xe6636ada4aabfb2c
+        .quad   0xf34f261ed670e232, 0x2be7e6c44bdb94d7
+        .quad   0xbeb2f836cec128af, 0x5c2e48d1a578fe14
+        .quad   0x7005e5ebad20634f, 0xeffb9cf00c039801
+        .quad   0xf04788038680946c, 0xc010d3b98f441add
+        .quad   0xdb14ef700205089b, 0x459300d5a3d61ce8
+        .quad   0x9b12fb38610c789f, 0x4c3520f0a86b8b24
+        .quad   0x8625ebed14cb4bc1, 0x1570f5799f1354e4
+        .quad   0x6bac818ee27a1357, 0x7f12cffeb4f71129
+        .quad   0xc10f966e7a5f8cea, 0xaf00763e77b28844
+        .quad   0x0ae06052517a3723, 0x4c24894e5590bc77
+        .quad   0x513f382d24eb621c, 0x98f662c7449a33d4
+        .quad   0xb38b28a35dd1d593, 0x871b8a065f9afd79
+        .quad   0x4c97e33ada615a89, 0xab2920902a128066
+        .quad   0x122b3222d04c8f37, 0x64e9db334a273791
+        .quad   0x0d4b1745079df007, 0xb464ad024596eb45
+        .quad   0x1f3f8daf81a639a7, 0xb5619fbf93bfac91
+        .quad   0xb71b8e0c09a29f53, 0x57d808c9b6605e3d
+        .quad   0xdda70d6c66b8e3f2, 0xfecb22e485fe5400
+        .quad   0xd34a1833c636581a, 0xadb69a79e191a2a8
+        .quad   0x781c5624a5ef1d3d, 0x904ec6dff6c8c168
+        .quad   0xc240ab14ef035903, 0x00f3ebc2c16e50b8
+        .quad   0x447aa5dc0793f878, 0xa5c3104d129bcb95
+        .quad   0x90b0acc904455c94, 0x955c11a55029ebe1
+        .quad   0x6274e5c0c5d8d2d8, 0x7880f11f88bd5517
+        .quad   0x26a4448fc849121d, 0x5e51b2fdefeb8e68
+        .quad   0x6fcdb2e3917dcfb5, 0x00ef133ef76a4afa
+        .quad   0xefa5fcda1e340316, 0x230eec469ef19725
+        .quad   0x0ecbd114290813b5, 0x6bc2e4b548ecafce
+        .quad   0xc6e42848c62de58e, 0x9cddf9055ff18063
+        .quad   0x1b9de8da39558ea1, 0xfbeaf82e96a90e45
+        .quad   0x0242005725123f2e, 0xcfd27241e1a2ef47
+        .quad   0xc35e66d064ae97aa, 0x002e97aa771587ea
+        .quad   0x56456cc187a5eb39, 0x07b4ff919bdae559
+        .quad   0x28aec410fbbddfcc, 0x9928337b9e7f9e5c
+        .quad   0x1c964683bcfd2191, 0x41e8c76e404413b8
+        .quad   0x93921b022020bfdc, 0x0e6d40037143899b
+        .quad   0x2a4f6e07b187f67a, 0x20ef4f5c7ca50910
+        .quad   0x1cb3e0c41674e825, 0x29024b0e925f319b
+        .quad   0x35b7494df1b199ce, 0x112abd0c6e78b7d2
+        .quad   0x0d4f0f86ee0643fd, 0xb88a5e3d8af42d8c
+        .quad   0xb949d15831194d9f, 0x8d28f2e46d4a1766
+        .quad   0xe51f4c3c8ae43128, 0xa95a7eaea0d3df74
+        .quad   0xe418b7adde501b8c, 0x4e9d73ced38cee79
+        .quad   0x9044e483066c6226, 0xb14af4a960a09c65
+        .quad   0x7151b71da8751a1d, 0xfae3341f2055b1f6
+        .quad   0xca384903debc78c7, 0x05ebad85b3d6b78b
+        .quad   0x6ae11b2884252d79, 0x9d40b4a3f47c36f3
+        .quad   0x1b0ff8ad4c4e086b, 0x5e9a08a3aa527848
+        .quad   0x7edfb2b4c0693fe1, 0x83a9f502b96243f0
+        .quad   0x4fc53bb4f1f14dd5, 0x8b7eedd68f6d123a
+        .quad   0xee2b3e8df5cf8f3a, 0xab77fc766ae42c26
+        .quad   0xf267e971db98be2e, 0x1a8fe7c64ded594a
+        .quad   0xeb156c5249942f91, 0x23d3f5c8bcfa7eb0
+        .quad   0xb8aab88ed34efb0a, 0xbaa158d4349bb6f9
+        .quad   0xfa0a4ef1fc811ac5, 0xcfdb5b879d5bd70c
+        .quad   0x28e82fb5de3359ea, 0xdcca67523657d3c1
+        .quad   0x81fd661a286336d8, 0x8dc37cabf38d8e0e
+        .quad   0x5dba330d0ea9396c, 0x2c3f6fc400257cb7
+        .quad   0xdb2e4d65242d9ded, 0x0a98db5461e8f767
+        .quad   0x2a821f09f99382eb, 0x6d2fe37ac0bda964
+        .quad   0xf0c5be29b7c64ba6, 0x69e03d0fa48a1cf9
+        .quad   0xab66bcc4b0428989, 0xea4dd0280e38c44a
+        .quad   0x0d7a4b92f59fb32c, 0xe36ad9ff5b69b38f
+        .quad   0xbba7c5ed4a047359, 0x2b1b29d714fdf8f4
+        .quad   0x9b1bfaa1f653474c, 0xe67f183c805a6497
+        .quad   0x261126817b58991f, 0xd8c526d281c5ecea
+        .quad   0x21c3e41d14aac9ce, 0x878623b675dc8c04
+        .quad   0xfdbff19047875b95, 0x98914a5dd634807f
+        .quad   0xad7473990c693e52, 0xad21c05374eff3ae
+        .quad   0x6eb63efbac256a4d, 0x08d09d897301a9a0
+        .quad   0x8bfefca615ab474c, 0x9b90515d22824ef1
+        .quad   0xd9331d20a5115d4f, 0x30cac26313f34e34
+        .quad   0x7e0e12722a99fa2f, 0xe05f10897d655b30
+        .quad   0xe3d0bc3d1fcf4ee2, 0xd092669e594479ac
+        .quad   0x1ef42757890aa094, 0x11fad977f3812d6e
+        .quad   0x49db7c7076d1b883, 0x0fa05dd6e1b0f634
+        .quad   0x3050a0acffaf9c7b, 0x10fe9a28f9bc1866
+        .quad   0xa896dfe8e4c1ddc2, 0x1c93c482223fb3b1
+        .quad   0x419f5eb9f02fb015, 0xa5bb0ecb1f327307
+        .quad   0x5fb4e3f0776fad6a, 0xb0dfaff412561948
+        .quad   0x4d7da4fa80858720, 0x61e29e8e22baa2f8
+        .quad   0x48e7283886f51d49, 0xfc8e91b2cdaa3460
+        .quad   0x0984f1a19ca72829, 0x8a09a6612d9bc9fe
+        .quad   0xb463ed2ac423c6c4, 0xc3f5eecb5f229baf
+        .quad   0xa4b8e574fbd087dd, 0xd2107c4ba3f01f95
+        .quad   0xcae6dae654f0674f, 0x2300c0568becf866
+        .quad   0x43fbb04c6e6f03b8, 0x8ea04e9f431c049f
+        .quad   0xb72d8c5ab9d506df, 0xedb2a2e36529be76
+        .quad   0x659a3182939c2ebf, 0x9e86feeb184d28cb
+        .quad   0x6507f3e9e43f761b, 0x4d8e93ca46163456
+        .quad   0xa18f6bb89781b53b, 0x1bf98a72bd253c78
+        .quad   0xb302f029f92676a6, 0xfba838de97ae4da7
+        .quad   0x3bcdaf7d6f4bd192, 0xa6dcf6afecdf5832
+        .quad   0x22fcc5e330846319, 0xd13c51afd0413333
+        .quad   0x3d5bab045301de89, 0x9a268a585f131e89
+        .quad   0x1bbe335e7b7ec30e, 0x37fa3a1ec084986b
+        .quad   0x385fde53b1f81a83, 0x545bfbabeb6a1c89
+        .quad   0x5d1bedce1f8108a9, 0x3279b3b101b24844
+        .quad   0xe677f525476839c1, 0xeae1440fa350aacb
+        .quad   0x6acdec2710cb71f7, 0xa06bde2742139c59
+        .quad   0xbf7e1edea26063af, 0x9e3073d161792b31
+        .quad   0xb64850db646dba12, 0xe72d12e9489de970
+        .quad   0xc95ef142ab28e72c, 0x769e2fb32e2d54db
+        .quad   0xca0afd37e1f2c2da, 0x6cb6ed50ef46da1d
+        .quad   0xc9dedd8bf308b225, 0x6b08ccc8d1e34db0
+        .quad   0x3229c77ae4d25fa8, 0xe361cb2967f89eb1
+        .quad   0x981288bdb31933f5, 0xa40c35fe7e9d0876
+        .quad   0xb2d6b1a3ae66cd96, 0x29050131c5e1f52d
+        .quad   0x0e0b0caa7278413a, 0x00353f7bda9c573e
+        .quad   0xbcb84f5e1720278b, 0x2348c0fff8bd69f3
+        .quad   0x71bdf6e8e08fc771, 0x015f732f884cccf5
+        .quad   0x02cdea056ace981e, 0xd65ba5a31dcaf60d
+        .quad   0xc673c3a3656f0c8b, 0xe8f7bf3774546ad5
+        .quad   0xb29e6690c1a82cd1, 0x23e9b80cb39bc1ce
+        .quad   0x5775badabac3b6c4, 0xe64af8db15322a07
+        .quad   0xfa2de58656f314dc, 0x5341f67c6acce801
+        .quad   0xe37d19a1198c6bde, 0x707f80a5000ebb00
+        .quad   0xe012ef56609465fa, 0xfbbfea5df174c3a0
+        .quad   0x0cdabdda58c492a8, 0xd36a266034687e19
+        .quad   0x2151e32bcbeb551a, 0xaa726d8b1486dd2d
+        .quad   0x2392d66398e4e5c6, 0x6a7ea7b3d1ab9a20
+        .quad   0xd2a86458acb0cb73, 0x17aa4faf608057fe
+        .quad   0x57be4dccb78d7e1e, 0x88c5228830fc9918
+        .quad   0xc504d3d0eafb1bb0, 0xe23bf30752b4d357
+        .quad   0x0e8f3339cea60d66, 0x64b02a072f812703
+        .quad   0x93bd8ee2802b9b6e, 0x9d300662237eb1c3
+        .quad   0x2372d5a1db2a5910, 0x69c01c2c7ab19fb2
+        .quad   0x07a5d5d5f1971187, 0xe034ca0d0ed6f8ec
+        .quad   0x2b8a8802fbd17e79, 0xcbe01974da848b23
+        .quad   0x854f32e9839583e9, 0xc5c3bc7b80e3a137
+        .quad   0xac8cfd9af814fdab, 0xa745b8fcfdfeff2a
+        .quad   0xca9c1feb6a9949b8, 0xacc4f725e8418075
+        .quad   0xa06f7d16e2988c27, 0xd6a37581dc50be78
+        .quad   0x94f90b08a2645e71, 0x5a729fae03f34d9c
+        .quad   0xa9e58648f0c7f6f6, 0xa8bbdf066d9439b7
+        .quad   0x7ed80ed5a4bae0f6, 0x05ee77f72d29e210
+        .quad   0x2d2be455c4e3ce1f, 0x624c1203754763ad
+        .quad   0x790fb28a107092b0, 0x7853be8b06bcc727
+        .quad   0x1a28d60b5d699844, 0xebd5dc8e34e641f6
+        .quad   0x30ea29fbed3750d9, 0x0899c00b195acde5
+        .quad   0xca580328cafffa3c, 0xe17c5d27b16bef15
+        .quad   0xf2c7dab5f8a0fb3f, 0xe09d8d05c5904a75
+        .quad   0x8f5b59e4ef115415, 0x50574345047c0198
+        .quad   0xb9705296ba06f15d, 0xd45f72ab2d02264d
+        .quad   0x612add445c015762, 0x09320cc750ea1995
+        .quad   0xf2388b86cf59d82a, 0x3f0796291e82ca01
+        .quad   0xd27c61bd2aa63505, 0x71f501ba6f69b767
+        .quad   0x33c992b4405a2c63, 0x71c484dcd4f4c5ce
+        .quad   0xe2a33e965fe7c28c, 0x57f5c7796965ac9f
+        .quad   0xc24fccf6916927cf, 0x857961e4b8ebfa30
+        .quad   0x8f402957b67ac775, 0xf7eb6ba584e5b505
+        .quad   0xe093dd70b2ae5c94, 0x146d4a8dc279be5d
+        .quad   0x221c035d8d346557, 0x36a89fe2fbc90472
+        .quad   0x1fc68bbda8d05174, 0xed7024729f0b9812
+        .quad   0x2b5005a9cc792fc2, 0xe1120222abdbdc42
+        .quad   0x640586290ab93544, 0x28c197f30d5d3ae3
+        .quad   0x2371cf6daa586f90, 0x2ead74b520d6c8d1
+        .quad   0x933c94589c30c730, 0xb14febe5122105ae
+        .quad   0xc024f22b5b7d728d, 0xd6b1d489e3a80493
+        .quad   0xe14982af0ae1acfe, 0x181de2c4989af87a
+        .quad   0x2a77fe5c6b72cae8, 0xdb53f85e635f53f8
+        .quad   0x3bd874ceb0b5e7a8, 0x9c96a238259f7681
+        .quad   0x75e02577617e60e6, 0x1ed7a605160c516e
+        .quad   0xae9f41ea429b2d7e, 0x822612a019e6df90
+        .quad   0xc2c5a3a5c407eb18, 0x5b644f14417246de
+        .quad   0xadcb7c73926a36e6, 0x118a0bb06c99ba50
+        .quad   0xef286c9aa2b688f0, 0x5e5ecc7e04fe7c73
+        .quad   0x905e8ce0d3ae98e0, 0x5e43239102b65ee5
+        .quad   0xf1d2e1c88c7a2128, 0xe6fff5761cffe0a6
+        .quad   0x8f9d5d85b6d52972, 0x527b769372385c2b
+        .quad   0x63ba6b9cba589084, 0x2191f8eea183cc20
+        .quad   0x48d0634cd672656b, 0x163b57f587539f0e
+        .quad   0x90f5e5f73ae4607b, 0x1643acfacf4d28ce
+        .quad   0xcaad530709a19439, 0xb6c32ca5469b09b0
+        .quad   0xdfb2b58bcf51dcd2, 0x4e2bf1baef4695ac
+        .quad   0x56b13890771c2f0a, 0x7eef770d6476d7ff
+        .quad   0x64ad3f4b8624a641, 0x985f8544231d8888
+        .quad   0xb721c1c00b4bb72b, 0xdaa22fa86d47bd38
+        .quad   0xa3c515e976a6762f, 0xb3409569335b519c
+        .quad   0xac0c1b3fc17da3d6, 0x477a4c85cfcc6b7a
+        .quad   0xb3e5e47d8ebe17b7, 0x9cf07909890009ab
+        .quad   0xdd1cf2d68d843dc1, 0x48f7ca8ee50341e5
+        .quad   0xfabb688b88afff43, 0x188d40b36e136e6a
+        .quad   0x58d22b0f83f3e91f, 0x2ed5a485a8abc416
+        .quad   0x389dae9dce0f5937, 0x3632897cd67aef02
+        .quad   0xa19fe3b4d91ca6f9, 0x859a094a25b39de1
+        .quad   0x91f015354c5ea2c8, 0x8856c58b6d0f5064
+        .quad   0x46af8ae7f9cc5c18, 0x9a783d888700c9fb
+        .quad   0x1bf72fbc3d1c6c8e, 0xf6d47df7e706cb24
+        .quad   0xd34c3f54a736ccbd, 0x9baca06c1c7b6951
+        .quad   0x5a59073648e08d13, 0xd3592fac50b4e394
+        .quad   0xf140b5f23fcec85c, 0x0027001eeeb7d355
+        .quad   0x680f87410cc529bb, 0xca81175bac278705
+        .quad   0xb474dee26f54f11d, 0x2cebfe27600f2b2e
+        .quad   0xc072b7825781066e, 0x8bfb9552db3718b2
+        .quad   0x170cceeb8fea40ba, 0x0be9df68fd3ecbe4
+        .quad   0x97a982631a383fed, 0xc68c00b0dc8ad746
+        .quad   0xc024f5575ae7a948, 0x18fb5e3d27b59ea5
+        .quad   0xb9f63afa89cc48f3, 0xbedbba5cf1dcae30
+        .quad   0x39df95819879518a, 0x7a0688eaae91a65f
+        .quad   0x1b08a93ca09b4870, 0xd9b926fd6b55045a
+        .quad   0xb40d44e6ba12890d, 0xf57978493b94f2c5
+        .quad   0x3750a85d4069650d, 0x3f1a9dbbde35bc59
+        .quad   0x58ba553235443f31, 0xc084383e51d157e1
+        .quad   0x030e5cf60c67a7b5, 0xeb2baaa162d05c45
+        .quad   0xed28e029704978d1, 0xeeb416acc9e147fb
+        .quad   0xf4282e519567003e, 0x7db219529beb53ad
+        .quad   0x56af648453cbe395, 0xfe8759f10212dfc0
+        .quad   0x42da2e59fdb14db2, 0x786edacd796b6efd
+        .quad   0x8f623edb1cfce2ea, 0xb7ab8cd9ce5e0f8b
+        .quad   0x4f9b74396a7b47ae, 0xd237a5e896f036f0
+        .quad   0x38660ba3bcbc46b3, 0xec10265050db7adc
+        .quad   0x41d07c4e068c230f, 0x2f35716e6eb7b0b6
+        .quad   0x9fa46cdea1b10fb0, 0x9e86211a475f18fd
+        .quad   0xf5f709ea8af3fae4, 0x8144fcb79c6b19e9
+        .quad   0x18d15cdb9fe23e6c, 0x6a6bdefd36c7159c
+        .quad   0x80c31823c8aedd1d, 0x3d26aa1806b38098
+        .quad   0x43472c5a615cde5f, 0xc120475f0a1c1281
+        .quad   0xc19ccd605afa9784, 0xe0de23f33d9ea6d0
+        .quad   0x282c3b05053e9d9f, 0xa4f2a88a554c6d85
+        .quad   0x882430d7cda02275, 0xce501a9fff9eaee6
+        .quad   0xeb70e27a31565072, 0x9640fd19ec6e17a9
+        .quad   0x0f3d21de6e2e5930, 0xb743eac434f3c8f8
+        .quad   0x2beef5de0e9872f0, 0xf82ddec2a8916260
+        .quad   0x069fe1b5120534c7, 0x1de3d8e6c4cc9b0b
+        .quad   0x0c1dd83c0e6d8801, 0x0c29935cd7dfb0c7
+        .quad   0x48efe4d79df78c13, 0xc237c100fc1acc7c
+        .quad   0x06492571bb59f3c6, 0x0a89ae4967e0cbdc
+        .quad   0x03a0c4bddd1b26a8, 0x3461bac6a5748ecd
+        .quad   0x39b0c368a54d58d1, 0xe2dc700ed1c001e2
+        .quad   0x0651737fcd9c0d6c, 0xc2c218467a9a50f1
+        .quad   0x60ac9328f20471ec, 0xe68514482f755b00
+        .quad   0x26e4d9071c933939, 0xda58aa49b1edf93b
+        .quad   0x655d9384cb18d74e, 0xdd2d495eb67b0e33
+        .quad   0xf186cc09ee620c14, 0xb2f2f57ec57fdc67
+        .quad   0xa08df90c58357bc0, 0x5b766807add2108d
+        .quad   0x64314221a4cfadb1, 0x4094292b52c2c561
+        .quad   0xfa1256fa3336fac6, 0xd8e7db129d45ab72
+        .quad   0x7f178064fcfbefa0, 0x53c4f9e7b67c80c2
+        .quad   0x53bbbb61de7902b5, 0x9f643fc042474f10
+        .quad   0xe03ce9020da80ab0, 0x1ffc247420224963
+        .quad   0xd6c61bfb296604ec, 0x422ed41dcf1de536
+// x planes of table 2
+        .quad   0x2925b49cb63a8c33, 0x26b8fea950d84dbd
+        .quad   0xfb305688e2ae7f60, 0x193f189cf69d2b24
+        .quad   0x1f7ebf566931901e, 0x2ae56a138af15ddb
+        .quad   0x44233a0c380543c0, 0xea2bdb6b5e491bfb
+        .quad   0x3ad136dc5fff7308, 0xbbabafa757a3d9ba
+        .quad   0xfc1d7a5036ef656d, 0xe79ea9c2f27f381a
+        .quad   0x9b3d2ca52eff8f17, 0x6c03a1be8b48b0ce
+        .quad   0x1328049894a67e8d, 0x9d39fa21002a11bd
+        .quad   0x3d05e2663fc14425, 0xbb8aa5cf1aaf6d83
+        .quad   0xdcea3eef310a2718, 0x5e4eafbf0519060f
+        .quad   0x33d82399a1841f47, 0xa4fe999a9c62f88f
+        .quad   0x9c335047bcafcb38, 0x379386bc2b2b5102
+        .quad   0x562bbc423a56a479, 0x4e14da5b5322efac
+        .quad   0xcaf9259fc074e429, 0x1c377b5b6c0589ff
+        .quad   0x00e4c75df6b02a0c, 0xdaf7253741ffb50f
+        .quad   0x00752bd2c29ebb83, 0xfa0ac862db70a637
+        .quad   0xe23fbfe727ef0b1c, 0x0b9ee56a8a47b029
+        .quad   0x1e5aef51fab0298d, 0x05aa47b532f30e7e
+        .quad   0x10a96a991bf30a5b, 0xe7b972ae73780811
+        .quad   0x2e62250d964524c6, 0x17311c68cfe2f860
+        .quad   0xb59ff569f47c5ee6, 0x3dbea1c8675726f5
+        .quad   0x03ef2c1918328806, 0x1411fd46d20866e5
+        .quad   0x3a730409f367c4e6, 0xe346d4d22ce4fa2e
+        .quad   0xe2adac86516e74df, 0x21d05da1891b7391
+        .quad   0xe7c6ee0631457595, 0xff39c28131b8cfc8
+        .quad   0xe8b46e57d41c5db3, 0xfc122e76a5143e07
+        .quad   0x5c2b971f3f972c46, 0xe56a0b6d3374f45b
+        .quad   0x7c6d8bd27fb6c972, 0x65558786db71c606
+        .quad   0xbcbb25f53e38b65c, 0x244410273c929dc7
+        .quad   0xf788600619dfbdf2, 0xc8f6b6c1c528a866
+        .quad   0x37c3aa77a3ff4ea3, 0x9cf88714e80f51b3
+        .quad   0xaabc8c947ee80e28, 0x24a1f4017d16c55d
+        .quad   0xec6d74b217d38bb3, 0x2b8301ddaf793840
+        .quad   0xd6ce923d1f4cff85, 0xf864902b12e8363c
+        .quad   0xadb4b1262638ad8f, 0x33c078b6a91e44ce
+        .quad   0x7d0db9d83e66250b, 0x451b98d8b6f1c123
+        .quad   0xe341ee90ffae42c1, 0x009c3cf4e1f31690
+        .quad   0xf3522eb03a6364ff, 0x0ae123b07b142733
+        .quad   0xd47ebce321da37be, 0xfbdde9a53ff1210d
+        .quad   0xfee204a8de0eb1bf, 0x80fa956ce84976d6
+        .quad   0xb03ec65c8fa6b922, 0x4afa16cafa3ff1a2
+        .quad   0xceaadd680a43e936, 0x93a3fc97eb05fb1b
+        .quad   0x8fdae5a4f0194209, 0x9e331e4898d2043e
+        .quad   0x75d9838633310029, 0xa7763b382b95ba9a
+        .quad   0x6a43e2744ffcd4de, 0x7218f376a00ea8f6
+        .quad   0x2e5b26e063189b3c, 0xb2dcee2f8be553f5
+        .quad   0xc1a4b1cee981d298, 0x87ab7dc7cb6a14b4
+        .quad   0x4317ebea59e885bb, 0x9b09ce1b5e37a9f7
+        .quad   0x63476d31693c0b88, 0xd2fde1bdb85bbc7f
+        .quad   0x81a73fdcd1f7d19e, 0x29f9f18b294629ef
+        .quad   0xf1a1186664b38aa0, 0xd625e47bc18e6d7a
+        .quad   0xa6b8bab3afb45eef, 0x11314f9fa9248117
+        .quad   0xb17cc6f29ecbabbe, 0xe75c15ff95f286bd
+        .quad   0x8f80d0aa99568745, 0x967a4649f1a25773
+        .quad   0x51a0d49e1abc1c42, 0xcf2832e160337f11
+        .quad   0x867300ba0b15c1b6, 0x19382a1544e3da4b
+        .quad   0x7484b044d5f897cb, 0x82b89fa2b02de015
+        .quad   0xaa45027153d605e2, 0xb7310dec15295c2f
+        .quad   0x3fbc433311c8ceab, 0x8707c7325a889b88
+        .quad   0xb914ef08adb71bd7, 0x63c73a3108691c36
+        .quad   0x64076978eb41245a, 0xbb5fb61b49a962f2
+        .quad   0x6c63a703eb1675bd, 0xec4a7bb867a352f6
+        .quad   0xd4a6b130805e65ed, 0x8cdb7a2e85fc209b
+        .quad   0xba3e6ecfdd56011c, 0x175f70b2ea0f6a2b
+        .quad   0xeafd3ae6497f61d7, 0x8743165452243cd6
+        .quad   0xe2a47bc4d3c3acf3, 0xbce1950f463a9ca0
+        .quad   0x3cf2fff44ff901f1, 0x6523171956da702d
+        .quad   0x86e4ea2072c88e71, 0x50028fdbd711c512
+        .quad   0xa2a91a942770f33e, 0x2a909fb554822b4a
+        .quad   0xf50fd57dfab1b046, 0xc31aae8153e33947
+        .quad   0x1d3a2b3b407f712a, 0x3762e56926430cb7
+        .quad   0x1c7aa5a8fbb38fc7, 0x5895e1438434942a
+        .quad   0x8ca351d49932da29, 0x90901f50fe0e548f
+        .quad   0x4f76436862fcb35b, 0x4bfe409dae1ee501
+        .quad   0x577ad9b9cf02eee5, 0x0b9cf22b924d3df5
+        .quad   0xc1d59ba6977793eb, 0x0168647ba1191479
+        .quad   0xdbbaaddd10e5a0f1, 0xebe64a32c2b1b37f
+        .quad   0x206ebd9c90ee6a8e, 0x60505cfb54b1c769
+        .quad   0x66d2eb738d22caf0, 0xf9dbf87d9ce5ac73
+        .quad   0x4df8949bf957c95a, 0x58ebea7b6a33feb2
+        .quad   0x3369c57fe0a5a2c9, 0x3cbe007a752448d5
+        .quad   0x3e66774153d9c000, 0x23b9cf246ceb10df
+        .quad   0x46d3de366e159730, 0x9c9196ccae05a2ab
+        .quad   0x52b25f46b3275011, 0x9fe240490afc5268
+        .quad   0x2272e03699388869, 0xe5e4f41040749306
+        .quad   0x42d3753d8ade253a, 0x3279c0758fea45f9
+        .quad   0x583070ba4cd52bca, 0x426be484f09c0bac
+        .quad   0x060db30c28ca3d91, 0x12cfd75dab59f157
+        .quad   0x0eb8b495cd429ce5, 0x234efe9fc94b4e50
+        .quad   0x35a3a27562e922f9, 0x38cd9442b3d6f2a9
+        .quad   0x5c7a410288d84f4c, 0xf793f28f6f79bbf5
+        .quad   0x309439f07c45f9cf, 0xecb5545617b6e381
+        .quad   0xa0b931adc557c9ee, 0xb24909a6052c58f0
+        .quad   0xc631288f9784b8a9, 0x1e44196a03a82559
+        .quad   0x37d817513fe24356, 0x4a505ace64869b87
+        .quad   0xecce8e58ddbf8af8, 0xb5355a77b59874d4
+        .quad   0x8741a0158d6a925b, 0x08019a0de8858ea7
+        .quad   0x4a2abd62d0b543fe, 0x5b5d210792bf14e9
+        .quad   0xe474e5fc719fb361, 0x8d2f3e229bddf256
+        .quad   0xe7aef0b548dbb026, 0x74427048d441ac8a
+        .quad   0x6777e981d020ecba, 0x184412491cbfec6b
+        .quad   0x95c514d5eff52987, 0xf2691c2850cea267
+        .quad   0xe882979c4a1fe889, 0x775cd260a97e5edc
+        .quad   0x04da9d5c25b6d824, 0xa791e7f49eff1ef9
+        .quad   0x81ed47772c3df3c4, 0x74ebb30d11b9160b
+        .quad   0x7dbfbfe0ebd65756, 0xfa3d182204a608c2
+        .quad   0xf0f6ff6253c6542e, 0x202eedd949093674
+        .quad   0x71a6dd3461e62d35, 0xed81c62e29d9ef30
+        .quad   0xa45d2afc93ebffb7, 0xe2b652c26fd56c40
+        .quad   0x429a769cfcead632, 0xb639791055ccf826
+        .quad   0x2ba0a7e67a1b035c, 0x63b8642dc9c8e722
+        .quad   0x7c8772e0bda89e29, 0xe8f0c7e1eb8b22c1
+        .quad   0xc6696dbc87d6c473, 0x7617f2757529ec9e
+        .quad   0x1fa7ab7f9777617d, 0x6e2b52a76e4e4ec1
+        .quad   0xd598eea8d216a567, 0x9c11bfad4695c255
+        .quad   0x34afbf04b0993fcc, 0x95c72e42e1694968
+        .quad   0x52e214de278b3035, 0x697ccc631cc40952
+        .quad   0x7729f26c0abf0ea2, 0x2b6ee6449d436cfd
+        .quad   0x57841323458f6724, 0xcfc423d98c7d937b
+        .quad   0x3bb6a0fe91e063bc, 0x570998c2c7a47a8e
+        .quad   0x423cb4e7e428b5b3, 0xb50b33dcb18f0671
+        .quad   0xa2a75bfd4bf2473b, 0xeb706d198a0e5e22
+        .quad   0x88adccea33833f0b, 0xb26039ee5c356cfe
+        .quad   0xb10f358c34f56a51, 0x89baf5227ff607ef
+        .quad   0x0bafe43b357f9181, 0xa7490ae575858caf
+        .quad   0xb8bac65b92d7f23f, 0x290aef4c10c6e338
+        .quad   0x9565cae043f1bc0d, 0x4d5ff8adf15130a0
+        .quad   0x9678c3776a25c854, 0xa8e8904f4c53aafb
+        .quad   0xcc2ea2c32619f384, 0xf830ced45941e586
+        .quad   0x64e9a9ff48d4f2cd, 0x7e70a1549bae146c
+        .quad   0x71f7626715b47f89, 0xcedf8d8a5da02265
+        .quad   0x40ccffcfbef6efb5, 0xa299bd8c3c7611f6
+        .quad   0x01c07c6a1f6a4527, 0x7e2553ab5a97d5d4
+        .quad   0xe962b00a5341deb5, 0xac8ecf5a8ed4639b
+        .quad   0x248f2172a4816904, 0xc4bc8af7de3e2487
+        .quad   0x05d34d382ae2dd23, 0x7ba13a68d50990dd
+        .quad   0x9098c5b7b5878fb1, 0x6ac9c798169e3598
+        .quad   0x545225ef7b77fbf6, 0x1338218a3f17ba26
+        .quad   0xcc7203e97585a012, 0x80d50c4e8baf2f91
+        .quad   0x96c22ac3b3510105, 0x6dd8707c899ce8c5
+        .quad   0x65a5fe24a9a250c6, 0x7ef0ddd7a7d3ca8d
+        .quad   0xe6c061b2ce2658bf, 0xd714e6083dd589a6
+        .quad   0x22892745bb28b3de, 0xe761cf86b51f4f2e
+        .quad   0xb22555ca6d5675d5, 0xe79a6a32e3cb1e1e
+        .quad   0xc6de503b8b931fc8, 0xc25ea15bdfa51e11
+        .quad   0x428aca7cfafcec66, 0x4446ed4f0e6585c1
+        .quad   0x63045bd6f2e497d5, 0x7ee4a10b7bda7575
+        .quad   0x9841a59cb3d3e36e, 0x358365d586a73cb4
+        .quad   0xb354d747c616c513, 0x71d96a183f07b014
+        .quad   0xbd4a712c62a45b00, 0x5f303de03803db9c
+        .quad   0xa7a1ed44ec33f09e, 0x80eb11967ccdba3d
+        .quad   0x547615c5c376f69b, 0xe4ea2d3f2d1064f0
+        .quad   0x783703d77b8ea299, 0xfb0296507d419913
+        .quad   0x94abbfb521a19084, 0xd9f834240fc7c9d7
+        .quad   0x13311e2d952ecba0, 0xad7f7f2162e21afc
+        .quad   0x23d3733e5ae65b0a, 0x0361e82fe434d99b
+        .quad   0xf379daae9b663bfa, 0xa3efbb685f3bbf0f
+        .quad   0x458f25c4e49ca118, 0x4d63239d35e52a8b
+        .quad   0x40e7c88ba1e8cbc7, 0xae9e7bcff1bb7c92
+        .quad   0xabfe81e8dcb7d3a8, 0xd31dca29572f0de8
+        .quad   0xfd7c90962d19d54e, 0x00ede9107d517541
+        .quad   0xa9a5f946be1a809b, 0x7af528c1c6873269
+        .quad   0xd571e3e026bc3c4c, 0xda031a7ab354f037
+        .quad   0x5e2b1b14f7e00f71, 0xf3e3606b2e76050a
+        .quad   0x7202b30d9f5b01dc, 0x31e1dd5d649c9fa9
+        .quad   0x3ba5bee175855511, 0x045e3821801d8619
+        .quad   0x095c0c2c259e7bf6, 0x7fbf2f404a677a29
+        .quad   0x6b21ebadf0a5650e, 0x0e1181183f8704a2
+        .quad   0x6c87e0e4c116d824, 0x4675496746b778f5
+        .quad   0x5d3fe1103649bb2a, 0xe815e213e966ecbb
+        .quad   0xe1bda26e654b8c98, 0x2a9730eeb00c699c
+        .quad   0x136a53839e2e32f5, 0x165f95f13205888f
+        .quad   0xadba756da50eac3b, 0x47867d83ea4422e7
+        .quad   0x6f45ef4d6a63e6e4, 0x39763f9743c5c8a8
+        .quad   0x745645f3ff36fae2, 0xb215a9d89c3801a2
+        .quad   0x367cbb1244bab85e, 0xbc4786288b468cf1
+        .quad   0x1c5be5fcbce9d161, 0x9845a3532df0fe37
+        .quad   0x3e27e1509d8d2bb2, 0x27452788387f94b3
+        .quad   0x105bfac35e3790bf, 0x51f59c4fc0354b84
+        .quad   0x7bfbf16ba985c93f, 0x15abb2a6be1f124f
+        .quad   0x40eb5adedd09c637, 0x4c3d20dfdc18d671
+        .quad   0xaecec36e66c87ce2, 0xf00537c988034def
+        .quad   0x82191e66e53edff2, 0xeb0982237cc9de4e
+        .quad   0x4b78652909b205f6, 0x2abcde576bc61054
+        .quad   0xd25e08fb0b0e8e71, 0x7330d62f0de659e5
+        .quad   0x0df3b655756b147d, 0x8fe3ca0d97d4d5ec
+        .quad   0xea37b876e6d83211, 0xec847bc16ecdabf4
+        .quad   0xc0359bf60d6cd056, 0x9c9c17088557397e
+        .quad   0x79e497e21cefe551, 0xd824134dcc42b3f1
+        .quad   0x8c6a1b1c18cd0eeb, 0x99ef8cbff218d9a2
+        .quad   0x0cb9aac0b30a7199, 0xaede5f2948fdee7b
+        .quad   0xc71f4fa15a3dd2ff, 0x7555e795978f70b3
+        .quad   0x8598148ca4fb35e9, 0xb1035fc197566578
+        .quad   0x78a822b25f232d13, 0x789c1d43ebc5fc88
+        .quad   0x4d57690ba1fb6f2e, 0xdff38bb644fb30bd
+        .quad   0xe63867ea165f29ed, 0xc7c0b582153027a7
+        .quad   0xd48302aa21378853, 0x4c4b279014135977
+        .quad   0xae04c5b1812eb705, 0xb8fdb8b8a8a1d0d6
+        .quad   0x0908bd6b4b053b6f, 0xaba6daa6bfcd3b72
+        .quad   0x1af78952787b5022, 0x5108c452084b6d1b
+        .quad   0xbc1f41ed179781e4, 0x726f0da0d82a4c89
+        .quad   0x75ed5c363f8df6c4, 0x23157fe67a3fd22c
+        .quad   0xca25987ed1ba6877, 0xfd2e2f9bb897a754
+        .quad   0x2e8e010c3149051d, 0x18692cc98b0b3158
+        .quad   0x8f0440eb3098b645, 0xa0db9734d126e652
+        .quad   0x9094332c11353875, 0x0afe0a44ba53d559
+        .quad   0xaec85f366550a907, 0xe83791b978b16c8a
+        .quad   0xbaa464894366e209, 0xfafb8379744ad9cf
+        .quad   0x2a9502be7cb9a226, 0x17706e23d0759e8e
+        .quad   0xafc8b1cd4273e295, 0x4f9cdb82d8ff865e
+        .quad   0x094cff15e501c753, 0x66b02e0e51370bc9
+        .quad   0x215fe75d2c0d44b2, 0xbf7d027fe7af28b9
+        .quad   0x03f67e244e0de68d, 0xc0d8087a8ca4487a
+        .quad   0xa7e29cee8c584587, 0x0e87a019ed4657ab
+        .quad   0xd11057b2551d40e0, 0x074b202edb7a2a09
+        .quad   0xfa21998aafad6467, 0xa585210096160472
+        .quad   0x211756957bf703c7, 0xd0c2df0947f08ae1
+        .quad   0x32cc27fa2d566979, 0x5e2fa1e9c4d2b4b8
+        .quad   0x9f7167af04be1f48, 0x3147c128c9c009f4
+        .quad   0x61512995a5bcbeaf, 0x0d4565d515b88e97
+        .quad   0xacf500a084ad5d22, 0x9ffbf288bb7ca31c
+        .quad   0xc2b29fefb3be59af, 0xbd90fe49d7c8aa11
+        .quad   0x1b106a550853fd35, 0x7230d6b7fea89ae6
+        .quad   0x8b45894a6c1f8ddf, 0x3d2a38341e9c5f10
+        .quad   0x685558c2c8730f95, 0xffb6125294d85a21
+        .quad   0x4ebf44eecfd65699, 0xac27060eae207351
+        .quad   0x11743f4184e72b8a, 0xbf1394614fd6deeb
+        .quad   0x86b09bc1fad96d64, 0x554d460362f237e4
+        .quad   0x280cbbd56f799230, 0x4b095a8ea5bb7390
+        .quad   0x5dff2ead6275fd6c, 0x3635aed18133a6c6
+        .quad   0x450b1b7c1eb2816d, 0xa74b3566cdef86be
+        .quad   0x0a1e4cbb3eb9fc53, 0xe530ee7fd2a8d80e
+        .quad   0x4c6e09762a4866ed, 0x5abed0a956ac373d
+        .quad   0x553ac57d5bf0fca6, 0x5b48f95b75aa4dea
+        .quad   0x271680eec49fbb0d, 0xf69bf7879d091d86
+        .quad   0x19f407a8cc9119fe, 0x3b8a0a26979132ff
+        .quad   0xdbf7a14c52be5477, 0xf73316049f8d84e4
+        .quad   0x86a3ba9dd2a49221, 0xbe8c4cd16de24975
+        .quad   0xe1e1e09c011dc837, 0xaeed693740d73ae0
+        .quad   0x34362aed40dcd2bb, 0x031a9661213f6e08
+        .quad   0x329a216ec829d57e, 0xef716fee2193f27d
+        .quad   0x8371f1a27be10f4d, 0xd830196019f07583
+        .quad   0x26c29b4302fd16d6, 0x7a2694e3985ac9d2
+        .quad   0xe8dcc9854739a6b7, 0x4ac9f20e7444f781
+        .quad   0xc91b25d5d520066d, 0x02130e911a3e072e
+        .quad   0x7d1cfebe8ea211d0, 0xd7d2f7a85b2cea1f
+        .quad   0xd619a9cd31f52044, 0x79a2d1e73f271130
+        .quad   0x0a82752c746548aa, 0x88cc9350df0733df
+        .quad   0xf206cabdab99978c, 0x7c734d431a41a497
+        .quad   0x37e8040c2fb01778, 0xdf75ca0debf5cf38
+        .quad   0x8636c261a64613d5, 0xf6b3fbf609118dc3
+        .quad   0x18f613112455ca78, 0x99a9d330542ae775
+        .quad   0x15eb275f9d46088e, 0x138073071c7c34aa
+        .quad   0x169a51b7396d4603, 0x8399fb815efe94eb
+        .quad   0xa8b69092d7918e14, 0xda811221a49dbc58
+        .quad   0x83537a53562e09b4, 0xdd7393cde2fbc043
+// x planes of table 3
+        .quad   0x7263149110498389, 0x9ed3cb8446f17903
+        .quad   0x1532286bd4ca20c9, 0x24b87b48ad89a4d4
+        .quad   0xf4868985991db11e, 0x6ec7b69db138c29f
+        .quad   0xfdab02ce432ce6ba, 0xd28990fdef28dd9c
+        .quad   0x1b45e435a5b05b76, 0x1e81fd3faa3030c7
+        .quad   0x7f2a7ad6f8d06f94, 0x282acf41b5f3fc80
+        .quad   0xc819cad25b08f54e, 0x79d54309dc6d2cd8
+        .quad   0x9e9610b7fae18b27, 0xf8e878f1322b2f32
+        .quad   0x13821fca9bd53b40, 0x97b03661e0739042
+        .quad   0x2fd5af648da5636f, 0x8c3d70f73280ac65
+        .quad   0x279d59ab014b7ba4, 0x244f8cf87b59017b
+        .quad   0x46c78eb5dd787bbd, 0x0c0726b3ee88f53d
+        .quad   0x73f964ba1110a613, 0x3b1d97e838818fa5
+        .quad   0x22b17d16367b1ef9, 0xe1eba537169849bf
+        .quad   0x39229dc7d22f2edb, 0xc7f439bec6171126
+        .quad   0x32a243ab29a9075f, 0x56a5e9fd50153842
+        .quad   0xa23307967d1f244e, 0x4cfa6b997e3b774b
+        .quad   0xf7b8aaaef471f19a, 0xff3e0d735b2d91ad
+        .quad   0x3a311071f23e7517, 0xbfe2a4b9d80d431a
+        .quad   0x75e51d020d0bc293, 0x42e65fa11e57918e
+        .quad   0xf19cea2192bc8b3c, 0x12b75c279175437e
+        .quad   0xe2883deab3111973, 0x5fdc553878814590
+        .quad   0xe2a0ed4155725944, 0x032598912e3fb884
+        .quad   0x3b1d5a7a5feee7ad, 0x5df7e21be0ae327a
+        .quad   0xfd8e4ccacd4dd3a3, 0x7827831ab0c0e293
+        .quad   0x95e9e584ceeb54c4, 0xa9932cfb1ab8eb06
+        .quad   0xec5bb24d82d62324, 0xc66f391a581fc875
+        .quad   0x01544ede7eec88e6, 0xa3cdaa320b5b0ad8
+        .quad   0x8ea663cf6503e065, 0x271d511d5aa1d857
+        .quad   0x3ce1f4f4829b5eda, 0x55bb54e46d0f849a
+        .quad   0xf7fbb22419edeabe, 0x1691e8424fbf8bb0
+        .quad   0x1d49eff02973d300, 0x0daf061d156c1c61
+        .quad   0xf10c705944290397, 0x66b12e5b3552e4c1
+        .quad   0x2a2728dffca86e55, 0xb7369c9de44e2988
+        .quad   0x97b7848c272bc645, 0x162e6d354aa7f72b
+        .quad   0x348b784830644cc2, 0x35430da45b822670
+        .quad   0xaf01d7a29f556fcc, 0xff1fc77f22739ada
+        .quad   0x7f22ff97542ade1c, 0x95109d3c72f28ab1
+        .quad   0x71ed709c462e65a9, 0x29d2013e7c3875b9
+        .quad   0xfe47e7699dd9cf99, 0x8518c930c7300106
+        .quad   0x750a198ffe19778f, 0xef7539996f42460f
+        .quad   0x6b3ef3d7ee09c4d1, 0x372603a345157782
+        .quad   0x08850679553a2e0b, 0x037816f8abfb1a7f
+        .quad   0x9bd269c3e2507602, 0xad6e28644fb7380a
+        .quad   0x8d7a75452978cf16, 0x46720c15c5bc0873
+        .quad   0x836c9c0de62533c0, 0xfb25bf7007b1b805
+        .quad   0x155233ef48053e24, 0x2d44a6577d023ade
+        .quad   0xda22df9e52761753, 0x73d0d9ddf7afb39c
+        .quad   0xd83cf4b2f483deee, 0x2e5c36d5fa01cf5e
+        .quad   0x84960b04ccc9a2ca, 0x547425293e1431bc
+        .quad   0x003f73a72f7474c5, 0xd4449389f6f015b4
+        .quad   0x1cbb6498fff26acf, 0xfe2157bfc0c98616
+        .quad   0xd91399b3e91ac93a, 0x1e25aa7444b96db6
+        .quad   0x6ce6c8fe87228fd5, 0x8cdd8d434d47e24e
+        .quad   0x168646cc14a40db0, 0xb6b60dcc017a63bd
+        .quad   0x6d76ae5c22f16bc0, 0xe00d1c9dca4536bc
+        .quad   0x237f11a286df9b20, 0x501d4b99c2fe9caf
+        .quad   0xc902fd88ed090cac, 0x672322184fa32717
+        .quad   0x342588a7bda4f5a6, 0xfaf81440a2a58c0c
+        .quad   0xd9a0aa555cdb5e59, 0xb0646f73155878e0
+        .quad   0x50dbc404038a7dd2, 0x9e1664f0b2517a18
+        .quad   0x6e98b7081fa3378b, 0x73186a586364d0ac
+        .quad   0x831d681218dfb567, 0x581712bd51f2ffe8
+        .quad   0xab95bbc777a7af78, 0x4c66c54f339f91f8
+        .quad   0xd4de3946767fa05a, 0xd90b41393a830483
+        .quad   0x4adaa98c4d076f36, 0xe41e3268d2550f75
+        .quad   0x563c55b3183d0d44, 0xdd89353ad9d13cf5
+        .quad   0xa3cbb081a6ea8667, 0x2430f7cd4a3a7484
+        .quad   0xd894eed8ef0532b1, 0x44ecd2d3df392baf
+        .quad   0x9a3bd1f9b1061617, 0xe5c31861fc3ac995
+        .quad   0x4e555cd20ad33ff4, 0xe31c0db1114b5217
+        .quad   0x992f08f9b2152538, 0x2afa19a3f2b46677
+        .quad   0x8b7077514546e365, 0xaf03a7f71360037e
+        .quad   0xe060a6d4ab70ac2c, 0xba2834bf80ddecc3
+        .quad   0x5666136d3a57ff0b, 0xac3250d9a58ecfc8
+        .quad   0xf5007d378eb5766a, 0xb91795ff47d9634c
+        .quad   0x42c8a9bb7fef593f, 0x5dad856debb2ba80
+        .quad   0x3b3565c5c1273dd2, 0xd0d54bf73759701e
+        .quad   0x265f6974c17f1c73, 0x6227652e3a31d815
+        .quad   0x51a2dece8bcece28, 0xc959222c762b2168
+        .quad   0x96eeb3acddb3f74d, 0xc82f48d71c64c570
+        .quad   0x4a013eae7997bc59, 0x7a99f795db2ab353
+        .quad   0x4dd6384bedd54b8a, 0xb6e19ebdcd6b1339
+        .quad   0xbcd2bf732093faa5, 0xac5a3b31d9950e25
+        .quad   0x10bb481a50af90a7, 0x640b3f3b81723bf7
+        .quad   0xf14052d8d0a2753d, 0x29102313bb43e72d
+        .quad   0x6ca91ce70771b4f7, 0xd96e5735f94300ca
+        .quad   0x8988b35e9d86912e, 0xb3ccdc3ac34f707d
+        .quad   0x1b616b35a86ad2d1, 0x218860b23768f58b
+        .quad   0x1db0fe047f0f50b0, 0xec7dca0c6855d2bb
+        .quad   0xe829cbf275c98b96, 0x66a19312cfb64c8d
+        .quad   0x4e858891f29fbb95, 0x5ab8790aa97e8c78
+        .quad   0x6a996f5fcfc07797, 0x6a70a789e2e52d1b
+        .quad   0xe31f77d9a84997e4, 0x5061d18d5875342b
+        .quad   0xa129360b411e8af5, 0x2f27b40621e50828
+        .quad   0x7ebff91ba079ba3f, 0xe12ccf116d3e5085
+        .quad   0xd87f8367c1ab5017, 0x3f0948ed86bc8460
+        .quad   0x1123a361e8c2da49, 0x3f0fe4d244193975
+        .quad   0x2014b2ad1ad18f25, 0xc93b7111bc27aaf8
+        .quad   0xd55ee18df05c4336, 0x4864958cf4180436
+        .quad   0xb427d28f5efa4296, 0x444e7ca3ac1138c9
+        .quad   0xe5fb07dab3177be8, 0x7f2195df60279070
+        .quad   0xb2ff0ca7ad6bcc18, 0x7ac70ff3b89b43ff
+        .quad   0xff4102974269be0e, 0xba72197c59a11b51
+        .quad   0xa370ed844163fde4, 0x0099f00d78da21ef
+        .quad   0x0382bb713adcd784, 0xd796a432d96df68a
+        .quad   0x59dfd2b89f09b681, 0xc7ad84d8b400a5bd
+        .quad   0xc59830d0cab44d96, 0x2d103811addc74ce
+        .quad   0xc25699fb57810966, 0x5cb863c424c6acdf
+        .quad   0x46ba1dbdecf6542a, 0x16397c3d0b4cf012
+        .quad   0x8d8647eff7a22547, 0x07ff614339731163
+        .quad   0xf2ae775a1f86dfba, 0x6778f7a0fb4e76b2
+        .quad   0xb0de64850d51f91a, 0x2e9c97582bc3ab9d
+        .quad   0xce33a1f3c43f8307, 0x77cf3c962b303a7b
+        .quad   0x7f5b7af29526913a, 0x6e268ddbc7f5afce
+        .quad   0x1cba748f5ad89121, 0x87219a62e210230c
+        .quad   0xcf38c503db4b45c3, 0x335d06759ffd6480
+        .quad   0x3596dbdeda116152, 0x43c178f0d29b519b
+        .quad   0x80957274a62662cc, 0x0f20e41dd1a06ea9
+        .quad   0xa102d54fb5772293, 0x847e2c3e2bbced27
+        .quad   0xc51a75c4e527d412, 0x78601848a60cd43c
+        .quad   0x7e7ecdbc4381a3c2, 0x8f54e9a1b44c7c7a
+        .quad   0x7a8e220e831a18a2, 0x0916a8ce2dd3fa4f
+        .quad   0xf08ba6f34af479d9, 0x0644190b8403c4ba
+        .quad   0x679bb052a88e7b8f, 0x4f8e9189a1be4630
+        .quad   0xead6d08e150e4938, 0x2f8e52be1c1094e0
+        .quad   0xb067996b3f367bfc, 0xef79bf8c09722a14
+        .quad   0xd3aa73f9a36e2a03, 0xfbd3707f1bcf46f3
+        .quad   0x014c3d83d122bf48, 0xa6502cbdafa89952
+        .quad   0x0876ec3c38c46ba3, 0x77f8b823fd1aa249
+        .quad   0x9df971ae1ca14183, 0xc8e3b38f90dff34d
+        .quad   0xc244be0a8034c85d, 0x70219b83a178b438
+        .quad   0x9bddb9c24ee43fc9, 0x1fd2c5705f1c5ad3
+        .quad   0xaf097f28f8896521, 0x72a86c41488a055d
+        .quad   0x273123a4b7257420, 0xbc3c8553e406e156
+        .quad   0x749e030b3f1b233b, 0x0c147ce068faaaac
+        .quad   0x5cd38ea2db7634d3, 0x240c8c21460b3c40
+        .quad   0x5620a756caf22c11, 0x17d3ebf7eed1442a
+        .quad   0x4b2e17778ac17bf9, 0x77d52242cd302b46
+        .quad   0x01084fa6c878b7a5, 0xb040d6ffdecf24f5
+        .quad   0xf9feffeffb5bd239, 0x63dad311ee204cf4
+        .quad   0x4cff47f679e1fdc8, 0x7de0cee667059612
+        .quad   0x67c91fa0c41cfccf, 0x351158d833b57d3f
+        .quad   0xce8a5e756e4f9ec9, 0xacd9e7dbae94bfaa
+        .quad   0x4b4cb31199b98311, 0x32933731062fbb0b
+        .quad   0x65ead9850f645edf, 0x393dc50e681c927c
+        .quad   0x08339a86ea69d1c5, 0x5b40ed0b42a8d554
+        .quad   0xd2745ffaab4c0abf, 0x7dda274ad176f684
+        .quad   0xdac85b9eef003e34, 0xf48543e016498415
+        .quad   0x4d4aae30db358369, 0xfa30c9a462a42587
+        .quad   0x764c1ec6ba796b7d, 0x7e608bc139432d25
+        .quad   0x54d19dcc42dd9adf, 0x70a32016694480cd
+        .quad   0x2cdec0d08a74e38a, 0xc8b0952e915e494b
+        .quad   0x75483883deb155d6, 0x6c6915d23ab13a8d
+        .quad   0x6779b635a26197f2, 0x56dfb5973816918d
+        .quad   0xbfb450326256e60c, 0xf57a468013f63709
+        .quad   0x4ca0e90a50433f2e, 0xd7030ecfbe955d38
+        .quad   0xe48e35eda3384c18, 0x7616ba2b1e6a593a
+        .quad   0xaadf80bd4bc92c69, 0x1cc96a750b08c71b
+        .quad   0xeb1afc60dbadfe8f, 0x401933f433c82061
+        .quad   0x36525cac424c8d65, 0x202da39b7aac7441
+        .quad   0xf2d09ed8c74186e4, 0xa91e197922acac82
+        .quad   0x24fdf4dd81e4aeff, 0xa51b26d9a0313fda
+        .quad   0xf44200b320f13e8c, 0x2d641e9a454b049b
+        .quad   0x2b10c93e2fab18ad, 0x88c7cbd93b10bff2
+        .quad   0x635d9179eb479ff2, 0xed248ed7d4066683
+        .quad   0x9f4bc40ffb848de7, 0x9c7d7bc078205960
+        .quad   0xb446100df2f8dea3, 0x4d193a5d21973674
+        .quad   0xf4b5385230f4d8ec, 0xa85cda3af3d9277e
+        .quad   0x901f9bd853af3902, 0x65342a0a63ee14e3
+        .quad   0x4da3871a8c6a0490, 0xe113e3a9818bba1e
+        .quad   0xdc580ab5e9130684, 0xe92eead2fbea1db4
+        .quad   0x1379fdb473a62bbb, 0xa53dca8c8543305f
+        .quad   0x31fd7c291a88c6a6, 0xd9f6eeaf39913126
+        .quad   0x343852918cac481e, 0x90e3cbea164a3c44
+        .quad   0xecdf09337813b620, 0xec2f646c28f5e9f7
+        .quad   0x1556eede8e8fb64c, 0x76284d5e31834e0f
+        .quad   0xce93a80c41e9f851, 0xbe86ee68a8ac01cc
+        .quad   0xb6977a0dea6d3b3f, 0xeb1f786eea00444a
+        .quad   0xe85f68f7a098a609, 0x6f452be404fd1295
+        .quad   0xc8c4e78966fe977e, 0xf5aca03b828479ec
+        .quad   0xbf5229b8ab3eb563, 0xac45a4df96379b4a
+        .quad   0x4380b383ddb859c5, 0x7f2e86fcb1455831
+        .quad   0xdb18fcd09bd6d362, 0xea3ffc95522eb82c
+        .quad   0xca825aa52ff8ef88, 0xd862252753b84486
+        .quad   0xba2a3eb3a75f9fac, 0xde2bb5ada0dfeff1
+        .quad   0x071cd3ed7516bb65, 0x8db9dd4f4e2ccfd3
+        .quad   0x75000b76a3ac8711, 0x04683381afda03ec
+        .quad   0x2d71736cbfb1537c, 0x8c6c9b32fc35fa34
+        .quad   0xe722ddae1292d6c6, 0x16ed766f05a4db40
+        .quad   0xf7b5adf8efdbbdbf, 0xd2798decad82454a
+        .quad   0x7a50be7896099b7c, 0xaa15b41f30a4e7ea
+        .quad   0xdf2234c7118b8713, 0x7037036023d07a2b
+        .quad   0x1c464c5bf66acdd7, 0xd1c35149a43b3660
+        .quad   0xae534b56b967f97b, 0x47bc62e34c117669
+        .quad   0xb85cae826b2a48eb, 0xfc999011178104d8
+        .quad   0xfae3c0f8cfd27f0c, 0x54f175457de043a6
+        .quad   0x804eaf216ae3515b, 0x00dddeaee20b0f32
+        .quad   0x7aea614d5e70364a, 0xe204884b80ad4d11
+        .quad   0x5d8627ee6da99779, 0x05a30a7a91326400
+        .quad   0x170373c5bd46566b, 0x50a817c654db9934
+        .quad   0x23a699c375b1564d, 0xebdbb5a5bc7521cb
+        .quad   0xe29368f15e9166dc, 0xec9e2d05cad1da03
+        .quad   0x894ace7fd180bd78, 0x611367942dcd87fa
+        .quad   0xbcb73680586fb63d, 0xdff1ddd324e9073a
+        .quad   0xd06b9d02bac8f2dc, 0x31ac65d64ed5d54d
+        .quad   0xbb049c02f0723b83, 0x0c9050c1203f7156
+        .quad   0x9297d7d6403cba74, 0x506dd4a78f37dc14
+        .quad   0xc60954cfc5fbaaa1, 0xd6ebb722fa81796e
+        .quad   0xe1fcfb1a94f10822, 0x02aa9db5025cf3cc
+        .quad   0xf26264bb5ed7c084, 0x8fa1c07d6972a89a
+        .quad   0xf9d3f7b9e11623fa, 0x184f392c80a3ae66
+        .quad   0x33221a0928716a96, 0x18a7b23542938d29
+        .quad   0x300ea4da9ab02414, 0xf62209022658501c
+        .quad   0x496bcca01f64c1e7, 0x53fa2e5cda290f45
+        .quad   0x2eb77ef10e6e7464, 0xfcf2665788391ad3
+        .quad   0xc77a3a369d1c7e01, 0xe851648be4a30fbe
+        .quad   0xa4706bb90badd8dc, 0x19936ea75b84e02a
+        .quad   0x405db8658ce9d6f1, 0x2a80db9a0b581e1e
+        .quad   0x02d498b212fb4072, 0x8d3e08258328c288
+        .quad   0xaba532d57ce3e9e1, 0xc144222f3065764b
+        .quad   0x78a8df139a886161, 0x79ba10d5e824404b
+        .quad   0x7173aedf5c86c9b8, 0x987cb11c0128acdd
+        .quad   0x65dffddc20d20f2b, 0x844898cc071b4d33
+        .quad   0x20add7250500f501, 0x071bd6586d857a7c
+        .quad   0x5c5411540fa80932, 0xbdbc5a01f75c42bb
+        .quad   0xc74bbe79c41ceff8, 0xb825e876880b6b45
+        .quad   0x0564173b12411496, 0x48ded5a99c6e34db
+        .quad   0xcb9356ba61adb862, 0x64ea388f8b3f00fa
+        .quad   0x71b8f7dc83986239, 0x365fb0350405bff0
+        .quad   0xcb51ddac9ca0c700, 0x35b5f600e77f54f5
+        .quad   0xb70180c176e02961, 0xf463059027b3aff7
+        .quad   0x8f8458f55e12ff5d, 0x3dd024efdaea10a6
+        .quad   0xc667f1d2b7595d76, 0x22214737db0645b7
+        .quad   0xc48f43f31802d530, 0x9d2ef087cf6ae056
+        .quad   0x85be1e1f00bf464a, 0xc8dc66d172b545a7
+        .quad   0x156bb7adb77a1520, 0x2b1bf06223232be6
+        .quad   0x072b7ab96f625185, 0x62f40dffa0e04ab5
+        .quad   0x8a861e0974b89ce0, 0x03e1b69f3d1bb8b8
+        .quad   0xaa810ca25cd2fcec, 0xec0815218267954b
+        .quad   0x3ccb12b866c9b62a, 0x70dff427835997d9
+        .quad   0x9e4135968fdf3a3a, 0xf0a287525246d6a8
+        .quad   0x67bb9b980226fe81, 0x292c596859ba2b06
+        .quad   0x621543875eeca917, 0x3526c43ff4b4bfbc
+        .quad   0xd87836eb51806fbb, 0x6f571297148373fb
+        .quad   0xbed702f7d763b299, 0x20ca351f08974ebf
+        .quad   0x1f357297c93569bd, 0xd942c178d3e748cc
+        .quad   0x90f648f0452b612d, 0x9bf0744f21ad0ee2
+        .quad   0x366b7373feb093a4, 0x2d79d12fff32029f
+        .quad   0x0a2a86208153de4f, 0x1c9af89f524ecbf6
+        .quad   0xfead4a2522942152, 0xddbd5336c532d278
+        .quad   0xa8b2bd2140ca121a, 0x2bd9c9d00d90a133
+        .quad   0xb12085a6abbb2a1c, 0xc026c1cd8a47477b
+        .quad   0x3983156597fdc841, 0x6d8b2c6d4586e455
+        .quad   0x23c961680304b4a3, 0x415c05ce1475463c
+        .quad   0x97e5f4df3c2cb2dd, 0x02375c656b8684e5
+// y planes of table 0
+        .quad   0xc001eed0f3fa8d87, 0x6cb49c028ba61cc9
+        .quad   0x23d67ea828b62d87, 0x74fec33045fe4e3b
+        .quad   0x2717690afd1f3326, 0x54ea3c87b20979ca
+        .quad   0x9106dda440b9cd59, 0x4cd18637cd0339a2
+        .quad   0xf124e4275b849f04, 0x8848a894ec174d01
+        .quad   0xda89096e74c5c592, 0x49f153d25058a411
+        .quad   0xc9c2ece7f874dd36, 0x01b840210f73165c
+        .quad   0xf8bbac5fdf07f4ec, 0x1d89ea82785f54ed
+        .quad   0xdfc77725b1bf4e42, 0xfbd08afceb576a2b
+        .quad   0x82e25af44664c134, 0xeaf2b98f33e49317
+        .quad   0xf5cfd0d9389c8852, 0x3385ff59eaaa460c
+        .quad   0x8ee0be7d4479ba7e, 0x3243fc87c469a489
+        .quad   0x31a4bce736c6d3c1, 0x8f1f7c3a648c797d
+        .quad   0xbf8695c8ecbdbb5f, 0xdcc9eefe900466f1
+        .quad   0x84d10c08494f7c1a, 0xd071ddfd51ff8ff2
+        .quad   0x39371ff0cc7592ac, 0xfbf75a83c19f3b46
+        .quad   0x2da435354662465a, 0x877f4af8a5a157d3
+        .quad   0xbde0acc66859d309, 0xb284b4cce5641894
+        .quad   0xd1a13934f62d87c7, 0xc4769475dce1291e
+        .quad   0x8a7cd686dd6bace1, 0xe37232a732ea23ec
+        .quad   0x7f51850ebfd2b480, 0xc14b092664eb254f
+        .quad   0x44fc2e890a967a18, 0xc83df32ead8536df
+        .quad   0x46bf94fc3747c5b0, 0x16b46ccc14babe0e
+        .quad   0x4c9929ac1acab393, 0x46ff2ba29d071ff9
+        .quad   0x4d4a26bc58e7419a, 0xe691c4f4cd7d49c2
+        .quad   0xf693569a3f261083, 0x0db2047f9d34ebb3
+        .quad   0xd6284e0f88831d0c, 0xc6d623746bb37be6
+        .quad   0xe9ff738e53560a97, 0x6aa6354c7dacdfa2
+        .quad   0x9cd95bb9c01c3c99, 0x9859eabe936762cd
+        .quad   0x4831582d8ba5c419, 0x289a5fae2935efdc
+        .quad   0x44b104c4b2268cf9, 0x4a16e07b77558ffd
+        .quad   0x8be21ee66ab54afc, 0xd67a4d24eb9a40d8
+        .quad   0xf9712996ab48bc00, 0x09ddeae3a0314e6c
+        .quad   0x2b2410857224ed5f, 0xe181bba8083520d6
+        .quad   0x0ca102e791163e8c, 0xc71a318cba0db4e6
+        .quad   0x54c468cf6aaab6c9, 0x66e2f15fa1b3c72f
+        .quad   0xc51c098461b146a7, 0x002e122a1bf3e9de
+        .quad   0x717405362adbe49f, 0x5054c6fb5b85ca02
+        .quad   0x28b08ffcc8b2339b, 0x96aec01505258522
+        .quad   0x4953e760b724bb40, 0xf67be1a1cc1c71e3
+        .quad   0x3bd3470a35ebb2a4, 0x91f656e63b876bba
+        .quad   0x654e213bf61e0622, 0xa53c6fb2973693ab
+        .quad   0xc0c6027a62fe7fe9, 0xee064ea48e6dda42
+        .quad   0x79bb9710a6e22143, 0x6bd3ab5d1775ac25
+        .quad   0x9c4213504d802603, 0x6c398adad5b9b428
+        .quad   0x6027b58b9386f24c, 0x4f9eb9dcf7164017
+        .quad   0x5e11b13493702437, 0x15199417b9383060
+        .quad   0xaff45e6af9c44da6, 0x203b9602b0c2d779
+        .quad   0x8a0b73a16731b97b, 0xaeda9ed1aac23efa
+        .quad   0x9bafd853f750a406, 0x2b1065beab8f12df
+        .quad   0xf8e52cf4206ba868, 0xdae31299eda5f1b2
+        .quad   0xe7b4597ccff488c2, 0x9d62b766f23af564
+        .quad   0x3e78a54b11e10ca2, 0xb7807f2a032c1f88
+        .quad   0x8df188e31f314456, 0x7c9277a458720dcb
+        .quad   0xa2c0475684ee5a45, 0x59029f8d64acd01d
+        .quad   0x2a2f8d442e047605, 0x35c65b510dc66758
+        .quad   0x3e64c344f91be68b, 0x6d890afe87450653
+        .quad   0x5ca0e730f38952c0, 0xb6316868d711dd7b
+        .quad   0x4c8eac92dc7758bf, 0x7a4a9f2a69f70085
+        .quad   0x736149659749b0dc, 0x62358b8e21fbd009
+        .quad   0x858e78413f3bce6c, 0x0f170e1000d90a26
+        .quad   0x2d8b69261fbe941d, 0xe389eff185900f08
+        .quad   0x76ccc88efb94d685, 0x2254f29b675be717
+        .quad   0x6c16120cabf2b1fa, 0xc199e4d316c2315e
+        .quad   0x64891e1c02c945c3, 0x5c4640fe42e34569
+        .quad   0xcc3feaeca3520b98, 0xd49301dc02fcbaff
+        .quad   0x3dc0a98239605656, 0x2e682d9131999f13
+        .quad   0x4aa9815629bc00ee, 0x67c8ad6f19cd33cb
+        .quad   0x2874ec0b7958dad8, 0xbb06d5947ce21bcf
+        .quad   0xc7cfa28a4134d0b0, 0x44ca79e2ccf49c29
+        .quad   0x6ed38a9676b1ae03, 0x084008286a9851b1
+        .quad   0x1e406b02de7aae56, 0x918cb925c3a69ce0
+        .quad   0xc84bf1e8107fc5bb, 0x50f436c1d035d279
+        .quad   0x9c48e03eec474b9b, 0x1158341d43111b7f
+        .quad   0xe6009a18872095b3, 0x13692d5f7a6a2dd2
+        .quad   0x027cdb71d5f66b6a, 0xe3b0d14b3a302b8b
+        .quad   0x30a1a9681e63916b, 0xba2cadb3d0f2fec8
+        .quad   0x769ded5e2e753cab, 0x82809f90ab2a6d6d
+        .quad   0x80bedbf70f11a3fa, 0x411997e419a8d70f
+        .quad   0x47c6844106602e09, 0x3fc82c43dc0bbd11
+        .quad   0xbc8b49b9e3a6e65f, 0x01e13f37e6451b63
+        .quad   0xff8784966cdcc89a, 0x51a19cde2315f7a1
+        .quad   0x68314d6336ce698f, 0xf1cb2d616fb9da75
+        .quad   0x50c996bd592f2571, 0xba219433a9ee46cb
+        .quad   0xdfe420fcf21badf3, 0x60c07fd309cae50f
+        .quad   0x007dba0dc08c28f6, 0xb0729462727e764b
+        .quad   0x47b0854a21d4c591, 0x00b990040defde51
+        .quad   0x8d46471663cf48bb, 0x326e763d7bda116b
+        .quad   0x716a4165b8d9fd2b, 0xce6980e0e505b222
+        .quad   0x1c6290103c368afd, 0xbecf4caadc4a61d5
+        .quad   0x3c3a7473eed5daa5, 0xc490be690b0f3a13
+        .quad   0x7b0d8a0d605ae521, 0xbd3ba640271519cb
+        .quad   0x99a879c9324c344a, 0xc81b8e94b12d1b9f
+        .quad   0x41a75da7b290bde2, 0x5f888524a5c16935
+        .quad   0xcb48bc708690df21, 0x17c28d4d162012b5
+        .quad   0x449d67d44c39773b, 0xd5006ebda1159a1e
+        .quad   0x94029e96a6b36b38, 0x12138d5a597684b4
+        .quad   0x3dd56e69d2d142f9, 0xd6475f566127c9c5
+        .quad   0x0943cf1b33d74c4d, 0x49864385f2682073
+        .quad   0x6a0156b7d8f76fba, 0xcc84e32bb1875379
+        .quad   0x45e3e40fbd2075e5, 0x895d1e294b7887f8
+        .quad   0x046482d8911d35d6, 0x9b4361002c3ca39c
+        .quad   0x982eecee2a1e662f, 0xfe5df476330b7d77
+        .quad   0x6ef067eca43a0d9a, 0xe01208254902558a
+        .quad   0x75a6cb07e448fa2a, 0xfa85b69d14d5133a
+        .quad   0xafa8e6002fc0bfe6, 0x551be1009e61d79c
+        .quad   0xc153bfdb54247eff, 0x716ba32f8bc3d138
+        .quad   0x35b818cdd8865ed9, 0xdd255ddd64ee17f2
+        .quad   0x3de531496659960f, 0x08681ca639c90630
+        .quad   0x1d1beda55d26e349, 0x67b0aff760959a41
+        .quad   0x065bba48784bf6a7, 0x4ccdb253ac2e5def
+        .quad   0xfc09930a835dd329, 0x2cade77ec2b51c63
+        .quad   0xdf7b45d9e392e17c, 0x372fb4c25c922027
+        .quad   0x739c28e1331f2906, 0x0c831c404506d2eb
+        .quad   0xaacb145f27b58da7, 0x827b463cc9ddd42b
+        .quad   0xc32131aa6a04dcc4, 0xa285e6bb529d90a3
+        .quad   0xb8d8120f83ffa337, 0xf1121134617fc49e
+        .quad   0x1bb1912bd699a596, 0x5ef4155993716cbd
+        .quad   0x9420adb05f55673f, 0x0ca1e1bfd2c1e0fb
+        .quad   0xc48ed72c1af4c4c2, 0xf573cfab6ae1395b
+        .quad   0xca31f8d9f7b8dfdc, 0x7af92d68c674d7ac
+        .quad   0x7dcfbee124b6515f, 0x621e439aac7ed957
+        .quad   0x1109d3b5d5a8ed02, 0xe10ecbee3fbd5a6f
+        .quad   0x3ac37a8d19b69068, 0xe220dc02a8b394c8
+        .quad   0x3fbabc078fa3f21c, 0xef455f9d3b51b9ad
+        .quad   0x42599d44ce21a92c, 0x29e7b581e459c516
+        .quad   0x35377bc3dbd45c76, 0x3ed55c9fdd96c054
+        .quad   0x54a429a73a092aab, 0xc8af190d242171f0
+        .quad   0xbeb87e5d2cb3ca31, 0x18fe2e96ac8eb23f
+        .quad   0xf3c8676ab3c71d24, 0x11c07af3a9219ce2
+        .quad   0xc0dfefd1b8b27e95, 0x72b2a8645d45cc38
+        .quad   0x334789224a8c5fb7, 0xafe482bb1ead7d7e
+        .quad   0xa4d5afe1158026c6, 0x552a2332a3e36c6b
+        .quad   0xd6220fdc1eb51167, 0x13ed09cb13668f4d
+        .quad   0xf63681e15f68c70f, 0x5c176461ccc49a2c
+        .quad   0x9e4efc8237608af2, 0xb26b14c5e3cadc79
+        .quad   0xbc8cfacda4738b10, 0xea874962b5d228d2
+        .quad   0x786efc40dc06712e, 0xe99d77e94537fb2a
+        .quad   0xf8e86e37e68e6b00, 0xd0cfce775a8fdbd8
+        .quad   0xa402d58c3cb9cc94, 0x1ed2e3fb8a93434a
+        .quad   0x788333fc71a06400, 0x473d463bc16fe1c3
+        .quad   0x4ef40a00b4acd407, 0x1dfb69c1abbdd2c6
+        .quad   0x680868043bce2134, 0xf1080c4a0c30274f
+        .quad   0x1f76cccbeca2ed96, 0xd0f1abafc926f587
+        .quad   0x60ec65cecd1c826d, 0xf4248e8a954eb487
+        .quad   0xa3f344ed2b1d1d2e, 0x587a52529b17f0ba
+        .quad   0xed15f666787b5d01, 0xcf40c6da0c795ce1
+        .quad   0x676c96551d9b10ae, 0x73e09f878ed1b5b6
+        .quad   0x72507b41357fbb24, 0x6a88f01abcd3165d
+        .quad   0x591a6c8a6694f20d, 0x31a2f2f921074688
+        .quad   0x653af435ca7019e3, 0x0f90086728979bd2
+        .quad   0x6e05b18c18eb2e3e, 0x0d0393343f2ca1e5
+        .quad   0xe25a34e344231dee, 0x2889078d5dc04f4c
+        .quad   0xd5ec16378ff343d1, 0xafbe1bcf30693c63
+        .quad   0xd224e6d9c1a69452, 0xdf4e769f900ce22f
+        .quad   0x7243953220646e30, 0x731e31c700224cd9
+        .quad   0x2fe449124bf5a02d, 0x51f4974677432337
+        .quad   0xb50c423155dbedc0, 0x5d56516ee9b492cf
+        .quad   0xd56e31deb179c9cd, 0xb9520a91348cd22f
+        .quad   0x8ad133e27973162e, 0xeb6869fb0e381718
+        .quad   0x298fa6d6d1697971, 0xc368b626bc773f4c
+        .quad   0x878d76d566274437, 0x6a8b1a6b8e7d9166
+        .quad   0x124f574695b1ed75, 0x1468938b075cacee
+        .quad   0xf69141fa1ba8a79c, 0x1229e9c084200853
+        .quad   0xb0e22c5c8a96c01c, 0xc302e6e1af27c11d
+        .quad   0x342a73ba9381d95f, 0xb25c36a29972230b
+        .quad   0x3b38497ac97618df, 0xc82785271510e3a6
+        .quad   0x4914d81a6ec2510e, 0x3f61f1d07e75d549
+        .quad   0xa72277e7fe0c3af0, 0xd554c61beeb8e96d
+        .quad   0x72df9a1bff02d72f, 0x771b1a1ee2f44439
+        .quad   0x2a261a19ded84172, 0x23186e5ab5ec0b4a
+        .quad   0xb3357c89db5fe1b4, 0xa09ab6e1f9a2baa5
+        .quad   0xefa18d9b96e8f69e, 0x82cc66b818c813e2
+        .quad   0xb22b8b489c98b7a2, 0x5eaab17e72b1fc46
+        .quad   0x49de93327d8df311, 0x512eace8b83d29f7
+        .quad   0xe539989ad0d19c85, 0xe42d9bece8ef7894
+        .quad   0x481d822e83ca3a03, 0xd74f9025572dbf4d
+        .quad   0x786f2ed8b4cfdb84, 0x64176061a925a995
+        .quad   0x0adf362d9aaf84df, 0xd8241240485f293e
+        .quad   0x721b6f6607929e33, 0x87c6cb6fb299552d
+        .quad   0x1db7851f5f930b83, 0xa92296d365c9bcda
+        .quad   0x57d921d1e4b5050c, 0x6b9f84cb44195c0e
+        .quad   0x346d9b62450b35b8, 0x9daef7469f412043
+        .quad   0x1ac9a30911bc4807, 0x703a1dd5c6cfaca3
+        .quad   0x52818d668b8d63b1, 0x46eeb217c969e0e5
+        .quad   0x5b31a1d496135804, 0xe2629fbd9b885aab
+        .quad   0xf33ca78e857c8526, 0x34eab791c1a0e032
+        .quad   0x1c3ce50c6aa7ae7a, 0x16892f08253f6303
+        .quad   0xfa36f95a6e3a34c9, 0x3cd3caaf1c29d15f
+        .quad   0x6a22d24b287bfa6d, 0x5ea72e2bae7dc13a
+        .quad   0xd6f4c2d4ce9699c1, 0x6d75c2c0b9ce9a5d
+        .quad   0x472e8c9f4e9de63a, 0x52aec05957f96a19
+        .quad   0x57b185aa717c4074, 0xd3657ee601b2b699
+        .quad   0xad1505f030904f5b, 0xbf7bc219826c7fd3
+        .quad   0x8d692ddf178bddb6, 0x9eef8cf025ff7db3
+        .quad   0x1a4bd2b4f02c6a9e, 0x76d1eeffa612839b
+        .quad   0x954abc5bd182c051, 0x7202c17211facb13
+        .quad   0xdcbdeb2633629774, 0x025a29add86c0da3
+        .quad   0xc70bddc9e6148ef9, 0x89167d995cd0b0e2
+        .quad   0x34faa1c23c9e8e63, 0xf308dac3d96de909
+        .quad   0x76738e7f063ce1a2, 0x8c23b0e5324639e5
+        .quad   0x0a2cb20bffe5b887, 0xc204ad7742e812f8
+        .quad   0xaa18934ab538e58c, 0x5b5b8c237c4d990f
+        .quad   0xcacd5ba410b4d84b, 0x993568babe96ed55
+        .quad   0xdc32b618ed92adec, 0x82aa800c61f44978
+        .quad   0x0b84f2cc04bb2019, 0xba2fb2b42617c473
+        .quad   0x4d29d2bffa5e35c7, 0x92b8774b5e59d6ed
+        .quad   0xb6790112235a8941, 0x2a5ccdecc65eb1d2
+        .quad   0xace8c70f379ed4ba, 0x02e25eff6e28f35e
+        .quad   0xff34857a8379dbbc, 0xf9936a3bc0851d00
+        .quad   0x3e68a848a29f944b, 0x7871e37d75912025
+        .quad   0xd8358ca4b30bb2b1, 0x5798eacb3a660204
+        .quad   0x81e39b8f29a05f36, 0x53b683db35c790ba
+        .quad   0xbdcfdba99d16ff5f, 0x7329144e64c9ea05
+        .quad   0x581492884120fd3c, 0x30370917d0aca05f
+        .quad   0x18610055cbad823a, 0xc87a52eec3caf489
+        .quad   0xa45551b09e72f265, 0x64ec68250ca9b11d
+        .quad   0x9c80c0fd93cb267f, 0x4204e2b22965c8e7
+        .quad   0xc9b82b8f8d166ba0, 0xc2af514144d490ee
+        .quad   0x7493223508ab3a0f, 0x0dfa0965d598e791
+        .quad   0x09187c0e6dee7f22, 0x53a750d1b26ac828
+        .quad   0x55f9e0d22d754eb8, 0xe9968d15f1db5385
+        .quad   0x508d2405e2cf1a3b, 0x48c2f827bc3f3d95
+        .quad   0x2d100502bbec6077, 0x62dc74a891113f97
+        .quad   0x226ab3ffacfce1fa, 0x0843d55186a24a36
+        .quad   0x448dfc765f48f9fd, 0x63f2e105495c6a22
+        .quad   0x143060245fefe92f, 0x2ad3ddcb7b69ab9c
+        .quad   0x3011bf58b9b761b0, 0xf3ab57d5c60bd6fa
+        .quad   0x6a595a7df187c0f8, 0x0ba7dc21fee081d0
+        .quad   0x73b79b1c164766f8, 0xbd961c04775046a5
+        .quad   0x89ec6a8cc431d54d, 0x538ea17319c8b28f
+        .quad   0xa46f05872d11cbe4, 0xc243256a6fddea54
+        .quad   0x1e6d40b559b22e7d, 0x1dcf4751c05790e4
+        .quad   0x93ec2dbf417e08f0, 0x09d276c8b68b2c89
+        .quad   0x17bd00c0c2a68633, 0x85da1cbc1d65f2e8
+        .quad   0x0c522cc6d5aae6da, 0x913196191dc17ae7
+        .quad   0xf3b42bddeefd9ef0, 0x73262b03a2e3fc98
+        .quad   0x728fc5d0d5d0aa55, 0x7adf05d1ccbe10af
+        .quad   0x929d98f0dbb74493, 0xc47d72429ba7aef0
+        .quad   0x6c75fd5287e6221d, 0xcc251daef1391f98
+        .quad   0x301dd25984d41363, 0x87895a03704dfe7c
+        .quad   0x4bbb7316f414c911, 0x213d727b85996bd0
+        .quad   0x1ef6b069d0234cdf, 0x2800dd8399481c16
+        .quad   0xed074b49035441a8, 0xb99890341e1d4a12
+        .quad   0xb095956613b7a30e, 0xd7023ad04c000bbf
+        .quad   0xea01831faf86d5af, 0x7f6e5aeadce31a1b
+        .quad   0x97308819a197d21d, 0x9c8ae06aa61f47f1
+        .quad   0xa9b45dc7cc2527d9, 0x87df4a019725d314
+        .quad   0x348aced18b59f933, 0x251d00864733aca8
+        .quad   0x290342afc2f8a5c2, 0x3304aa5f1e47343a
+        .quad   0x0dbfde78b7c4997f, 0xb66912ad33f4e44d
+        .quad   0xf7fa5a0e515e6cc0, 0x94d6f10ba625832c
+        .quad   0xaa37aec37485bb01, 0xc82da417cf5994e3
+        .quad   0x736fea12121cc3a6, 0x0a73428b025ae034
+        .quad   0x7780128ef389a957, 0xb8cbf87e62933c38
+        .quad   0x48624f1ae21e7a9f, 0x9a839502d2f5fe07
+// y planes of table 1
+        .quad   0x6161cbdd8d7ffe90, 0x45648bfa2f822fad
+        .quad   0x7d402c47c7a1183e, 0x6d2dfbaa488acd6a
+        .quad   0x2992c005e955a188, 0xfbb0affd421d961c
+        .quad   0x022371f7576b76ad, 0xa1bc3f6820e30878
+        .quad   0xa33453ea9cfd09be, 0xb61437863f95a842
+        .quad   0x7c0c38f5c1fd71c3, 0xb34cda74fadc050e
+        .quad   0x92e28ff9a794e4d8, 0x72c38c7638bdd41c
+        .quad   0xa566d2870af38f2c, 0x4197178c3bd91a93
+        .quad   0x1c9dffea47e4ccd6, 0xafdc70323134830c
+        .quad   0xc10f3202262c1ee3, 0x562b44fc520c3d0f
+        .quad   0x35d480e43c2d588d, 0xa36c471b557ab55b
+        .quad   0x325ce59b075cdd48, 0xdb93ed89d274c105
+        .quad   0xa602ead9c65da026, 0x015eadba4a5ef8cb
+        .quad   0xecc9a3c27a7efea9, 0xf06b2801eda24723
+        .quad   0x5f85f90b274a60f9, 0x4e54672633ec8397
+        .quad   0x74196021b7eacafe, 0x0267624d6987e6c7
+        .quad   0xb2f1e05b57452aa1, 0x34bf66f94f040cdb
+        .quad   0x648a1bf09e2455ca, 0xacda73b87dd6c855
+        .quad   0x860954acfa72807e, 0x594d0c4869719999
+        .quad   0xb1518b41b0b3fbf2, 0xb029882334814746
+        .quad   0x2564dfe9ec2cee69, 0x7693789dd1e458c5
+        .quad   0x41ddc27d3892ffe8, 0xd7bbbc624fc2115f
+        .quad   0xf1a6602c2cd74940, 0xf2fd028c6e78a4de
+        .quad   0x73f33e1432c9b2f1, 0x4c1493a59e141654
+        .quad   0x30f318f4d9d4befe, 0x5702632308d03005
+        .quad   0x79b0e00bb776b8c1, 0x217d129f5f54b611
+        .quad   0xb382861f46a4697f, 0xdfc3499c51821b9a
+        .quad   0xac3bd6469684a19c, 0xfc991fe4647d8b28
+        .quad   0x225c41c4567c0383, 0xff8592957c0b8d5c
+        .quad   0xe5f16340d030b368, 0x0e68bb8a032873e6
+        .quad   0x1dba945d652443bc, 0x7488dd6174d3b997
+        .quad   0x8ea0eb60e5b21c43, 0x3627fb98abaaa405
+        .quad   0xf4d3fc96d44d31bc, 0x47e415fc2daf3290
+        .quad   0xf7f445f95f9033f0, 0xcdf8690a6dc04440
+        .quad   0x4db3d5de9d095f30, 0x264d4b8b16d7a0fb
+        .quad   0x022deec184864a58, 0x319a860e676c5107
+        .quad   0xbeb3ee771af531ee, 0x537c5ec16b7918dc
+        .quad   0xcf8a4dae411dbcd3, 0x55ad8f2e17b6de6a
+        .quad   0x98bbfeb8445f242c, 0x62d09e2b161b8296
+        .quad   0x9a468e42e7943196, 0x252cf6eb7342fcea
+        .quad   0x9a976ea3cd99199b, 0x3f100b22eb7b2e9b
+        .quad   0xa7ebc57ca6c95ad4, 0xfd0511a7902cbc0c
+        .quad   0x7d3e64c1e83c7dad, 0xae6a011e73deed10
+        .quad   0xa6d62b87defdb2a1, 0xc0ee6c0fcb596908
+        .quad   0xbc2c8401a8804510, 0x631d848f83744bfa
+        .quad   0x197f32964781750c, 0x449e3a596e3f47bc
+        .quad   0xbe1c7a273dfb8622, 0x251031afce701167
+        .quad   0x76684380693151a6, 0x35731036dce77a3e
+        .quad   0x5a88b5e75b8a9722, 0x2ab3c725274e5e8d
+        .quad   0xab52ba4170cf3f1f, 0xadb8b335438b09d3
+        .quad   0x2298c3d352e3f4b6, 0x9230c67a9a260c05
+        .quad   0x3f96a6bd68fd3891, 0xa5ce7c609dea8f3a
+        .quad   0xd372d3fc5e4ec656, 0x9870c337a3ed381f
+        .quad   0xdb01c97e5a4e6d83, 0xb70764acd9e008cb
+        .quad   0x9056925a7bdd35ea, 0xa8a88304d99fc945
+        .quad   0x8f3177ff72e450cd, 0x1721ab4ae621fbc7
+        .quad   0xf4de3ea314b77773, 0xb41a850f9be10669
+        .quad   0x856584a6edd0e5de, 0xdd21611e72114d54
+        .quad   0xa9e76c0a299240b7, 0xe8068b6317e05fbf
+        .quad   0xe090bf0d4b28f19b, 0xfbce5f8f70dd4095
+        .quad   0xbdad4826836147d1, 0x23b5769cb50211c5
+        .quad   0x78726b7db42cb8ac, 0x0576b7ec8de9ae3c
+        .quad   0xdc6dcfbf47b04cc2, 0xad747a792cda8f87
+        .quad   0xccb0c56009c2e7ee, 0x31192ba2a18bc146
+        .quad   0xddbd4d2f70469147, 0xdc238e9b54e549b1
+        .quad   0x4cdc9e8944ed9cd1, 0x12379aa7331db176
+        .quad   0x83272daba4c81e39, 0x4fcf7a4c5c387e4f
+        .quad   0xa10c0026496269b6, 0x30212030a2066699
+        .quad   0x6ba303e4de66fadc, 0x485a3fdc144ec159
+        .quad   0x13247a2c94e42b1b, 0x8ea49af2f9417522
+        .quad   0x8728eb1323a57cdb, 0xb808a8662ec25913
+        .quad   0xe9c09228ced100bb, 0x4fc700cc114f3b29
+        .quad   0x0f4e50dffdb22123, 0x7798b29eba93cd34
+        .quad   0x37f64d10a9ff387a, 0xf3b673c846ed4ca6
+        .quad   0x46d77e1ed7c046ca, 0x4dfef26cb9d19a8b
+        .quad   0x184fe6cbfd23708e, 0x54351e9f71ad594d
+        .quad   0xcffb002856fe17fa, 0x3217161e20298022
+        .quad   0x87d7b6a71e3922cb, 0x29102ec2359901c1
+        .quad   0x39cbccea43f2d02d, 0x9787b928f9ad40ba
+        .quad   0x5a726bb1c0ca40a9, 0xecc2840a8af47310
+        .quad   0xa5a1db2209377620, 0x6fa2d611bda1d144
+        .quad   0x90afe760b96f7e89, 0x4e763ab30986559f
+        .quad   0xd87fc270d2808864, 0x10e75b3c776fa348
+        .quad   0x8ad01a525f63fc88, 0x5b1ab2181b61e593
+        .quad   0x3bf943e6854b194f, 0x8d857e6b2a82ddaf
+        .quad   0x52c2129012cdcd24, 0xe9eaec240b38788a
+        .quad   0x207f5cc6f947fc2c, 0xd29af97291a64b1b
+        .quad   0x7c0de3d269139962, 0x2120de5b6c0e6847
+        .quad   0x50d41ade427bad59, 0xfda2ee7248dbde0b
+        .quad   0x6f4685407c216592, 0xebf432525d2a562e
+        .quad   0x1b267160898e448d, 0xb3219efa3f0fcab4
+        .quad   0x031549b7268fdd1c, 0xa29b711db1376e6f
+        .quad   0x827d566a614ffcf5, 0x4ffb3bdd72997fc0
+        .quad   0x55ddc7df9fa37b07, 0x8e412248e081277e
+        .quad   0x8da3f02f9b2fd07e, 0x547e7cee4c5b2d7f
+        .quad   0xea6808a61d1e9558, 0xe33f1394f8dde588
+        .quad   0x919957c3f0670b6c, 0x83d8c63101439f34
+        .quad   0x7dce5896a9b13fdc, 0xccae8d3f19b7ed88
+        .quad   0x5b8b38ca66fe2fb2, 0xb75487ef0dbcd8ae
+        .quad   0x559cc04765a47d44, 0xa4bc9209d9bbec2c
+        .quad   0xacf57718155e051e, 0xedc362e28fe2fb99
+        .quad   0xd68916c4df124f72, 0xfdb0afc64394a6d6
+        .quad   0x87a5268f3e9db02d, 0x0324b7d8ce776b19
+        .quad   0xe0c75fee68e6194b, 0x1d0c9e6333fc7ae4
+        .quad   0xab6f1b84f05532b0, 0x8a8ff71254e5a0a3
+        .quad   0x2907a23a61182d87, 0xf7f5d343e124fed8
+        .quad   0xdb2f88278671bb33, 0x0cec90337de23644
+        .quad   0xd0a04d700a588577, 0xecf840f53aeebbbd
+        .quad   0x80c451bdd1a8692f, 0x91a2a5ba791953b8
+        .quad   0x48b4dd9ae7639aab, 0xec6c8f43b51b576b
+        .quad   0x97a6546abb570d32, 0xcf800618373abba8
+        .quad   0xf525eb4a53caae46, 0x8f10ce3105717e09
+        .quad   0x307bf2ba748f6573, 0x77bbc3954c0a6afa
+        .quad   0x2b54d601143b7c48, 0x616504d0d8e2e75c
+        .quad   0x6dce1d977f11f4f6, 0x3886210ac1afe632
+        .quad   0x0e9a119a2d58cb20, 0x20b5c1e2d926e43e
+        .quad   0xe80fb3469d1c645d, 0xb47513664755afc1
+        .quad   0x6f72a1b9b3a33a01, 0x54ac8ce824b9bfdf
+        .quad   0x32c6af6bc2b98341, 0x0575d58931a45474
+        .quad   0x240932dec0516e92, 0xe8d0ca532c4682b2
+        .quad   0x2b597ba07d345040, 0xfd2e88ab78a30f94
+        .quad   0x452e18b4ad997791, 0x8eca0a7edce1e77d
+        .quad   0xd2ca0f9670b925b4, 0x81e8aaf7bf1d5979
+        .quad   0x0bf0ea219ff3b7b6, 0xf24428ef18bb33ee
+        .quad   0x876ecf85bf0d2f3b, 0x39ae2325b37d8347
+        .quad   0xfb155420a2c68f76, 0x384becf85a77859e
+        .quad   0x8c36e0fec6d1e639, 0x564f49742fa14c24
+        .quad   0xe63390e79bc043c2, 0x01b2ef62b28e3920
+        .quad   0x00db72cfba35009e, 0xec593e44a71ef920
+        .quad   0xec464fdd12a72d16, 0x899d675a80779a5e
+        .quad   0x9d7c929c754121ae, 0x5ad02c6322b185cb
+        .quad   0x4bb549f63103c3b2, 0xa00689b376ebc711
+        .quad   0x110813138546cfd3, 0xb4360082ef0c073c
+        .quad   0x20536272d601c563, 0xcb042078911ff6fc
+        .quad   0xdd7f55d6c6fed1df, 0x4aeae7e3af58fbd4
+        .quad   0x56c313663ba4d221, 0x01a3892e847b185b
+        .quad   0x91a6ea273cde197a, 0xcf6a38499baca62b
+        .quad   0xfe5c7b95d4b5ca5f, 0xbc2673d3c087199b
+        .quad   0xd5ce311e976568d5, 0x883df8d18c6e56ea
+        .quad   0xcd2c228e30a6d7ed, 0x87721c0a50160a55
+        .quad   0x10dbdca138896500, 0xd45252eed739e27a
+        .quad   0xc8a2d0429dbf8bf2, 0x9745901e0fa5b984
+        .quad   0xa7f15657d85ecf44, 0x360feae0f3b62968
+        .quad   0xf40ecf9b9322477e, 0xf5468a08c901cb95
+        .quad   0x7412c4b76f5e9bde, 0x8b1b5e8be185aa75
+        .quad   0xb4723ba40a99c11c, 0xf8e89c409631cba4
+        .quad   0x8336a5e0e65b5740, 0x3aecf33e184acdf7
+        .quad   0xa13860dcd42ebc17, 0xe510f7329be3f4d0
+        .quad   0x5d9fa0d71937e7f8, 0x179fd46f0a1d2854
+        .quad   0x9dfefb99e1347d2a, 0xb5dda9fe6af2c6bf
+        .quad   0x344dab6000a2d7a4, 0x76f8d5be75b6f26b
+        .quad   0x61b154d2ec981649, 0xd505744c29c01d07
+        .quad   0x40c2f0e21b7e2651, 0xd5279d04d1399913
+        .quad   0x229c68cf925d43bc, 0x1dfbdb599ad2c16f
+        .quad   0x626e34f42a4b981c, 0xe85cad9fa85f7990
+        .quad   0xdd625746196ecdef, 0x94559221a26c7567
+        .quad   0xfd1bb7ab08cac1a1, 0x41338d252bbbf464
+        .quad   0xc780639a26d23e5d, 0xba06b427d65b4f59
+        .quad   0x79d1c0c55c0d546c, 0x9416294ef7526913
+        .quad   0xf46ee31f09ac9035, 0x7aba64963918fd52
+        .quad   0xad97377137859781, 0xf7633d414c4c4c8d
+        .quad   0xdc784938276974cb, 0x54f89894e3ba9b5a
+        .quad   0xaa08e8823aa714d7, 0x333ae08b3f49c683
+        .quad   0x5d822382bcc37697, 0x18283a3d5f010313
+        .quad   0x0e78b6514b8f8b96, 0x36e4531872517686
+        .quad   0x82a1c7c6a1a6495a, 0x236a630779fc372f
+        .quad   0xa8bc59107d688fb0, 0xf63574eff736955b
+        .quad   0xc0b149245f22e7b6, 0xff98408b65a15ad8
+        .quad   0x825030427eb92971, 0xd530775c38f9c3a7
+        .quad   0x5fb0cc323e0236af, 0x9c62a392b75525d6
+        .quad   0x79b4d9e9ae0b0470, 0x21c995da78f9d853
+        .quad   0x42049e36d8f5d02e, 0x286303cd47a4003d
+        .quad   0x06b1426a6e005848, 0x5a42478f746c8e1e
+        .quad   0x475d261136df68c3, 0x479493e00e9dcc9c
+        .quad   0x9b4da704e8605a06, 0xae6f9d34043a2023
+        .quad   0x4500f09f8f1ae826, 0x1f1dd03ed8588adf
+        .quad   0x8f819d981cfde694, 0x7d5047de2e4579af
+        .quad   0xf4ff0a00962f3e0f, 0x0454d3f1d2147c5b
+        .quad   0x83d610c280201a79, 0xc199f63178f66b9c
+        .quad   0xbacb696c7e8d0c2c, 0x64487b3981e0bba8
+        .quad   0xdca1f94423a1bec7, 0x74d760853ebc092e
+        .quad   0x6c769efca5385f4d, 0xba3dbb682265a9e5
+        .quad   0x67aee2bb6d03b3da, 0x5d098f241f6f768b
+        .quad   0xdd8b6982ee440696, 0xf58be6bb9651f10e
+        .quad   0x8ca904ed722d2092, 0x509d3e3d08b713f8
+        .quad   0xdc4c0651b9f096ef, 0x2d3003a4e67b892a
+        .quad   0x29ad9d705e9cd37a, 0x9c972e454a313b4e
+        .quad   0x37be4c31e55fa6ee, 0xd9d56340afdc3922
+        .quad   0xf56b474b185842b7, 0xe8f27df208746b7a
+        .quad   0x7da677dc2d6088a0, 0x4da42dc6af1be5bf
+        .quad   0x9ceb885afc7f6520, 0x261ee442b68bbf3b
+        .quad   0x11324f5d1ee82c00, 0xda2c4e87ea093ddd
+        .quad   0x367eb89d1b704dcb, 0x26c8de8c48038349
+        .quad   0x075369862323cf84, 0x13bc9afc73e37438
+        .quad   0xe3e477a38508ab37, 0x27a078e9de60271d
+        .quad   0x62b832fb382f13f6, 0xba8c144dadd86b7d
+        .quad   0x3d760548dee18582, 0x121a695f8027106a
+        .quad   0xc5ab9f0b848c349b, 0xca0b6896e56ca854
+        .quad   0xd2094926e1ea1fa8, 0xa649dc5c7dfd29f2
+        .quad   0x15a7618c1d6898bb, 0xde0d198698ecad98
+        .quad   0x4537ec230e770204, 0x06130f05ac81ef81
+        .quad   0xd4bc401d88904a65, 0xe3f7ea990322b344
+        .quad   0x2ab3dfadb9bb596f, 0xc74cdb457fef5b9b
+        .quad   0x4ec7001972a727eb, 0x920ea5b939b2c1b0
+        .quad   0xcbeccc346cc49290, 0xc462a83d86d3676e
+        .quad   0xc7810e37467ed5ea, 0x39523f060be705b5
+        .quad   0xff52e4ea5c158273, 0x9cc1dfaae6879fe8
+        .quad   0x78c582b66e276eb7, 0xf5a7da9d700d176d
+        .quad   0xba38e69b6b6766b1, 0xaeb6a6f42e0f00f3
+        .quad   0xe17ed2a99456a304, 0x8834b7d6191b5ab5
+        .quad   0xaf31a36ab66f12c2, 0xd697c367c6af1a1c
+        .quad   0x295f813b7918b240, 0x2d99f623a6d6fd20
+        .quad   0xcb57768a673eb24b, 0x9394598b29573c79
+        .quad   0x11bfebc145d18434, 0xd7ed7219053cf92c
+        .quad   0x523c88c49d478188, 0xad4c7df2c964b7be
+        .quad   0xb6e44930d8f82de0, 0xa0f92960d005436c
+        .quad   0x1d5394f9013abca3, 0x886362fd5c814719
+        .quad   0x78a84e726c7e1316, 0x1b90188f5af96192
+        .quad   0x98b82337b68275f7, 0xba7db91d3e3079f7
+        .quad   0x15eeaf8bc842e56b, 0x142bc358cea8f4f0
+        .quad   0x874e1bd9fecad1b0, 0x1348645f0a56710d
+        .quad   0x84ac03779f6a791f, 0x386d8b16d37c5dd0
+        .quad   0x5dd80a8e50078264, 0x7a3a9dbb5540fac4
+        .quad   0x154cbb8c734577f8, 0xba62031fb2e9d9ef
+        .quad   0x55ccd69b050fda3f, 0x4ec8f5c226d006e7
+        .quad   0x8fe7675fccd52ae6, 0xc79509fdf68e1577
+        .quad   0xbab2e2cf3814568b, 0xf636e7a788683309
+        .quad   0x2781d356a9fa2983, 0x24abcb7afb30b37c
+        .quad   0xfd6d96eefa2d3b56, 0x817fc0026e482fc2
+        .quad   0xddcc031c2a4679f3, 0x16df2179e2807156
+        .quad   0x9cac2132762486c5, 0xebcf47b7d52199aa
+        .quad   0x75160bf44d6b7af9, 0x77d23d75a7e33266
+        .quad   0x33b62a04fdf93ad7, 0xd716c1f64428dc2e
+        .quad   0xbbe4dde0db231523, 0xec06b2f909c9acb4
+        .quad   0x577b47b1b7f241ef, 0x5a9d04f9c8bab8ed
+        .quad   0xc08532fe432be9cf, 0x932191a3b6257e90
+        .quad   0xdf34854cadbd5921, 0xc681ec4e7a73f1dd
+        .quad   0x5acff3a7e9efb6b6, 0x93513f9313dc8a8c
+        .quad   0xee558e4154820e46, 0xd69c412efb8ac41a
+        .quad   0xa987312aaeb13475, 0x137a44a32c12fb64
+        .quad   0x0a9b9e9bc367dd0c, 0x285cd3013227211a
+        .quad   0x0fe4d68c3afab9f5, 0xb6bb1cb067c1bcb1
+        .quad   0xa0b6e4ee863e41b5, 0xaa6e517e216ee300
+        .quad   0xd4200636987a3133, 0xaa3e78276312eb2a
+        .quad   0xd69680dc5c104cff, 0x1ccc3919f9113d4a
+        .quad   0x4fd8cb6e9754a832, 0xc4996c91bb32a3b8
+        .quad   0x3ea26b263c89304c, 0xaa6d4b3f8336a77c
+        .quad   0x90686490b77e3b1b, 0x85977a5445c92898
+        .quad   0x41856a3f25688364, 0xdc0424655713e3d7
+        .quad   0xff891ba690acda10, 0xa0019c49b6423ca0
+        .quad   0xc936bd195cd365e2, 0x08f4ab1c658a8b75
+        .quad   0xa65de4abb7c372fe, 0x1962e487ca8e64ec
+        .quad   0xc15e8baa4f0d1653, 0xcd186d27316c79f3
+        .quad   0xf00c0433c6818a91, 0x3d5c7c5a3a3289d5
+        .quad   0xd9028e51b1c1f9a8, 0x6be896874fcf6f6b
+        .quad   0x13a5bbb0f2577626, 0xef155620f6525d54
+// y planes of table 2
+        .quad   0x48ee160ab4671e8d, 0x8cd9ba0b8947b7d9
+        .quad   0x8de1ad84efe2848d, 0x72bcaed87ea7abad
+        .quad   0xfae560693e03aa72, 0x866f9aa79e5a9572
+        .quad   0xb8ad68dd0a8eb82e, 0x286529370db90d0c
+        .quad   0x7668eff717c89f70, 0x95cbbc5d51e4323d
+        .quad   0x877546e9e77cbad2, 0xf9a423682d6b6e7d
+        .quad   0x750a57e52ac0b4d2, 0x537cf48276781c19
+        .quad   0x736ba44e7da3d6ff, 0xcfe1b7daf78fb5a0
+        .quad   0x44b4c1aabadeebaa, 0xd073022640ade82c
+        .quad   0xd2fafed6a72a22e3, 0x2fed8a7e1628ff61
+        .quad   0xe9fabafd34ee7eea, 0x45f2494c77fe89dd
+        .quad   0xbea4184c656993b8, 0xc36600de25ea6f34
+        .quad   0x6dc3dc8434946808, 0x4440968a3df51329
+        .quad   0xf294ed6d80a70a8b, 0x9d51df2eb4669b88
+        .quad   0x9403e0a5bd1f834b, 0xa6b001b0420eb2ab
+        .quad   0x1b81d315aef8d415, 0xa209ac561158ef38
+        .quad   0xb40adbeba45b3fa4, 0x3c97bd430ca1e1f5
+        .quad   0xc0f250a77428d9cb, 0x1447032a478b397d
+        .quad   0x454f5273ca5ea835, 0x96e9dc9d3cdd8d83
+        .quad   0x6dab2a64074a21f3, 0xc7f791370c229bd5
+        .quad   0xe9da3bb423dec997, 0x52cdd58ceb802d73
+        .quad   0xfce1d45b34de836e, 0x77e7bb786207efe6
+        .quad   0x5ab68931330bacc2, 0x532db0a7f610fc56
+        .quad   0x115d56d74eeaebb8, 0x26bc7390616cf112
+        .quad   0x5e40a428f75db4ee, 0x04ef7b2e2773164e
+        .quad   0xaeea95701ba52292, 0xf3f7a1a23447fc3a
+        .quad   0x08bc38557dd4d81d, 0xe40096c9be134a69
+        .quad   0xe5faf83d8bcc5df5, 0x4997c5284f815ace
+        .quad   0x393c2d253a655814, 0x90f4f1f18e409657
+        .quad   0xfb118e6e19c28329, 0x573e05f10fb500b2
+        .quad   0xb00ec76c3e2d67e3, 0x5991af0ed361c575
+        .quad   0x88e12ee79fc9dd83, 0x9be9285da7346d1b
+        .quad   0xa141b133ec9ff607, 0x3f3615eab941614b
+        .quad   0x751706ba1f2e9fae, 0x957ae1b2b7e1eb2c
+        .quad   0x32c399d67e168540, 0x0719cd6cb5915752
+        .quad   0x974c5c5d10acb262, 0x692ac505271b49fe
+        .quad   0xbf402106364bfd50, 0x18599e57a6a6b97c
+        .quad   0xf9627a2c73ada250, 0x3a678af944ba5f9f
+        .quad   0x31d4f2e68636b100, 0x03b48993be36b0e0
+        .quad   0x38828e15527961a1, 0x2bac2164e00a7a9f
+        .quad   0x13838d237b9e298c, 0x25e5b5814bdf62a1
+        .quad   0x51f90123d4ed79e1, 0xfe853ed5e8d24967
+        .quad   0xe9f84f2b42b0f243, 0xcfd86e9be4944077
+        .quad   0x36e3d08463d740f9, 0xeab8341da425f84c
+        .quad   0x7c52b4f1d6bb873c, 0x8a20f5da856741a7
+        .quad   0xf2ab63d862eea503, 0x1439e00ebfd87859
+        .quad   0x3f1f5cf320877afa, 0x5ead58f9fcc00834
+        .quad   0xca56411c89e2ed18, 0x5c2d12911b12681d
+        .quad   0x4762138c37be3f87, 0x54d665781c546bfd
+        .quad   0xd6f04c338e323906, 0x3ac20159c84f5102
+        .quad   0xe5f9e77e4d0ab830, 0x9a8cd94e8613294a
+        .quad   0x965fc898c91fa966, 0x7de0be99d9f22e7d
+        .quad   0x524327e553d67954, 0x33f33b0154939bed
+        .quad   0x8e2a593dd4ef7638, 0x28a4c5ff91054857
+        .quad   0x5297d767ba9926a9, 0x37a1b42a70fc00c9
+        .quad   0x10c6bf8b6ca8cc5d, 0x96231b0b81c45664
+        .quad   0x40f47a96391344ae, 0x46af7b18c6797532
+        .quad   0xb67ec4451b97cdeb, 0xf0ef72a94695b746
+        .quad   0xeef57490b1c4ed88, 0x96c363eb09c32306
+        .quad   0x5dd02c58ce46e640, 0x514c85908b0f9f39
+        .quad   0x7d4b85199a8b97b1, 0xce2cd0b63470e9a1
+        .quad   0x4606ff87c5fa03ac, 0x462476b565cc43ba
+        .quad   0xfde315bf45a03b21, 0x93f109a32f34fe4c
+        .quad   0x2b7d07e6a6adf88a, 0x51cce914afe47ee2
+        .quad   0xacab3053a7e8aa3a, 0x668df569cc9d0b93
+        .quad   0x15ffea32b75fac78, 0x7a99ea9194729a8b
+        .quad   0x40ac72f8d62edda9, 0xc62d01af87bbd0d5
+        .quad   0x6253bf736f108c36, 0xa264fb7568c0355b
+        .quad   0xc758280815237c7c, 0x4f7d9b6b04dca152
+        .quad   0x05cbb906ea2df268, 0x4df25589c95be613
+        .quad   0x8fa2a47a8abea0be, 0xfc58997073dfad09
+        .quad   0x7c82714d9723768d, 0xf84da63cc2cd10ea
+        .quad   0x10d00d70e9812d72, 0xaf3b13f48b037a71
+        .quad   0xb16a64e8c2ded3e2, 0x5218c733ed6c3845
+        .quad   0x6ebd2c7c92afd83a, 0x5bc7f51cca827e8a
+        .quad   0x80d774abe31f3dfd, 0x895f7beceabcacf2
+        .quad   0x205e5831d18fefbd, 0x3450db1bf434f60e
+        .quad   0xed7fd8a526ab8395, 0x05d5142a762583d9
+        .quad   0xb4671614e2508b7b, 0xf2bd9729aa7fa5dd
+        .quad   0x88529699b954cdce, 0x262ad86c467612da
+        .quad   0xcba8b16807fe255e, 0x0237519f8a0bb59b
+        .quad   0xa722b2ef813e1f71, 0xeb1dbc12ea3b7240
+        .quad   0xfd21729dfa0c0035, 0xca23e957348349da
+        .quad   0x69ada8515f1f9d68, 0x4a53b89365ab5d2f
+        .quad   0x151763b5b4d451d2, 0x9083c5542f022e08
+        .quad   0x9e26f8ee7ea0b3bc, 0xff836fd1552d8c87
+        .quad   0x2ed1e4842949e017, 0xb27c2967d0b418d2
+        .quad   0x4b82a9e61940f1f4, 0x5994dcc7a1f174c4
+        .quad   0x2df21ad056b82523, 0x177d9467c6707dea
+        .quad   0x94d0cd2a60ffe339, 0x679a3450b659b97c
+        .quad   0xc712acf3b36b289c, 0x83b60dc06050e894
+        .quad   0xbeff18fc55217447, 0x1b586617fe9203ca
+        .quad   0xe7ddd9689e83f5bb, 0x62927f84d1494597
+        .quad   0xb473edda15b6a0c0, 0x41388114f82e1f44
+        .quad   0x5e85938affb24a64, 0x6d6c7368132a97f7
+        .quad   0x0d1a403577275a77, 0x8c7c3e3ba217f338
+        .quad   0x7cd84353cc5bd190, 0xe9e84214c4d26b57
+        .quad   0xf25ba244215d4d19, 0x2cbada241d18a9b1
+        .quad   0x3e73251e9d7f4196, 0x30eada876d52597d
+        .quad   0xac19eae3ba2d1bb2, 0xde6c7ad801d61620
+        .quad   0xd51c23a12556d931, 0x4c5d878edf1ae9e6
+        .quad   0x50367a67dab933d6, 0x7fe262d0f66556c9
+        .quad   0x51abc0e659ea7767, 0xec228aae244aa9ee
+        .quad   0x63d91b2ef2c46869, 0x0c6d7c6fb57b5d49
+        .quad   0xf8d99c3742bb132d, 0xc93fa4e78f805368
+        .quad   0xe43be66581a15e61, 0x9b68ba7d8b3020af
+        .quad   0xb40efc32cd7d8729, 0x426071a6d99a1364
+        .quad   0x3eb9a1b3e16a0cf2, 0x35a2feb65a9cb4e7
+        .quad   0x373a0cccbec4091a, 0x3986c8a2b42f1af2
+        .quad   0xc61ee8c43b36eaa4, 0x484e2026f9e903a1
+        .quad   0x3c4a1c450ac9e4e2, 0xd4edb259260fbb0a
+        .quad   0xc7fb5fb35c33dbb9, 0xe78c2a6f2cf8aa30
+        .quad   0x83e9ac764a0f1431, 0xbb4b96af2f51d66d
+        .quad   0x7b0e930294760c71, 0xa42ba82a0b6d5256
+        .quad   0xfaf9165461b2b8aa, 0x5ad3413edda730ed
+        .quad   0xbf1fd2da18b9d22c, 0xb95a8e25a66f4912
+        .quad   0xcfa58b73f4c508e9, 0xb7cde1721eae524a
+        .quad   0x6626acf5e4bed2dc, 0x4b8a92a49c7aa100
+        .quad   0x1731cc2f1ba2a404, 0x3e0cffae48cb7677
+        .quad   0xb6469114d82ee0fe, 0xa6a3d825507f047d
+        .quad   0x1673336395680f3f, 0x505c11cbd6bc295a
+        .quad   0x404020fb085c6eb6, 0xbd7abb7a513ed794
+        .quad   0xd8a731e93ff00f2b, 0x3b4620955af034a5
+        .quad   0x5de022e138522f17, 0x9d290aa152348a8b
+        .quad   0x98d83a784a91df26, 0x6e37d51f583021e3
+        .quad   0x38c91130c3a800f7, 0x9276991a4a7ff9af
+        .quad   0x0648ce57bfc7e8c4, 0xafb9d0db272c0600
+        .quad   0x1f4a4cdf02344607, 0x5042c0bbe0b9d5a3
+        .quad   0xa821b0818bc4fcf3, 0x12c7c3f37c09f2df
+        .quad   0x73d27f450c78138b, 0x1adc5b1a19e23750
+        .quad   0x94448406a2105c65, 0x10772d81504d3619
+        .quad   0x6c1ac1f8275a24ed, 0xadac4365987cfae4
+        .quad   0x832f8340f901eb98, 0x88ae8b175c57a5ab
+        .quad   0x3e48394fe405a46f, 0x60218627633fb1b6
+        .quad   0x74a6d4d7c4721234, 0xd70ef50bb641c971
+        .quad   0x062c21cdc174d500, 0x0a722e61598c216e
+        .quad   0xb81c78d47685f4f1, 0x76d7bf5c285a4a23
+        .quad   0x6d856cee7210139d, 0x4f420fab0b39ea61
+        .quad   0x07f652afb971d9ca, 0x358c395a3a1239b2
+        .quad   0xf6b5855424c01dc6, 0x63a420b8e400f76a
+        .quad   0x958bf3a0917762b5, 0xed6d770d904b048a
+        .quad   0x1ad3e5a0098a01ee, 0x70b831fd9f68fc90
+        .quad   0x02a3d6df100e417f, 0x10e2a2dcf6bd043f
+        .quad   0xf70e80605fda935b, 0x0876ce65ba832f9a
+        .quad   0x69494f0e64bc4b5e, 0x306623aadc52ff4a
+        .quad   0x9a1200ed2e2876bd, 0xbbe423ec180c3b73
+        .quad   0xa00acd25cb7c10c3, 0x58fbaccdd8657634
+        .quad   0xfe4bdadb0dc6291d, 0x7ab72a65a5a0d4a0
+        .quad   0x9380657f0d7f9653, 0xa40b422aaf40ef76
+        .quad   0xebc13e92da89c288, 0xb583b70de56b2c29
+        .quad   0x4f3e63cc324a5593, 0x943e172e44fc5411
+        .quad   0x853671fa1fa54f99, 0x6ac08c066322051e
+        .quad   0x96f60fd2795bf737, 0xc61db31da9b90e9b
+        .quad   0x35d65770d1c783ac, 0xe578ee8b3cbadc41
+        .quad   0x6b9837360ecd9ac5, 0xe34edd4d6b9d453c
+        .quad   0x87f21a07774d78ab, 0x3b0a1dee59e65b99
+        .quad   0xdff995357fe0299b, 0x5025b44416f62d05
+        .quad   0xb667c4c74c85a51a, 0x8b90c1f45e23297d
+        .quad   0x8a16b2cce37d6013, 0xb4ea321aac5f6d9a
+        .quad   0x125777a2a47b07cf, 0x1bb430ef17c8a3f4
+        .quad   0xa0f17fa220d3cbac, 0x94ad06eb2d46f4b7
+        .quad   0x89914eca845357c9, 0x4bcaf2452f21e53f
+        .quad   0x3421531357ab68a4, 0x8adf3087ee64fd00
+        .quad   0x395d38b8e92d20bc, 0x93ab5f2cea6c03dd
+        .quad   0xc20a8f7466ea7e53, 0xa2b7aaa8494f51ff
+        .quad   0xdcd6b18c33e97901, 0x926c1540cf71d9f3
+        .quad   0x98870a4ea1edd7e7, 0x0d5996a9c8010e08
+        .quad   0xdd36b446b4d115ae, 0xbf2f21768839ed77
+        .quad   0xc99745ad489a40c4, 0x279c1ebbb1d53da7
+        .quad   0x2106e71b24760cb3, 0xd52d649a9303d35a
+        .quad   0x51d563b991d436ba, 0x191b6bcf2e6e7565
+        .quad   0x95fbb0de72c6e548, 0x03396697e2242f23
+        .quad   0xa4cee8b53a7d3aec, 0x0923cfab9844f747
+        .quad   0xd179b3576e51cc60, 0x44f3927752d3e10d
+        .quad   0x35868a97142c2e68, 0x213f7ffe8b6cbff5
+        .quad   0x998fd3a1158da9ca, 0x09833d2b08414570
+        .quad   0x527df164826d5959, 0x8500d2964f37520e
+        .quad   0xe38c66e1d9237fb4, 0x2e490e28cae5f95e
+        .quad   0xc66802d9fe797932, 0xb6ad444d8395fb64
+        .quad   0xa1eb8a97055857a0, 0x9f2931f1d74a9b7a
+        .quad   0x1ad0d9ebcbafaf16, 0xd607624dfcc3877f
+        .quad   0xed185e1d68cc3c54, 0xa4d405c554376e08
+        .quad   0xfa31cafb44831f95, 0x1f4f3209707c6a78
+        .quad   0xfbbb691324317ae5, 0x645a94aa5afcd179
+        .quad   0xbfac172380cacf60, 0x3275b4e5fe3acbae
+        .quad   0xc4d49c1d1b72c3fb, 0x5fe3248912e28c11
+        .quad   0xc7e057a99977a788, 0xd5ec2fa9d1b06722
+        .quad   0xdb6d9eb76e4ccb26, 0xe067b0b1d600b94e
+        .quad   0x8496d2f626ddf37c, 0xf27f2d858b304bfd
+        .quad   0x242d31c961238480, 0xd698a5d68cf2d684
+        .quad   0xf7e86ecd0b3ec50c, 0xb6fcf558bec984b8
+        .quad   0x6a95975c8ed97d6d, 0x300763e9013aa903
+        .quad   0x53e9e652e4acda2c, 0x3701348539ae80c5
+        .quad   0x7837cd551349da2f, 0x15ce3557947d496a
+        .quad   0xca95fe37a81c1da6, 0x7132f7ef9d12fa0a
+        .quad   0x2634ecd78150a776, 0xfcc93424fad3de60
+        .quad   0xaa827a3e38023c1c, 0xfaae4bd9b5f3014b
+        .quad   0x4cc27fa0868866f0, 0x24312dbd18fdee19
+        .quad   0x4c92ae7853784be1, 0x97653bae06356abf
+        .quad   0x1fb69d0e2a8b8d9a, 0x17f3fde7e505e539
+        .quad   0x554ac3015a128b03, 0x31c16a314f174c8b
+        .quad   0x19666a67685fcb31, 0x6ee37df477ff3126
+        .quad   0x1f5b482024f20768, 0x0c468062cb0b6d67
+        .quad   0x10c55b3cd0ed5213, 0xdfe14ce26559465b
+        .quad   0x216325c2913b6f93, 0xc2f28e732a54412d
+        .quad   0x4b3c468b5d92dd50, 0x0f066483fc1decb4
+        .quad   0x5d260a1df19a0e2b, 0x7ac0fa0f714f75b4
+        .quad   0x4d3e6804747bb818, 0x772b60acbe8aa93c
+        .quad   0x2cc1d4ad3c9dc7d0, 0xe33d7b617c923f4e
+        .quad   0xceb094ab77a7d5a8, 0xb68c0ce1c4b88907
+        .quad   0x8151ed76c09b7f2d, 0x0a93d9c05a068d29
+        .quad   0x8f126a68a0c1685e, 0x4e7c9c427a32ed06
+        .quad   0x5c0bf061c647f1de, 0x384bef8148ecbfa0
+        .quad   0xe918383592ca9193, 0x8d687f414cd5e8d7
+        .quad   0xf4ce25100a340f8a, 0x527dc911d6b96f32
+        .quad   0x1b62474666809658, 0x24f5fcb02f749a34
+        .quad   0x55017a6424f5f046, 0xc647f37de58aee26
+        .quad   0x6aa65bf4b41fb20d, 0xf59434c7ec38a7d5
+        .quad   0xd62f670c75020c42, 0xc0140b4f84fc9e82
+        .quad   0xbab68fc45e66f2f1, 0xa0ea7b36a978b49e
+        .quad   0x27ea5a129b3df18c, 0xf88ccd87d8fdef43
+        .quad   0x76ed7a2e126bd8d7, 0x99bcc2d8684e84d9
+        .quad   0x42346ad8c688ea3c, 0x60ed823f7cf3feb0
+        .quad   0x8a8134ea948be19a, 0x31a5142cc46670d4
+        .quad   0x9406097b3d2dbb37, 0x7b74a43c5ce6eab4
+        .quad   0x7f3bb9d1c793caab, 0x2b3c35d628109569
+        .quad   0x8c791365c146489d, 0x9e66a833b14e7d5b
+        .quad   0xd571e81c8880a331, 0xafb64eeb0f6bf766
+        .quad   0x0617776dc7e1fe0a, 0xf92f445308d37c97
+        .quad   0x125dbea81d5cc70a, 0x3d67ae3f38823471
+        .quad   0x04409b381c334d0b, 0x94595dc865e2d8e7
+        .quad   0x2f8745067444ebd0, 0x5099feddf60a449d
+        .quad   0x3d49aa83a8ad6bc6, 0x351ca3b8d23eb010
+        .quad   0x36e073b853bebc2e, 0x3a8418e72ac7b55f
+        .quad   0xeec3a923a6a396d9, 0x6e2787f1b4628dd7
+        .quad   0x5ee2688229eb2767, 0xc9cec169d3a4f939
+        .quad   0x239ff38a8e056c02, 0xda7d8ca70146d34a
+        .quad   0x6b78766e49faf1d9, 0x08824c4a159805fa
+        .quad   0x5a0df0a28d552963, 0x901730d0d3a0137e
+        .quad   0xeedbdb9de18b6153, 0x8d923ece9d8e766b
+        .quad   0xbcfa5d9fbccdf74e, 0xa2441a8bc8d183ed
+        .quad   0x2e24ca4dcd313e76, 0x2e7fd00c4658f2e4
+        .quad   0x09ebeb9e8711e7db, 0xa12250d64810a088
+        .quad   0x4f979cf9cd878ebf, 0xd77ba58bbf619c58
+        .quad   0xb61db103f4efaed4, 0x4afd1e089a334916
+        .quad   0xb7f3cb63633df487, 0x178b64413e63902e
+        .quad   0xc93793d0cab7e319, 0x7e0e44b433336c90
+        .quad   0x1111c71cca949658, 0xb88f6897d3c1fa62
+        .quad   0xbe375d3a2806fd37, 0x67b96ec30c70fae4
+        .quad   0x074df21c836af6ce, 0xd545ebc8a15fd703
+        .quad   0xbe4b7a48c23da01f, 0x9e328800fa6ecca3
+        .quad   0xc7c33858c47ca8ac, 0x70dfdf840e76582d
+        .quad   0x297133c83368196d, 0x4cc5bf743dace0d7
+        .quad   0x1d0edfc421ad447f, 0x1bf3f46336769f5b
+        .quad   0xb42bc3ade3070aac, 0x735d41653ed7611c
+        .quad   0xc973eb2b42f79889, 0x2e0e71bc93a54e44
+// y planes of table 3
+        .quad   0x28136fbe7a21c451, 0x9437fe89cb995839
+        .quad   0x96cc95d1324eaa2e, 0x0770977e36d88729
+        .quad   0xc9e4ef8b691d9950, 0xa70a2814b3a83d21
+        .quad   0x061eb8b6a8cb9c2f, 0x090d97e82c5c006a
+        .quad   0x6586b7ed9f5a3b47, 0xc6b78d1f7cf93ad3
+        .quad   0xae74ef27dbeab76d, 0x5cd470e4fd5eeac3
+        .quad   0x6de8fec7da171a02, 0x5a3fd1b8cf17f49b
+        .quad   0xed78700b49393345, 0x06cf17c080a846be
+        .quad   0xb5d950321fa0e55d, 0x984f4826795495fb
+        .quad   0x12e51d2a9f21a718, 0x4f5de3d30e317e27
+        .quad   0xc47e836449393ea7, 0xf1164beed6eb0b7e
+        .quad   0xb5bb3f0318258ca9, 0x1e360f6e8b965c3d
+        .quad   0x7f23f5fbb67067a1, 0x5a1d07ab6e20f53a
+        .quad   0x50fa101cb4d4f4c2, 0x31173ecad268ecf0
+        .quad   0x6512c812233ee66f, 0xc1118199438d9550
+        .quad   0xce2799690adadacd, 0x33018975b6d4deb7
+        .quad   0x4655e0ced4bb677d, 0x8493a75bb5cdb862
+        .quad   0xeba0b91cb85f5ddc, 0x55bc7f12c39d64c6
+        .quad   0xc9a24b38d834b319, 0x493de38e57eabf73
+        .quad   0xf3673af8701883cd, 0x9b4c8b7d8f2a6363
+        .quad   0x9398fbbdb990d31d, 0x284b7a8bb5d48580
+        .quad   0x97c317f683888e35, 0xbddb1935b0ef5278
+        .quad   0xd13725510818eb0b, 0x2a8c919fe35a92f1
+        .quad   0xa2145ee8791a5e60, 0x499a2f95188ac050
+        .quad   0xe153e212d36c98ba, 0x414dc8ec44c62ced
+        .quad   0x6a2de5432b153d32, 0xe11a488793427f33
+        .quad   0x7df14cbc4e453975, 0xa212c8e6b2927df9
+        .quad   0xc4ce004483b48836, 0x83b7394c3f91ead5
+        .quad   0x5a7fbe2af93cf8d2, 0x24b5487ce1c76023
+        .quad   0x13823362ab257f53, 0xa29dbf6f77445589
+        .quad   0x15a9d6ea0ec1ed54, 0xe69e7986fa1fabcf
+        .quad   0xa1caa5fdba4d62b7, 0xb75688d738f9ca70
+        .quad   0x7eb065fd97833bee, 0xf638cae5b4fba0ce
+        .quad   0x894bf621718ec14f, 0x070354d3bc5a0db6
+        .quad   0x407d4544d88875d6, 0xe539a492c6354e42
+        .quad   0xf5e44949160155e2, 0x155f820c6efaf188
+        .quad   0xa32d9047df396fd2, 0xc1616d4f1e01477a
+        .quad   0x332c1a0957234f69, 0x33bfa93d1dcc0b04
+        .quad   0x40af75bc97aba713, 0xd2032a8cd1484a2d
+        .quad   0xc746d0c75d1fa1aa, 0x10d92ece7fc88ead
+        .quad   0x6c571e95f95b8682, 0x45b3ba0e577e8176
+        .quad   0x1d1c33eba6b53712, 0x0592c971e93a3ff3
+        .quad   0xbf080d134460378d, 0x0461f549c151b90b
+        .quad   0xc27ac0d5a9df1651, 0xeb43663e2ec717c3
+        .quad   0x6d709cbaa5ed56af, 0x20fa2c8aaa300ae6
+        .quad   0x210f7eb91db9576c, 0x9abb0427037632e3
+        .quad   0xd2e3cdf137664266, 0x6a1eb32cd8f68308
+        .quad   0x1e588cb7a00807b2, 0xc30bc45920673a59
+        .quad   0xbda4adeab21d4384, 0xc4f8f7818cdcf211
+        .quad   0x616d725c8b8f40e0, 0x8bd272134873e0a7
+        .quad   0x952aa8a4e7903c81, 0x218ab626541dca11
+        .quad   0x2cb6060708477f3b, 0xfa10bf8ac051eb59
+        .quad   0x926159115b0596df, 0xf244dcf9156b5b18
+        .quad   0xd6c8f7cc8beebb85, 0x87ed45d28da7b8e1
+        .quad   0x5c3ca206c38b3e3d, 0x2312cb8becfa699b
+        .quad   0xb59c315b9967788e, 0xe45570da9abbcd8d
+        .quad   0x8f351c3f9d0265ae, 0xd90a62ba71b61597
+        .quad   0x603b5c8027207e56, 0xd6f9e22fe6423a4d
+        .quad   0x7c21bad1c57ea6cc, 0x10dda5285562fadd
+        .quad   0x17f67984020bb53b, 0x4d97fc6164d689e0
+        .quad   0x836f683da9cfc94a, 0x94e1ba450def07ec
+        .quad   0xd2fbf6f1a014dad5, 0x2dcd8812374711f9
+        .quad   0x3c7523d0aff82686, 0x198f161328094ce1
+        .quad   0xd197ed60d87b9734, 0xfd86985f28ce4af4
+        .quad   0x267db6ac72e94b23, 0x9cf7f7670ae41639
+        .quad   0x3378c6c7e07c43c1, 0x644a2d12d2aa1e43
+        .quad   0x6c62a84caa5c5bd4, 0x41b7755d77267e05
+        .quad   0x13fe3e7be3e8ceba, 0x396b6a8b6602a35b
+        .quad   0x67c815721e71f7f3, 0xc7b9c4fb4504145d
+        .quad   0xd2e70bc7ebcee8bd, 0xcfbcbd3a92e2a7d7
+        .quad   0x79adba9326556bb6, 0x5a64be7a4bd853db
+        .quad   0x9856f3d850ae055b, 0x7c53b6f297e1b79e
+        .quad   0x38ba993b51ca84e4, 0xded291f4e7aadd34
+        .quad   0x7b0c5a42be12266f, 0x0e675b47d62db1df
+        .quad   0x9c5faaeb8d9e6f5e, 0x75efd497ba6c25c5
+        .quad   0x17cb674353d918c0, 0xba8a866a53ce563e
+        .quad   0x9db587505ef1029c, 0xfdbf903fd661de84
+        .quad   0x06f699b005ee62e4, 0x9e85fafb1302f593
+        .quad   0x2a516948453953f5, 0x3ac515c5a20b515e
+        .quad   0x4e7b59319236f06a, 0x69b13b0a3adeeae4
+        .quad   0x85eac6bee8f158fa, 0xb11d65b06b9fc0b6
+        .quad   0xc6145920bfde47f6, 0x4f975385a7e2c013
+        .quad   0x2c0bf4823450db59, 0xdbc11930dd034ccf
+        .quad   0x14bfaa51cd47f98e, 0x4befbef4a9614714
+        .quad   0x83b7085785b234a0, 0xa877f552993e22b8
+        .quad   0xef9803f93ef5f551, 0x8be9025f6b959670
+        .quad   0xb968add07d9216ed, 0x1201cad5e1e0e253
+        .quad   0x9edd88f15b2f40dc, 0x1e48c11902d9efbb
+        .quad   0x634366ce5aac32ce, 0x8f4079c7395e3bc8
+        .quad   0x019ed6cf91af4e41, 0x1b00e36e465ba192
+        .quad   0x4c79024190146dd9, 0xa0b4a0e72bb62775
+        .quad   0xa95d9d175aeb9fb4, 0xe0fee431e765c949
+        .quad   0x64ddc6abe6958425, 0x4629a2e76e6af954
+        .quad   0x3e8aaae799f8b449, 0x5c80cff3e280ce04
+        .quad   0x77d6b17117cead0c, 0xe4328796fb4f253a
+        .quad   0xb4683d5a282166a4, 0x3ea1abf54a420813
+        .quad   0x2db936f81195755c, 0xf2c575ce76792159
+        .quad   0x91a0506cb5b1bb40, 0xba77e40ce96dc7c5
+        .quad   0xcd35022d38e5492f, 0x3a9f17879ae1effb
+        .quad   0xbd347eabcc659b0a, 0x1fada6d8c27a2c92
+        .quad   0x98a9f5bad94471e6, 0x7b04dbc5d5221bd9
+        .quad   0xb8b52a6b17c506e7, 0xc9ab6129863aa5c4
+        .quad   0x8a631427483cfae9, 0xbc9e958b8c381011
+        .quad   0xa7e8d2d40db66346, 0x86ff547ad056b0f3
+        .quad   0xcbabdb98c8a93a01, 0x812d3ea80c20144a
+        .quad   0x8cf636156f49a72f, 0xa74208fdddad4000
+        .quad   0x984f8ba3f699cdb9, 0x00d85017519f8906
+        .quad   0x6c1a3f61316cc698, 0x2a8bf4d103571bf5
+        .quad   0x1015992345bcc3e3, 0xc9c0364a69e2cc3c
+        .quad   0x9a7d74dca0bf5d85, 0x3fe4e6d3055ccba5
+        .quad   0xab00633e8f8cf7df, 0x702491fc548c80a4
+        .quad   0x3302fc15de764e22, 0x9de9e7e1a3944ba9
+        .quad   0xf55b6db99c8a2f41, 0x30fda7f4f4f67a8d
+        .quad   0x2922afd5ab99a0c4, 0xe37ca8ce06f4c88f
+        .quad   0xc257f3bc172f4628, 0xc3d5cee5029fba72
+        .quad   0x71005d7b5e65c040, 0x1090220ba9b563b4
+        .quad   0xc7e82e39818c4187, 0x43ea78dd0d514b4b
+        .quad   0x2af6858d46246ebc, 0x295c94be548b66f1
+        .quad   0x8a1ac7a660bf1b86, 0x7f9d92e9e1f9c757
+        .quad   0x8103bdd4cc06d9e3, 0x5578b08d356a0700
+        .quad   0x4d601655a9a84178, 0x7127c7fcff023aa8
+        .quad   0x0d3229f48652edd7, 0x8554344153ca7031
+        .quad   0x62bf387a7c13900d, 0xd31b021916a33f74
+        .quad   0x911b272b16f60daf, 0x0a8085278ba3a642
+        .quad   0x64009cbb2f3af349, 0xe6dbe53194849e86
+        .quad   0x83bcfb038e57607d, 0x581bc8528fdcb2fc
+        .quad   0x6ce99997e550b58f, 0x119bd6f18061f0fa
+        .quad   0xd72d225e57c9648e, 0x7fafc1ab6d6a7534
+        .quad   0x5b3849208ff38f76, 0xdfd0315872358fc3
+        .quad   0x66167f58dec1ab9b, 0xa34eb6b58239312b
+        .quad   0x6b261371b3861b32, 0xa83e7b134d1af8c1
+        .quad   0x4d62c15401c1a859, 0xf33255a586805863
+        .quad   0xb7b05956336635ef, 0x1a09f48ee30bdb1d
+        .quad   0xcf9d66c4cea9ddfd, 0xbf70e8f0b0a3653a
+        .quad   0x17d409882bfe2462, 0xf3ebc87a5be794b2
+        .quad   0x8ba632039644f4b3, 0x480219a4b5368e60
+        .quad   0x7fc85f98da20b6a4, 0x388d34fd18aaa7f4
+        .quad   0x7c16a4b2962b0abb, 0x790c1f64f2c93823
+        .quad   0xd84a3cff547bae78, 0x2836183b45b63f07
+        .quad   0x47d4579f3ea0db08, 0x55dc59fa9fbd742c
+        .quad   0x1f7e15a20c34b6e1, 0xd21ed5192d8f7b6d
+        .quad   0x428a9574be380619, 0xd65ec48da073daa1
+        .quad   0x5c284c7945b586b7, 0x48ca522306848def
+        .quad   0x88c9033cbdec2cbf, 0x9e3cc97cdc8cfedf
+        .quad   0xaea8030e89cf15ea, 0xd1a8cf49e57e0cc3
+        .quad   0x11efd1eed7dd7ccd, 0x54e852093f620607
+        .quad   0xeea64cb53110a52a, 0xd58886906c758c9d
+        .quad   0xf88b3d7099b1076b, 0x2af8d4f253d4dfc7
+        .quad   0x9b9c5af24044370f, 0xa40e48a1c738f14f
+        .quad   0xa5b47f9c0f885969, 0x7ab9c93120147b98
+        .quad   0x83cd7fe31fbf8579, 0x95fccb0319227cdd
+        .quad   0x83e0088833c38842, 0x4b28b4adcbb19ff4
+        .quad   0x38b05eeb3bf47822, 0x7eeeda0dd2f9a908
+        .quad   0x30da92360945809c, 0x5acd54fee9dd4088
+        .quad   0x3fa6a191467d8871, 0xfea1a3e5118bfb80
+        .quad   0x1d9701aac6c341bc, 0xb12c5b86d2665923
+        .quad   0xf7cb4adcdfe010f8, 0xa6e2de7941c3f1f6
+        .quad   0x245cd71fb4e30e0a, 0x6102ca3c91e5535f
+        .quad   0x8819501f750763d8, 0x012f8bf6669fdcfc
+        .quad   0x63c75f5d93658a8a, 0xf0085b6507149b01
+        .quad   0x071436126c34ff22, 0x734e252871e675ce
+        .quad   0x1ec8650e30173164, 0x2e68dce0231c4075
+        .quad   0xf893e1793d3d221e, 0x30c82446fad5d982
+        .quad   0xa3d1361a272a4067, 0x5a45f4d8510975ae
+        .quad   0x1bbdcb0cb5d5b771, 0x260667654efd0c98
+        .quad   0x753ba8b6d6d1c3b4, 0x31ac2dccde7f3e66
+        .quad   0x6fa778530314485d, 0xa6fdf062658cb9e7
+        .quad   0xea04e3a6f8baf01c, 0x1986954b7802d743
+        .quad   0xe59853c47fa0b6fa, 0x1cea9351efa341d1
+        .quad   0x4cdac0292f128f31, 0x11a6a028986a9e72
+        .quad   0x8d41c267731092c6, 0x0208f98aab5b58af
+        .quad   0xaf942f36dfaea2cd, 0x5707c890e6b6732c
+        .quad   0x290af4553d452a35, 0x9ec50c61f97f1ea5
+        .quad   0x3fb67716a43a4e7d, 0x49b0ec08a9c29d27
+        .quad   0x360e6e86657dbdb3, 0x6d26355ab5f2d68c
+        .quad   0x5b471a6c19eda8aa, 0x2981a9b1096516f4
+        .quad   0x3955fbd5aec4469b, 0xe4a3905578a51a88
+        .quad   0x21f7d105db10d8ff, 0xc1db1bb0ac01e0a8
+        .quad   0xdf9bf40c72a4c7c8, 0x1cf0023e2919b109
+        .quad   0xccd25cddbfea4259, 0x301c63d0a0e0f194
+        .quad   0x7e8d605e84775884, 0xd6a3600e3d274049
+        .quad   0xb600250594c872db, 0xfd48698d05c9f335
+        .quad   0x89c643abbd0db533, 0x8b472361de9c41cd
+        .quad   0x676509bf997a46ed, 0x59bb22ee7cedf216
+        .quad   0x5b0801a82a412e73, 0xc7558ea5f8d62b85
+        .quad   0xe87f470ac904fd51, 0x1347e47230dc1968
+        .quad   0x0764c733cc296187, 0xd5ae8f6e64e9fcc6
+        .quad   0xf212408768556749, 0x94c7d812963b1270
+        .quad   0xcbf9b583a2d57cec, 0x41d744b8da6b606d
+        .quad   0x193dcaa19ab6426b, 0xf3b280c26333458d
+        .quad   0xbc7acee65c387716, 0x66a23129e4be8f0e
+        .quad   0x7f843609da6fcf02, 0xbcc581d820856f19
+        .quad   0x864ff548256fa045, 0xf1a38484d85d9be3
+        .quad   0x96ba89d0824f7aa5, 0x97d3e8a092bac6e6
+        .quad   0x5fb0625e66e1ec2f, 0x444ebd0a58ff4725
+        .quad   0x198c44fffa4dec46, 0x9645ea2c0d275928
+        .quad   0x37781c7bc5586c62, 0x5899d08df7d02022
+        .quad   0xb560fd1c1bd5bcaf, 0xfb10d3c4b469cf9c
+        .quad   0xe36c35b5f7ecc40b, 0xa22b1b9e7edf91e2
+        .quad   0x61bc2378f808b243, 0xdf917d2ca63da60c
+        .quad   0x3cef6009473a2836, 0x863c041d7be28ee8
+        .quad   0xbfa77db0f9905922, 0xdba0b9c3c20ca104
+        .quad   0xe802b96c324adcd6, 0xfd8f1c57d8d02be5
+        .quad   0x2fe6d2f7f98b33f0, 0x4b294a2f1edf3f3c
+        .quad   0xf3dfbcc227a34c78, 0x56e5a5bf1369d29e
+        .quad   0xd9550b7308f52aee, 0x25b4a0a870a34a88
+        .quad   0x6781666915538eb4, 0xc38606a02559b6f1
+        .quad   0x21c9b22e0eeb132d, 0xfdde87c057ffef0d
+        .quad   0xc1155f156805e108, 0xadde015d79fcc9f3
+        .quad   0xb42fffdad3254024, 0x9f0fb75949329d0d
+        .quad   0xb02afb7e6f0593f0, 0xee5ffd7e411b8c17
+        .quad   0x3c6d12f09b5fce40, 0x904673badb156db5
+        .quad   0xaec52d8cf2b5a20d, 0x738667b4ce69b6d7
+        .quad   0x3c65ffe31c1cacf0, 0x53b96aae6bf0b384
+        .quad   0x215dfec332fdff02, 0xd1fb919aac81c62a
+        .quad   0x1fdae4aa1f336eea, 0xb043e05277e3f8c5
+        .quad   0xd56bf80d4f1545ec, 0x8fffe6ac86a2147f
+        .quad   0xfe66aee5650b43f1, 0x06fea58f1c032178
+        .quad   0xc7d56d06bd91049d, 0x6e819a1d06ab9109
+        .quad   0x13c4d81203d8a2c9, 0x2ce87e193f37a055
+        .quad   0x6c5c5995abf3caa5, 0x800c8cfa740eaff1
+        .quad   0x950f9bcee9bcf4ea, 0x7b608396deb06017
+        .quad   0x1ababe554be22349, 0xd25a8b6fa0ce7f69
+        .quad   0xa33c336cb66699f4, 0xf3bfb6b8f2dc37bf
+        .quad   0x67a1d08c6e77a7a8, 0xc86133fbbf9d96e7
+        .quad   0xe8736cf57667e65e, 0xdf42ceacc048dfa6
+        .quad   0x0909c470e169d6e8, 0x4417a45c7997df56
+        .quad   0x792ffff0ffab547d, 0x8c314610cf36e46f
+        .quad   0x80a024aa416cdb86, 0x2e3910317de36802
+        .quad   0x960b83043d02826b, 0x1481925119d2f847
+        .quad   0x18036de7e9a25741, 0x4f1ce7ad6a05f372
+        .quad   0xbdff6e050782be91, 0x1fa5197aab1f395f
+        .quad   0xd19085a63a1adb1f, 0x1160ab129eb85ad2
+        .quad   0xe811d3620ccb752f, 0xbf440614b2e264f4
+        .quad   0xab656f75f859bf37, 0xf1e85608f834c824
+        .quad   0xe0bef1feb3e18dcb, 0x85ed78965f1152d8
+        .quad   0x37fcd5082a00b440, 0x9889a980178f700d
+        .quad   0x33f1514a5cc2e85b, 0xd462a15700c480ea
+        .quad   0x76f8c12b18778b17, 0xee2aab6fb5943140
+        .quad   0x1cd1c34bf0bef926, 0x4dad2a9260f597dc
+        .quad   0x0f6451b82f3f9512, 0x8c927364036ce13e
+        .quad   0xccafa43b1293ba32, 0xc4f14a33ae174d7e
+        .quad   0x7ec8f45953fc71b8, 0xf0310a363cfb86cb
+        .quad   0x8dbb52d2ccd0c692, 0x9f6c7281b518091c
+        .quad   0xaeaad228fd2aab7c, 0x40ef674a12430789
+        .quad   0xfd56752b3d83a920, 0x1e00f031f3c5b83d
+        .quad   0xfe0a8051b1878f55, 0x2a00b9a765be584f
+        .quad   0x9c9cbdbd712cb7cf, 0x685c2911dafac044
+        .quad   0xaa5649cb4a76cc9e, 0x8890b1ceabe7ff8f
+        .quad   0xf4a973bd5725ba1c, 0x45613a05b4e8a4c4
+        .quad   0x6c2fc39c55488ef8, 0xc579bfb97737f32e
+        .quad   0x13519a35d263c96b, 0x90349e697d1df0da
+        .quad   0x6aaf63f1274b4b20, 0xd816dd80534ee0d7
+        .quad   0xbecfad72a7cafc49, 0xd5b4faa110d6c409
+        .quad   0xbb5fb547305304f5, 0x8756be9afdda3b58
+        .quad   0xcc2232df31c29843, 0x59c7188ca49ece63
+// constants
+        .quad   0x0000000000000000, 0x0000000000000000
+        .quad   0x1010101010101010, 0x1010101010101010
+        .quad   0x2020202020202020, 0x2020202020202020
+        .quad   0x3030303030303030, 0x3030303030303030
+        .quad   0x4040404040404040, 0x4040404040404040
+        .quad   0x5050505050505050, 0x5050505050505050
+        .quad   0x6060606060606060, 0x6060606060606060
+        .quad   0x7070707070707070, 0x7070707070707070
+        .quad   0x7070707070707070, 0x7070707070707070
+        .quad   0x7070707070707070, 0x7070707070707070
+        .quad   0x0d0905010c080400, 0x0f0b07030e0a0602
+        .quad   0x0d0905010c080400, 0x0f0b07030e0a0602
+        .quad   0x0000000000000000, 0x00000000ffffffff
+        .quad   0x0000000000000000, 0x0000000100000000

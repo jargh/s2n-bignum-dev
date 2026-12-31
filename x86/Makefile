@@ -602,6 +602,13 @@ P256_SCALARMULDOUBLE_PROOF_UTILS = \
 SM2_SCALARMULBASE_PROOF_UTILS = proofs/utils/sm2_scalarmulbase_common.ml \
                                 ../common/sm2_signed_comb.ml
 
+# The four-table comb proof sm2_montjscalarmulbase uses the comb mathematics
+# in x86/proofs/utils/sm2_comb4_common.ml (the SM2 counterpart of
+# p256_comb4_common.ml) and the SM2 specification and frame tactics of
+# sm2_scalarmulbase_common.ml.
+SM2_COMB4_PROOF_UTILS = proofs/utils/sm2_comb4_common.ml \
+                        ../common/sm2_signed_comb.ml
+
 # The two SM2 double scalar multiplication proofs share the proofs in
 # x86/proofs/utils/sm2_scalarmuldouble_common.ml and
 # common/sm2_scalarmuldouble.ml (which uses common/sm2_signed_comb.ml).
@@ -709,7 +716,10 @@ p521/p521_jscalarmul_alt.native: p521/bignum_mod_n521_9.native
 sm2/sm2_montjscalarmul.native: sm2/sm2_montjadd.native sm2/sm2_montjdouble.native
 sm2/sm2_montjscalarmul_alt.native: sm2/sm2_montjadd_alt.native sm2/sm2_montjdouble_alt.native
 sm2/sm2_montjscalarmulbase.native: $(SM2_SCALARMULBASE_PROOF_UTILS) \
-    sm2/bignum_montmul_sm2.native sm2/bignum_montsqr_sm2.native
+    $(SM2_COMB4_PROOF_UTILS) \
+    sm2/bignum_add_sm2.native sm2/bignum_half_sm2.native \
+    sm2/bignum_montmul_sm2.native sm2/bignum_montsqr_sm2.native \
+    sm2/bignum_sub_sm2.native
 sm2/sm2_montjscalarmulbase_alt.native: $(SM2_SCALARMULBASE_PROOF_UTILS) \
     sm2/bignum_montmul_sm2_alt.native sm2/bignum_montsqr_sm2_alt.native
 sm2/sm2_montjscalarmuldouble_VARIABLE_TIME.native: \
