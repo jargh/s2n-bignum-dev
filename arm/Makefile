@@ -533,11 +533,20 @@ proofs/subroutine_signatures.ml: ../include/s2n-bignum.h ; cd .. && python3 tool
 
 # Cases where a proof uses other proofs for lemmas and/or subroutines
 
-# The two P-256 signed-comb fixed-base proofs share the proofs in
-# arm/proofs/utils/p256_scalarmulbase_common.ml, which loads the comb
-# mathematics in common/p256_signed_comb.ml.
+# The P-256 signed-comb fixed-base proof p256_montjscalarmulbase uses the
+# proofs in arm/proofs/utils/p256_scalarmulbase_common.ml, which loads the
+# comb mathematics in common/p256_signed_comb.ml.
 P256_SCALARMULBASE_PROOF_UTILS = proofs/utils/p256_scalarmulbase_common.ml \
                                  ../common/p256_signed_comb.ml
+
+# The four-table comb p256_montjscalarmulbase_alt uses the files
+# arm/proofs/utils/p256_comb4_*.ml; its mathematics also loads
+# common/p256_signed_comb.ml.
+P256_COMB4_PROOF_UTILS = proofs/utils/p256_comb4_spec.ml \
+                         proofs/utils/p256_comb4_math.ml \
+                         proofs/utils/p256_comb4_tactics.ml \
+                         proofs/utils/p256_comb4_data.ml \
+                         ../common/p256_signed_comb.ml
 
 # The P-384 signed-comb fixed-base proofs p384_jscalarmulbase,
 # p384_montjscalarmulbase and p384_montjscalarmulbase_alt share the proofs
@@ -614,8 +623,7 @@ p256/p256_montjscalarmul.native: p256/p256_montjadd.native p256/p256_montjdouble
 p256/p256_montjscalarmul_alt.native: p256/p256_montjadd_alt.native p256/p256_montjdouble_alt.native
 p256/p256_montjscalarmulbase.native: $(P256_SCALARMULBASE_PROOF_UTILS) \
     p256/p256_montjdouble.native
-p256/p256_montjscalarmulbase_alt.native: $(P256_SCALARMULBASE_PROOF_UTILS) \
-    p256/p256_montjdouble_alt.native
+p256/p256_montjscalarmulbase_alt.native: $(P256_COMB4_PROOF_UTILS)
 p256/p256_montjscalarmuldouble_VARIABLE_TIME.native: \
     p256/p256_montjadd.native p256/p256_montjdouble.native p256/p256_montjmixadd.native \
     p256/bignum_montinv_p256.native p256/bignum_montmul_p256.native
