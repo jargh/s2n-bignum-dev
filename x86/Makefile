@@ -579,6 +579,12 @@ EDWARDS448_SCALARMULBASE_PROOF_UTILS = \
     proofs/utils/edwards448_scalarmulbase_common.ml \
     ../common/edwards448_signed_comb.ml
 
+# The edwards448_scalarmulbase and curve448_x448base proofs (a signed comb
+# with byte-plane lookups) also share x86/proofs/utils/edwards448_comb4_common.ml.
+EDWARDS448_COMB4_PROOF_UTILS = \
+    proofs/utils/edwards448_comb4_common.ml \
+    $(EDWARDS448_SCALARMULBASE_PROOF_UTILS)
+
 # The four P-384 signed-comb fixed-base proofs share the proofs in
 # x86/proofs/utils/p384_scalarmulbase_common.ml, which loads the comb
 # mathematics in common/p384_signed_comb.ml.
@@ -636,7 +642,7 @@ curve25519/edwards25519_scalarmuldouble.native: curve25519/bignum_inv_p25519.nat
 curve25519/edwards25519_scalarmuldouble_alt.native: curve25519/bignum_inv_p25519_alt.native
 curve448/curve448_x448.native: curve448/bignum_inv_p448.native
 curve448/curve448_x448_alt.native: curve448/bignum_inv_p448_alt.native
-curve448/curve448_x448base.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
+curve448/curve448_x448base.native: $(EDWARDS448_COMB4_PROOF_UTILS) \
     curve448/bignum_mul_p448.native curve448/bignum_sqr_p448.native \
     curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
     curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
@@ -646,7 +652,7 @@ curve448/curve448_x448base_alt.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
     curve448/bignum_optneg_p448.native curve448/bignum_inv_p448_alt.native
 curve448/edwards448_decode.native: curve448/bignum_mul_p448.native curve448/bignum_sqr_p448.native
 curve448/edwards448_decode_alt.native: curve448/bignum_mul_p448_alt.native curve448/bignum_sqr_p448_alt.native
-curve448/edwards448_scalarmulbase.native: $(EDWARDS448_SCALARMULBASE_PROOF_UTILS) \
+curve448/edwards448_scalarmulbase.native: $(EDWARDS448_COMB4_PROOF_UTILS) \
     curve448/bignum_mul_p448.native curve448/bignum_sqr_p448.native \
     curve448/bignum_add_p448.native curve448/bignum_sub_p448.native \
     curve448/bignum_optneg_p448.native curve448/bignum_inv_p448.native
