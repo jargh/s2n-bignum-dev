@@ -46,14 +46,29 @@
 //    doublings and the merged doubling and addition, so after window i
 //    the accumulator holds sum_{j>=i} d_j * 64^(j-i) * P.
 //
-//  - The linear combinations of the formulas are folded into the column
-//    sums of the products (9 x 9 limb products with 128-bit columns by
-//    MULX, a 3-way Toeplitz split for multiplications, 54 products, and
-//    45 products for squarings), with exact bounds for every limb, and
-//    the carry out of the top limb is added to the two lowest limbs
-//    without a further carry. The doubling is a routine with inline field
-//    kernels; the other routines call the multiplication and squaring
-//    routines.
+//  - The table, the start and the end use integer field kernels: the
+//    linear combinations of the formulas are folded into the column sums
+//    of the products (9 x 9 limb products with 128-bit columns by MULX, a
+//    3-way Toeplitz split for multiplications, 54 products, and 45
+//    products for squarings), with exact bounds for every limb, and the
+//    carry out of the top limb is added to the two lowest limbs without a
+//    further carry.
+//
+//  - The windows keep the accumulator, the entry and the intermediate
+//    values in a vector form: limb i + 3 l of an element in lane l of the
+//    256-bit vector i (i, l = 0, 1, 2; lane 3 is unused), so that with
+//    t = 2^58 the element is A_0 + A_1 t + A_2 t^2 for vectors A_i of
+//    polynomials in u = 2^174, and since u^3 = 2^522 = 2 (mod p_521) a
+//    multiplication by u is a lane rotation with the top lane doubled. A
+//    product is 6 Karatsuba products of sums of the vectors in
+//    Z[u]/(u^3 - 2) (9 MULX products with 128-bit column sums in
+//    registers each, 6 for a square: 54 MULX per multiplication, 36 per
+//    squaring) and their recombination. The recombination, the linear
+//    terms of the formulas, a multiple of 2 p_521 that keeps every lane
+//    nonnegative and one carry pass are AVX2 additions, subtractions,
+//    shifts and permutations, scheduled into the MULX instruction streams
+//    of the neighbouring products. This grouping of the limbs mod 3 and
+//    the Karatsuba products follow M. Hamburg's P-521 design in libdecaf.
 //
 //  - The 87 table lookups are done in batches of 8: the table is stored as
 //    dword planes (dword q of 8 entries in 32 consecutive bytes), so one
@@ -69,7 +84,14 @@
 // points exactly when K = n_521 (k = 0), giving z = 0 as it should.
 //
 // This version uses the BMI2 instruction set extensions (MULX, BZHI) and
-// AVX2 for the table lookups.
+// AVX2 (the table lookups and the vector parts of the field arithmetic).
+// It uses no vector multiplications: the vector instructions are moves,
+// additions, subtractions, logical operations, shifts (by immediates and
+// by fixed per-lane counts), permutations, blends and unpacks, and the
+// only multiplications are the integer ones (MULX, MUL, IMUL) of the
+// integer versions, so the usual assumption that the timing of those does
+// not depend on the data covers the whole function. The code has no
+// data-dependent branches or memory addresses.
 //
 // Standard x86-64 ABI: RDI = res, RSI = scalar, RDX = point
 // Microsoft x64 ABI:   RCX = res, RDX = scalar, R8 = point
@@ -101,7 +123,8 @@
 // RESP   8528
 // PTP    8536
 // CT     1904
-// frame 8576 bytes
+// hb    = (rbp + 8576 + 63) AND -64, the 64-byte aligned H-area (6784 bytes)
+// frame 15424 bytes
 
 S2N_BN_SYMBOL(p521_jscalarmul):
         CFI_START
@@ -166,7 +189,7 @@ Lp521_jscalarmul_standard:
         CFI_PUSH(r13)
         CFI_PUSH(r14)
         CFI_PUSH(r15)
-        CFI_DEC_RSP(8576)
+        CFI_DEC_RSP(15424)
         mov     rbp, rsp
         mov     r14, 58
         lea     r15, [rbp+2032]
@@ -391,6 +414,7 @@ Lp521_jscalarmul_standard:
         CFI_CALL(Lp521_jscalarmul_sel)
         CFI_CALL(Lp521_jscalarmul_pick)
         CFI_CALL(Lp521_jscalarmul_start)
+        CFI_CALL(Lp521_jscalarmul_hstart)
         mov     qword ptr [rbp+8520], 85
         CFI_CALL(Lp521_jscalarmul_windows)
 
@@ -439,6 +463,7 @@ Lp521_jscalarmul_standard:
 
 // The result: (X3, Y, Z * F) to saturated form mod p_521, y negated if k even
 
+        CFI_CALL(Lp521_jscalarmul_hstout)
         CFI_CALL(Lp521_jscalarmul_end)
         mov     rdi, [rbp+8528]
         lea     rsi, [rbp+1512]
@@ -470,7 +495,7 @@ Lp521_jscalarmul_standard:
 
 // Restore stack and registers and return
 
-        CFI_INC_RSP(8576)
+        CFI_INC_RSP(15424)
         CFI_POP(r15)
         CFI_POP(r14)
         CFI_POP(r13)
@@ -486,8 +511,9 @@ S2N_BN_SIZE_DIRECTIVE(p521_jscalarmul)
 #endif
 
 // ****************************************************************************
-// Local routine: one window: five doublings, the entry, the merged
-// doubling and addition.
+// Local routine: one window: five doublings, the entry (V5J pick
+// and its conversion to H-form), the merged doubling and
+// addition.
 // ****************************************************************************
 
 S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_window)
@@ -495,13 +521,14 @@ S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_window)
         .balign 64
 Lp521_jscalarmul_window:
         CFI_START
-        CFI_CALL(Lp521_jscalarmul_dbl)
-        CFI_CALL(Lp521_jscalarmul_dbl)
-        CFI_CALL(Lp521_jscalarmul_dbl)
-        CFI_CALL(Lp521_jscalarmul_dbl)
-        CFI_CALL(Lp521_jscalarmul_dbl)
+        CFI_CALL(Lp521_jscalarmul_hdbl)
+        CFI_CALL(Lp521_jscalarmul_hdbl)
+        CFI_CALL(Lp521_jscalarmul_hdbl)
+        CFI_CALL(Lp521_jscalarmul_hdbl)
+        CFI_CALL(Lp521_jscalarmul_hdbl)
         CFI_CALL(Lp521_jscalarmul_pick)
-        CFI_CALL(Lp521_jscalarmul_add)
+        CFI_CALL(Lp521_jscalarmul_hentry)
+        CFI_CALL(Lp521_jscalarmul_hadd)
         CFI_RET
 
 S2N_BN_SIZE_DIRECTIVE(Lp521_jscalarmul_window)
@@ -1289,3681 +1316,7145 @@ Lp521_jscalarmul_sel:
 S2N_BN_SIZE_DIRECTIVE(Lp521_jscalarmul_sel)
 
 // ****************************************************************************
-// Local routine: the doubling of the chain state (nu, m, Un, k, Y, Z)
-// (at rbp + 0, 6 x 72 bytes): the state of Q to the state of -2Q,
-// 3M + 4S with the linear terms folded into the products, inline
-// kernels; temporaries in the pool at rbp + 576.
+// Local routine: the doubling of the chain state (nu, m, Un, k, Y, Z) in H-form
+// (at hb + 0, 6 x 96 bytes): the state of Q to the state of -2Q, 3M + 4S, hybrid
+// kernels (word products by MULX, sums and carries by AVX2), woven.
 // ****************************************************************************
 
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_dbl)
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_hdbl)
 
         .balign 64
-Lp521_jscalarmul_dbl:
+Lp521_jscalarmul_hdbl:
         CFI_START
-        mov     r8, [rbp+0x180]
-        mov     r9, [rbp+0x188]
-        mov     r10, [rbp+0x190]
-        mov     r11, [rbp+0x198]
-        mov     r12, [rbp+0x1a0]
-        mov     r13, [rbp+0x1a8]
-        lea     rax, [r10+r13]
-        add     rax, [rbp+0x178]
-        mov     [rbp+0x680], rax
-        add     rax, r13
-        mov     [rbp+0x668], rax
-        add     rax, r10
-        mov     [rbp+0x650], rax
-        add     rax, [rbp+0x178]
-        mov     [rbp+0x638], rax
-        lea     rbx, [r9+r12]
-        add     rbx, [rbp+0x170]
-        mov     [rbp+0x678], rbx
-        add     rbx, r12
-        mov     [rbp+0x660], rbx
-        add     rbx, r9
-        mov     [rbp+0x648], rbx
-        add     rbx, [rbp+0x170]
-        mov     [rbp+0x630], rbx
-        lea     rdx, [r8+r11]
-        add     rdx, [rbp+0x168]
-        mov     [rbp+0x670], rdx
-        add     rdx, r11
-        mov     [rbp+0x658], rdx
-        add     rdx, r8
-        mov     [rbp+0x640], rdx
-        mov     rdx, [rbp+0x138]
-        sub     rdx, [rbp+0x150]
-        add     rdx, [r15+0x10]
-        add     rdx, rdx
-        mulx    r9, r8, [rbp+0x198]
-        mulx    r11, r10, [rbp+0x1a0]
-        mulx    r13, r12, [rbp+0x1a8]
-        mov     rdx, [rbp+0x140]
-        sub     rdx, [rbp+0x158]
-        add     rdx, [r15+0x10]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x190]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x198]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x1a0]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x148]
-        sub     rdx, [rbp+0x160]
-        add     rdx, [r15+0x18]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x188]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x190]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x198]
-        add     r12, rax
-        adc     r13, rbx
-        mov     [rbp+0x688], r8
-        mov     [rbp+0x690], r9
-        mov     [rbp+0x698], r10
-        mov     [rbp+0x6a0], r11
-        mov     [rbp+0x6a8], r12
-        mov     [rbp+0x6b0], r13
-        mov     rdx, [rbp+0x120]
-        sub     rdx, [rbp+0x150]
-        add     rdx, [r15+0x20]
-        mulx    r9, r8, [rbp+0x168]
-        mulx    r11, r10, [rbp+0x170]
-        mulx    r13, r12, [rbp+0x178]
-        mov     rdx, [rbp+0x128]
-        sub     rdx, [rbp+0x158]
-        add     rdx, [r15+0x28]
-        mulx    rbx, rax, [rbp+0x168]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x170]
-        add     r12, rax
-        adc     r13, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x1a8]
-        add     r8, rax
-        adc     r9, rbx
-        mov     rdx, [rbp+0x130]
-        sub     rdx, [rbp+0x160]
-        add     rdx, [r15+0x30]
-        mulx    rbx, rax, [rbp+0x168]
-        add     r12, rax
-        adc     r13, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x1a0]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x1a8]
-        add     r10, rax
-        adc     r11, rbx
-        mov     [rbp+0x6b8], r8
-        mov     [rbp+0x6c0], r9
-        mov     [rbp+0x6c8], r10
-        mov     [rbp+0x6d0], r11
-        mov     [rbp+0x6d8], r12
-        mov     [rbp+0x6e0], r13
-        mov     rdx, [rbp+0x150]
-        add     rdx, [r15+0x38]
-        mulx    r9, r8, [rbp+0x640]
-        mulx    r11, r10, [rbp+0x648]
-        mulx    r13, r12, [rbp+0x650]
-        mov     rdx, [rbp+0x158]
-        add     rdx, [r15-0x50]
-        mulx    rbx, rax, [rbp+0x638]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x640]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x648]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x160]
-        add     rdx, [r15-0x48]
-        mulx    rbx, rax, [rbp+0x630]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x638]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x640]
-        add     r12, rax
-        adc     r13, rbx
-        add     r8, [rbp+0x6b8]
-        adc     r9, [rbp+0x6c0]
-        add     r8, [rbp+0x688]
-        adc     r9, [rbp+0x690]
-        add     r10, [rbp+0x6c8]
-        adc     r11, [rbp+0x6d0]
-        add     r10, [rbp+0x698]
-        adc     r11, [rbp+0x6a0]
-        add     r12, [rbp+0x6d8]
-        adc     r13, [rbp+0x6e0]
-        add     r12, [rbp+0x6a8]
-        adc     r13, [rbp+0x6b0]
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        add     rax, rax
-        mov     [rbp+0x240], rax
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        add     rax, rax
-        mov     [rbp+0x248], rax
-        add     r12, r10
-        adc     r13, r11
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        shr     r13, 58
-        add     rax, rax
-        mov     [rbp+0x250], rax
-        mov     rsi, r12
-        mov     rdi, r13
-        mov     rdx, [rbp+0x120]
-        sub     rdx, [rbp+0x138]
-        add     rdx, [r15+0x40]
-        mulx    r9, r8, [rbp+0x180]
-        mulx    r11, r10, [rbp+0x188]
-        mulx    r13, r12, [rbp+0x190]
-        mov     rdx, [rbp+0x128]
-        sub     rdx, [rbp+0x140]
-        add     rdx, [r15+0x10]
-        mulx    rbx, rax, [rbp+0x178]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x180]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x188]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x130]
-        sub     rdx, [rbp+0x148]
-        add     rdx, [r15+0x10]
-        mulx    rbx, rax, [rbp+0x170]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x178]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x180]
-        add     r12, rax
-        adc     r13, rbx
-        mov     [rbp+0x6e8], r8
-        mov     [rbp+0x6f0], r9
-        mov     [rbp+0x6f8], r10
-        mov     [rbp+0x700], r11
-        mov     [rbp+0x708], r12
-        mov     [rbp+0x710], r13
-        mov     rdx, [rbp+0x138]
-        add     rdx, [r15+0x48]
-        mulx    r9, r8, [rbp+0x658]
-        mulx    r11, r10, [rbp+0x660]
-        mulx    r13, r12, [rbp+0x668]
-        mov     rdx, [rbp+0x140]
-        add     rdx, [r15+0x50]
-        mulx    rbx, rax, [rbp+0x650]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x658]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x660]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x148]
-        add     rdx, [r15+0x58]
-        mulx    rbx, rax, [rbp+0x648]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x650]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x658]
-        add     r12, rax
-        adc     r13, rbx
-        add     r8, [rbp+0x6e8]
-        adc     r9, [rbp+0x6f0]
-        sub     r8, [rbp+0x688]
-        sbb     r9, [rbp+0x690]
-        add     r10, [rbp+0x6f8]
-        adc     r11, [rbp+0x700]
-        sub     r10, [rbp+0x698]
-        sbb     r11, [rbp+0x6a0]
-        add     r12, [rbp+0x708]
-        adc     r13, [rbp+0x710]
-        sub     r12, [rbp+0x6a8]
-        sbb     r13, [rbp+0x6b0]
-        add     r8, rsi
-        adc     r9, rdi
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        add     rax, rax
-        mov     [rbp+0x258], rax
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        add     rax, rax
-        mov     [rbp+0x260], rax
-        add     r12, r10
-        adc     r13, r11
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        shr     r13, 58
-        add     rax, rax
-        mov     [rbp+0x268], rax
-        mov     rsi, r12
-        mov     rdi, r13
-        mov     rdx, [rbp+0x120]
-        add     rdx, [r15+0x60]
-        mulx    r9, r8, [rbp+0x670]
-        mulx    r11, r10, [rbp+0x678]
-        mulx    r13, r12, [rbp+0x680]
-        mov     rdx, [rbp+0x128]
-        add     rdx, [r15-0x80]
-        mulx    rbx, rax, [rbp+0x668]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x670]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x678]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x130]
-        add     rdx, [r15+0x68]
-        mulx    rbx, rax, [rbp+0x660]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x668]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x670]
-        add     r12, rax
-        adc     r13, rbx
-        sub     r8, [rbp+0x6e8]
-        sbb     r9, [rbp+0x6f0]
-        sub     r8, [rbp+0x6b8]
-        sbb     r9, [rbp+0x6c0]
-        sub     r10, [rbp+0x6f8]
-        sbb     r11, [rbp+0x700]
-        sub     r10, [rbp+0x6c8]
-        sbb     r11, [rbp+0x6d0]
-        sub     r12, [rbp+0x708]
-        sbb     r13, [rbp+0x710]
-        sub     r12, [rbp+0x6d8]
-        sbb     r13, [rbp+0x6e0]
-        add     r8, rsi
-        adc     r9, rdi
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        add     rax, rax
-        mov     [rbp+0x270], rax
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        add     rax, rax
-        mov     [rbp+0x278], rax
-        add     r12, r10
-        adc     r13, r11
-        mov     rax, r12
-        shl     rax, 7
-        shr     rax, 7
-        shrd    r12, r13, 57
-        shr     r13, 57
-        add     rax, rax
-        mov     [rbp+0x280], rax
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        add     rax, rax
-        add     r12, r12
-        add     [rbp+0x240], rax
-        add     [rbp+0x248], r12
-        mov     rdx, [rbp+0x90]
-        mulx    r9, r8, [rbp+0x90]
-        add     rdx, rdx
-        mulx    r11, r10, [rbp+0x98]
-        mulx    r13, r12, [rbp+0xa0]
-        mov     rdx, [rbp+0xb8]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xb8]
-        add     r10, rax
-        adc     r11, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xb0]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0xc0]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0xc8]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xa0]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0xa8]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0xb0]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0xd0]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x98]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0xa0]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0xa8]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0xc0]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xa8]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0xb0]
-        add     r10, rax
-        adc     r11, rbx
-        mov     rdx, [rbp+0x98]
-        mulx    rbx, rax, [rbp+0x98]
-        add     r12, rax
-        adc     r13, rbx
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x288], rax
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x290], rax
-        add     r12, r10
-        adc     r13, 0
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        mov     [rbp+0x298], rax
-        mov     rsi, r12
-        mov     rdx, [rbp+0x90]
-        add     rdx, rdx
-        mulx    r9, r8, [rbp+0xa8]
-        mulx    r11, r10, [rbp+0xb0]
-        mulx    r13, r12, [rbp+0xb8]
-        mov     rdx, [rbp+0x98]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xa0]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0xa8]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0xb0]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0xc8]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xc8]
-        add     r12, rax
-        adc     r13, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xb8]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0xc0]
-        add     r10, rax
-        adc     r11, rbx
-        mov     rdx, [rbp+0xd0]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xb0]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0xb8]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0xc0]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0xa0]
-        mulx    rbx, rax, [rbp+0xa0]
-        add     r10, rax
-        adc     r11, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xa8]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0xc0]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xc0]
-        add     r8, rax
-        adc     r9, rbx
-        add     r8, rsi
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x2a0], rax
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x2a8], rax
-        add     r12, r10
-        adc     r13, 0
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        mov     [rbp+0x2b0], rax
-        mov     rsi, r12
-        mov     rdx, [rbp+0x90]
-        add     rdx, rdx
-        mulx    r9, r8, [rbp+0xc0]
-        mulx    r11, r10, [rbp+0xc8]
-        mulx    r13, r12, [rbp+0xd0]
-        mov     rdx, [rbp+0x98]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xb8]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0xc0]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0xc8]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0xa0]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xb0]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0xb8]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0xc0]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0xa8]
-        mulx    rbx, rax, [rbp+0xa8]
-        add     r8, rax
-        adc     r9, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xb0]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0xb8]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0xd0]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xd0]
-        add     r10, rax
-        adc     r11, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0xc8]
-        add     r8, rax
-        adc     r9, rbx
-        mov     rdx, [rbp+0xb0]
-        mulx    rbx, rax, [rbp+0xb0]
-        add     r12, rax
-        adc     r13, rbx
-        add     r8, rsi
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x2b8], rax
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x2c0], rax
-        add     r12, r10
-        adc     r13, 0
-        mov     rax, r12
-        shl     rax, 7
-        shr     rax, 7
-        shrd    r12, r13, 57
-        mov     [rbp+0x2c8], rax
-        bzhi    rax, r12, r14
-        shr     r12, 58
-        add     [rbp+0x288], rax
-        add     [rbp+0x290], r12
-        mov     rax, [rbp]
-        mov     rbx, [rbp+0xd8]
-        lea     rax, [rax+2*rbx]
-        add     rax, [r15+0x10]
-        sub     rax, [rbp+0x90]
-        mov     [rbp+0x2d0], rax
-        mov     rax, [rbp+0x8]
-        mov     rbx, [rbp+0xe0]
-        lea     rax, [rax+2*rbx]
-        add     rax, [r15+0x10]
-        sub     rax, [rbp+0x98]
-        mov     [rbp+0x2d8], rax
-        mov     rax, [rbp+0x10]
-        mov     rbx, [rbp+0xe8]
-        lea     rax, [rax+2*rbx]
-        add     rax, [r15+0x10]
-        sub     rax, [rbp+0xa0]
-        mov     [rbp+0x2e0], rax
-        mov     rax, [rbp+0x18]
-        mov     rbx, [rbp+0xf0]
-        lea     rax, [rax+2*rbx]
-        add     rax, [r15+0x10]
-        sub     rax, [rbp+0xa8]
-        mov     [rbp+0x2e8], rax
-        mov     rax, [rbp+0x20]
-        mov     rbx, [rbp+0xf8]
-        lea     rax, [rax+2*rbx]
-        add     rax, [r15+0x10]
-        sub     rax, [rbp+0xb0]
-        mov     [rbp+0x2f0], rax
-        mov     rax, [rbp+0x28]
-        mov     rbx, [rbp+0x100]
-        lea     rax, [rax+2*rbx]
-        add     rax, [r15+0x10]
-        sub     rax, [rbp+0xb8]
-        mov     [rbp+0x2f8], rax
-        mov     rax, [rbp+0x30]
-        mov     rbx, [rbp+0x108]
-        lea     rax, [rax+2*rbx]
-        add     rax, [r15+0x10]
-        sub     rax, [rbp+0xc0]
-        mov     [rbp+0x300], rax
-        mov     rax, [rbp+0x38]
-        mov     rbx, [rbp+0x110]
-        lea     rax, [rax+2*rbx]
-        add     rax, [r15+0x10]
-        sub     rax, [rbp+0xc8]
-        mov     [rbp+0x308], rax
-        mov     rax, [rbp+0x40]
-        mov     rbx, [rbp+0x118]
-        lea     rax, [rax+2*rbx]
-        add     rax, [r15+0x38]
-        sub     rax, [rbp+0xd0]
-        mov     [rbp+0x310], rax
-        mov     rax, [rbp+0xd8]
-        shl     rax, 1
-        add     rax, [rbp+0x90]
-        add     rax, [r15+0x70]
-        sub     rax, [rbp]
-        mov     [rbp+0x318], rax
-        mov     rax, [rbp+0xe0]
-        shl     rax, 1
-        add     rax, [rbp+0x98]
-        add     rax, [r15+0x78]
-        sub     rax, [rbp+0x8]
-        mov     [rbp+0x320], rax
-        mov     rax, [rbp+0xe8]
-        shl     rax, 1
-        add     rax, [rbp+0xa0]
-        add     rax, [r15+0x80]
-        sub     rax, [rbp+0x10]
-        mov     [rbp+0x328], rax
-        mov     rax, [rbp+0xf0]
-        shl     rax, 1
-        add     rax, [rbp+0xa8]
-        add     rax, [r15+0x88]
-        sub     rax, [rbp+0x18]
-        mov     [rbp+0x330], rax
-        mov     rax, [rbp+0xf8]
-        shl     rax, 1
-        add     rax, [rbp+0xb0]
-        add     rax, [r15+0x90]
-        sub     rax, [rbp+0x20]
-        mov     [rbp+0x338], rax
-        mov     rax, [rbp+0x100]
-        shl     rax, 1
-        add     rax, [rbp+0xb8]
-        add     rax, [r15+0x98]
-        sub     rax, [rbp+0x28]
-        mov     [rbp+0x340], rax
-        mov     rax, [rbp+0x108]
-        shl     rax, 1
-        add     rax, [rbp+0xc0]
-        add     rax, [r15+0xa0]
-        sub     rax, [rbp+0x30]
-        mov     [rbp+0x348], rax
-        mov     rax, [rbp+0x110]
-        shl     rax, 1
-        add     rax, [rbp+0xc8]
-        add     rax, [r15+0x10]
-        sub     rax, [rbp+0x38]
-        mov     [rbp+0x350], rax
-        mov     rax, [rbp+0x118]
-        shl     rax, 1
-        add     rax, [rbp+0xd0]
-        add     rax, [r15+0x38]
-        sub     rax, [rbp+0x40]
-        mov     [rbp+0x358], rax
-        mov     r8, [rbp+0x2e8]
-        mov     r9, [rbp+0x2f0]
-        mov     r10, [rbp+0x2f8]
-        mov     r11, [rbp+0x300]
-        mov     r12, [rbp+0x308]
-        mov     r13, [rbp+0x310]
-        lea     rax, [r10+r13]
-        add     rax, [rbp+0x2e0]
-        mov     [rbp+0x680], rax
-        add     rax, r13
-        mov     [rbp+0x668], rax
-        add     rax, r10
-        mov     [rbp+0x650], rax
-        add     rax, [rbp+0x2e0]
-        mov     [rbp+0x638], rax
-        lea     rbx, [r9+r12]
-        add     rbx, [rbp+0x2d8]
-        mov     [rbp+0x678], rbx
-        add     rbx, r12
-        mov     [rbp+0x660], rbx
-        add     rbx, r9
-        mov     [rbp+0x648], rbx
-        add     rbx, [rbp+0x2d8]
-        mov     [rbp+0x630], rbx
-        lea     rdx, [r8+r11]
-        add     rdx, [rbp+0x2d0]
-        mov     [rbp+0x670], rdx
-        add     rdx, r11
-        mov     [rbp+0x658], rdx
-        add     rdx, r8
-        mov     [rbp+0x640], rdx
-        mov     rdx, [rbp+0x330]
-        sub     rdx, [rbp+0x348]
-        add     rdx, rdx
-        mulx    r9, r8, [rbp+0x300]
-        mulx    r11, r10, [rbp+0x308]
-        mulx    r13, r12, [rbp+0x310]
-        mov     rdx, [rbp+0x338]
-        sub     rdx, [rbp+0x350]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x2f8]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x300]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x308]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x340]
-        sub     rdx, [rbp+0x358]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x2f0]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x2f8]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x300]
-        add     r12, rax
-        adc     r13, rbx
-        mov     [rbp+0x688], r8
-        mov     [rbp+0x690], r9
-        mov     [rbp+0x698], r10
-        mov     [rbp+0x6a0], r11
-        mov     [rbp+0x6a8], r12
-        mov     [rbp+0x6b0], r13
-        mov     rdx, [rbp+0x318]
-        sub     rdx, [rbp+0x348]
-        mulx    r9, r8, [rbp+0x2d0]
-        mulx    r11, r10, [rbp+0x2d8]
-        mulx    r13, r12, [rbp+0x2e0]
-        mov     rdx, [rbp+0x320]
-        sub     rdx, [rbp+0x350]
-        mulx    rbx, rax, [rbp+0x2d0]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x2d8]
-        add     r12, rax
-        adc     r13, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x310]
-        add     r8, rax
-        adc     r9, rbx
-        mov     rdx, [rbp+0x328]
-        sub     rdx, [rbp+0x358]
-        mulx    rbx, rax, [rbp+0x2d0]
-        add     r12, rax
-        adc     r13, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x308]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x310]
-        add     r10, rax
-        adc     r11, rbx
-        mov     [rbp+0x6b8], r8
-        mov     [rbp+0x6c0], r9
-        mov     [rbp+0x6c8], r10
-        mov     [rbp+0x6d0], r11
-        mov     [rbp+0x6d8], r12
-        mov     [rbp+0x6e0], r13
-        mov     rdx, [rbp+0x348]
-        mulx    r9, r8, [rbp+0x640]
-        mulx    r11, r10, [rbp+0x648]
-        mulx    r13, r12, [rbp+0x650]
-        mov     rdx, [rbp+0x350]
-        mulx    rbx, rax, [rbp+0x638]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x640]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x648]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x358]
-        mulx    rbx, rax, [rbp+0x630]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x638]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x640]
-        add     r12, rax
-        adc     r13, rbx
-        add     r8, [rbp+0x6b8]
-        adc     r9, [rbp+0x6c0]
-        add     r8, [rbp+0x688]
-        adc     r9, [rbp+0x690]
-        add     r10, [rbp+0x6c8]
-        adc     r11, [rbp+0x6d0]
-        add     r10, [rbp+0x698]
-        adc     r11, [rbp+0x6a0]
-        add     r12, [rbp+0x6d8]
-        adc     r13, [rbp+0x6e0]
-        add     r12, [rbp+0x6a8]
-        adc     r13, [rbp+0x6b0]
-        mov     rax, [rbp+0x48]
-        add     rax, [rbp+0x288]
-        add     r8, rax
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        add     rax, rax
-        mov     [rbp+0x120], rax
-        add     rax, [rbp]
-        mov     [rbp+0x360], rax
-        mov     rax, [rbp+0x50]
-        add     rax, [rbp+0x290]
-        add     r10, rax
-        adc     r11, 0
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        add     rax, rax
-        mov     [rbp+0x128], rax
-        add     rax, [rbp+0x8]
-        mov     [rbp+0x368], rax
-        mov     rax, [rbp+0x58]
-        add     rax, [rbp+0x298]
-        add     r12, rax
-        adc     r13, 0
-        add     r12, r10
-        adc     r13, r11
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        shr     r13, 58
-        add     rax, rax
-        mov     [rbp+0x130], rax
-        add     rax, [rbp+0x10]
-        mov     [rbp+0x370], rax
-        mov     rsi, r12
-        mov     rdi, r13
-        mov     rdx, [rbp+0x318]
-        sub     rdx, [rbp+0x330]
-        mulx    r9, r8, [rbp+0x2e8]
-        mulx    r11, r10, [rbp+0x2f0]
-        mulx    r13, r12, [rbp+0x2f8]
-        mov     rdx, [rbp+0x320]
-        sub     rdx, [rbp+0x338]
-        mulx    rbx, rax, [rbp+0x2e0]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x2e8]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x2f0]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x328]
-        sub     rdx, [rbp+0x340]
-        mulx    rbx, rax, [rbp+0x2d8]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x2e0]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x2e8]
-        add     r12, rax
-        adc     r13, rbx
-        mov     [rbp+0x6e8], r8
-        mov     [rbp+0x6f0], r9
-        mov     [rbp+0x6f8], r10
-        mov     [rbp+0x700], r11
-        mov     [rbp+0x708], r12
-        mov     [rbp+0x710], r13
-        mov     rdx, [rbp+0x330]
-        mulx    r9, r8, [rbp+0x658]
-        mulx    r11, r10, [rbp+0x660]
-        mulx    r13, r12, [rbp+0x668]
-        mov     rdx, [rbp+0x338]
-        mulx    rbx, rax, [rbp+0x650]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x658]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x660]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x340]
-        mulx    rbx, rax, [rbp+0x648]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x650]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x658]
-        add     r12, rax
-        adc     r13, rbx
-        add     r8, [rbp+0x6e8]
-        adc     r9, [rbp+0x6f0]
-        sub     r8, [rbp+0x688]
-        sbb     r9, [rbp+0x690]
-        add     r10, [rbp+0x6f8]
-        adc     r11, [rbp+0x700]
-        sub     r10, [rbp+0x698]
-        sbb     r11, [rbp+0x6a0]
-        add     r12, [rbp+0x708]
-        adc     r13, [rbp+0x710]
-        sub     r12, [rbp+0x6a8]
-        sbb     r13, [rbp+0x6b0]
-        mov     rax, [rbp+0x60]
-        add     rax, [rbp+0x2a0]
-        add     r8, rax
-        adc     r9, 0
-        add     r8, rsi
-        adc     r9, rdi
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        add     rax, rax
-        mov     [rbp+0x138], rax
-        add     rax, [rbp+0x18]
-        mov     [rbp+0x378], rax
-        mov     rax, [rbp+0x68]
-        add     rax, [rbp+0x2a8]
-        add     r10, rax
-        adc     r11, 0
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        add     rax, rax
-        mov     [rbp+0x140], rax
-        add     rax, [rbp+0x20]
-        mov     [rbp+0x380], rax
-        mov     rax, [rbp+0x70]
-        add     rax, [rbp+0x2b0]
-        add     r12, rax
-        adc     r13, 0
-        add     r12, r10
-        adc     r13, r11
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        shr     r13, 58
-        add     rax, rax
-        mov     [rbp+0x148], rax
-        add     rax, [rbp+0x28]
-        mov     [rbp+0x388], rax
-        mov     rsi, r12
-        mov     rdi, r13
-        mov     rdx, [rbp+0x318]
-        mulx    r9, r8, [rbp+0x670]
-        mulx    r11, r10, [rbp+0x678]
-        mulx    r13, r12, [rbp+0x680]
-        mov     rdx, [rbp+0x320]
-        mulx    rbx, rax, [rbp+0x668]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x670]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x678]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x328]
-        mulx    rbx, rax, [rbp+0x660]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x668]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x670]
-        add     r12, rax
-        adc     r13, rbx
-        sub     r8, [rbp+0x6e8]
-        sbb     r9, [rbp+0x6f0]
-        sub     r8, [rbp+0x6b8]
-        sbb     r9, [rbp+0x6c0]
-        sub     r10, [rbp+0x6f8]
-        sbb     r11, [rbp+0x700]
-        sub     r10, [rbp+0x6c8]
-        sbb     r11, [rbp+0x6d0]
-        sub     r12, [rbp+0x708]
-        sbb     r13, [rbp+0x710]
-        sub     r12, [rbp+0x6d8]
-        sbb     r13, [rbp+0x6e0]
-        mov     rax, [rbp+0x78]
-        add     rax, [rbp+0x2b8]
-        add     r8, rax
-        adc     r9, 0
-        add     r8, rsi
-        adc     r9, rdi
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        add     rax, rax
-        mov     [rbp+0x150], rax
-        add     rax, [rbp+0x30]
-        mov     [rbp+0x390], rax
-        mov     rax, [rbp+0x80]
-        add     rax, [rbp+0x2c0]
-        add     r10, rax
-        adc     r11, 0
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        add     rax, rax
-        mov     [rbp+0x158], rax
-        add     rax, [rbp+0x38]
-        mov     [rbp+0x398], rax
-        mov     rax, [rbp+0x88]
-        add     rax, [rbp+0x2c8]
-        add     r12, rax
-        adc     r13, 0
-        add     r12, r10
-        adc     r13, r11
-        mov     rax, r12
-        shl     rax, 7
-        shr     rax, 7
-        shrd    r12, r13, 57
-        shr     r13, 57
-        add     rax, rax
-        mov     [rbp+0x160], rax
-        add     rax, [rbp+0x40]
-        mov     [rbp+0x3a0], rax
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        add     rax, rax
-        add     r12, r12
-        add     [rbp+0x120], rax
-        add     [rbp+0x128], r12
-        add     [rbp+0x360], rax
-        add     [rbp+0x368], r12
-        mov     rax, [rbp+0x48]
-        add     rax, [r15+0xa8]
-        sub     rax, [rbp+0x90]
-        mov     [rbp+0x2d0], rax
-        mov     rax, [rbp+0x50]
-        add     rax, [r15+0xb0]
-        sub     rax, [rbp+0x98]
-        mov     [rbp+0x2d8], rax
-        mov     rax, [rbp+0x58]
-        add     rax, [r15+0xb8]
-        sub     rax, [rbp+0xa0]
-        mov     [rbp+0x2e0], rax
-        mov     rax, [rbp+0x60]
-        add     rax, [r15-0x20]
-        sub     rax, [rbp+0xa8]
-        mov     [rbp+0x2e8], rax
-        mov     rax, [rbp+0x68]
-        add     rax, [r15-0x80]
-        sub     rax, [rbp+0xb0]
-        mov     [rbp+0x2f0], rax
-        mov     rax, [rbp+0x70]
-        add     rax, [r15+0xc0]
-        sub     rax, [rbp+0xb8]
-        mov     [rbp+0x2f8], rax
-        mov     rax, [rbp+0x78]
-        add     rax, [r15+0x58]
-        sub     rax, [rbp+0xc0]
-        mov     [rbp+0x300], rax
-        mov     rax, [rbp+0x80]
-        add     rax, [r15+0x10]
-        sub     rax, [rbp+0xc8]
-        mov     [rbp+0x308], rax
-        mov     rax, [rbp+0x88]
-        add     rax, [r15+0x38]
-        sub     rax, [rbp+0xd0]
-        mov     [rbp+0x310], rax
-        mov     rdx, [rbp+0x120]
-        mulx    r9, r8, [rbp+0x120]
-        add     rdx, rdx
-        mulx    r11, r10, [rbp+0x128]
-        mulx    r13, r12, [rbp+0x130]
-        mov     rdx, [rbp+0x148]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x148]
-        add     r10, rax
-        adc     r11, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x140]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x150]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x158]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x130]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x138]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x140]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x160]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x128]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x130]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x138]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x150]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x138]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x140]
-        add     r10, rax
-        adc     r11, rbx
-        mov     rdx, [rbp+0x128]
-        mulx    rbx, rax, [rbp+0x128]
-        add     r12, rax
-        adc     r13, rbx
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        mov     [rbp+0xd8], rax
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        mov     [rbp+0xe0], rax
-        add     r12, r10
-        adc     r13, r11
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        mov     [rbp+0xe8], rax
-        mov     rsi, r12
-        mov     rdx, [rbp+0x120]
-        add     rdx, rdx
-        mulx    r9, r8, [rbp+0x138]
-        mulx    r11, r10, [rbp+0x140]
-        mulx    r13, r12, [rbp+0x148]
-        mov     rdx, [rbp+0x128]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x130]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x138]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x140]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x158]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x158]
-        add     r12, rax
-        adc     r13, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x148]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x150]
-        add     r10, rax
-        adc     r11, rbx
-        mov     rdx, [rbp+0x160]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x140]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x148]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x150]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x130]
-        mulx    rbx, rax, [rbp+0x130]
-        add     r10, rax
-        adc     r11, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x138]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x150]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x150]
-        add     r8, rax
-        adc     r9, rbx
-        add     r8, rsi
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0xf0], rax
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0xf8], rax
-        add     r12, r10
-        adc     r13, 0
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        mov     [rbp+0x100], rax
-        mov     rsi, r12
-        mov     rdx, [rbp+0x120]
-        add     rdx, rdx
-        mulx    r9, r8, [rbp+0x150]
-        mulx    r11, r10, [rbp+0x158]
-        mulx    r13, r12, [rbp+0x160]
-        mov     rdx, [rbp+0x128]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x148]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x150]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x158]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x130]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x140]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x148]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x150]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x138]
-        mulx    rbx, rax, [rbp+0x138]
-        add     r8, rax
-        adc     r9, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x140]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x148]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x160]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x160]
-        add     r10, rax
-        adc     r11, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x158]
-        add     r8, rax
-        adc     r9, rbx
-        mov     rdx, [rbp+0x140]
-        mulx    rbx, rax, [rbp+0x140]
-        add     r12, rax
-        adc     r13, rbx
-        add     r8, rsi
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x108], rax
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x110], rax
-        add     r12, r10
-        adc     r13, 0
-        mov     rax, r12
-        shl     rax, 7
-        shr     rax, 7
-        shrd    r12, r13, 57
-        shr     r13, 57
-        mov     [rbp+0x118], rax
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        add     [rbp+0xd8], rax
-        add     [rbp+0xe0], r12
-        mov     rax, [rbp+0xd8]
-        shl     rax, 3
-        mov     [rbp+0x318], rax
-        mov     rax, [rbp+0xe0]
-        shl     rax, 3
-        mov     [rbp+0x320], rax
-        mov     rax, [rbp+0xe8]
-        shl     rax, 3
-        mov     [rbp+0x328], rax
-        mov     rax, [rbp+0xf0]
-        shl     rax, 3
-        mov     [rbp+0x330], rax
-        mov     rax, [rbp+0xf8]
-        shl     rax, 3
-        mov     [rbp+0x338], rax
-        mov     rax, [rbp+0x100]
-        shl     rax, 3
-        mov     [rbp+0x340], rax
-        mov     rax, [rbp+0x108]
-        shl     rax, 3
-        mov     [rbp+0x348], rax
-        mov     rax, [rbp+0x110]
-        shl     rax, 3
-        mov     [rbp+0x350], rax
-        mov     rax, [rbp+0x118]
-        shl     rax, 3
-        mov     [rbp+0x358], rax
-        mov     rdx, [rbp+0x360]
-        mulx    r9, r8, [rbp+0x360]
-        add     rdx, rdx
-        mulx    r11, r10, [rbp+0x368]
-        mulx    r13, r12, [rbp+0x370]
-        mov     rdx, [rbp+0x388]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x388]
-        add     r10, rax
-        adc     r11, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x380]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x390]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x398]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x370]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x378]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x380]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x3a0]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x368]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x370]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x378]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x390]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x378]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x380]
-        add     r10, rax
-        adc     r11, rbx
-        mov     rdx, [rbp+0x368]
-        mulx    rbx, rax, [rbp+0x368]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rax, [r15+0xb0]
-        sub     rax, [rbp+0x288]
-        sub     rax, [rbp+0x288]
-        sub     rax, [rbp+0x48]
-        sub     rax, [rbp+0xd8]
-        add     r8, rax
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        mov     [rbp], rax
-        mov     rax, [r15+0xb0]
-        sub     rax, [rbp+0x290]
-        sub     rax, [rbp+0x290]
-        sub     rax, [rbp+0x50]
-        sub     rax, [rbp+0xe0]
-        add     r10, rax
-        adc     r11, 0
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        mov     [rbp+0x8], rax
-        mov     rax, [r15+0xb0]
-        sub     rax, [rbp+0x298]
-        sub     rax, [rbp+0x298]
-        sub     rax, [rbp+0x58]
-        sub     rax, [rbp+0xe8]
-        add     r12, rax
-        adc     r13, 0
-        add     r12, r10
-        adc     r13, r11
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        shr     r13, 58
-        mov     [rbp+0x10], rax
-        mov     rsi, r12
-        mov     rdi, r13
-        mov     rdx, [rbp+0x360]
-        add     rdx, rdx
-        mulx    r9, r8, [rbp+0x378]
-        mulx    r11, r10, [rbp+0x380]
-        mulx    r13, r12, [rbp+0x388]
-        mov     rdx, [rbp+0x368]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x370]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x378]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x380]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x398]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x398]
-        add     r12, rax
-        adc     r13, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x388]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x390]
-        add     r10, rax
-        adc     r11, rbx
-        mov     rdx, [rbp+0x3a0]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x380]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x388]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x390]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x370]
-        mulx    rbx, rax, [rbp+0x370]
-        add     r10, rax
-        adc     r11, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x378]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x390]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x390]
-        add     r8, rax
-        adc     r9, rbx
-        mov     rax, [r15+0xb0]
-        sub     rax, [rbp+0x2a0]
-        sub     rax, [rbp+0x2a0]
-        sub     rax, [rbp+0x60]
-        sub     rax, [rbp+0xf0]
-        add     r8, rax
-        adc     r9, 0
-        add     r8, rsi
-        adc     r9, rdi
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        mov     [rbp+0x18], rax
-        mov     rax, [r15+0xb0]
-        sub     rax, [rbp+0x2a8]
-        sub     rax, [rbp+0x2a8]
-        sub     rax, [rbp+0x68]
-        sub     rax, [rbp+0xf8]
-        add     r10, rax
-        adc     r11, 0
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        mov     [rbp+0x20], rax
-        mov     rax, [r15+0xb0]
-        sub     rax, [rbp+0x2b0]
-        sub     rax, [rbp+0x2b0]
-        sub     rax, [rbp+0x70]
-        sub     rax, [rbp+0x100]
-        add     r12, rax
-        adc     r13, 0
-        add     r12, r10
-        adc     r13, r11
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        shr     r13, 58
-        mov     [rbp+0x28], rax
-        mov     rsi, r12
-        mov     rdi, r13
-        mov     rdx, [rbp+0x360]
-        add     rdx, rdx
-        mulx    r9, r8, [rbp+0x390]
-        mulx    r11, r10, [rbp+0x398]
-        mulx    r13, r12, [rbp+0x3a0]
-        mov     rdx, [rbp+0x368]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x388]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x390]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x398]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x370]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x380]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x388]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x390]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x378]
-        mulx    rbx, rax, [rbp+0x378]
-        add     r8, rax
-        adc     r9, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x380]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x388]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x3a0]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x3a0]
-        add     r10, rax
-        adc     r11, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x398]
-        add     r8, rax
-        adc     r9, rbx
-        mov     rdx, [rbp+0x380]
-        mulx    rbx, rax, [rbp+0x380]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rax, [r15+0xb0]
-        sub     rax, [rbp+0x2b8]
-        sub     rax, [rbp+0x2b8]
-        sub     rax, [rbp+0x78]
-        sub     rax, [rbp+0x108]
-        add     r8, rax
-        adc     r9, 0
-        add     r8, rsi
-        adc     r9, rdi
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        mov     [rbp+0x30], rax
-        mov     rax, [r15+0xb0]
-        sub     rax, [rbp+0x2c0]
-        sub     rax, [rbp+0x2c0]
-        sub     rax, [rbp+0x80]
-        sub     rax, [rbp+0x110]
-        add     r10, rax
-        adc     r11, 0
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        mov     [rbp+0x38], rax
-        mov     rax, [r15+0xc8]
-        sub     rax, [rbp+0x2c8]
-        sub     rax, [rbp+0x2c8]
-        sub     rax, [rbp+0x88]
-        sub     rax, [rbp+0x118]
-        add     r12, rax
-        adc     r13, 0
-        add     r12, r10
-        adc     r13, r11
-        mov     rax, r12
-        shl     rax, 7
-        shr     rax, 7
-        shrd    r12, r13, 57
-        shr     r13, 57
-        mov     [rbp+0x40], rax
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        add     [rbp], rax
-        add     [rbp+0x8], r12
-        mov     rdx, [rbp]
-        mulx    r9, r8, [rbp]
-        add     rdx, rdx
-        mulx    r11, r10, [rbp+0x8]
-        mulx    r13, r12, [rbp+0x10]
-        mov     rdx, [rbp+0x28]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x28]
-        add     r10, rax
-        adc     r11, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x20]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x30]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x38]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x10]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x18]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x20]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x40]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x8]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x10]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x18]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x30]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x18]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x20]
-        add     r10, rax
-        adc     r11, rbx
-        mov     rdx, [rbp+0x8]
-        mulx    rbx, rax, [rbp+0x8]
-        add     r12, rax
-        adc     r13, rbx
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x48], rax
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x50], rax
-        add     r12, r10
-        adc     r13, 0
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        mov     [rbp+0x58], rax
-        mov     rsi, r12
-        mov     rdx, [rbp]
-        add     rdx, rdx
-        mulx    r9, r8, [rbp+0x18]
-        mulx    r11, r10, [rbp+0x20]
-        mulx    r13, r12, [rbp+0x28]
-        mov     rdx, [rbp+0x8]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x10]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x18]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x20]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x38]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x38]
-        add     r12, rax
-        adc     r13, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x28]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x30]
-        add     r10, rax
-        adc     r11, rbx
-        mov     rdx, [rbp+0x40]
-        add     rdx, rdx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x20]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x28]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x30]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x10]
-        mulx    rbx, rax, [rbp+0x10]
-        add     r10, rax
-        adc     r11, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x18]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x30]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x30]
-        add     r8, rax
-        adc     r9, rbx
-        add     r8, rsi
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x60], rax
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x68], rax
-        add     r12, r10
-        adc     r13, 0
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        mov     [rbp+0x70], rax
-        mov     rsi, r12
-        mov     rdx, [rbp]
-        add     rdx, rdx
-        mulx    r9, r8, [rbp+0x30]
-        mulx    r11, r10, [rbp+0x38]
-        mulx    r13, r12, [rbp+0x40]
-        mov     rdx, [rbp+0x8]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x28]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x30]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x38]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x10]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x20]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x28]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x30]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x18]
-        mulx    rbx, rax, [rbp+0x18]
-        add     r8, rax
-        adc     r9, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x20]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x28]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x40]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x40]
-        add     r10, rax
-        adc     r11, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x38]
-        add     r8, rax
-        adc     r9, rbx
-        mov     rdx, [rbp+0x20]
-        mulx    rbx, rax, [rbp+0x20]
-        add     r12, rax
-        adc     r13, rbx
-        add     r8, rsi
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x78], rax
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x80], rax
-        add     r12, r10
-        adc     r13, 0
-        mov     rax, r12
-        shl     rax, 7
-        shr     rax, 7
-        shrd    r12, r13, 57
-        mov     [rbp+0x88], rax
-        bzhi    rax, r12, r14
-        shr     r12, 58
-        add     [rbp+0x48], rax
-        add     [rbp+0x50], r12
-        mov     r8, [rbp+0x330]
-        mov     r9, [rbp+0x338]
-        mov     r10, [rbp+0x340]
-        mov     r11, [rbp+0x348]
-        mov     r12, [rbp+0x350]
-        mov     r13, [rbp+0x358]
-        lea     rax, [r10+r13]
-        add     rax, [rbp+0x328]
-        mov     [rbp+0x680], rax
-        add     rax, r13
-        mov     [rbp+0x668], rax
-        add     rax, r10
-        mov     [rbp+0x650], rax
-        add     rax, [rbp+0x328]
-        mov     [rbp+0x638], rax
-        lea     rbx, [r9+r12]
-        add     rbx, [rbp+0x320]
-        mov     [rbp+0x678], rbx
-        add     rbx, r12
-        mov     [rbp+0x660], rbx
-        add     rbx, r9
-        mov     [rbp+0x648], rbx
-        add     rbx, [rbp+0x320]
-        mov     [rbp+0x630], rbx
-        lea     rdx, [r8+r11]
-        add     rdx, [rbp+0x318]
-        mov     [rbp+0x670], rdx
-        add     rdx, r11
-        mov     [rbp+0x658], rdx
-        add     rdx, r8
-        mov     [rbp+0x640], rdx
-        mov     rdx, [rbp+0x2e8]
-        sub     rdx, [rbp+0x300]
-        add     rdx, rdx
-        mulx    r9, r8, [rbp+0x348]
-        mulx    r11, r10, [rbp+0x350]
-        mulx    r13, r12, [rbp+0x358]
-        mov     rdx, [rbp+0x2f0]
-        sub     rdx, [rbp+0x308]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x340]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x348]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x350]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x2f8]
-        sub     rdx, [rbp+0x310]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x338]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x340]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x348]
-        add     r12, rax
-        adc     r13, rbx
-        mov     [rbp+0x688], r8
-        mov     [rbp+0x690], r9
-        mov     [rbp+0x698], r10
-        mov     [rbp+0x6a0], r11
-        mov     [rbp+0x6a8], r12
-        mov     [rbp+0x6b0], r13
-        mov     rdx, [rbp+0x2d0]
-        sub     rdx, [rbp+0x300]
-        mulx    r9, r8, [rbp+0x318]
-        mulx    r11, r10, [rbp+0x320]
-        mulx    r13, r12, [rbp+0x328]
-        mov     rdx, [rbp+0x2d8]
-        sub     rdx, [rbp+0x308]
-        mulx    rbx, rax, [rbp+0x318]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x320]
-        add     r12, rax
-        adc     r13, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x358]
-        add     r8, rax
-        adc     r9, rbx
-        mov     rdx, [rbp+0x2e0]
-        sub     rdx, [rbp+0x310]
-        mulx    rbx, rax, [rbp+0x318]
-        add     r12, rax
-        adc     r13, rbx
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x350]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x358]
-        add     r10, rax
-        adc     r11, rbx
-        mov     [rbp+0x6b8], r8
-        mov     [rbp+0x6c0], r9
-        mov     [rbp+0x6c8], r10
-        mov     [rbp+0x6d0], r11
-        mov     [rbp+0x6d8], r12
-        mov     [rbp+0x6e0], r13
-        mov     rdx, [rbp+0x300]
-        mulx    r9, r8, [rbp+0x640]
-        mulx    r11, r10, [rbp+0x648]
-        mulx    r13, r12, [rbp+0x650]
-        mov     rdx, [rbp+0x308]
-        mulx    rbx, rax, [rbp+0x638]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x640]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x648]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x310]
-        mulx    rbx, rax, [rbp+0x630]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x638]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x640]
-        add     r12, rax
-        adc     r13, rbx
-        add     r8, [rbp+0x6b8]
-        adc     r9, [rbp+0x6c0]
-        add     r8, [rbp+0x688]
-        adc     r9, [rbp+0x690]
-        add     r10, [rbp+0x6c8]
-        adc     r11, [rbp+0x6d0]
-        add     r10, [rbp+0x698]
-        adc     r11, [rbp+0x6a0]
-        add     r12, [rbp+0x6d8]
-        adc     r13, [rbp+0x6e0]
-        add     r12, [rbp+0x6a8]
-        adc     r13, [rbp+0x6b0]
-        mov     rax, [r15+0x28]
-        sub     rax, [rbp+0x48]
-        sub     rax, [rbp+0x48]
-        add     r8, rax
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        mov     [rbp+0x90], rax
-        mov     rax, [r15+0x28]
-        sub     rax, [rbp+0x50]
-        sub     rax, [rbp+0x50]
-        add     r10, rax
-        adc     r11, 0
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        mov     [rbp+0x98], rax
-        mov     rax, [r15+0x28]
-        sub     rax, [rbp+0x58]
-        sub     rax, [rbp+0x58]
-        add     r12, rax
-        adc     r13, 0
-        add     r12, r10
-        adc     r13, r11
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        shr     r13, 58
-        mov     [rbp+0xa0], rax
-        mov     rsi, r12
-        mov     rdi, r13
-        mov     rdx, [rbp+0x2d0]
-        sub     rdx, [rbp+0x2e8]
-        mulx    r9, r8, [rbp+0x330]
-        mulx    r11, r10, [rbp+0x338]
-        mulx    r13, r12, [rbp+0x340]
-        mov     rdx, [rbp+0x2d8]
-        sub     rdx, [rbp+0x2f0]
-        mulx    rbx, rax, [rbp+0x328]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x330]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x338]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x2e0]
-        sub     rdx, [rbp+0x2f8]
-        mulx    rbx, rax, [rbp+0x320]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x328]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x330]
-        add     r12, rax
-        adc     r13, rbx
-        mov     [rbp+0x6e8], r8
-        mov     [rbp+0x6f0], r9
-        mov     [rbp+0x6f8], r10
-        mov     [rbp+0x700], r11
-        mov     [rbp+0x708], r12
-        mov     [rbp+0x710], r13
-        mov     rdx, [rbp+0x2e8]
-        mulx    r9, r8, [rbp+0x658]
-        mulx    r11, r10, [rbp+0x660]
-        mulx    r13, r12, [rbp+0x668]
-        mov     rdx, [rbp+0x2f0]
-        mulx    rbx, rax, [rbp+0x650]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x658]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x660]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x2f8]
-        mulx    rbx, rax, [rbp+0x648]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x650]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x658]
-        add     r12, rax
-        adc     r13, rbx
-        add     r8, [rbp+0x6e8]
-        adc     r9, [rbp+0x6f0]
-        sub     r8, [rbp+0x688]
-        sbb     r9, [rbp+0x690]
-        add     r10, [rbp+0x6f8]
-        adc     r11, [rbp+0x700]
-        sub     r10, [rbp+0x698]
-        sbb     r11, [rbp+0x6a0]
-        add     r12, [rbp+0x708]
-        adc     r13, [rbp+0x710]
-        sub     r12, [rbp+0x6a8]
-        sbb     r13, [rbp+0x6b0]
-        mov     rax, [r15+0x28]
-        sub     rax, [rbp+0x60]
-        sub     rax, [rbp+0x60]
-        add     r8, rax
-        adc     r9, 0
-        add     r8, rsi
-        adc     r9, rdi
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        mov     [rbp+0xa8], rax
-        mov     rax, [r15+0x28]
-        sub     rax, [rbp+0x68]
-        sub     rax, [rbp+0x68]
-        add     r10, rax
-        adc     r11, 0
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        mov     [rbp+0xb0], rax
-        mov     rax, [r15+0x28]
-        sub     rax, [rbp+0x70]
-        sub     rax, [rbp+0x70]
-        add     r12, rax
-        adc     r13, 0
-        add     r12, r10
-        adc     r13, r11
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        shr     r13, 58
-        mov     [rbp+0xb8], rax
-        mov     rsi, r12
-        mov     rdi, r13
-        mov     rdx, [rbp+0x2d0]
-        mulx    r9, r8, [rbp+0x670]
-        mulx    r11, r10, [rbp+0x678]
-        mulx    r13, r12, [rbp+0x680]
-        mov     rdx, [rbp+0x2d8]
-        mulx    rbx, rax, [rbp+0x668]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x670]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x678]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x2e0]
-        mulx    rbx, rax, [rbp+0x660]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x668]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x670]
-        add     r12, rax
-        adc     r13, rbx
-        sub     r8, [rbp+0x6e8]
-        sbb     r9, [rbp+0x6f0]
-        sub     r8, [rbp+0x6b8]
-        sbb     r9, [rbp+0x6c0]
-        sub     r10, [rbp+0x6f8]
-        sbb     r11, [rbp+0x700]
-        sub     r10, [rbp+0x6c8]
-        sbb     r11, [rbp+0x6d0]
-        sub     r12, [rbp+0x708]
-        sbb     r13, [rbp+0x710]
-        sub     r12, [rbp+0x6d8]
-        sbb     r13, [rbp+0x6e0]
-        mov     rax, [r15+0x28]
-        sub     rax, [rbp+0x78]
-        sub     rax, [rbp+0x78]
-        add     r8, rax
-        adc     r9, 0
-        add     r8, rsi
-        adc     r9, rdi
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        shr     r9, 58
-        mov     [rbp+0xc0], rax
-        mov     rax, [r15+0x28]
-        sub     rax, [rbp+0x80]
-        sub     rax, [rbp+0x80]
-        add     r10, rax
-        adc     r11, 0
-        add     r10, r8
-        adc     r11, r9
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        shr     r11, 58
-        mov     [rbp+0xc8], rax
-        mov     rax, [r15+0xa0]
-        sub     rax, [rbp+0x88]
-        sub     rax, [rbp+0x88]
-        add     r12, rax
-        adc     r13, 0
-        add     r12, r10
-        adc     r13, r11
-        mov     rax, r12
-        shl     rax, 7
-        shr     rax, 7
-        shrd    r12, r13, 57
-        shr     r13, 57
-        mov     [rbp+0xd0], rax
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        add     [rbp+0x90], rax
-        add     [rbp+0x98], r12
-        mov     rax, [rbp+0x240]
-        mov     [rbp+0x168], rax
-        mov     rax, [rbp+0x248]
-        mov     [rbp+0x170], rax
-        mov     rax, [rbp+0x250]
-        mov     [rbp+0x178], rax
-        mov     rax, [rbp+0x258]
-        mov     [rbp+0x180], rax
-        mov     rax, [rbp+0x260]
-        mov     [rbp+0x188], rax
-        mov     rax, [rbp+0x268]
-        mov     [rbp+0x190], rax
-        mov     rax, [rbp+0x270]
-        mov     [rbp+0x198], rax
-        mov     rax, [rbp+0x278]
-        mov     [rbp+0x1a0], rax
-        mov     rax, [rbp+0x280]
-        mov     [rbp+0x1a8], rax
+        lea     rdi, [rbp+8639]
+        and     rdi, -64
+        vmovdqu ymm3, [rdi+192]
+        vpsllq  ymm3, ymm3, 3
+        vmovdqu ymm4, [rdi+224]
+        vpsllq  ymm4, ymm4, 3
+        vmovdqu ymm5, [rdi+256]
+        vpsllq  ymm5, ymm5, 3
+        vmovdqu [rdi+2816], ymm3
+        vmovdqu [rdi+2848], ymm4
+        vmovdqu [rdi+2880], ymm5
+        vpaddq  ymm6, ymm3, ymm4
+        vmovdqu [rdi+2912], ymm6
+        vpaddq  ymm6, ymm3, ymm5
+        vmovdqu [rdi+2944], ymm6
+        vpaddq  ymm6, ymm4, ymm5
+        vmovdqu [rdi+2976], ymm6
+        lea     r14, [rdi+2912]
+        lea     rsi, [rdi+4480]
+        vmovdqu ymm0, [rdi+288]
+        mov     rdx, qword ptr [r14-96]
+        vmovdqu ymm1, [rdi+320]
+        mov     rcx, qword ptr [r14-88]
+        vmovdqu ymm2, [rdi+352]
+        add     rcx, rcx
+        vpsllq  ymm0, ymm0, 1
+        mov     r15, qword ptr [r14-80]
+        vpsllq  ymm1, ymm1, 1
+        add     r15, r15
+        vpsllq  ymm2, ymm2, 1
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm0, ymm0, [rdi]
+        mulx    r13, r10, r15
+        vpaddq  ymm1, ymm1, [rdi+32]
+        mov     rdx, r15
+        vpaddq  ymm2, ymm2, [rdi+64]
+        mulx    rbx, rax, rcx
+        vpsubq  ymm0, ymm0, [rdi+192]
+        add     r8, rax
+        vpsubq  ymm1, ymm1, [rdi+224]
+        adc     r11, rbx
+        vpsubq  ymm2, ymm2, [rdi+256]
+        mulx    rbx, rax, qword ptr [r14-80]
+        add     r9, rax
+        vpaddq  ymm0, ymm0, [rdi+5952]
+        adc     r12, rbx
+        vpaddq  ymm1, ymm1, [rdi+5984]
+        mov     rdx, qword ptr [r14-88]
+        vpaddq  ymm2, ymm2, [rdi+6016]
+        mulx    rbx, rax, rdx
+        vpsrlq  ymm3, ymm0, 58
+        add     r10, rax
+        vpand   ymm0, ymm0, [rdi+5888]
+        adc     r13, rbx
+        vpsrlq  ymm4, ymm1, 58
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     qword ptr [rsi-120], r9
+        vpsrlq  ymm5, ymm2, 58
+        mov     qword ptr [rsi-88], r12
+        vpand   ymm2, ymm2, [rdi+5888]
+        mov     qword ptr [rsi-112], r10
+        vpaddq  ymm1, ymm1, ymm3
+        mov     qword ptr [rsi-80], r13
+        vpaddq  ymm2, ymm2, ymm4
+        mov     rdx, qword ptr [r14-64]
+        vpermq  ymm5, ymm5, 0xd2
+        mov     rcx, qword ptr [r14-56]
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-48]
+        vpaddq  ymm0, ymm0, ymm5
+        add     r15, r15
+        vmovdqu [rdi+864], ymm0
+        mulx    r11, r8, rdx
+        vmovdqu [rdi+896], ymm1
+        mulx    r12, r9, rcx
+        vmovdqu [rdi+928], ymm2
+        mulx    r13, r10, r15
+        vpsllq  ymm3, ymm0, 3
+        mov     rdx, r15
+        vpsllq  ymm4, ymm1, 3
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpsllq  ymm5, ymm2, 3
+        adc     r11, rbx
+        vmovdqu [rdi+3008], ymm3
+        mulx    rbx, rax, qword ptr [r14-48]
+        vmovdqu [rdi+3040], ymm4
+        add     r9, rax
+        vmovdqu [rdi+3072], ymm5
+        adc     r12, rbx
+        vpaddq  ymm6, ymm3, ymm4
+        mov     rdx, qword ptr [r14-56]
+        vmovdqu [rdi+3104], ymm6
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vpaddq  ymm6, ymm3, ymm5
+        adc     r13, rbx
+        vmovdqu [rdi+3136], ymm6
+        mov     qword ptr [rsi-64], r8
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-32], r11
+        vmovdqu [rdi+3168], ymm6
+        mov     qword ptr [rsi-56], r9
+        vmovdqu ymm0, [rdi+288]
+        mov     qword ptr [rsi-24], r12
+        vmovdqu ymm1, [rdi+320]
+        mov     qword ptr [rsi-48], r10
+        vmovdqu ymm2, [rdi+352]
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        vpsllq  ymm0, ymm0, 1
+        mov     rcx, qword ptr [r14-24]
+        vpsllq  ymm1, ymm1, 1
+        add     rcx, rcx
+        vpsllq  ymm2, ymm2, 1
+        mov     r15, qword ptr [r14-16]
+        vpaddq  ymm0, ymm0, [rdi+192]
+        add     r15, r15
+        vpaddq  ymm1, ymm1, [rdi+224]
+        mulx    r11, r8, rdx
+        vpaddq  ymm2, ymm2, [rdi+256]
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpsubq  ymm0, ymm0, [rdi]
+        mov     rdx, r15
+        vpsubq  ymm1, ymm1, [rdi+32]
+        mulx    rbx, rax, rcx
+        vpsubq  ymm2, ymm2, [rdi+64]
+        add     r8, rax
+        vpaddq  ymm0, ymm0, [rdi+5952]
+        adc     r11, rbx
+        vpaddq  ymm1, ymm1, [rdi+5984]
+        mulx    rbx, rax, qword ptr [r14-16]
+        vpaddq  ymm2, ymm2, [rdi+6016]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm3, ymm0, 58
+        mov     rdx, qword ptr [r14-24]
+        vpand   ymm0, ymm0, [rdi+5888]
+        mulx    rbx, rax, rdx
+        vpsrlq  ymm4, ymm1, 58
+        add     r10, rax
+        vpand   ymm1, ymm1, [rdi+5888]
+        adc     r13, rbx
+        vpsrlq  ymm5, ymm2, 58
+        mov     qword ptr [rsi+0], r8
+        vpand   ymm2, ymm2, [rdi+5888]
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        vpaddq  ymm1, ymm1, ymm3
+        mov     qword ptr [rsi+40], r12
+        vpaddq  ymm2, ymm2, ymm4
+        mov     qword ptr [rsi+16], r10
+        vpermq  ymm5, ymm5, 0xd2
+        mov     qword ptr [rsi+48], r13
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mov     rdx, qword ptr [r14+0]
+        vpaddq  ymm0, ymm0, ymm5
+        mov     rcx, qword ptr [r14+8]
+        vmovdqu [rdi+960], ymm0
+        add     rcx, rcx
+        vmovdqu [rdi+992], ymm1
+        mov     r15, qword ptr [r14+16]
+        add     r15, r15
+        vmovdqu [rdi+1024], ymm2
+        mulx    r11, r8, rdx
+        vpsllq  ymm3, ymm0, 4
+        mulx    r12, r9, rcx
+        vpsllq  ymm4, ymm1, 4
+        mulx    r13, r10, r15
+        vpsllq  ymm5, ymm2, 4
+        mov     rdx, r15
+        vmovdqu [rdi+3200], ymm3
+        mulx    rbx, rax, rcx
+        vmovdqu [rdi+3232], ymm4
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+3264], ymm5
+        mulx    rbx, rax, qword ptr [r14+16]
+        vpaddq  ymm6, ymm3, ymm4
+        add     r9, rax
+        vmovdqu [rdi+3296], ymm6
+        adc     r12, rbx
+        vpaddq  ymm6, ymm3, ymm5
+        mov     rdx, qword ptr [r14+8]
+        vmovdqu [rdi+3328], ymm6
+        mulx    rbx, rax, rdx
+        vpaddq  ymm6, ymm4, ymm5
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu [rdi+3360], ymm6
+        mov     qword ptr [rsi+64], r8
+        vmovdqu ymm3, [rdi+384]
+        mov     qword ptr [rsi+96], r11
+        vpsllq  ymm3, ymm3, 4
+        mov     qword ptr [rsi+72], r9
+        vmovdqu ymm4, [rdi+416]
+        mov     qword ptr [rsi+104], r12
+        vpsllq  ymm4, ymm4, 4
+        mov     qword ptr [rsi+80], r10
+        vmovdqu ymm5, [rdi+448]
+        mov     qword ptr [rsi+112], r13
+        vpsllq  ymm5, ymm5, 4
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        vmovdqu [rdi+3392], ymm3
+        mov     rcx, qword ptr [r14+40]
+        vmovdqu [rdi+3424], ymm4
+        add     rcx, rcx
+        vmovdqu [rdi+3456], ymm5
+        mov     r15, qword ptr [r14+48]
+        vpaddq  ymm6, ymm3, ymm4
+        add     r15, r15
+        vmovdqu [rdi+3488], ymm6
+        mulx    r11, r8, rdx
+        vpaddq  ymm6, ymm3, ymm5
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vmovdqu [rdi+3520], ymm6
+        mov     rdx, r15
+        vpaddq  ymm6, ymm4, ymm5
+        mulx    rbx, rax, rcx
+        vmovdqu [rdi+3552], ymm6
+        add     r8, rax
+        vmovdqu ymm0, [rdi+96]
+        adc     r11, rbx
+        vmovdqu ymm1, [rdi+128]
+        mulx    rbx, rax, qword ptr [r14+48]
+        vmovdqu ymm2, [rdi+160]
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm0, ymm0, [rdi+192]
+        mov     rdx, qword ptr [r14+40]
+        vpsubq  ymm1, ymm1, [rdi+224]
+        mulx    rbx, rax, rdx
+        vpsubq  ymm2, ymm2, [rdi+256]
+        add     r10, rax
+        vpaddq  ymm0, ymm0, [rdi+5952]
+        adc     r13, rbx
+        vpaddq  ymm1, ymm1, [rdi+5984]
+        mov     qword ptr [rsi-128], r8
+        vpaddq  ymm2, ymm2, [rdi+6016]
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vpsrlq  ymm3, ymm0, 58
+        mov     qword ptr [rsi-88], r12
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     qword ptr [rsi-112], r10
+        vpsrlq  ymm4, ymm1, 58
+        mov     qword ptr [rsi-80], r13
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     rdx, qword ptr [r14+64]
+        vpsrlq  ymm5, ymm2, 58
+        mov     rcx, qword ptr [r14+72]
+        vpand   ymm2, ymm2, [rdi+5888]
+        add     rcx, rcx
+        vpaddq  ymm1, ymm1, ymm3
+        mov     r15, qword ptr [r14+80]
+        add     r15, r15
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    r11, r8, rdx
+        vpermq  ymm5, ymm5, 0xd2
+        mulx    r12, r9, rcx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mulx    r13, r10, r15
+        vpaddq  ymm0, ymm0, ymm5
+        mov     rdx, r15
+        vmovdqu [rdi+1056], ymm0
+        mulx    rbx, rax, rcx
+        vmovdqu [rdi+1088], ymm1
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+1120], ymm2
+        mulx    rbx, rax, qword ptr [r14+80]
+        vpsllq  ymm3, ymm0, 3
+        add     r9, rax
+        vpsllq  ymm4, ymm1, 3
+        adc     r12, rbx
+        vpsllq  ymm5, ymm2, 3
+        mov     rdx, qword ptr [r14+72]
+        vmovdqu [rdi+3584], ymm3
+        mulx    rbx, rax, rdx
+        vmovdqu [rdi+3616], ymm4
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu [rdi+3648], ymm5
+        mov     qword ptr [rsi-64], r8
+        vpaddq  ymm6, ymm3, ymm4
+        mov     qword ptr [rsi-32], r11
+        vmovdqu [rdi+3680], ymm6
+        mov     qword ptr [rsi-56], r9
+        vpaddq  ymm6, ymm3, ymm5
+        mov     qword ptr [rsi-24], r12
+        vmovdqu [rdi+3712], ymm6
+        mov     qword ptr [rsi-48], r10
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+3744], ymm6
+        lea     r14, [rdi+3104]
+        lea     r15, [rdi+3296]
+        lea     rsi, [rdi+4864]
+        vmovdqu ymm6, [rdi+4352]
+        mov     rdx, qword ptr [r14-96]
+        mulx    r11, r8, qword ptr [r15-96]
+        mulx    r12, r9, qword ptr [r15-88]
+        vpsrlq  ymm6, ymm6, 6
+        mulx    r13, r10, qword ptr [r15-80]
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vmovdqu ymm7, [rdi+4416]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm7, ymm7, 6
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu ymm8, [rdi+4480]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r8, rax
+        vpsrlq  ymm8, ymm8, 6
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-80]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vmovdqu ymm9, [rdi+4544]
+        add     r10, rax
+        adc     r13, rbx
+        vpsrlq  ymm9, ymm9, 6
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r8, rax
+        vmovdqu ymm10, [rdi+4608]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        vpsrlq  ymm10, ymm10, 6
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        vmovdqu ymm11, [rdi+4672]
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vpsrlq  ymm11, ymm11, 6
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14-64]
+        vpsubq  ymm2, ymm10, ymm6
+        mulx    r11, r8, qword ptr [r15-64]
+        mulx    r12, r9, qword ptr [r15-56]
+        mulx    r13, r10, qword ptr [r15-48]
+        vpsubq  ymm2, ymm2, ymm8
+        mov     rdx, qword ptr [r14-56]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpaddq  ymm2, ymm2, ymm7
+        add     r9, rax
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-56]
+        vpaddq  ymm2, ymm2, [rdi+4576]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsubq  ymm2, ymm2, [rdi+4384]
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r8, rax
+        vpsubq  ymm2, ymm2, [rdi+4448]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-48]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vmovdqu ymm3, [rdi+4512]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r8, rax
+        adc     r11, rbx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r9, rax
+        vpaddq  ymm2, ymm2, ymm3
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpsubq  ymm1, ymm9, ymm6
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpsubq  ymm1, ymm1, ymm7
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        mulx    r11, r8, qword ptr [r15-32]
+        vpaddq  ymm1, ymm1, [rdi+4384]
+        mulx    r12, r9, qword ptr [r15-24]
+        mulx    r13, r10, qword ptr [r15-16]
+        vpaddq  ymm3, ymm8, [rdi+4704]
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r9, rax
+        vpsubq  ymm3, ymm3, [rdi+4448]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r10, rax
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15-16]
+        add     r8, rax
+        adc     r11, rbx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     rdx, qword ptr [r14-16]
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r10, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-24]
+        vpsubq  ymm3, ymm11, ymm7
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm3, ymm3, ymm8
+        mulx    rbx, rax, qword ptr [r15-16]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm3, ymm3, [rdi+4640]
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        vpsubq  ymm3, ymm3, [rdi+4384]
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        mulx    r11, r8, qword ptr [r15+0]
+        vpaddq  ymm3, ymm3, [rdi+4448]
+        mulx    r12, r9, qword ptr [r15+8]
+        mulx    r13, r10, qword ptr [r15+16]
+        mov     rdx, qword ptr [r14+8]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r9, rax
+        adc     r12, rbx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r10, rax
+        vpaddq  ymm0, ymm6, ymm3
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+16]
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+16]
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vpsrlq  ymm3, ymm0, 58
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+16]
+        vpand   ymm0, ymm0, [rdi+5888]
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi+64], r8
+        vpsrlq  ymm4, ymm1, 58
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     qword ptr [rsi+104], r12
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpsrlq  ymm5, ymm2, 58
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mulx    r11, r8, qword ptr [r15+32]
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    r12, r9, qword ptr [r15+40]
+        mulx    r13, r10, qword ptr [r15+48]
+        mov     rdx, qword ptr [r14+40]
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r9, rax
+        vpaddq  ymm2, ymm2, ymm4
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r10, rax
+        vpermq  ymm5, ymm5, 0xd2
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm0, ymm0, ymm5
+        mov     rdx, qword ptr [r14+48]
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r10, rax
+        vmovdqu [rdi+1152], ymm0
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+40]
+        vmovdqu [rdi+1184], ymm1
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vmovdqu [rdi+1216], ymm2
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu ymm3, [rdi+480]
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vpsllq  ymm3, ymm3, 3
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vmovdqu ymm4, [rdi+512]
+        mov     rdx, qword ptr [r14+64]
+        mulx    r11, r8, qword ptr [r15+64]
+        mulx    r12, r9, qword ptr [r15+72]
+        vpsllq  ymm4, ymm4, 3
+        mulx    r13, r10, qword ptr [r15+80]
+        mov     rdx, qword ptr [r14+72]
+        vmovdqu ymm5, [rdi+544]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        adc     r12, rbx
+        vpsllq  ymm5, ymm5, 3
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu [rdi+3776], ymm3
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+80]
+        vmovdqu [rdi+3808], ymm4
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+80]
+        vmovdqu [rdi+3840], ymm5
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm6, ymm3, ymm4
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r8, rax
+        vmovdqu [rdi+3872], ymm6
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+80]
+        vpaddq  ymm6, ymm3, ymm5
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+3904], ymm6
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+3936], ymm6
+        lea     r14, [rdi+3872]
+        lea     r15, [rdi+3488]
+        lea     rsi, [rdi+5248]
+        vmovdqu ymm6, [rdi+4736]
+        mov     rdx, qword ptr [r14-96]
+        mulx    r11, r8, qword ptr [r15-96]
+        vpsrlq  ymm6, ymm6, 6
+        mulx    r12, r9, qword ptr [r15-88]
+        mulx    r13, r10, qword ptr [r15-80]
+        vmovdqu ymm7, [rdi+4800]
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r9, rax
+        vpsrlq  ymm7, ymm7, 6
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-88]
+        vmovdqu ymm8, [rdi+4864]
+        add     r10, rax
+        adc     r13, rbx
+        vpsrlq  ymm8, ymm8, 6
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-80]
+        vmovdqu ymm9, [rdi+4928]
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-80]
+        vpsrlq  ymm9, ymm9, 6
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r10, rax
+        vmovdqu ymm10, [rdi+4992]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsrlq  ymm10, ymm10, 6
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r8, rax
+        vmovdqu ymm11, [rdi+5056]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        vpsrlq  ymm11, ymm11, 6
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        vpsubq  ymm2, ymm10, ymm6
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vpsubq  ymm2, ymm2, ymm8
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vpaddq  ymm2, ymm2, ymm7
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14-64]
+        mulx    r11, r8, qword ptr [r15-64]
+        vpaddq  ymm2, ymm2, [rdi+4960]
+        mulx    r12, r9, qword ptr [r15-56]
+        mulx    r13, r10, qword ptr [r15-48]
+        vpsubq  ymm2, ymm2, [rdi+4768]
+        mov     rdx, qword ptr [r14-56]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpsubq  ymm2, ymm2, [rdi+4832]
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu ymm3, [rdi+4896]
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r10, rax
+        adc     r13, rbx
+        vpermq  ymm3, ymm3, 0xd2
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-48]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm2, ymm2, ymm3
+        mov     rdx, qword ptr [r14-48]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpsubq  ymm1, ymm9, ymm6
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsubq  ymm1, ymm1, ymm7
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r8, rax
+        vpaddq  ymm1, ymm1, [rdi+4768]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-48]
+        vpaddq  ymm3, ymm8, [rdi+5088]
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm3, ymm3, [rdi+4832]
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpermq  ymm3, ymm3, 0xd2
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    r11, r8, qword ptr [r15-32]
+        mulx    r12, r9, qword ptr [r15-24]
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    r13, r10, qword ptr [r15-16]
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpsubq  ymm3, ymm11, ymm7
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm3, ymm3, ymm8
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r10, rax
+        vpaddq  ymm3, ymm3, [rdi+5024]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsubq  ymm3, ymm3, [rdi+4768]
+        mulx    rbx, rax, qword ptr [r15-16]
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        mov     rdx, qword ptr [r14-16]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpaddq  ymm3, ymm3, [rdi+4832]
+        add     r10, rax
+        adc     r13, rbx
+        vpermq  ymm3, ymm3, 0xd2
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-24]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpaddq  ymm0, ymm6, ymm3
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu ymm3, [rdi+96]
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        vpsllq  ymm3, ymm3, 1
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        vpaddq  ymm0, ymm0, ymm3
+        mov     qword ptr [rsi+16], r10
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vmovdqu ymm3, [rdi+128]
+        mulx    r11, r8, qword ptr [r15+0]
+        mulx    r12, r9, qword ptr [r15+8]
+        vpsllq  ymm3, ymm3, 1
+        mulx    r13, r10, qword ptr [r15+16]
+        mov     rdx, qword ptr [r14+8]
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r9, rax
+        vmovdqu ymm3, [rdi+160]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r10, rax
+        vpsllq  ymm3, ymm3, 1
+        adc     r13, rbx
+        add     rdx, rdx
+        vpaddq  ymm2, ymm2, ymm3
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r8, rax
+        vmovdqu ymm3, [rdi+1152]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+16]
+        vpsllq  ymm3, ymm3, 1
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm0, ymm0, ymm3
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vmovdqu ymm3, [rdi+1184]
+        add     r8, rax
+        adc     r11, rbx
+        vpsllq  ymm3, ymm3, 1
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r9, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r12, rbx
+        mov     qword ptr [rsi+64], r8
+        mov     qword ptr [rsi+96], r11
+        vmovdqu ymm3, [rdi+1216]
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vpsllq  ymm3, ymm3, 1
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpaddq  ymm2, ymm2, ymm3
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        mulx    r11, r8, qword ptr [r15+32]
+        mulx    r12, r9, qword ptr [r15+40]
+        mulx    r13, r10, qword ptr [r15+48]
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        mov     rdx, qword ptr [r14+40]
+        mulx    rbx, rax, qword ptr [r15+32]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm3, ymm0, 58
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r10, rax
+        vpand   ymm0, ymm0, [rdi+5888]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpsrlq  ymm4, ymm1, 58
+        add     r8, rax
+        adc     r11, rbx
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     rdx, qword ptr [r14+48]
+        mulx    rbx, rax, qword ptr [r15+32]
+        vpsrlq  ymm5, ymm2, 58
+        add     r10, rax
+        adc     r13, rbx
+        vpand   ymm2, ymm2, [rdi+5888]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r8, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpaddq  ymm2, ymm2, ymm4
+        add     r9, rax
+        adc     r12, rbx
+        vpermq  ymm5, ymm5, 0xd2
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vpaddq  ymm0, ymm0, ymm5
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vmovdqu [rdi+384], ymm0
+        mulx    r11, r8, qword ptr [r15+64]
+        mulx    r12, r9, qword ptr [r15+72]
+        vmovdqu [rdi+416], ymm1
+        mulx    r13, r10, qword ptr [r15+80]
+        mov     rdx, qword ptr [r14+72]
+        vmovdqu [rdi+448], ymm2
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        adc     r12, rbx
+        vpsllq  ymm3, ymm0, 3
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r10, rax
+        vpsllq  ymm4, ymm1, 3
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsllq  ymm5, ymm2, 3
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r8, rax
+        vmovdqu [rdi+3968], ymm3
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+80]
+        mulx    rbx, rax, qword ptr [r15+64]
+        vmovdqu [rdi+4000], ymm4
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu [rdi+4032], ymm5
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+72]
+        vpaddq  ymm6, ymm3, ymm4
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+4064], ymm6
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm6, ymm3, ymm5
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vmovdqu [rdi+4096], ymm6
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+4128], ymm6
+        lea     r14, [rdi+4064]
+        lea     rsi, [rdi+5632]
+        vmovdqu ymm0, [rdi+384]
+        mov     rdx, qword ptr [r14-96]
+        mov     rcx, qword ptr [r14-88]
+        vmovdqu ymm1, [rdi+416]
+        add     rcx, rcx
+        vmovdqu ymm2, [rdi+448]
+        mov     r15, qword ptr [r14-80]
+        add     r15, r15
+        vpaddq  ymm0, ymm0, [rdi]
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm1, ymm1, [rdi+32]
+        mulx    r13, r10, r15
+        vpaddq  ymm2, ymm2, [rdi+64]
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpaddq  ymm0, ymm0, [rdi+6144]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm1, ymm1, [rdi+6176]
+        mulx    rbx, rax, qword ptr [r14-80]
+        vpaddq  ymm2, ymm2, [rdi+6208]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm3, ymm0, 58
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, rdx
+        vpand   ymm0, ymm0, [rdi+5888]
+        add     r10, rax
+        vpsrlq  ymm4, ymm1, 58
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vpsrlq  ymm5, ymm2, 58
+        mov     qword ptr [rsi-88], r12
+        vpand   ymm2, ymm2, [rdi+5888]
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpaddq  ymm1, ymm1, ymm3
+        mov     rdx, qword ptr [r14-64]
+        mov     rcx, qword ptr [r14-56]
+        vpaddq  ymm2, ymm2, ymm4
+        add     rcx, rcx
+        vpermq  ymm5, ymm5, 0xd2
+        mov     r15, qword ptr [r14-48]
+        add     r15, r15
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm0, ymm0, ymm5
+        mulx    r13, r10, r15
+        vmovdqu [rdi+1248], ymm0
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vmovdqu [rdi+1280], ymm1
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+1312], ymm2
+        mulx    rbx, rax, qword ptr [r14-48]
+        vpsllq  ymm3, ymm0, 3
+        add     r9, rax
+        adc     r12, rbx
+        vpsllq  ymm4, ymm1, 3
+        mov     rdx, qword ptr [r14-56]
+        mulx    rbx, rax, rdx
+        vpsllq  ymm5, ymm2, 3
+        add     r10, rax
+        vmovdqu [rdi+4160], ymm3
+        adc     r13, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+4192], ymm4
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vmovdqu [rdi+4224], ymm5
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm6, ymm3, ymm4
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+4256], ymm6
+        mov     rdx, qword ptr [r14-32]
+        mov     rcx, qword ptr [r14-24]
+        vpaddq  ymm6, ymm3, ymm5
+        add     rcx, rcx
+        vmovdqu [rdi+4288], ymm6
+        mov     r15, qword ptr [r14-16]
+        add     r15, r15
+        vpaddq  ymm6, ymm4, ymm5
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vmovdqu [rdi+4320], ymm6
+        mulx    r13, r10, r15
+        vmovdqu ymm6, [rdi+5120]
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpsrlq  ymm6, ymm6, 6
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm7, [rdi+5184]
+        mulx    rbx, rax, qword ptr [r14-16]
+        vpsrlq  ymm7, ymm7, 6
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu ymm8, [rdi+5248]
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, rdx
+        vpsrlq  ymm8, ymm8, 6
+        add     r10, rax
+        vmovdqu ymm9, [rdi+5312]
+        adc     r13, rbx
+        mov     qword ptr [rsi+0], r8
+        vpsrlq  ymm9, ymm9, 6
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        vmovdqu ymm10, [rdi+5376]
+        mov     qword ptr [rsi+40], r12
+        vpsrlq  ymm10, ymm10, 6
+        mov     qword ptr [rsi+16], r10
+        mov     qword ptr [rsi+48], r13
+        vmovdqu ymm11, [rdi+5440]
+        mov     rdx, qword ptr [r14+0]
+        mov     rcx, qword ptr [r14+8]
+        vpsrlq  ymm11, ymm11, 6
+        add     rcx, rcx
+        vpsubq  ymm2, ymm10, ymm6
+        mov     r15, qword ptr [r14+16]
+        add     r15, r15
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm2, ymm2, ymm7
+        mulx    r13, r10, r15
+        vpaddq  ymm2, ymm2, [rdi+5344]
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpsubq  ymm2, ymm2, [rdi+5152]
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm2, ymm2, [rdi+5216]
+        mulx    rbx, rax, qword ptr [r14+16]
+        vmovdqu ymm3, [rdi+5280]
+        add     r9, rax
+        adc     r12, rbx
+        vpermq  ymm3, ymm3, 0xd2
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, rdx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r10, rax
+        vpaddq  ymm2, ymm2, ymm3
+        adc     r13, rbx
+        mov     qword ptr [rsi+64], r8
+        vpsubq  ymm1, ymm9, ymm6
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        vpsubq  ymm1, ymm1, ymm7
+        mov     qword ptr [rsi+104], r12
+        vpaddq  ymm1, ymm1, [rdi+5152]
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpaddq  ymm3, ymm8, [rdi+5472]
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        vpsubq  ymm3, ymm3, [rdi+5216]
+        mov     rcx, qword ptr [r14+40]
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+48]
+        vpermq  ymm3, ymm3, 0xd2
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    r12, r9, rcx
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpsubq  ymm3, ymm11, ymm7
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpsubq  ymm3, ymm3, ymm8
+        adc     r11, rbx
+        vpaddq  ymm3, ymm3, [rdi+5408]
+        mulx    rbx, rax, qword ptr [r14+48]
+        add     r9, rax
+        vpsubq  ymm3, ymm3, [rdi+5152]
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+40]
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        mulx    rbx, rax, rdx
+        vpaddq  ymm3, ymm3, [rdi+5216]
+        add     r10, rax
+        adc     r13, rbx
+        vpermq  ymm3, ymm3, 0xd2
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     qword ptr [rsi-120], r9
+        vpaddq  ymm0, ymm6, ymm3
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        mov     rcx, qword ptr [r14+72]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+80]
+        vpsrlq  ymm3, ymm0, 58
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpand   ymm0, ymm0, [rdi+5888]
+        mulx    r12, r9, rcx
+        vpsrlq  ymm4, ymm1, 58
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpand   ymm1, ymm1, [rdi+5888]
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpsrlq  ymm5, ymm2, 58
+        adc     r11, rbx
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    rbx, rax, qword ptr [r14+80]
+        add     r9, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+72]
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    rbx, rax, rdx
+        vpermq  ymm5, ymm5, 0xd2
+        add     r10, rax
+        adc     r13, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpaddq  ymm0, ymm0, ymm5
+        mov     qword ptr [rsi-56], r9
+        vmovdqu [rdi+480], ymm0
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vmovdqu [rdi+512], ymm1
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+544], ymm2
+        lea     r14, [rdi+4256]
+        lea     rsi, [rdi+4480]
+        mov     rdx, qword ptr [r14-96]
+        vmovdqu ymm6, [rdi+5504]
+        mov     rcx, qword ptr [r14-88]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-80]
+        vpsrlq  ymm6, ymm6, 6
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vmovdqu ymm7, [rdi+5568]
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpsrlq  ymm7, ymm7, 6
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm8, [rdi+5632]
+        mulx    rbx, rax, qword ptr [r14-80]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm8, ymm8, 6
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, rdx
+        vmovdqu ymm9, [rdi+5696]
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        vpsrlq  ymm9, ymm9, 6
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vmovdqu ymm10, [rdi+5760]
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpsrlq  ymm10, ymm10, 6
+        mov     rdx, qword ptr [r14-64]
+        mov     rcx, qword ptr [r14-56]
+        add     rcx, rcx
+        vmovdqu ymm11, [rdi+5824]
+        mov     r15, qword ptr [r14-48]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpsrlq  ymm11, ymm11, 6
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpsubq  ymm2, ymm10, ymm6
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpsubq  ymm2, ymm2, ymm8
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-48]
+        add     r9, rax
+        vpaddq  ymm2, ymm2, ymm7
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-56]
+        vpaddq  ymm2, ymm2, [rdi+5728]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        vpsubq  ymm2, ymm2, [rdi+5536]
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vpsubq  ymm2, ymm2, [rdi+5600]
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vmovdqu ymm3, [rdi+5664]
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        mov     rcx, qword ptr [r14-24]
+        vpermq  ymm3, ymm3, 0xd2
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-16]
+        add     r15, r15
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpaddq  ymm2, ymm2, ymm3
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpsubq  ymm1, ymm9, ymm6
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-16]
+        vpsubq  ymm1, ymm1, ymm7
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-24]
+        vpaddq  ymm1, ymm1, [rdi+5536]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vpaddq  ymm3, ymm8, [rdi+5856]
+        adc     r13, rbx
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        vpsubq  ymm3, ymm3, [rdi+5600]
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        vpsubq  ymm3, ymm3, [rdi+5664]
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vpermq  ymm3, ymm3, 0xd2
+        mov     rcx, qword ptr [r14+8]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+16]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpsubq  ymm3, ymm11, ymm7
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm3, ymm3, ymm8
+        mulx    rbx, rax, qword ptr [r14+16]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm3, ymm3, [rdi+5792]
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, rdx
+        vpsubq  ymm3, ymm3, [rdi+5536]
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi+64], r8
+        vpsubq  ymm3, ymm3, [rdi+5664]
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vpaddq  ymm3, ymm3, [rdi+5600]
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpermq  ymm3, ymm3, 0xd2
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mov     rcx, qword ptr [r14+40]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+48]
+        add     r15, r15
+        vpaddq  ymm0, ymm6, ymm3
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14+48]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+40]
+        vpsrlq  ymm3, ymm0, 58
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vpand   ymm0, ymm0, [rdi+5888]
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsrlq  ymm4, ymm1, 58
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vpsrlq  ymm5, ymm2, 58
+        mov     rcx, qword ptr [r14+72]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+80]
+        vpand   ymm2, ymm2, [rdi+5888]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vpermq  ymm5, ymm5, 0xd2
+        mulx    rbx, rax, qword ptr [r14+80]
+        add     r9, rax
+        adc     r12, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, rdx
+        vpaddq  ymm0, ymm0, ymm5
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+288], ymm0
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vmovdqu [rdi+320], ymm1
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+352], ymm2
+        vmovdqu ymm6, [rdi+4352]
+        vpsrlq  ymm6, ymm6, 6
+        vmovdqu ymm7, [rdi+4416]
+        vpsrlq  ymm7, ymm7, 6
+        vmovdqu ymm8, [rdi+4480]
+        vpsrlq  ymm8, ymm8, 6
+        vmovdqu ymm9, [rdi+4544]
+        vpsrlq  ymm9, ymm9, 6
+        vmovdqu ymm10, [rdi+4608]
+        vpsrlq  ymm10, ymm10, 6
+        vmovdqu ymm11, [rdi+4672]
+        vpsrlq  ymm11, ymm11, 6
+        vpsubq  ymm2, ymm10, ymm6
+        vpsubq  ymm2, ymm2, ymm8
+        vpaddq  ymm2, ymm2, ymm7
+        vpaddq  ymm2, ymm2, [rdi+4576]
+        vpsubq  ymm2, ymm2, [rdi+4384]
+        vpsubq  ymm2, ymm2, [rdi+4448]
+        vmovdqu ymm3, [rdi+4512]
+        vpermq  ymm3, ymm3, 0xd2
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        vpaddq  ymm2, ymm2, ymm3
+        vpsubq  ymm1, ymm9, ymm6
+        vpsubq  ymm1, ymm1, ymm7
+        vpaddq  ymm1, ymm1, [rdi+4384]
+        vpaddq  ymm3, ymm8, [rdi+4704]
+        vpsubq  ymm3, ymm3, [rdi+4448]
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        vpermq  ymm3, ymm3, 0xd2
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        vpaddq  ymm1, ymm1, ymm3
+        vpsubq  ymm3, ymm11, ymm7
+        vpsubq  ymm3, ymm3, ymm8
+        vpaddq  ymm3, ymm3, [rdi+4640]
+        vpsubq  ymm3, ymm3, [rdi+4384]
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        vpaddq  ymm3, ymm3, [rdi+4448]
+        vpermq  ymm3, ymm3, 0xd2
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        vpaddq  ymm0, ymm6, ymm3
+        vmovdqu ymm3, [rdi+1152]
+        vpsllq  ymm3, ymm3, 1
+        vpsubq  ymm0, ymm0, ymm3
+        vmovdqu ymm3, [rdi+1184]
+        vpsllq  ymm3, ymm3, 1
+        vpsubq  ymm1, ymm1, ymm3
+        vmovdqu ymm3, [rdi+1216]
+        vpsllq  ymm3, ymm3, 1
+        vpsubq  ymm2, ymm2, ymm3
+        vpsubq  ymm0, ymm0, [rdi+96]
+        vpsubq  ymm1, ymm1, [rdi+128]
+        vpsubq  ymm2, ymm2, [rdi+160]
+        vpsubq  ymm0, ymm0, [rdi+288]
+        vpsubq  ymm1, ymm1, [rdi+320]
+        vpsubq  ymm2, ymm2, [rdi+352]
+        vpaddq  ymm0, ymm0, [rdi+6240]
+        vpaddq  ymm1, ymm1, [rdi+6272]
+        vpaddq  ymm2, ymm2, [rdi+6304]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi], ymm0
+        vmovdqu [rdi+32], ymm1
+        vmovdqu [rdi+64], ymm2
+        vpsllq  ymm3, ymm0, 3
+        vpsllq  ymm4, ymm1, 3
+        vpsllq  ymm5, ymm2, 3
+        vmovdqu [rdi+2816], ymm3
+        vmovdqu [rdi+2848], ymm4
+        vmovdqu [rdi+2880], ymm5
+        vpaddq  ymm6, ymm3, ymm4
+        vmovdqu [rdi+2912], ymm6
+        vpaddq  ymm6, ymm3, ymm5
+        vmovdqu [rdi+2944], ymm6
+        vpaddq  ymm6, ymm4, ymm5
+        vmovdqu [rdi+2976], ymm6
+        lea     r14, [rdi+2912]
+        lea     rsi, [rdi+4864]
+        mov     rdx, qword ptr [r14-96]
+        mov     rcx, qword ptr [r14-88]
+        add     rcx, rcx
+        vmovdqu ymm0, [rdi+288]
+        mov     r15, qword ptr [r14-80]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vmovdqu ymm1, [rdi+320]
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm2, [rdi+352]
+        mulx    rbx, rax, qword ptr [r14-80]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-88]
+        vpsllq  ymm0, ymm0, 3
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        vpsllq  ymm1, ymm1, 3
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpsllq  ymm2, ymm2, 3
+        mov     rdx, qword ptr [r14-64]
+        mov     rcx, qword ptr [r14-56]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-48]
+        vpaddq  ymm0, ymm0, [rdi+6144]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpaddq  ymm1, ymm1, [rdi+6176]
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-48]
+        vpaddq  ymm2, ymm2, [rdi+6208]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-56]
+        mulx    rbx, rax, rdx
+        vpsrlq  ymm3, ymm0, 58
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        vpsrlq  ymm4, ymm1, 58
+        mov     rcx, qword ptr [r14-24]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-16]
+        add     r15, r15
+        vpand   ymm1, ymm1, [rdi+5888]
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpsrlq  ymm5, ymm2, 58
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-16]
+        add     r9, rax
+        vpand   ymm2, ymm2, [rdi+5888]
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r13, rbx
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        vpaddq  ymm2, ymm2, ymm4
+        mov     qword ptr [rsi+16], r10
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        mov     rcx, qword ptr [r14+8]
+        vpermq  ymm5, ymm5, 0xd2
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+16]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpaddq  ymm0, ymm0, ymm5
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14+16]
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu [rdi+1344], ymm0
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi+64], r8
+        vmovdqu [rdi+1376], ymm1
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        mov     qword ptr [rsi+80], r10
+        vmovdqu [rdi+1408], ymm2
+        mov     qword ptr [rsi+112], r13
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mov     rcx, qword ptr [r14+40]
+        vpsllq  ymm3, ymm0, 3
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+48]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpsllq  ymm4, ymm1, 3
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpsllq  ymm5, ymm2, 3
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14+48]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+40]
+        vmovdqu [rdi+3008], ymm3
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        vmovdqu [rdi+3040], ymm4
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vmovdqu [rdi+3072], ymm5
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        mov     rcx, qword ptr [r14+72]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+80]
+        vpaddq  ymm6, ymm3, ymm4
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vmovdqu [rdi+3104], ymm6
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm6, ymm3, ymm5
+        mulx    rbx, rax, qword ptr [r14+80]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, rdx
+        vmovdqu [rdi+3136], ymm6
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+3168], ymm6
+        lea     r14, [rdi+3104]
+        lea     r15, [rdi+3680]
+        lea     rsi, [rdi+5248]
+        mov     rdx, qword ptr [r14-96]
+        vmovdqu ymm6, [rdi+4736]
+        mulx    r11, r8, qword ptr [r15-96]
+        mulx    r12, r9, qword ptr [r15-88]
+        mulx    r13, r10, qword ptr [r15-80]
+        vpsrlq  ymm6, ymm6, 6
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu ymm7, [rdi+4800]
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r10, rax
+        adc     r13, rbx
+        vpsrlq  ymm7, ymm7, 6
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm8, [rdi+4864]
+        mov     rdx, qword ptr [r14-80]
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r10, rax
+        vpsrlq  ymm8, ymm8, 6
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r8, rax
+        vmovdqu ymm9, [rdi+4928]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        vpsrlq  ymm9, ymm9, 6
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vmovdqu ymm10, [rdi+4992]
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpsrlq  ymm10, ymm10, 6
+        mov     rdx, qword ptr [r14-64]
+        mulx    r11, r8, qword ptr [r15-64]
+        mulx    r12, r9, qword ptr [r15-56]
+        vmovdqu ymm11, [rdi+5056]
+        mulx    r13, r10, qword ptr [r15-48]
+        mov     rdx, qword ptr [r14-56]
+        mulx    rbx, rax, qword ptr [r15-64]
+        add     r9, rax
+        vpsrlq  ymm11, ymm11, 6
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r10, rax
+        vpsubq  ymm2, ymm10, ymm6
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r8, rax
+        vpsubq  ymm2, ymm2, ymm8
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-48]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpaddq  ymm2, ymm2, ymm7
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-56]
+        vpaddq  ymm2, ymm2, [rdi+4960]
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-48]
+        vpsubq  ymm2, ymm2, [rdi+4768]
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        vpsubq  ymm2, ymm2, [rdi+4832]
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vmovdqu ymm3, [rdi+4896]
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        mulx    r11, r8, qword ptr [r15-32]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    r12, r9, qword ptr [r15-24]
+        mulx    r13, r10, qword ptr [r15-16]
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r9, rax
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-24]
+        vpaddq  ymm2, ymm2, ymm3
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpsubq  ymm1, ymm9, ymm6
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-16]
+        vpsubq  ymm1, ymm1, ymm7
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm1, ymm1, [rdi+4768]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm3, ymm8, [rdi+5088]
+        mulx    rbx, rax, qword ptr [r15-16]
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm3, ymm3, [rdi+4832]
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        mov     qword ptr [rsi+16], r10
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    r11, r8, qword ptr [r15+0]
+        mulx    r12, r9, qword ptr [r15+8]
+        mulx    r13, r10, qword ptr [r15+16]
+        mov     rdx, qword ptr [r14+8]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsubq  ymm3, ymm11, ymm7
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm3, ymm3, ymm8
+        mov     rdx, qword ptr [r14+16]
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r10, rax
+        vpaddq  ymm3, ymm3, [rdi+5024]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r8, rax
+        vpsubq  ymm3, ymm3, [rdi+4768]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r9, rax
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        adc     r12, rbx
+        mov     qword ptr [rsi+64], r8
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        vpaddq  ymm3, ymm3, [rdi+4832]
+        mov     qword ptr [rsi+104], r12
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpermq  ymm3, ymm3, 0xd2
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mulx    r11, r8, qword ptr [r15+32]
+        mulx    r12, r9, qword ptr [r15+40]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    r13, r10, qword ptr [r15+48]
+        mov     rdx, qword ptr [r14+40]
+        mulx    rbx, rax, qword ptr [r15+32]
+        vpaddq  ymm0, ymm6, ymm3
+        add     r9, rax
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+40]
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+48]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsrlq  ymm3, ymm0, 58
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r8, rax
+        adc     r11, rbx
+        vpand   ymm0, ymm0, [rdi+5888]
+        mulx    rbx, rax, qword ptr [r15+48]
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        vpsrlq  ymm4, ymm1, 58
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        mulx    r11, r8, qword ptr [r15+64]
+        vpsrlq  ymm5, ymm2, 58
+        mulx    r12, r9, qword ptr [r15+72]
+        mulx    r13, r10, qword ptr [r15+80]
+        mov     rdx, qword ptr [r14+72]
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r8, rax
+        adc     r11, rbx
+        vpermq  ymm5, ymm5, 0xd2
+        mov     rdx, qword ptr [r14+80]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r10, rax
+        adc     r13, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r8, rax
+        vpaddq  ymm0, ymm0, ymm5
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu [rdi+96], ymm0
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vmovdqu [rdi+128], ymm1
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+160], ymm2
+        vmovdqu ymm6, [rdi+5120]
+        vpsrlq  ymm6, ymm6, 6
+        vmovdqu ymm7, [rdi+5184]
+        vpsrlq  ymm7, ymm7, 6
+        vmovdqu ymm8, [rdi+5248]
+        vpsrlq  ymm8, ymm8, 6
+        vmovdqu ymm9, [rdi+5312]
+        vpsrlq  ymm9, ymm9, 6
+        vmovdqu ymm10, [rdi+5376]
+        vpsrlq  ymm10, ymm10, 6
+        vmovdqu ymm11, [rdi+5440]
+        vpsrlq  ymm11, ymm11, 6
+        vpsubq  ymm2, ymm10, ymm6
+        vpsubq  ymm2, ymm2, ymm8
+        vpaddq  ymm2, ymm2, ymm7
+        vpaddq  ymm2, ymm2, [rdi+5344]
+        vpsubq  ymm2, ymm2, [rdi+5152]
+        vpsubq  ymm2, ymm2, [rdi+5216]
+        vmovdqu ymm3, [rdi+5280]
+        vpermq  ymm3, ymm3, 0xd2
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        vpaddq  ymm2, ymm2, ymm3
+        vpsubq  ymm1, ymm9, ymm6
+        vpsubq  ymm1, ymm1, ymm7
+        vpaddq  ymm1, ymm1, [rdi+5152]
+        vpaddq  ymm3, ymm8, [rdi+5472]
+        vpsubq  ymm3, ymm3, [rdi+5216]
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        vpermq  ymm3, ymm3, 0xd2
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        vpaddq  ymm1, ymm1, ymm3
+        vpsubq  ymm3, ymm11, ymm7
+        vpsubq  ymm3, ymm3, ymm8
+        vpaddq  ymm3, ymm3, [rdi+5408]
+        vpsubq  ymm3, ymm3, [rdi+5152]
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        vpaddq  ymm3, ymm3, [rdi+5216]
+        vpermq  ymm3, ymm3, 0xd2
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        vpaddq  ymm0, ymm6, ymm3
+        vmovdqu ymm3, [rdi+96]
+        vpsllq  ymm3, ymm3, 1
+        vpsubq  ymm0, ymm0, ymm3
+        vmovdqu ymm3, [rdi+128]
+        vpsllq  ymm3, ymm3, 1
+        vpsubq  ymm1, ymm1, ymm3
+        vmovdqu ymm3, [rdi+160]
+        vpsllq  ymm3, ymm3, 1
+        vpsubq  ymm2, ymm2, ymm3
+        vpaddq  ymm0, ymm0, [rdi+6336]
+        vpaddq  ymm1, ymm1, [rdi+6368]
+        vpaddq  ymm2, ymm2, [rdi+6400]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi+192], ymm0
+        vmovdqu [rdi+224], ymm1
+        vmovdqu [rdi+256], ymm2
+        mov     r14, 58
+        lea     r15, [rbp+2032]
         CFI_RET
 
-S2N_BN_SIZE_DIRECTIVE(Lp521_jscalarmul_dbl)
+S2N_BN_SIZE_DIRECTIVE(Lp521_jscalarmul_hdbl)
 
 // ****************************************************************************
-// Local routine: the merged doubling and addition: R = -2Q from the state
-// of Q, then R + T for the affine entry T = (x, y) at rbp + 432,
-// the state of R + T (12M + 7S, one halving), and its x in
-// rbp + 1512; kernels called.
+// Local routine: the merged doubling and addition in H-form: R = -2Q from the state
+// of Q, then R + T for the affine entry T = (x, y) at hb + 576, the state of R + T
+// (12M + 7S, one halving) and its x at hb + 768; hybrid kernels, woven.
 // ****************************************************************************
 
-S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_add)
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_hadd)
 
         .balign 64
-Lp521_jscalarmul_add:
+Lp521_jscalarmul_hadd:
         CFI_START
-        lea     rdi, [rbp+0x240]
-        lea     rsi, [rbp+0x48]
-        lea     rdx, [rbp+0x90]
-        CFI_CALL(Lp521_jscalarmul_lsub)
-        lea     rdi, [rbp+0x288]
-        lea     rsi, [rbp+0xd8]
-        CFI_CALL(Lp521_jscalarmul_ksqr)
-        lea     rdi, [rbp+0x2d0]
-        lea     rsi, [rbp+0x90]
-        lea     rcx, [rbp]
-        CFI_CALL(Lp521_jscalarmul_kmul)
-        mov     r8, [rbp+0x2d0]
-        mov     rbx, [rbp+0x288]
-        lea     r8, [r8+2*rbx]
-        mov     r9, [rbp+0x2d8]
-        mov     rbx, [rbp+0x290]
-        lea     r9, [r9+2*rbx]
-        mov     r10, [rbp+0x2e0]
-        mov     rbx, [rbp+0x298]
-        lea     r10, [r10+2*rbx]
-        mov     r11, [rbp+0x2e8]
-        mov     rbx, [rbp+0x2a0]
-        lea     r11, [r11+2*rbx]
-        mov     r12, [rbp+0x2f0]
-        mov     rbx, [rbp+0x2a8]
-        lea     r12, [r12+2*rbx]
-        mov     r13, [rbp+0x2f8]
-        mov     rbx, [rbp+0x2b0]
-        lea     r13, [r13+2*rbx]
-        mov     rax, [rbp+0x300]
-        mov     rbx, [rbp+0x2b8]
-        lea     rax, [rax+2*rbx]
-        mov     rcx, [rbp+0x308]
-        mov     rbx, [rbp+0x2c0]
-        lea     rcx, [rcx+2*rbx]
-        mov     rdi, [rbp+0x310]
-        mov     rbx, [rbp+0x2c8]
-        lea     rdi, [rdi+2*rbx]
-        mov     rdx, rdi
-        shr     rdx, 57
-        shl     rdi, 7
-        shr     rdi, 7
-        mov     rsi, rcx
-        shr     rsi, 58
-        bzhi    rcx, rcx, r14
-        add     rdi, rsi
-        mov     rsi, rax
-        shr     rsi, 58
-        bzhi    rax, rax, r14
-        add     rcx, rsi
-        mov     rsi, r13
-        shr     rsi, 58
-        bzhi    r13, r13, r14
-        add     rax, rsi
-        mov     rsi, r12
-        shr     rsi, 58
-        bzhi    r12, r12, r14
-        add     r13, rsi
-        mov     rsi, r11
-        shr     rsi, 58
-        bzhi    r11, r11, r14
-        add     r12, rsi
-        mov     rsi, r10
-        shr     rsi, 58
-        bzhi    r10, r10, r14
-        add     r11, rsi
-        mov     rsi, r9
-        shr     rsi, 58
-        bzhi    r9, r9, r14
-        add     r10, rsi
-        mov     rsi, r8
-        shr     rsi, 58
-        bzhi    r8, r8, r14
-        add     r9, rsi
-        add     r8, rdx
-        mov     [rbp+0x2d0], r8
-        mov     [rbp+0x2d8], r9
-        mov     [rbp+0x2e0], r10
-        mov     [rbp+0x2e8], r11
-        mov     [rbp+0x2f0], r12
-        mov     [rbp+0x2f8], r13
-        mov     [rbp+0x300], rax
-        mov     [rbp+0x308], rcx
-        mov     [rbp+0x310], rdi
-        imul    rax, [rbp+0x120], 3
-        mov     [rbp+0x288], rax
-        imul    rax, [rbp+0x128], 3
-        mov     [rbp+0x290], rax
-        imul    rax, [rbp+0x130], 3
-        mov     [rbp+0x298], rax
-        imul    rax, [rbp+0x138], 3
-        mov     [rbp+0x2a0], rax
-        imul    rax, [rbp+0x140], 3
-        mov     [rbp+0x2a8], rax
-        imul    rax, [rbp+0x148], 3
-        mov     [rbp+0x2b0], rax
-        imul    rax, [rbp+0x150], 3
-        mov     [rbp+0x2b8], rax
-        imul    rax, [rbp+0x158], 3
-        mov     [rbp+0x2c0], rax
-        imul    rax, [rbp+0x160], 3
-        mov     [rbp+0x2c8], rax
-        mov     r8, [rbp+0x288]
-        mov     r9, [rbp+0x290]
-        mov     r10, [rbp+0x298]
-        mov     r11, [rbp+0x2a0]
-        mov     r12, [rbp+0x2a8]
-        mov     r13, [rbp+0x2b0]
-        mov     rax, [rbp+0x2b8]
-        mov     rbx, [rbp+0x2c0]
-        mov     rdx, [rbp+0x2c8]
-        mov     rcx, rdx
-        shr     rcx, 57
-        shl     rdx, 7
-        shr     rdx, 7
-        mov     rsi, rbx
-        shr     rsi, 58
-        bzhi    rbx, rbx, r14
-        add     rdx, rsi
-        mov     rsi, rax
-        shr     rsi, 58
-        bzhi    rax, rax, r14
-        add     rbx, rsi
-        mov     rsi, r13
-        shr     rsi, 58
-        bzhi    r13, r13, r14
-        add     rax, rsi
-        mov     rsi, r12
-        shr     rsi, 58
-        bzhi    r12, r12, r14
-        add     r13, rsi
-        mov     rsi, r11
-        shr     rsi, 58
-        bzhi    r11, r11, r14
-        add     r12, rsi
-        mov     rsi, r10
-        shr     rsi, 58
-        bzhi    r10, r10, r14
-        add     r11, rsi
-        mov     rsi, r9
-        shr     rsi, 58
-        bzhi    r9, r9, r14
-        add     r10, rsi
-        mov     rsi, r8
-        shr     rsi, 58
-        bzhi    r8, r8, r14
-        add     r9, rsi
-        add     r8, rcx
-        mov     [rbp+0x288], r8
-        mov     [rbp+0x290], r9
-        mov     [rbp+0x298], r10
-        mov     [rbp+0x2a0], r11
-        mov     [rbp+0x2a8], r12
-        mov     [rbp+0x2b0], r13
-        mov     [rbp+0x2b8], rax
-        mov     [rbp+0x2c0], rbx
-        mov     [rbp+0x2c8], rdx
-        lea     rdi, [rbp+0x318]
-        lea     rsi, [rbp+0x168]
-        lea     rcx, [rbp+0x288]
-        CFI_CALL(Lp521_jscalarmul_kmul)
-        mov     rax, [rbp+0x318]
-        shl     rax, 1
-        mov     [rbp+0x318], rax
-        mov     rax, [rbp+0x320]
-        shl     rax, 1
-        mov     [rbp+0x320], rax
-        mov     rax, [rbp+0x328]
-        shl     rax, 1
-        mov     [rbp+0x328], rax
-        mov     rax, [rbp+0x330]
-        shl     rax, 1
-        mov     [rbp+0x330], rax
-        mov     rax, [rbp+0x338]
-        shl     rax, 1
-        mov     [rbp+0x338], rax
-        mov     rax, [rbp+0x340]
-        shl     rax, 1
-        mov     [rbp+0x340], rax
-        mov     rax, [rbp+0x348]
-        shl     rax, 1
-        mov     [rbp+0x348], rax
-        mov     rax, [rbp+0x350]
-        shl     rax, 1
-        mov     [rbp+0x350], rax
-        mov     rax, [rbp+0x358]
-        shl     rax, 1
-        mov     [rbp+0x358], rax
-        lea     rdi, [rbp+0x288]
-        lea     rsi, [rbp+0x318]
-        CFI_CALL(Lp521_jscalarmul_ksqr)
-        lea     rdi, [rbp+0x360]
-        lea     rsi, [rbp+0x1b0]
-        lea     rcx, [rbp+0x288]
-        CFI_CALL(Lp521_jscalarmul_kmul)
-        mov     r8, [rbp+0x360]
-        add     r8, [r15+0xd0]
-        imul    rbx, [rbp+0x240], -12
-        add     r8, rbx
-        mov     r9, [rbp+0x368]
-        add     r9, [r15+0xd0]
-        imul    rbx, [rbp+0x248], -12
-        add     r9, rbx
-        mov     r10, [rbp+0x370]
-        add     r10, [r15+0xd0]
-        imul    rbx, [rbp+0x250], -12
-        add     r10, rbx
-        mov     r11, [rbp+0x378]
-        add     r11, [r15+0xd0]
-        imul    rbx, [rbp+0x258], -12
-        add     r11, rbx
-        mov     r12, [rbp+0x380]
-        add     r12, [r15+0xd0]
-        imul    rbx, [rbp+0x260], -12
-        add     r12, rbx
-        mov     r13, [rbp+0x388]
-        add     r13, [r15+0xd0]
-        imul    rbx, [rbp+0x268], -12
-        add     r13, rbx
-        mov     rax, [rbp+0x390]
-        add     rax, [r15+0xd0]
-        imul    rbx, [rbp+0x270], -12
-        add     rax, rbx
-        mov     rcx, [rbp+0x398]
-        add     rcx, [r15+0xd0]
-        imul    rbx, [rbp+0x278], -12
-        add     rcx, rbx
-        mov     rdi, [rbp+0x3a0]
-        add     rdi, [r15+0xd8]
-        imul    rbx, [rbp+0x280], -12
-        add     rdi, rbx
-        mov     rdx, rdi
-        shr     rdx, 57
-        shl     rdi, 7
-        shr     rdi, 7
-        mov     rsi, rcx
-        shr     rsi, 58
-        bzhi    rcx, rcx, r14
-        add     rdi, rsi
-        mov     rsi, rax
-        shr     rsi, 58
-        bzhi    rax, rax, r14
-        add     rcx, rsi
-        mov     rsi, r13
-        shr     rsi, 58
-        bzhi    r13, r13, r14
-        add     rax, rsi
-        mov     rsi, r12
-        shr     rsi, 58
-        bzhi    r12, r12, r14
-        add     r13, rsi
-        mov     rsi, r11
-        shr     rsi, 58
-        bzhi    r11, r11, r14
-        add     r12, rsi
-        mov     rsi, r10
-        shr     rsi, 58
-        bzhi    r10, r10, r14
-        add     r11, rsi
-        mov     rsi, r9
-        shr     rsi, 58
-        bzhi    r9, r9, r14
-        add     r10, rsi
-        mov     rsi, r8
-        shr     rsi, 58
-        bzhi    r8, r8, r14
-        add     r9, rsi
-        add     r8, rdx
-        mov     [rbp+0x360], r8
-        mov     [rbp+0x368], r9
-        mov     [rbp+0x370], r10
-        mov     [rbp+0x378], r11
-        mov     [rbp+0x380], r12
-        mov     [rbp+0x388], r13
-        mov     [rbp+0x390], rax
-        mov     [rbp+0x398], rcx
-        mov     [rbp+0x3a0], rdi
-        lea     rdi, [rbp+0x3a8]
-        lea     rsi, [rbp+0x1f8]
-        lea     rcx, [rbp+0x318]
-        CFI_CALL(Lp521_jscalarmul_kmul)
-        mov     r8, [rbp+0x3c0]
-        mov     r9, [rbp+0x3c8]
-        mov     r10, [rbp+0x3d0]
-        mov     r11, [rbp+0x3d8]
-        mov     r12, [rbp+0x3e0]
-        mov     r13, [rbp+0x3e8]
-        lea     rax, [r10+r13]
-        add     rax, [rbp+0x3b8]
-        mov     [rbp+0x680], rax
-        add     rax, r13
-        mov     [rbp+0x668], rax
-        add     rax, r10
-        mov     [rbp+0x650], rax
-        add     rax, [rbp+0x3b8]
-        mov     [rbp+0x638], rax
-        lea     rbx, [r9+r12]
-        add     rbx, [rbp+0x3b0]
-        mov     [rbp+0x678], rbx
-        add     rbx, r12
-        mov     [rbp+0x660], rbx
-        add     rbx, r9
-        mov     [rbp+0x648], rbx
-        add     rbx, [rbp+0x3b0]
-        mov     [rbp+0x630], rbx
-        lea     rdx, [r8+r11]
-        add     rdx, [rbp+0x3a8]
-        mov     [rbp+0x670], rdx
-        add     rdx, r11
-        mov     [rbp+0x658], rdx
-        add     rdx, r8
-        mov     [rbp+0x640], rdx
-        mov     rdx, [rbp+0x2a0]
-        sub     rdx, [rbp+0x2b8]
-        add     rdx, [r15-0x50]
-        add     rdx, rdx
-        mulx    r9, r8, [rbp+0x3d8]
-        mulx    r11, r10, [rbp+0x3e0]
-        mulx    r13, r12, [rbp+0x3e8]
-        mov     rdx, [rbp+0x2a8]
-        sub     rdx, [rbp+0x2c0]
-        add     rdx, [r15-0x50]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x3d0]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x3d8]
+        lea     rdi, [rbp+8639]
+        and     rdi, -64
+        vmovdqu ymm0, [rdi+384]
+        vmovdqu ymm1, [rdi+416]
+        vmovdqu ymm2, [rdi+448]
+        vmovdqa ymm4, ymm0
+        vpsllq  ymm3, ymm4, 1
+        vpaddq  ymm0, ymm0, ymm3
+        vmovdqa ymm4, ymm1
+        vpsllq  ymm3, ymm4, 1
+        vpaddq  ymm1, ymm1, ymm3
+        vmovdqa ymm4, ymm2
+        vpsllq  ymm3, ymm4, 1
+        vpaddq  ymm2, ymm2, ymm3
+        vpaddq  ymm0, ymm0, [rdi+6144]
+        vpaddq  ymm1, ymm1, [rdi+6176]
+        vpaddq  ymm2, ymm2, [rdi+6208]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi+864], ymm0
+        vmovdqu [rdi+896], ymm1
+        vmovdqu [rdi+928], ymm2
+        vpsllq  ymm3, ymm0, 4
+        vpsllq  ymm4, ymm1, 4
+        vpsllq  ymm5, ymm2, 4
+        vmovdqu [rdi+2816], ymm3
+        vmovdqu [rdi+2848], ymm4
+        vmovdqu [rdi+2880], ymm5
+        vpaddq  ymm6, ymm3, ymm4
+        vmovdqu [rdi+2912], ymm6
+        vpaddq  ymm6, ymm3, ymm5
+        vmovdqu [rdi+2944], ymm6
+        vpaddq  ymm6, ymm4, ymm5
+        vmovdqu [rdi+2976], ymm6
+        vmovdqu ymm3, [rdi+480]
+        vpsllq  ymm3, ymm3, 3
+        vmovdqu ymm4, [rdi+512]
+        vpsllq  ymm4, ymm4, 3
+        vmovdqu ymm5, [rdi+544]
+        vpsllq  ymm5, ymm5, 3
+        vmovdqu [rdi+3008], ymm3
+        vmovdqu [rdi+3040], ymm4
+        vmovdqu [rdi+3072], ymm5
+        vpaddq  ymm6, ymm3, ymm4
+        vmovdqu [rdi+3104], ymm6
+        vpaddq  ymm6, ymm3, ymm5
+        vmovdqu [rdi+3136], ymm6
+        vpaddq  ymm6, ymm4, ymm5
+        vmovdqu [rdi+3168], ymm6
+        lea     r14, [rdi+3104]
+        lea     r15, [rdi+2912]
+        vmovdqu ymm3, [rdi+576]
+        lea     rsi, [rdi+4480]
+        mov     rdx, qword ptr [r14-96]
+        vpsllq  ymm3, ymm3, 3
+        mulx    r11, r8, qword ptr [r15-96]
+        mulx    r12, r9, qword ptr [r15-88]
+        vmovdqu ymm4, [rdi+608]
+        mulx    r13, r10, qword ptr [r15-80]
+        mov     rdx, qword ptr [r14-88]
+        vpsllq  ymm4, ymm4, 3
+        mulx    rbx, rax, qword ptr [r15-96]
+        vmovdqu ymm5, [rdi+640]
+        add     r9, rax
+        adc     r12, rbx
+        vpsllq  ymm5, ymm5, 3
+        mulx    rbx, rax, qword ptr [r15-88]
         add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x3e0]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x2b0]
-        sub     rdx, [rbp+0x2c8]
-        add     rdx, [r15-0x48]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x3c8]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x3d0]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x3d8]
-        add     r12, rax
-        adc     r13, rbx
-        mov     [rbp+0x688], r8
-        mov     [rbp+0x690], r9
-        mov     [rbp+0x698], r10
-        mov     [rbp+0x6a0], r11
-        mov     [rbp+0x6a8], r12
-        mov     [rbp+0x6b0], r13
-        mov     rdx, [rbp+0x288]
-        sub     rdx, [rbp+0x2b8]
-        add     rdx, [r15+0xe0]
-        mulx    r9, r8, [rbp+0x3a8]
-        mulx    r11, r10, [rbp+0x3b0]
-        mulx    r13, r12, [rbp+0x3b8]
-        mov     rdx, [rbp+0x290]
-        sub     rdx, [rbp+0x2c0]
-        add     rdx, [r15+0x10]
-        mulx    rbx, rax, [rbp+0x3a8]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x3b0]
-        add     r12, rax
+        vmovdqu [rdi+3200], ymm3
         adc     r13, rbx
         add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x3e8]
+        vmovdqu [rdi+3232], ymm4
+        mulx    rbx, rax, qword ptr [r15-80]
         add     r8, rax
-        adc     r9, rbx
-        mov     rdx, [rbp+0x298]
-        sub     rdx, [rbp+0x2c8]
-        add     rdx, [r15+0x18]
-        mulx    rbx, rax, [rbp+0x3a8]
-        add     r12, rax
+        vmovdqu [rdi+3264], ymm5
+        adc     r11, rbx
+        vpaddq  ymm6, ymm3, ymm4
+        mov     rdx, qword ptr [r14-80]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vmovdqu [rdi+3296], ymm6
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm6, ymm3, ymm5
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-88]
+        vmovdqu [rdi+3328], ymm6
+        add     r8, rax
+        vpaddq  ymm6, ymm4, ymm5
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-80]
+        vmovdqu [rdi+3360], ymm6
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu ymm3, [rdi+672]
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsllq  ymm3, ymm3, 3
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vmovdqu ymm4, [rdi+704]
+        mov     qword ptr [rsi-112], r10
+        vpsllq  ymm4, ymm4, 3
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14-64]
+        vmovdqu ymm5, [rdi+736]
+        mulx    r11, r8, qword ptr [r15-64]
+        mulx    r12, r9, qword ptr [r15-56]
+        vpsllq  ymm5, ymm5, 3
+        mulx    r13, r10, qword ptr [r15-48]
+        mov     rdx, qword ptr [r14-56]
+        vmovdqu [rdi+3392], ymm3
+        mulx    rbx, rax, qword ptr [r15-64]
+        vmovdqu [rdi+3424], ymm4
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu [rdi+3456], ymm5
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r10, rax
+        vpaddq  ymm6, ymm3, ymm4
         adc     r13, rbx
         add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x3e0]
+        vmovdqu [rdi+3488], ymm6
+        mulx    rbx, rax, qword ptr [r15-48]
         add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x3e8]
-        add     r10, rax
+        vpaddq  ymm6, ymm3, ymm5
         adc     r11, rbx
-        mov     [rbp+0x6b8], r8
-        mov     [rbp+0x6c0], r9
-        mov     [rbp+0x6c8], r10
-        mov     [rbp+0x6d0], r11
-        mov     [rbp+0x6d8], r12
-        mov     [rbp+0x6e0], r13
-        mov     rdx, [rbp+0x2b8]
-        add     rdx, [r15-0x50]
-        mulx    r9, r8, [rbp+0x640]
-        mulx    r11, r10, [rbp+0x648]
-        mulx    r13, r12, [rbp+0x650]
-        mov     rdx, [rbp+0x2c0]
-        add     rdx, [r15-0x50]
-        mulx    rbx, rax, [rbp+0x638]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x640]
+        vmovdqu [rdi+3520], ymm6
+        mov     rdx, qword ptr [r14-48]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpaddq  ymm6, ymm4, ymm5
         add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x648]
-        add     r12, rax
         adc     r13, rbx
-        mov     rdx, [rbp+0x2c8]
-        add     rdx, [r15-0x48]
-        mulx    rbx, rax, [rbp+0x630]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x638]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x640]
-        add     r12, rax
-        adc     r13, rbx
-        add     r8, [rbp+0x6b8]
-        adc     r9, [rbp+0x6c0]
-        add     r8, [rbp+0x688]
-        adc     r9, [rbp+0x690]
-        add     r10, [rbp+0x6c8]
-        adc     r11, [rbp+0x6d0]
-        add     r10, [rbp+0x698]
-        adc     r11, [rbp+0x6a0]
-        add     r12, [rbp+0x6d8]
-        adc     r13, [rbp+0x6e0]
-        add     r12, [rbp+0x6a8]
-        adc     r13, [rbp+0x6b0]
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x2d0]
-        mulx    rbx, rax, rbx
-        add     r8, rax
-        adc     r9, rbx
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x3f0], rax
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x2d8]
-        mulx    rbx, rax, rbx
-        add     r10, rax
-        adc     r11, rbx
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x3f8], rax
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x2e0]
-        mulx    rbx, rax, rbx
-        add     r12, rax
-        adc     r13, rbx
-        add     r12, r10
-        adc     r13, 0
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        mov     [rbp+0x400], rax
-        mov     rsi, r12
-        mov     rdx, [rbp+0x288]
-        sub     rdx, [rbp+0x2a0]
-        add     rdx, [r15+0xe8]
-        mulx    r9, r8, [rbp+0x3c0]
-        mulx    r11, r10, [rbp+0x3c8]
-        mulx    r13, r12, [rbp+0x3d0]
-        mov     rdx, [rbp+0x290]
-        sub     rdx, [rbp+0x2a8]
-        add     rdx, [r15-0x50]
-        mulx    rbx, rax, [rbp+0x3b8]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x3c0]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x3c8]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x298]
-        sub     rdx, [rbp+0x2b0]
-        add     rdx, [r15-0x50]
-        mulx    rbx, rax, [rbp+0x3b0]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x3b8]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x3c0]
-        add     r12, rax
-        adc     r13, rbx
-        mov     [rbp+0x6e8], r8
-        mov     [rbp+0x6f0], r9
-        mov     [rbp+0x6f8], r10
-        mov     [rbp+0x700], r11
-        mov     [rbp+0x708], r12
-        mov     [rbp+0x710], r13
-        mov     rdx, [rbp+0x2a0]
-        add     rdx, [r15+0x10]
-        mulx    r9, r8, [rbp+0x658]
-        mulx    r11, r10, [rbp+0x660]
-        mulx    r13, r12, [rbp+0x668]
-        mov     rdx, [rbp+0x2a8]
-        add     rdx, [r15+0x10]
-        mulx    rbx, rax, [rbp+0x650]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x658]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x660]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x2b0]
-        add     rdx, [r15+0x38]
-        mulx    rbx, rax, [rbp+0x648]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x650]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x658]
-        add     r12, rax
-        adc     r13, rbx
-        add     r8, [rbp+0x6e8]
-        adc     r9, [rbp+0x6f0]
-        sub     r8, [rbp+0x688]
-        sbb     r9, [rbp+0x690]
-        add     r10, [rbp+0x6f8]
-        adc     r11, [rbp+0x700]
-        sub     r10, [rbp+0x698]
-        sbb     r11, [rbp+0x6a0]
-        add     r12, [rbp+0x708]
-        adc     r13, [rbp+0x710]
-        sub     r12, [rbp+0x6a8]
-        sbb     r13, [rbp+0x6b0]
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x2e8]
-        mulx    rbx, rax, rbx
-        add     r8, rax
-        adc     r9, rbx
-        add     r8, rsi
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x408], rax
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x2f0]
-        mulx    rbx, rax, rbx
-        add     r10, rax
-        adc     r11, rbx
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x410], rax
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x2f8]
-        mulx    rbx, rax, rbx
-        add     r12, rax
-        adc     r13, rbx
-        add     r12, r10
-        adc     r13, 0
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        mov     [rbp+0x418], rax
-        mov     rsi, r12
-        mov     rdx, [rbp+0x288]
-        add     rdx, [r15+0xf0]
-        mulx    r9, r8, [rbp+0x670]
-        mulx    r11, r10, [rbp+0x678]
-        mulx    r13, r12, [rbp+0x680]
-        mov     rdx, [rbp+0x290]
-        add     rdx, [r15+0x50]
-        mulx    rbx, rax, [rbp+0x668]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x670]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x678]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x298]
-        add     rdx, [r15+0x58]
-        mulx    rbx, rax, [rbp+0x660]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x668]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x670]
-        add     r12, rax
-        adc     r13, rbx
-        sub     r8, [rbp+0x6e8]
-        sbb     r9, [rbp+0x6f0]
-        sub     r8, [rbp+0x6b8]
-        sbb     r9, [rbp+0x6c0]
-        sub     r10, [rbp+0x6f8]
-        sbb     r11, [rbp+0x700]
-        sub     r10, [rbp+0x6c8]
-        sbb     r11, [rbp+0x6d0]
-        sub     r12, [rbp+0x708]
-        sbb     r13, [rbp+0x710]
-        sub     r12, [rbp+0x6d8]
-        sbb     r13, [rbp+0x6e0]
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x300]
-        mulx    rbx, rax, rbx
-        add     r8, rax
-        adc     r9, rbx
-        add     r8, rsi
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x420], rax
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x308]
-        mulx    rbx, rax, rbx
-        add     r10, rax
-        adc     r11, rbx
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x428], rax
-        mov     edx, 108
-        mov     rbx, [r15+0x38]
-        sub     rbx, [rbp+0x310]
-        mulx    rbx, rax, rbx
-        add     r12, rax
-        adc     r13, rbx
-        add     r12, r10
-        adc     r13, 0
-        mov     rax, r12
-        shl     rax, 7
-        shr     rax, 7
-        shrd    r12, r13, 57
-        mov     [rbp+0x430], rax
-        bzhi    rax, r12, r14
-        shr     r12, 58
-        add     [rbp+0x3f0], rax
-        add     [rbp+0x3f8], r12
-        lea     rdi, [rbp+0x288]
-        lea     rsi, [rbp+0x360]
-        CFI_CALL(Lp521_jscalarmul_ksqr)
-        lea     rdi, [rbp+0x3a8]
-        lea     rsi, [rbp+0x360]
-        lea     rcx, [rbp+0x288]
-        CFI_CALL(Lp521_jscalarmul_kmul)
-        lea     rdi, [rbp+0x438]
-        lea     rsi, [rbp+0x288]
-        lea     rcx, [rbp+0x240]
-        CFI_CALL(Lp521_jscalarmul_kmul)
-        lea     rdi, [rbp+0x5e8]
-        lea     rsi, [rbp+0x3f0]
-        CFI_CALL(Lp521_jscalarmul_ksqr)
-        mov     r8, [rbp+0x5e8]
-        add     r8, [r15+0xf8]
-        sub     r8, [rbp+0x3a8]
-        imul    rbx, [rbp+0x438], -24
-        add     r8, rbx
-        mov     r9, [rbp+0x5f0]
-        add     r9, [r15+0xf8]
-        sub     r9, [rbp+0x3b0]
-        imul    rbx, [rbp+0x440], -24
-        add     r9, rbx
-        mov     r10, [rbp+0x5f8]
-        add     r10, [r15+0xf8]
-        sub     r10, [rbp+0x3b8]
-        imul    rbx, [rbp+0x448], -24
-        add     r10, rbx
-        mov     r11, [rbp+0x600]
-        add     r11, [r15+0xf8]
-        sub     r11, [rbp+0x3c0]
-        imul    rbx, [rbp+0x450], -24
-        add     r11, rbx
-        mov     r12, [rbp+0x608]
-        add     r12, [r15+0xf8]
-        sub     r12, [rbp+0x3c8]
-        imul    rbx, [rbp+0x458], -24
-        add     r12, rbx
-        mov     r13, [rbp+0x610]
-        add     r13, [r15+0xf8]
-        sub     r13, [rbp+0x3d0]
-        imul    rbx, [rbp+0x460], -24
-        add     r13, rbx
-        mov     rax, [rbp+0x618]
-        add     rax, [r15+0xf8]
-        sub     rax, [rbp+0x3d8]
-        imul    rbx, [rbp+0x468], -24
-        add     rax, rbx
-        mov     rcx, [rbp+0x620]
-        add     rcx, [r15+0xf8]
-        sub     rcx, [rbp+0x3e0]
-        imul    rbx, [rbp+0x470], -24
-        add     rcx, rbx
-        mov     rdi, [rbp+0x628]
-        add     rdi, [r15+0x100]
-        sub     rdi, [rbp+0x3e8]
-        imul    rbx, [rbp+0x478], -24
-        add     rdi, rbx
-        mov     rdx, rdi
-        shr     rdx, 57
-        shl     rdi, 7
-        shr     rdi, 7
-        mov     rsi, rcx
-        shr     rsi, 58
-        bzhi    rcx, rcx, r14
-        add     rdi, rsi
-        mov     rsi, rax
-        shr     rsi, 58
-        bzhi    rax, rax, r14
-        add     rcx, rsi
-        mov     rsi, r13
-        shr     rsi, 58
-        bzhi    r13, r13, r14
-        add     rax, rsi
-        mov     rsi, r12
-        shr     rsi, 58
-        bzhi    r12, r12, r14
-        add     r13, rsi
-        mov     rsi, r11
-        shr     rsi, 58
-        bzhi    r11, r11, r14
-        add     r12, rsi
-        mov     rsi, r10
-        shr     rsi, 58
-        bzhi    r10, r10, r14
-        add     r11, rsi
-        mov     rsi, r9
-        shr     rsi, 58
-        bzhi    r9, r9, r14
-        add     r10, rsi
-        mov     rsi, r8
-        shr     rsi, 58
-        bzhi    r8, r8, r14
-        add     r9, rsi
-        add     r8, rdx
-        mov     [rbp+0x5e8], r8
-        mov     [rbp+0x5f0], r9
-        mov     [rbp+0x5f8], r10
-        mov     [rbp+0x600], r11
-        mov     [rbp+0x608], r12
-        mov     [rbp+0x610], r13
-        mov     [rbp+0x618], rax
-        mov     [rbp+0x620], rcx
-        mov     [rbp+0x628], rdi
-        imul    r8, [rbp+0x438], 12
-        add     r8, [r15+0x10]
-        sub     r8, [rbp+0x5e8]
-        imul    r9, [rbp+0x440], 12
-        add     r9, [r15+0x10]
-        sub     r9, [rbp+0x5f0]
-        imul    r10, [rbp+0x448], 12
-        add     r10, [r15+0x10]
-        sub     r10, [rbp+0x5f8]
-        imul    r11, [rbp+0x450], 12
-        add     r11, [r15+0x10]
-        sub     r11, [rbp+0x600]
-        imul    r12, [rbp+0x458], 12
-        add     r12, [r15+0x10]
-        sub     r12, [rbp+0x608]
-        imul    r13, [rbp+0x460], 12
-        add     r13, [r15+0x10]
-        sub     r13, [rbp+0x610]
-        imul    rax, [rbp+0x468], 12
-        add     rax, [r15+0x10]
-        sub     rax, [rbp+0x618]
-        imul    rcx, [rbp+0x470], 12
-        add     rcx, [r15+0x10]
-        sub     rcx, [rbp+0x620]
-        imul    rdi, [rbp+0x478], 12
-        add     rdi, [r15+0x38]
-        sub     rdi, [rbp+0x628]
-        mov     rdx, rdi
-        shr     rdx, 57
-        shl     rdi, 7
-        shr     rdi, 7
-        mov     rsi, rcx
-        shr     rsi, 58
-        bzhi    rcx, rcx, r14
-        add     rdi, rsi
-        mov     rsi, rax
-        shr     rsi, 58
-        bzhi    rax, rax, r14
-        add     rcx, rsi
-        mov     rsi, r13
-        shr     rsi, 58
-        bzhi    r13, r13, r14
-        add     rax, rsi
-        mov     rsi, r12
-        shr     rsi, 58
-        bzhi    r12, r12, r14
-        add     r13, rsi
-        mov     rsi, r11
-        shr     rsi, 58
-        bzhi    r11, r11, r14
-        add     r12, rsi
-        mov     rsi, r10
-        shr     rsi, 58
-        bzhi    r10, r10, r14
-        add     r11, rsi
-        mov     rsi, r9
-        shr     rsi, 58
-        bzhi    r9, r9, r14
-        add     r10, rsi
-        mov     rsi, r8
-        shr     rsi, 58
-        bzhi    r8, r8, r14
-        add     r9, rsi
-        add     r8, rdx
-        mov     [rbp+0x240], r8
-        mov     [rbp+0x248], r9
-        mov     [rbp+0x250], r10
-        mov     [rbp+0x258], r11
-        mov     [rbp+0x260], r12
-        mov     [rbp+0x268], r13
-        mov     [rbp+0x270], rax
-        mov     [rbp+0x278], rcx
-        mov     [rbp+0x280], rdi
-        lea     rdi, [rbp+0x288]
-        lea     rsi, [rbp+0x2d0]
-        lea     rcx, [rbp+0x3a8]
-        CFI_CALL(Lp521_jscalarmul_kmul)
-        mov     r8, [rbp+0x408]
-        mov     r9, [rbp+0x410]
-        mov     r10, [rbp+0x418]
-        mov     r11, [rbp+0x420]
-        mov     r12, [rbp+0x428]
-        mov     r13, [rbp+0x430]
-        lea     rax, [r10+r13]
-        add     rax, [rbp+0x400]
-        mov     [rbp+0x680], rax
-        add     rax, r13
-        mov     [rbp+0x668], rax
-        add     rax, r10
-        mov     [rbp+0x650], rax
-        add     rax, [rbp+0x400]
-        mov     [rbp+0x638], rax
-        lea     rbx, [r9+r12]
-        add     rbx, [rbp+0x3f8]
-        mov     [rbp+0x678], rbx
-        add     rbx, r12
-        mov     [rbp+0x660], rbx
-        add     rbx, r9
-        mov     [rbp+0x648], rbx
-        add     rbx, [rbp+0x3f8]
-        mov     [rbp+0x630], rbx
-        lea     rdx, [r8+r11]
-        add     rdx, [rbp+0x3f0]
-        mov     [rbp+0x670], rdx
-        add     rdx, r11
-        mov     [rbp+0x658], rdx
-        add     rdx, r8
-        mov     [rbp+0x640], rdx
-        mov     rdx, [rbp+0x258]
-        sub     rdx, [rbp+0x270]
-        add     rdx, [r15+0x10]
+        vmovdqu [rdi+3552], ymm6
         add     rdx, rdx
-        mulx    r9, r8, [rbp+0x420]
-        mulx    r11, r10, [rbp+0x428]
-        mulx    r13, r12, [rbp+0x430]
-        mov     rdx, [rbp+0x260]
-        sub     rdx, [rbp+0x278]
-        add     rdx, [r15+0x10]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x418]
+        mulx    rbx, rax, qword ptr [r15-56]
+        vmovdqu ymm0, [rdi+96]
         add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x420]
-        add     r10, rax
         adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x428]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x268]
-        sub     rdx, [rbp+0x280]
-        add     rdx, [r15+0x18]
-        add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x410]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x418]
+        vmovdqu ymm1, [rdi+128]
+        mulx    rbx, rax, qword ptr [r15-48]
+        vmovdqu ymm2, [rdi+160]
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm0, ymm0, [rdi+192]
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpsubq  ymm1, ymm1, [rdi+224]
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vpsubq  ymm2, ymm2, [rdi+256]
+        mov     qword ptr [rsi-48], r10
+        vpaddq  ymm0, ymm0, [rdi+5952]
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        vpaddq  ymm1, ymm1, [rdi+5984]
+        mulx    r11, r8, qword ptr [r15-32]
+        mulx    r12, r9, qword ptr [r15-24]
+        vpaddq  ymm2, ymm2, [rdi+6016]
+        mulx    r13, r10, qword ptr [r15-16]
+        mov     rdx, qword ptr [r14-24]
+        vpsrlq  ymm3, ymm0, 58
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r9, rax
+        vpand   ymm0, ymm0, [rdi+5888]
+        adc     r12, rbx
+        vpsrlq  ymm4, ymm1, 58
+        mulx    rbx, rax, qword ptr [r15-24]
         add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x420]
-        add     r12, rax
-        adc     r13, rbx
-        mov     [rbp+0x688], r8
-        mov     [rbp+0x690], r9
-        mov     [rbp+0x698], r10
-        mov     [rbp+0x6a0], r11
-        mov     [rbp+0x6a8], r12
-        mov     [rbp+0x6b0], r13
-        mov     rdx, [rbp+0x240]
-        sub     rdx, [rbp+0x270]
-        add     rdx, [r15+0x20]
-        mulx    r9, r8, [rbp+0x3f0]
-        mulx    r11, r10, [rbp+0x3f8]
-        mulx    r13, r12, [rbp+0x400]
-        mov     rdx, [rbp+0x248]
-        sub     rdx, [rbp+0x278]
-        add     rdx, [r15+0x28]
-        mulx    rbx, rax, [rbp+0x3f0]
-        add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x3f8]
-        add     r12, rax
+        vpand   ymm1, ymm1, [rdi+5888]
         adc     r13, rbx
         add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x430]
+        vpsrlq  ymm5, ymm2, 58
+        mulx    rbx, rax, qword ptr [r15-16]
         add     r8, rax
-        adc     r9, rbx
-        mov     rdx, [rbp+0x250]
-        sub     rdx, [rbp+0x280]
-        add     rdx, [r15+0x30]
-        mulx    rbx, rax, [rbp+0x3f0]
-        add     r12, rax
+        vpand   ymm2, ymm2, [rdi+5888]
+        adc     r11, rbx
+        vpaddq  ymm1, ymm1, ymm3
+        mov     rdx, qword ptr [r14-16]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpaddq  ymm2, ymm2, ymm4
+        add     r10, rax
+        adc     r13, rbx
+        vpermq  ymm5, ymm5, 0xd2
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-24]
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm0, ymm0, ymm5
+        mulx    rbx, rax, qword ptr [r15-16]
+        vmovdqu [rdi+960], ymm0
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu [rdi+992], ymm1
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        vmovdqu [rdi+1024], ymm2
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        vpsllq  ymm3, ymm0, 3
+        mov     qword ptr [rsi+16], r10
+        vpsllq  ymm4, ymm1, 3
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vpsllq  ymm5, ymm2, 3
+        mulx    r11, r8, qword ptr [r15+0]
+        mulx    r12, r9, qword ptr [r15+8]
+        vmovdqu [rdi+3584], ymm3
+        mulx    r13, r10, qword ptr [r15+16]
+        mov     rdx, qword ptr [r14+8]
+        vmovdqu [rdi+3616], ymm4
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r9, rax
+        vmovdqu [rdi+3648], ymm5
+        adc     r12, rbx
+        vpaddq  ymm6, ymm3, ymm4
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r10, rax
+        vmovdqu [rdi+3680], ymm6
         adc     r13, rbx
         add     rdx, rdx
-        mulx    rbx, rax, [rbp+0x428]
+        vpaddq  ymm6, ymm3, ymm5
+        mulx    rbx, rax, qword ptr [r15+16]
         add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x430]
-        add     r10, rax
+        vmovdqu [rdi+3712], ymm6
         adc     r11, rbx
-        mov     [rbp+0x6b8], r8
-        mov     [rbp+0x6c0], r9
-        mov     [rbp+0x6c8], r10
-        mov     [rbp+0x6d0], r11
-        mov     [rbp+0x6d8], r12
-        mov     [rbp+0x6e0], r13
-        mov     rdx, [rbp+0x270]
-        add     rdx, [r15+0x38]
-        mulx    r9, r8, [rbp+0x640]
-        mulx    r11, r10, [rbp+0x648]
-        mulx    r13, r12, [rbp+0x650]
-        mov     rdx, [rbp+0x278]
-        add     rdx, [r15-0x50]
-        mulx    rbx, rax, [rbp+0x638]
-        add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x640]
+        mov     rdx, qword ptr [r14+16]
+        vpaddq  ymm6, ymm4, ymm5
+        mulx    rbx, rax, qword ptr [r15+0]
+        vmovdqu [rdi+3744], ymm6
         add     r10, rax
-        adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x648]
-        add     r12, rax
         adc     r13, rbx
-        mov     rdx, [rbp+0x280]
-        add     rdx, [r15-0x48]
-        mulx    rbx, rax, [rbp+0x630]
+        vmovdqu ymm3, [rdi+288]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vpsllq  ymm3, ymm3, 3
         add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x638]
-        add     r10, rax
         adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x640]
-        add     r12, rax
+        vmovdqu ymm4, [rdi+320]
+        mulx    rbx, rax, qword ptr [r15+16]
+        vpsllq  ymm4, ymm4, 3
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu ymm5, [rdi+352]
+        mov     qword ptr [rsi+64], r8
+        mov     qword ptr [rsi+96], r11
+        vpsllq  ymm5, ymm5, 3
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vmovdqu [rdi+3776], ymm3
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vmovdqu [rdi+3808], ymm4
+        add     rsi, 256
+        vmovdqu [rdi+3840], ymm5
+        mov     rdx, qword ptr [r14+32]
+        mulx    r11, r8, qword ptr [r15+32]
+        vpaddq  ymm6, ymm3, ymm4
+        mulx    r12, r9, qword ptr [r15+40]
+        mulx    r13, r10, qword ptr [r15+48]
+        vmovdqu [rdi+3872], ymm6
+        mov     rdx, qword ptr [r14+40]
+        mulx    rbx, rax, qword ptr [r15+32]
+        vpaddq  ymm6, ymm3, ymm5
+        add     r9, rax
+        vmovdqu [rdi+3904], ymm6
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+40]
+        vpaddq  ymm6, ymm4, ymm5
+        add     r10, rax
         adc     r13, rbx
-        add     r8, [rbp+0x6b8]
-        adc     r9, [rbp+0x6c0]
-        add     r8, [rbp+0x688]
-        adc     r9, [rbp+0x690]
-        add     r10, [rbp+0x6c8]
-        adc     r11, [rbp+0x6d0]
-        add     r10, [rbp+0x698]
-        adc     r11, [rbp+0x6a0]
-        add     r12, [rbp+0x6d8]
-        adc     r13, [rbp+0x6e0]
-        add     r12, [rbp+0x6a8]
-        adc     r13, [rbp+0x6b0]
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x288]
-        mulx    rbx, rax, rbx
+        vmovdqu [rdi+3936], ymm6
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vmovdqu ymm3, [rdi+192]
         add     r8, rax
-        adc     r9, rbx
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x120], rax
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x290]
-        mulx    rbx, rax, rbx
-        add     r10, rax
         adc     r11, rbx
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x128], rax
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x298]
-        mulx    rbx, rax, rbx
-        add     r12, rax
+        vpsllq  ymm3, ymm3, 3
+        mov     rdx, qword ptr [r14+48]
+        vmovdqu ymm4, [rdi+224]
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r10, rax
+        vpsllq  ymm4, ymm4, 3
         adc     r13, rbx
-        add     r12, r10
-        adc     r13, 0
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        mov     [rbp+0x130], rax
-        mov     rsi, r12
-        mov     rdx, [rbp+0x240]
-        sub     rdx, [rbp+0x258]
-        add     rdx, [r15+0x40]
-        mulx    r9, r8, [rbp+0x408]
-        mulx    r11, r10, [rbp+0x410]
-        mulx    r13, r12, [rbp+0x418]
-        mov     rdx, [rbp+0x248]
-        sub     rdx, [rbp+0x260]
-        add     rdx, [r15+0x10]
-        mulx    rbx, rax, [rbp+0x400]
+        add     rdx, rdx
+        vmovdqu ymm5, [rdi+256]
+        mulx    rbx, rax, qword ptr [r15+40]
         add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x408]
-        add     r10, rax
+        vpsllq  ymm5, ymm5, 3
         adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x410]
-        add     r12, rax
+        mulx    rbx, rax, qword ptr [r15+48]
+        vmovdqu [rdi+3968], ymm3
+        add     r9, rax
+        vmovdqu [rdi+4000], ymm4
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        vmovdqu [rdi+4032], ymm5
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vpaddq  ymm6, ymm3, ymm4
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vmovdqu [rdi+4064], ymm6
+        mov     qword ptr [rsi-80], r13
+        vpaddq  ymm6, ymm3, ymm5
+        mov     rdx, qword ptr [r14+64]
+        mulx    r11, r8, qword ptr [r15+64]
+        vmovdqu [rdi+4096], ymm6
+        mulx    r12, r9, qword ptr [r15+72]
+        mulx    r13, r10, qword ptr [r15+80]
+        vpaddq  ymm6, ymm4, ymm5
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, qword ptr [r15+64]
+        vmovdqu [rdi+4128], ymm6
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu ymm3, [rdi]
+        mulx    rbx, rax, qword ptr [r15+72]
+        vpsllq  ymm3, ymm3, 3
+        add     r10, rax
         adc     r13, rbx
-        mov     rdx, [rbp+0x250]
-        sub     rdx, [rbp+0x268]
-        add     rdx, [r15+0x10]
-        mulx    rbx, rax, [rbp+0x3f8]
+        vmovdqu ymm4, [rdi+32]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+80]
+        vpsllq  ymm4, ymm4, 3
         add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x400]
-        add     r10, rax
         adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x408]
-        add     r12, rax
+        vmovdqu ymm5, [rdi+64]
+        mov     rdx, qword ptr [r14+80]
+        vpsllq  ymm5, ymm5, 3
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r10, rax
+        vmovdqu [rdi+4160], ymm3
         adc     r13, rbx
-        mov     [rbp+0x6e8], r8
-        mov     [rbp+0x6f0], r9
-        mov     [rbp+0x6f8], r10
-        mov     [rbp+0x700], r11
-        mov     [rbp+0x708], r12
-        mov     [rbp+0x710], r13
-        mov     rdx, [rbp+0x258]
-        add     rdx, [r15+0x48]
-        mulx    r9, r8, [rbp+0x658]
-        mulx    r11, r10, [rbp+0x660]
-        mulx    r13, r12, [rbp+0x668]
-        mov     rdx, [rbp+0x260]
-        add     rdx, [r15+0x50]
-        mulx    rbx, rax, [rbp+0x650]
+        add     rdx, rdx
+        vmovdqu [rdi+4192], ymm4
+        mulx    rbx, rax, qword ptr [r15+72]
         add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x658]
-        add     r10, rax
+        vmovdqu [rdi+4224], ymm5
         adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x660]
-        add     r12, rax
-        adc     r13, rbx
-        mov     rdx, [rbp+0x268]
-        add     rdx, [r15+0x58]
-        mulx    rbx, rax, [rbp+0x648]
+        mulx    rbx, rax, qword ptr [r15+80]
+        vpaddq  ymm6, ymm3, ymm4
+        add     r9, rax
+        vmovdqu [rdi+4256], ymm6
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        vpaddq  ymm6, ymm3, ymm5
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vmovdqu [rdi+4288], ymm6
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+4320], ymm6
+        lea     r14, [rdi+3872]
+        lea     rsi, [rdi+4864]
+        mov     rdx, qword ptr [r14-96]
+        vmovdqu ymm6, [rdi+4352]
+        mov     rcx, qword ptr [r14-88]
+        add     rcx, rcx
+        vpsrlq  ymm6, ymm6, 6
+        mov     r15, qword ptr [r14-80]
+        add     r15, r15
+        vmovdqu ymm7, [rdi+4416]
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpsrlq  ymm7, ymm7, 6
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vmovdqu ymm8, [rdi+4480]
         add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x650]
-        add     r10, rax
         adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x658]
-        add     r12, rax
+        vpsrlq  ymm8, ymm8, 6
+        mulx    rbx, rax, qword ptr [r14-80]
+        add     r9, rax
+        vmovdqu ymm9, [rdi+4544]
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-88]
+        vpsrlq  ymm9, ymm9, 6
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vmovdqu ymm10, [rdi+4608]
         adc     r13, rbx
-        add     r8, [rbp+0x6e8]
-        adc     r9, [rbp+0x6f0]
-        sub     r8, [rbp+0x688]
-        sbb     r9, [rbp+0x690]
-        add     r10, [rbp+0x6f8]
-        adc     r11, [rbp+0x700]
-        sub     r10, [rbp+0x698]
-        sbb     r11, [rbp+0x6a0]
-        add     r12, [rbp+0x708]
-        adc     r13, [rbp+0x710]
-        sub     r12, [rbp+0x6a8]
-        sbb     r13, [rbp+0x6b0]
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x2a0]
-        mulx    rbx, rax, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsrlq  ymm10, ymm10, 6
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vmovdqu ymm11, [rdi+4672]
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpsrlq  ymm11, ymm11, 6
+        mov     rdx, qword ptr [r14-64]
+        mov     rcx, qword ptr [r14-56]
+        vpsubq  ymm2, ymm10, ymm6
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-48]
+        add     r15, r15
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm2, ymm2, ymm7
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpaddq  ymm2, ymm2, [rdi+4576]
+        mulx    rbx, rax, rcx
         add     r8, rax
-        adc     r9, rbx
-        add     r8, rsi
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x138], rax
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x2a8]
-        mulx    rbx, rax, rbx
-        add     r10, rax
+        vpsubq  ymm2, ymm2, [rdi+4384]
         adc     r11, rbx
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x140], rax
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x2b0]
-        mulx    rbx, rax, rbx
-        add     r12, rax
+        mulx    rbx, rax, qword ptr [r14-48]
+        vpsubq  ymm2, ymm2, [rdi+4448]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-56]
+        vmovdqu ymm3, [rdi+4512]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vpermq  ymm3, ymm3, 0xd2
         adc     r13, rbx
-        add     r12, r10
-        adc     r13, 0
-        bzhi    rax, r12, r14
-        shrd    r12, r13, 58
-        mov     [rbp+0x148], rax
-        mov     rsi, r12
-        mov     rdx, [rbp+0x240]
-        add     rdx, [r15+0x60]
-        mulx    r9, r8, [rbp+0x670]
-        mulx    r11, r10, [rbp+0x678]
-        mulx    r13, r12, [rbp+0x680]
-        mov     rdx, [rbp+0x248]
-        add     rdx, [r15-0x80]
-        mulx    rbx, rax, [rbp+0x668]
+        mov     qword ptr [rsi-64], r8
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vpaddq  ymm2, ymm2, ymm3
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpsubq  ymm1, ymm9, ymm6
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        mov     rcx, qword ptr [r14-24]
+        vpsubq  ymm1, ymm1, ymm7
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-16]
+        vpaddq  ymm1, ymm1, [rdi+4384]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpaddq  ymm3, ymm8, [rdi+4704]
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpsubq  ymm3, ymm3, [rdi+4448]
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
         add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x670]
-        add     r10, rax
+        vpsubq  ymm3, ymm3, [rdi+4512]
         adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x678]
-        add     r12, rax
+        mulx    rbx, rax, qword ptr [r14-16]
+        vpermq  ymm3, ymm3, 0xd2
+        add     r9, rax
+        adc     r12, rbx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, rdx
+        vpaddq  ymm1, ymm1, ymm3
+        add     r10, rax
         adc     r13, rbx
-        mov     rdx, [rbp+0x250]
-        add     rdx, [r15+0x68]
-        mulx    rbx, rax, [rbp+0x660]
+        vpsubq  ymm3, ymm11, ymm7
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        vpsubq  ymm3, ymm3, ymm8
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        vpaddq  ymm3, ymm3, [rdi+4640]
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vpsubq  ymm3, ymm3, [rdi+4384]
+        mov     rcx, qword ptr [r14+8]
+        add     rcx, rcx
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        mov     r15, qword ptr [r14+16]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpaddq  ymm3, ymm3, [rdi+4448]
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpermq  ymm3, ymm3, 0xd2
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpsllvq ymm3, ymm3, [rdi+5920]
         add     r8, rax
-        adc     r9, rbx
-        mulx    rbx, rax, [rbp+0x668]
-        add     r10, rax
         adc     r11, rbx
-        mulx    rbx, rax, [rbp+0x670]
-        add     r12, rax
+        vpaddq  ymm0, ymm6, ymm3
+        mulx    rbx, rax, qword ptr [r14+16]
+        add     r9, rax
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, rdx
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        add     r10, rax
         adc     r13, rbx
-        sub     r8, [rbp+0x6e8]
-        sbb     r9, [rbp+0x6f0]
-        sub     r8, [rbp+0x6b8]
-        sbb     r9, [rbp+0x6c0]
-        sub     r10, [rbp+0x6f8]
-        sbb     r11, [rbp+0x700]
-        sub     r10, [rbp+0x6c8]
-        sbb     r11, [rbp+0x6d0]
-        sub     r12, [rbp+0x708]
-        sbb     r13, [rbp+0x710]
-        sub     r12, [rbp+0x6d8]
-        sbb     r13, [rbp+0x6e0]
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x2b8]
-        mulx    rbx, rax, rbx
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        mov     qword ptr [rsi+64], r8
+        mov     qword ptr [rsi+96], r11
+        vpsrlq  ymm3, ymm0, 58
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpsrlq  ymm4, ymm1, 58
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mov     rcx, qword ptr [r14+40]
+        vpand   ymm1, ymm1, [rdi+5888]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+48]
+        vpsrlq  ymm5, ymm2, 58
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpaddq  ymm1, ymm1, ymm3
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
         add     r8, rax
-        adc     r9, rbx
-        add     r8, rsi
-        adc     r9, 0
-        bzhi    rax, r8, r14
-        shrd    r8, r9, 58
-        mov     [rbp+0x150], rax
-        mov     edx, 108
-        mov     rbx, [r15+0x10]
-        sub     rbx, [rbp+0x2c0]
-        mulx    rbx, rax, rbx
-        add     r10, rax
+        vpaddq  ymm2, ymm2, ymm4
         adc     r11, rbx
-        add     r10, r8
-        adc     r11, 0
-        bzhi    rax, r10, r14
-        shrd    r10, r11, 58
-        mov     [rbp+0x158], rax
-        mov     edx, 108
-        mov     rbx, [r15+0x38]
-        sub     rbx, [rbp+0x2c8]
-        mulx    rbx, rax, rbx
-        add     r12, rax
+        mulx    rbx, rax, qword ptr [r14+48]
+        vpermq  ymm5, ymm5, 0xd2
+        add     r9, rax
+        adc     r12, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mov     rdx, qword ptr [r14+40]
+        mulx    rbx, rax, rdx
+        vpaddq  ymm0, ymm0, ymm5
+        add     r10, rax
         adc     r13, rbx
-        add     r12, r10
-        adc     r13, 0
-        mov     rax, r12
-        shl     rax, 7
-        shr     rax, 7
-        shrd    r12, r13, 57
-        mov     [rbp+0x160], rax
-        bzhi    rax, r12, r14
-        shr     r12, 58
-        add     [rbp+0x120], rax
-        add     [rbp+0x128], r12
-        lea     rdi, [rbp+0x168]
-        lea     rsi, [rbp+0x360]
-        lea     rcx, [rbp+0x318]
-        CFI_CALL(Lp521_jscalarmul_kmul)
-        lea     rdi, [rbp+0x288]
-        lea     rsi, [rbp+0x240]
-        lea     rdx, [rbp+0x3a8]
-        CFI_CALL(Lp521_jscalarmul_ladd)
-        lea     rdi, [rbp+0x2d0]
-        lea     rsi, [rbp+0x240]
-        lea     rcx, [rbp+0x288]
-        CFI_CALL(Lp521_jscalarmul_kmul)
-        lea     rdi, [rbp+0x240]
-        lea     rsi, [rbp+0x3f0]
-        lea     rdx, [rbp+0x120]
-        CFI_CALL(Lp521_jscalarmul_ladd)
-        lea     rdi, [rbp+0xd8]
-        lea     rsi, [rbp+0x120]
-        CFI_CALL(Lp521_jscalarmul_ksqr)
-        lea     rdi, [rbp+0x288]
-        lea     rsi, [rbp+0x240]
-        CFI_CALL(Lp521_jscalarmul_ksqr)
-        mov     r8, [rbp+0x288]
-        add     r8, [r15+0x108]
-        sub     r8, [rbp+0x5e8]
-        sub     r8, [rbp+0x3a8]
-        imul    rbx, [rbp+0x438], -24
-        add     r8, rbx
-        sub     r8, [rbp+0xd8]
-        sub     r8, [rbp+0x2d0]
-        mov     r9, [rbp+0x290]
-        add     r9, [r15+0x108]
-        sub     r9, [rbp+0x5f0]
-        sub     r9, [rbp+0x3b0]
-        imul    rbx, [rbp+0x440], -24
-        add     r9, rbx
-        sub     r9, [rbp+0xe0]
-        sub     r9, [rbp+0x2d8]
-        mov     r10, [rbp+0x298]
-        add     r10, [r15+0x108]
-        sub     r10, [rbp+0x5f8]
-        sub     r10, [rbp+0x3b8]
-        imul    rbx, [rbp+0x448], -24
-        add     r10, rbx
-        sub     r10, [rbp+0xe8]
-        sub     r10, [rbp+0x2e0]
-        mov     r11, [rbp+0x2a0]
-        add     r11, [r15+0x108]
-        sub     r11, [rbp+0x600]
-        sub     r11, [rbp+0x3c0]
-        imul    rbx, [rbp+0x450], -24
-        add     r11, rbx
-        sub     r11, [rbp+0xf0]
-        sub     r11, [rbp+0x2e8]
-        mov     r12, [rbp+0x2a8]
-        add     r12, [r15+0x108]
-        sub     r12, [rbp+0x608]
-        sub     r12, [rbp+0x3c8]
-        imul    rbx, [rbp+0x458], -24
-        add     r12, rbx
-        sub     r12, [rbp+0xf8]
-        sub     r12, [rbp+0x2f0]
-        mov     r13, [rbp+0x2b0]
-        add     r13, [r15+0x108]
-        sub     r13, [rbp+0x610]
-        sub     r13, [rbp+0x3d0]
-        imul    rbx, [rbp+0x460], -24
-        add     r13, rbx
-        sub     r13, [rbp+0x100]
-        sub     r13, [rbp+0x2f8]
-        mov     rax, [rbp+0x2b8]
-        add     rax, [r15+0x108]
-        sub     rax, [rbp+0x618]
-        sub     rax, [rbp+0x3d8]
-        imul    rbx, [rbp+0x468], -24
-        add     rax, rbx
-        sub     rax, [rbp+0x108]
-        sub     rax, [rbp+0x300]
-        mov     rcx, [rbp+0x2c0]
-        add     rcx, [r15+0x108]
-        sub     rcx, [rbp+0x620]
-        sub     rcx, [rbp+0x3e0]
-        imul    rbx, [rbp+0x470], -24
-        add     rcx, rbx
-        sub     rcx, [rbp+0x110]
-        sub     rcx, [rbp+0x308]
-        mov     rdi, [rbp+0x2c8]
-        add     rdi, [r15+0x110]
-        sub     rdi, [rbp+0x628]
-        sub     rdi, [rbp+0x3e8]
-        imul    rbx, [rbp+0x478], -24
-        add     rdi, rbx
-        sub     rdi, [rbp+0x118]
-        sub     rdi, [rbp+0x310]
-        mov     rdx, rdi
-        shr     rdx, 57
-        shl     rdi, 7
-        shr     rdi, 7
-        mov     rsi, rcx
-        shr     rsi, 58
-        bzhi    rcx, rcx, r14
-        add     rdi, rsi
-        mov     rsi, rax
-        shr     rsi, 58
-        bzhi    rax, rax, r14
-        add     rcx, rsi
-        mov     rsi, r13
-        shr     rsi, 58
-        bzhi    r13, r13, r14
-        add     rax, rsi
-        mov     rsi, r12
-        shr     rsi, 58
-        bzhi    r12, r12, r14
-        add     r13, rsi
-        mov     rsi, r11
-        shr     rsi, 58
-        bzhi    r11, r11, r14
-        add     r12, rsi
-        mov     rsi, r10
-        shr     rsi, 58
-        bzhi    r10, r10, r14
-        add     r11, rsi
-        mov     rsi, r9
-        shr     rsi, 58
-        bzhi    r9, r9, r14
-        add     r10, rsi
-        mov     rsi, r8
-        shr     rsi, 58
-        bzhi    r8, r8, r14
-        add     r9, rsi
-        add     r8, rdx
-        mov     [rbp+0x288], r8
-        mov     [rbp+0x290], r9
-        mov     [rbp+0x298], r10
-        mov     [rbp+0x2a0], r11
-        mov     [rbp+0x2a8], r12
-        mov     [rbp+0x2b0], r13
-        mov     [rbp+0x2b8], rax
-        mov     [rbp+0x2c0], rcx
-        mov     [rbp+0x2c8], rdi
-        mov     r8, [rbp+0x288]
-        mov     r9, [rbp+0x290]
-        mov     r10, [rbp+0x298]
-        mov     r11, [rbp+0x2a0]
-        mov     r12, [rbp+0x2a8]
-        mov     r13, [rbp+0x2b0]
-        mov     rax, [rbp+0x2b8]
-        mov     rbx, [rbp+0x2c0]
-        mov     rdx, [rbp+0x2c8]
-        mov     rcx, r8
-        and     rcx, 1
-        shl     rcx, 56
-        shr     r8, 1
-        mov     rsi, r9
-        and     rsi, 1
-        shl     rsi, 57
-        add     r8, rsi
-        shr     r9, 1
-        mov     rsi, r10
-        and     rsi, 1
-        shl     rsi, 57
-        add     r9, rsi
-        shr     r10, 1
-        mov     rsi, r11
-        and     rsi, 1
-        shl     rsi, 57
-        add     r10, rsi
-        shr     r11, 1
-        mov     rsi, r12
-        and     rsi, 1
-        shl     rsi, 57
-        add     r11, rsi
-        shr     r12, 1
-        mov     rsi, r13
-        and     rsi, 1
-        shl     rsi, 57
-        add     r12, rsi
-        shr     r13, 1
-        mov     rsi, rax
-        and     rsi, 1
-        shl     rsi, 57
-        add     r13, rsi
-        shr     rax, 1
-        mov     rsi, rbx
-        and     rsi, 1
-        shl     rsi, 57
-        add     rax, rsi
-        shr     rbx, 1
-        mov     rsi, rdx
-        and     rsi, 1
-        shl     rsi, 57
-        add     rbx, rsi
-        shr     rdx, 1
-        add     rdx, rcx
-        mov     [rbp], r8
-        mov     [rbp+0x8], r9
-        mov     [rbp+0x10], r10
-        mov     [rbp+0x18], r11
-        mov     [rbp+0x20], r12
-        mov     [rbp+0x28], r13
-        mov     [rbp+0x30], rax
-        mov     [rbp+0x38], rbx
-        mov     [rbp+0x40], rdx
-        lea     rdi, [rbp+0x48]
-        lea     rsi, [rbp]
-        CFI_CALL(Lp521_jscalarmul_ksqr)
-        lea     rdi, [rbp+0x90]
-        lea     rsi, [rbp+0x5e8]
-        lea     rcx, [rbp+0xd8]
-        CFI_CALL(Lp521_jscalarmul_kmul)
-        imul    r8, [rbp+0x90], 6
-        add     r8, [r15+0x28]
-        sub     r8, [rbp+0x48]
-        sub     r8, [rbp+0x48]
-        imul    r9, [rbp+0x98], 6
-        add     r9, [r15+0x28]
-        sub     r9, [rbp+0x50]
-        sub     r9, [rbp+0x50]
-        imul    r10, [rbp+0xa0], 6
-        add     r10, [r15+0x28]
-        sub     r10, [rbp+0x58]
-        sub     r10, [rbp+0x58]
-        imul    r11, [rbp+0xa8], 6
-        add     r11, [r15+0x28]
-        sub     r11, [rbp+0x60]
-        sub     r11, [rbp+0x60]
-        imul    r12, [rbp+0xb0], 6
-        add     r12, [r15+0x28]
-        sub     r12, [rbp+0x68]
-        sub     r12, [rbp+0x68]
-        imul    r13, [rbp+0xb8], 6
-        add     r13, [r15+0x28]
-        sub     r13, [rbp+0x70]
-        sub     r13, [rbp+0x70]
-        imul    rax, [rbp+0xc0], 6
-        add     rax, [r15+0x28]
-        sub     rax, [rbp+0x78]
-        sub     rax, [rbp+0x78]
-        imul    rcx, [rbp+0xc8], 6
-        add     rcx, [r15+0x28]
-        sub     rcx, [rbp+0x80]
-        sub     rcx, [rbp+0x80]
-        imul    rdi, [rbp+0xd0], 6
-        add     rdi, [r15+0xa0]
-        sub     rdi, [rbp+0x88]
-        sub     rdi, [rbp+0x88]
-        mov     rdx, rdi
-        shr     rdx, 57
-        shl     rdi, 7
-        shr     rdi, 7
-        mov     rsi, rcx
-        shr     rsi, 58
-        bzhi    rcx, rcx, r14
-        add     rdi, rsi
-        mov     rsi, rax
-        shr     rsi, 58
-        bzhi    rax, rax, r14
-        add     rcx, rsi
-        mov     rsi, r13
-        shr     rsi, 58
-        bzhi    r13, r13, r14
-        add     rax, rsi
-        mov     rsi, r12
-        shr     rsi, 58
-        bzhi    r12, r12, r14
-        add     r13, rsi
-        mov     rsi, r11
-        shr     rsi, 58
-        bzhi    r11, r11, r14
-        add     r12, rsi
-        mov     rsi, r10
-        shr     rsi, 58
-        bzhi    r10, r10, r14
-        add     r11, rsi
-        mov     rsi, r9
-        shr     rsi, 58
-        bzhi    r9, r9, r14
-        add     r10, rsi
-        mov     rsi, r8
-        shr     rsi, 58
-        bzhi    r8, r8, r14
-        add     r9, rsi
-        add     r8, rdx
-        mov     [rbp+0x90], r8
-        mov     [rbp+0x98], r9
-        mov     [rbp+0xa0], r10
-        mov     [rbp+0xa8], r11
-        mov     [rbp+0xb0], r12
-        mov     [rbp+0xb8], r13
-        mov     [rbp+0xc0], rax
-        mov     [rbp+0xc8], rcx
-        mov     [rbp+0xd0], rdi
+        vmovdqu [rdi+1056], ymm0
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vmovdqu [rdi+1088], ymm1
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vmovdqu [rdi+1120], ymm2
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vpsllq  ymm3, ymm0, 3
+        mov     rcx, qword ptr [r14+72]
+        add     rcx, rcx
+        vpsllq  ymm4, ymm1, 3
+        mov     r15, qword ptr [r14+80]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpsllq  ymm5, ymm2, 3
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vmovdqu [rdi+3008], ymm3
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vmovdqu [rdi+3040], ymm4
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+3072], ymm5
+        mulx    rbx, rax, qword ptr [r14+80]
+        add     r9, rax
+        vpaddq  ymm6, ymm3, ymm4
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, rdx
+        vmovdqu [rdi+3104], ymm6
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm6, ymm3, ymm5
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vmovdqu [rdi+3136], ymm6
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+3168], ymm6
+        lea     r14, [rdi+3104]
+        lea     rsi, [rdi+5248]
+        mov     rdx, qword ptr [r14-96]
+        vmovdqu ymm6, [rdi+4736]
+        mov     rcx, qword ptr [r14-88]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-80]
+        vpsrlq  ymm6, ymm6, 6
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vmovdqu ymm7, [rdi+4800]
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpsrlq  ymm7, ymm7, 6
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm8, [rdi+4864]
+        mulx    rbx, rax, qword ptr [r14-80]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm8, ymm8, 6
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, rdx
+        vmovdqu ymm9, [rdi+4928]
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        vpsrlq  ymm9, ymm9, 6
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vmovdqu ymm10, [rdi+4992]
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpsrlq  ymm10, ymm10, 6
+        mov     rdx, qword ptr [r14-64]
+        mov     rcx, qword ptr [r14-56]
+        add     rcx, rcx
+        vmovdqu ymm11, [rdi+5056]
+        mov     r15, qword ptr [r14-48]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpsrlq  ymm11, ymm11, 6
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpsubq  ymm2, ymm10, ymm6
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpsubq  ymm2, ymm2, ymm8
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-48]
+        add     r9, rax
+        vpaddq  ymm2, ymm2, ymm7
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-56]
+        vpaddq  ymm2, ymm2, [rdi+4960]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        vpsubq  ymm2, ymm2, [rdi+4768]
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vpsubq  ymm2, ymm2, [rdi+4832]
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vmovdqu ymm3, [rdi+4896]
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        mov     rcx, qword ptr [r14-24]
+        vpermq  ymm3, ymm3, 0xd2
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-16]
+        add     r15, r15
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpaddq  ymm2, ymm2, ymm3
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpsubq  ymm1, ymm9, ymm6
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-16]
+        vpsubq  ymm1, ymm1, ymm7
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-24]
+        vpaddq  ymm1, ymm1, [rdi+4768]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vpaddq  ymm3, ymm8, [rdi+5088]
+        adc     r13, rbx
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        vpsubq  ymm3, ymm3, [rdi+4832]
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vpermq  ymm3, ymm3, 0xd2
+        mov     rcx, qword ptr [r14+8]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+16]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpsubq  ymm3, ymm11, ymm7
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm3, ymm3, ymm8
+        mulx    rbx, rax, qword ptr [r14+16]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm3, ymm3, [rdi+5024]
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, rdx
+        vpsubq  ymm3, ymm3, [rdi+4768]
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi+64], r8
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vpaddq  ymm3, ymm3, [rdi+4832]
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpermq  ymm3, ymm3, 0xd2
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mov     rcx, qword ptr [r14+40]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+48]
+        add     r15, r15
+        vpaddq  ymm0, ymm6, ymm3
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14+48]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+40]
+        vpsrlq  ymm3, ymm0, 58
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vpand   ymm0, ymm0, [rdi+5888]
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsrlq  ymm4, ymm1, 58
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vpsrlq  ymm5, ymm2, 58
+        mov     rcx, qword ptr [r14+72]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+80]
+        vpand   ymm2, ymm2, [rdi+5888]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vpermq  ymm5, ymm5, 0xd2
+        mulx    rbx, rax, qword ptr [r14+80]
+        add     r9, rax
+        adc     r12, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, rdx
+        vpaddq  ymm0, ymm0, ymm5
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+1152], ymm0
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vmovdqu [rdi+1184], ymm1
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+1216], ymm2
+        lea     r14, [rdi+3488]
+        lea     r15, [rdi+3104]
+        lea     rsi, [rdi+5632]
+        vmovdqu ymm6, [rdi+5120]
+        mov     rdx, qword ptr [r14-96]
+        mulx    r11, r8, qword ptr [r15-96]
+        mulx    r12, r9, qword ptr [r15-88]
+        vpsrlq  ymm6, ymm6, 6
+        mulx    r13, r10, qword ptr [r15-80]
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vmovdqu ymm7, [rdi+5184]
+        add     r9, rax
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-88]
+        vpsrlq  ymm7, ymm7, 6
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu ymm8, [rdi+5248]
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r8, rax
+        adc     r11, rbx
+        vpsrlq  ymm8, ymm8, 6
+        mov     rdx, qword ptr [r14-80]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vmovdqu ymm9, [rdi+5312]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsrlq  ymm9, ymm9, 6
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm10, [rdi+5376]
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm10, ymm10, 6
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vmovdqu ymm11, [rdi+5440]
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpsrlq  ymm11, ymm11, 6
+        mov     rdx, qword ptr [r14-64]
+        mulx    r11, r8, qword ptr [r15-64]
+        vpsubq  ymm2, ymm10, ymm6
+        mulx    r12, r9, qword ptr [r15-56]
+        mulx    r13, r10, qword ptr [r15-48]
+        mov     rdx, qword ptr [r14-56]
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    rbx, rax, qword ptr [r15-64]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm2, ymm2, ymm7
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm2, ymm2, [rdi+5344]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r8, rax
+        vpsubq  ymm2, ymm2, [rdi+5152]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-48]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpsubq  ymm2, ymm2, [rdi+5216]
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu ymm3, [rdi+5280]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r8, rax
+        vpermq  ymm3, ymm3, 0xd2
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r9, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpaddq  ymm2, ymm2, ymm3
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpsubq  ymm1, ymm9, ymm6
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        mulx    r11, r8, qword ptr [r15-32]
+        vpsubq  ymm1, ymm1, ymm7
+        mulx    r12, r9, qword ptr [r15-24]
+        mulx    r13, r10, qword ptr [r15-16]
+        mov     rdx, qword ptr [r14-24]
+        vpaddq  ymm1, ymm1, [rdi+5152]
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r9, rax
+        vpaddq  ymm3, ymm8, [rdi+5472]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r10, rax
+        vpsubq  ymm3, ymm3, [rdi+5216]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-16]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r10, rax
+        adc     r13, rbx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r8, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpsubq  ymm3, ymm11, ymm7
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi+0], r8
+        vpsubq  ymm3, ymm3, ymm8
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        vpaddq  ymm3, ymm3, [rdi+5408]
+        mov     qword ptr [rsi+16], r10
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vpsubq  ymm3, ymm3, [rdi+5152]
+        mulx    r11, r8, qword ptr [r15+0]
+        mulx    r12, r9, qword ptr [r15+8]
+        mulx    r13, r10, qword ptr [r15+16]
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r9, rax
+        vpaddq  ymm3, ymm3, [rdi+5216]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vpermq  ymm3, ymm3, 0xd2
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm0, ymm6, ymm3
+        mov     rdx, qword ptr [r14+16]
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r10, rax
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+16]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm3, ymm0, 58
+        mov     qword ptr [rsi+64], r8
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     qword ptr [rsi+104], r12
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpsrlq  ymm4, ymm1, 58
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mulx    r11, r8, qword ptr [r15+32]
+        vpand   ymm1, ymm1, [rdi+5888]
+        mulx    r12, r9, qword ptr [r15+40]
+        mulx    r13, r10, qword ptr [r15+48]
+        mov     rdx, qword ptr [r14+40]
+        vpsrlq  ymm5, ymm2, 58
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r9, rax
+        adc     r12, rbx
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm1, ymm1, ymm3
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpaddq  ymm2, ymm2, ymm4
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+48]
+        vpermq  ymm5, ymm5, 0xd2
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r10, rax
+        adc     r13, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r8, rax
+        vpaddq  ymm0, ymm0, ymm5
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+48]
+        add     r9, rax
+        vmovdqu [rdi+1248], ymm0
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vmovdqu [rdi+1280], ymm1
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vmovdqu [rdi+1312], ymm2
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vpsllq  ymm3, ymm0, 3
+        mulx    r11, r8, qword ptr [r15+64]
+        mulx    r12, r9, qword ptr [r15+72]
+        mulx    r13, r10, qword ptr [r15+80]
+        vpsllq  ymm4, ymm1, 3
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        vpsllq  ymm5, ymm2, 3
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r10, rax
+        vmovdqu [rdi+2816], ymm3
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+80]
+        vmovdqu [rdi+2848], ymm4
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+2880], ymm5
+        mov     rdx, qword ptr [r14+80]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r10, rax
+        vpaddq  ymm6, ymm3, ymm4
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+72]
+        vmovdqu [rdi+2912], ymm6
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+80]
+        vpaddq  ymm6, ymm3, ymm5
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+2944], ymm6
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+2976], ymm6
+        lea     r14, [rdi+3296]
+        lea     r15, [rdi+2912]
+        lea     rsi, [rdi+4480]
+        vmovdqu ymm6, [rdi+5504]
+        mov     rdx, qword ptr [r14-96]
+        mulx    r11, r8, qword ptr [r15-96]
+        mulx    r12, r9, qword ptr [r15-88]
+        vpsrlq  ymm6, ymm6, 6
+        mulx    r13, r10, qword ptr [r15-80]
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vmovdqu ymm7, [rdi+5568]
+        add     r9, rax
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-88]
+        vpsrlq  ymm7, ymm7, 6
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu ymm8, [rdi+5632]
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r8, rax
+        adc     r11, rbx
+        vpsrlq  ymm8, ymm8, 6
+        mov     rdx, qword ptr [r14-80]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vmovdqu ymm9, [rdi+5696]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsrlq  ymm9, ymm9, 6
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm10, [rdi+5760]
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm10, ymm10, 6
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vmovdqu ymm11, [rdi+5824]
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpsrlq  ymm11, ymm11, 6
+        mov     rdx, qword ptr [r14-64]
+        mulx    r11, r8, qword ptr [r15-64]
+        vpsubq  ymm2, ymm10, ymm6
+        mulx    r12, r9, qword ptr [r15-56]
+        mulx    r13, r10, qword ptr [r15-48]
+        mov     rdx, qword ptr [r14-56]
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    rbx, rax, qword ptr [r15-64]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm2, ymm2, ymm7
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm2, ymm2, [rdi+5728]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r8, rax
+        vpsubq  ymm2, ymm2, [rdi+5536]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-48]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpsubq  ymm2, ymm2, [rdi+5600]
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu ymm3, [rdi+5664]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r8, rax
+        vpermq  ymm3, ymm3, 0xd2
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r9, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpaddq  ymm2, ymm2, ymm3
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpsubq  ymm1, ymm9, ymm6
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        mulx    r11, r8, qword ptr [r15-32]
+        vpsubq  ymm1, ymm1, ymm7
+        mulx    r12, r9, qword ptr [r15-24]
+        mulx    r13, r10, qword ptr [r15-16]
+        mov     rdx, qword ptr [r14-24]
+        vpaddq  ymm1, ymm1, [rdi+5536]
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r9, rax
+        vpaddq  ymm3, ymm8, [rdi+5856]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r10, rax
+        vpsubq  ymm3, ymm3, [rdi+5600]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpsubq  ymm3, ymm3, [rdi+5664]
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-16]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r10, rax
+        adc     r13, rbx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r8, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpsubq  ymm3, ymm11, ymm7
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi+0], r8
+        vpsubq  ymm3, ymm3, ymm8
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        vpaddq  ymm3, ymm3, [rdi+5792]
+        mov     qword ptr [rsi+16], r10
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vpsubq  ymm3, ymm3, [rdi+5536]
+        mulx    r11, r8, qword ptr [r15+0]
+        mulx    r12, r9, qword ptr [r15+8]
+        mulx    r13, r10, qword ptr [r15+16]
+        vpsubq  ymm3, ymm3, [rdi+5664]
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r9, rax
+        vpaddq  ymm3, ymm3, [rdi+5600]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vpermq  ymm3, ymm3, 0xd2
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm0, ymm6, ymm3
+        mov     rdx, qword ptr [r14+16]
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r10, rax
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+16]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm3, ymm0, 58
+        mov     qword ptr [rsi+64], r8
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     qword ptr [rsi+104], r12
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpsrlq  ymm4, ymm1, 58
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mulx    r11, r8, qword ptr [r15+32]
+        vpand   ymm1, ymm1, [rdi+5888]
+        mulx    r12, r9, qword ptr [r15+40]
+        mulx    r13, r10, qword ptr [r15+48]
+        mov     rdx, qword ptr [r14+40]
+        vpsrlq  ymm5, ymm2, 58
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r9, rax
+        adc     r12, rbx
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm1, ymm1, ymm3
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpaddq  ymm2, ymm2, ymm4
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+48]
+        vpermq  ymm5, ymm5, 0xd2
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r10, rax
+        adc     r13, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r8, rax
+        vpaddq  ymm0, ymm0, ymm5
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+48]
+        add     r9, rax
+        vmovdqu [rdi+1344], ymm0
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vmovdqu [rdi+1376], ymm1
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vmovdqu [rdi+1408], ymm2
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vpsllq  ymm3, ymm0, 3
+        mulx    r11, r8, qword ptr [r15+64]
+        mulx    r12, r9, qword ptr [r15+72]
+        mulx    r13, r10, qword ptr [r15+80]
+        vpsllq  ymm4, ymm1, 3
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        vpsllq  ymm5, ymm2, 3
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r10, rax
+        vmovdqu [rdi+3776], ymm3
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+80]
+        vmovdqu [rdi+3808], ymm4
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+3840], ymm5
+        mov     rdx, qword ptr [r14+80]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r10, rax
+        vpaddq  ymm6, ymm3, ymm4
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+72]
+        vmovdqu [rdi+3872], ymm6
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+80]
+        vpaddq  ymm6, ymm3, ymm5
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+3904], ymm6
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+3936], ymm6
+        lea     r14, [rdi+4064]
+        lea     r15, [rdi+4256]
+        lea     rsi, [rdi+4864]
+        vmovdqu ymm6, [rdi+4352]
+        mov     rdx, qword ptr [r14-96]
+        mulx    r11, r8, qword ptr [r15-96]
+        vpsrlq  ymm6, ymm6, 6
+        mulx    r12, r9, qword ptr [r15-88]
+        mulx    r13, r10, qword ptr [r15-80]
+        vmovdqu ymm7, [rdi+4416]
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r9, rax
+        vpsrlq  ymm7, ymm7, 6
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-88]
+        vmovdqu ymm8, [rdi+4480]
+        add     r10, rax
+        adc     r13, rbx
+        vpsrlq  ymm8, ymm8, 6
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r8, rax
+        vmovdqu ymm9, [rdi+4544]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-80]
+        vpsrlq  ymm9, ymm9, 6
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r10, rax
+        vmovdqu ymm10, [rdi+4608]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-88]
+        vpsrlq  ymm10, ymm10, 6
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm11, [rdi+4672]
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        vpsrlq  ymm11, ymm11, 6
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsubq  ymm2, ymm10, ymm6
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vpsubq  ymm2, ymm2, ymm8
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpaddq  ymm2, ymm2, ymm7
+        mov     rdx, qword ptr [r14-64]
+        mulx    r11, r8, qword ptr [r15-64]
+        mulx    r12, r9, qword ptr [r15-56]
+        vpaddq  ymm2, ymm2, [rdi+4576]
+        mulx    r13, r10, qword ptr [r15-48]
+        mov     rdx, qword ptr [r14-56]
+        vpsubq  ymm2, ymm2, [rdi+4384]
+        mulx    rbx, rax, qword ptr [r15-64]
+        add     r9, rax
+        vpsubq  ymm2, ymm2, [rdi+4448]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r10, rax
+        vmovdqu ymm3, [rdi+4512]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r8, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-48]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpaddq  ymm2, ymm2, ymm3
+        add     r10, rax
+        adc     r13, rbx
+        vpsubq  ymm1, ymm9, ymm6
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-56]
+        vpsubq  ymm1, ymm1, ymm7
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-48]
+        vpaddq  ymm1, ymm1, [rdi+4384]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm3, ymm8, [rdi+4704]
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpsubq  ymm3, ymm3, [rdi+4448]
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    r11, r8, qword ptr [r15-32]
+        mulx    r12, r9, qword ptr [r15-24]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    r13, r10, qword ptr [r15-16]
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpaddq  ymm1, ymm1, ymm3
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm3, ymm11, ymm7
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r10, rax
+        vpsubq  ymm3, ymm3, ymm8
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpaddq  ymm3, ymm3, [rdi+4640]
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm3, ymm3, [rdi+4384]
+        mov     rdx, qword ptr [r14-16]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpaddq  ymm3, ymm3, [rdi+4448]
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r8, rax
+        vpermq  ymm3, ymm3, 0xd2
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi+0], r8
+        vpaddq  ymm0, ymm6, ymm3
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        vmovdqu ymm4, [rdi+960]
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        vpsllq  ymm3, ymm4, 2
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        mulx    r11, r8, qword ptr [r15+0]
+        vpsubq  ymm0, ymm0, ymm3
+        mulx    r12, r9, qword ptr [r15+8]
+        mulx    r13, r10, qword ptr [r15+16]
+        vpsllq  ymm3, ymm4, 3
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, qword ptr [r15+0]
+        vpsubq  ymm0, ymm0, ymm3
+        add     r9, rax
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vmovdqu ymm4, [rdi+992]
+        add     r10, rax
+        adc     r13, rbx
+        vpsllq  ymm3, ymm4, 2
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+16]
+        vpsubq  ymm1, ymm1, ymm3
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+16]
+        vpsllq  ymm3, ymm4, 3
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r10, rax
+        vpsubq  ymm1, ymm1, ymm3
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu ymm4, [rdi+1024]
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r8, rax
+        adc     r11, rbx
+        vpsllq  ymm3, ymm4, 2
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r9, rax
+        vpsubq  ymm2, ymm2, ymm3
+        adc     r12, rbx
+        mov     qword ptr [rsi+64], r8
+        vpsllq  ymm3, ymm4, 3
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vpsubq  ymm2, ymm2, ymm3
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpaddq  ymm0, ymm0, [rdi+6432]
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        vpaddq  ymm1, ymm1, [rdi+6464]
+        mulx    r11, r8, qword ptr [r15+32]
+        mulx    r12, r9, qword ptr [r15+40]
+        mulx    r13, r10, qword ptr [r15+48]
+        vpaddq  ymm2, ymm2, [rdi+6496]
+        mov     rdx, qword ptr [r14+40]
+        mulx    rbx, rax, qword ptr [r15+32]
+        vpsrlq  ymm3, ymm0, 58
+        add     r9, rax
+        adc     r12, rbx
+        vpand   ymm0, ymm0, [rdi+5888]
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r10, rax
+        adc     r13, rbx
+        vpsrlq  ymm4, ymm1, 58
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpand   ymm1, ymm1, [rdi+5888]
+        add     r8, rax
+        adc     r11, rbx
+        vpsrlq  ymm5, ymm2, 58
+        mov     rdx, qword ptr [r14+48]
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r10, rax
+        vpand   ymm2, ymm2, [rdi+5888]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r8, rax
+        vpaddq  ymm2, ymm2, ymm4
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+48]
+        add     r9, rax
+        vpermq  ymm5, ymm5, 0xd2
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vpaddq  ymm0, ymm0, ymm5
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vmovdqu [rdi+1440], ymm0
+        mov     rdx, qword ptr [r14+64]
+        mulx    r11, r8, qword ptr [r15+64]
+        vmovdqu [rdi+1472], ymm1
+        mulx    r12, r9, qword ptr [r15+72]
+        mulx    r13, r10, qword ptr [r15+80]
+        vmovdqu [rdi+1504], ymm2
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        vpsllq  ymm3, ymm0, 3
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+72]
+        vpsllq  ymm4, ymm1, 3
+        add     r10, rax
+        adc     r13, rbx
+        vpsllq  ymm5, ymm2, 3
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r8, rax
+        vmovdqu [rdi+3392], ymm3
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+80]
+        vmovdqu [rdi+3424], ymm4
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r10, rax
+        vmovdqu [rdi+3456], ymm5
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+72]
+        vpaddq  ymm6, ymm3, ymm4
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+3488], ymm6
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r9, rax
+        vpaddq  ymm6, ymm3, ymm5
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vmovdqu [rdi+3520], ymm6
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+3552], ymm6
+        lea     r14, [rdi+3488]
+        lea     rsi, [rdi+5248]
+        mov     rdx, qword ptr [r14-96]
+        vmovdqu ymm6, [rdi+4736]
+        mov     rcx, qword ptr [r14-88]
+        add     rcx, rcx
+        vpsrlq  ymm6, ymm6, 6
+        mov     r15, qword ptr [r14-80]
+        add     r15, r15
+        vmovdqu ymm7, [rdi+4800]
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpsrlq  ymm7, ymm7, 6
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vmovdqu ymm8, [rdi+4864]
+        add     r8, rax
+        adc     r11, rbx
+        vpsrlq  ymm8, ymm8, 6
+        mulx    rbx, rax, qword ptr [r14-80]
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu ymm9, [rdi+4928]
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, rdx
+        vpsrlq  ymm9, ymm9, 6
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu ymm10, [rdi+4992]
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vpsrlq  ymm10, ymm10, 6
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vmovdqu ymm11, [rdi+5056]
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14-64]
+        vpsrlq  ymm11, ymm11, 6
+        mov     rcx, qword ptr [r14-56]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-48]
+        vpsubq  ymm2, ymm10, ymm6
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpaddq  ymm2, ymm2, ymm7
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpaddq  ymm2, ymm2, [rdi+4960]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-48]
+        vpsubq  ymm2, ymm2, [rdi+4768]
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm2, ymm2, [rdi+4832]
+        mov     rdx, qword ptr [r14-56]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vmovdqu ymm3, [rdi+4896]
+        adc     r13, rbx
+        mov     qword ptr [rsi-64], r8
+        vpermq  ymm3, ymm3, 0xd2
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpaddq  ymm2, ymm2, ymm3
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        mov     rcx, qword ptr [r14-24]
+        vpsubq  ymm1, ymm9, ymm6
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-16]
+        vpsubq  ymm1, ymm1, ymm7
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpaddq  ymm1, ymm1, [rdi+4768]
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpaddq  ymm3, ymm8, [rdi+5088]
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpsubq  ymm3, ymm3, [rdi+4832]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-16]
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-24]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r13, rbx
+        mov     qword ptr [rsi+0], r8
+        vpaddq  ymm1, ymm1, ymm3
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        vpsubq  ymm3, ymm11, ymm7
+        mov     qword ptr [rsi+16], r10
+        mov     qword ptr [rsi+48], r13
+        vpsubq  ymm3, ymm3, ymm8
+        mov     rdx, qword ptr [r14+0]
+        mov     rcx, qword ptr [r14+8]
+        vpaddq  ymm3, ymm3, [rdi+5024]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+16]
+        add     r15, r15
+        vpsubq  ymm3, ymm3, [rdi+4768]
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpaddq  ymm3, ymm3, [rdi+4832]
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r14+16]
+        add     r9, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+8]
+        vpaddq  ymm0, ymm6, ymm3
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu ymm3, [rdi+1152]
+        mov     qword ptr [rsi+64], r8
+        mov     qword ptr [rsi+96], r11
+        vpsllq  ymm3, ymm3, 1
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vpaddq  ymm0, ymm0, ymm3
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vmovdqu ymm3, [rdi+1184]
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mov     rcx, qword ptr [r14+40]
+        vpsllq  ymm3, ymm3, 1
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+48]
+        vpaddq  ymm1, ymm1, ymm3
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vmovdqu ymm3, [rdi+1216]
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpsllq  ymm3, ymm3, 1
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpaddq  ymm2, ymm2, ymm3
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14+48]
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+40]
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        vpsrlq  ymm3, ymm0, 58
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpsrlq  ymm4, ymm1, 58
+        mov     rdx, qword ptr [r14+64]
+        mov     rcx, qword ptr [r14+72]
+        vpand   ymm1, ymm1, [rdi+5888]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+80]
+        add     r15, r15
+        vpsrlq  ymm5, ymm2, 58
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    rbx, rax, qword ptr [r14+80]
+        add     r9, rax
+        vpermq  ymm5, ymm5, 0xd2
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+72]
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm0, ymm0, ymm5
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vmovdqu [rdi+1536], ymm0
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vmovdqu [rdi+1568], ymm1
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+1600], ymm2
+        lea     r14, [rdi+3872]
+        lea     r15, [rdi+2912]
+        vmovdqu ymm6, [rdi+5120]
+        lea     rsi, [rdi+5632]
+        mov     rdx, qword ptr [r14-96]
+        vpsrlq  ymm6, ymm6, 6
+        mulx    r11, r8, qword ptr [r15-96]
+        vmovdqu ymm7, [rdi+5184]
+        mulx    r12, r9, qword ptr [r15-88]
+        mulx    r13, r10, qword ptr [r15-80]
+        vpsrlq  ymm7, ymm7, 6
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vmovdqu ymm8, [rdi+5248]
+        add     r9, rax
+        vpsrlq  ymm8, ymm8, 6
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-88]
+        vmovdqu ymm9, [rdi+5312]
+        add     r10, rax
+        vpsrlq  ymm9, ymm9, 6
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu ymm10, [rdi+5376]
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r8, rax
+        vpsrlq  ymm10, ymm10, 6
+        adc     r11, rbx
+        vmovdqu ymm11, [rdi+5440]
+        mov     rdx, qword ptr [r14-80]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vpsrlq  ymm11, ymm11, 6
+        add     r10, rax
+        vpsubq  ymm2, ymm10, ymm6
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r8, rax
+        vpaddq  ymm2, ymm2, ymm7
+        adc     r11, rbx
+        vpaddq  ymm2, ymm2, [rdi+5344]
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        vpsubq  ymm2, ymm2, [rdi+5152]
+        adc     r12, rbx
+        vpsubq  ymm2, ymm2, [rdi+5216]
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vmovdqu ymm3, [rdi+5280]
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vpermq  ymm3, ymm3, 0xd2
+        mov     qword ptr [rsi-112], r10
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14-64]
+        vpaddq  ymm2, ymm2, ymm3
+        mulx    r11, r8, qword ptr [r15-64]
+        vpsubq  ymm1, ymm9, ymm6
+        mulx    r12, r9, qword ptr [r15-56]
+        mulx    r13, r10, qword ptr [r15-48]
+        vpsubq  ymm1, ymm1, ymm7
+        mov     rdx, qword ptr [r14-56]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpaddq  ymm1, ymm1, [rdi+5152]
+        add     r9, rax
+        vpaddq  ymm3, ymm8, [rdi+5472]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-56]
+        vpsubq  ymm3, ymm3, [rdi+5216]
+        add     r10, rax
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r8, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r11, rbx
+        vpaddq  ymm1, ymm1, ymm3
+        mov     rdx, qword ptr [r14-48]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpsubq  ymm3, ymm11, ymm7
+        add     r10, rax
+        adc     r13, rbx
+        vpsubq  ymm3, ymm3, ymm8
+        add     rdx, rdx
+        vpaddq  ymm3, ymm3, [rdi+5408]
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r8, rax
+        vpsubq  ymm3, ymm3, [rdi+5152]
+        adc     r11, rbx
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r9, rax
+        vpaddq  ymm3, ymm3, [rdi+5216]
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        vpermq  ymm3, ymm3, 0xd2
+        mov     qword ptr [rsi-32], r11
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm0, ymm6, ymm3
+        mov     qword ptr [rsi-48], r10
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        mulx    r11, r8, qword ptr [r15-32]
+        mulx    r12, r9, qword ptr [r15-24]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        mulx    r13, r10, qword ptr [r15-16]
+        vpsrlq  ymm3, ymm0, 58
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpand   ymm0, ymm0, [rdi+5888]
+        add     r9, rax
+        vpsrlq  ymm4, ymm1, 58
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-24]
+        vpand   ymm1, ymm1, [rdi+5888]
+        add     r10, rax
+        adc     r13, rbx
+        vpsrlq  ymm5, ymm2, 58
+        add     rdx, rdx
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    rbx, rax, qword ptr [r15-16]
+        add     r8, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r11, rbx
+        vpaddq  ymm2, ymm2, ymm4
+        mov     rdx, qword ptr [r14-16]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpermq  ymm5, ymm5, 0xd2
+        add     r10, rax
+        adc     r13, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     rdx, rdx
+        vpaddq  ymm0, ymm0, ymm5
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r8, rax
+        vmovdqu [rdi+1632], ymm0
+        adc     r11, rbx
+        vmovdqu [rdi+1664], ymm1
+        mulx    rbx, rax, qword ptr [r15-16]
+        add     r9, rax
+        vmovdqu [rdi+1696], ymm2
+        adc     r12, rbx
+        mov     qword ptr [rsi+0], r8
+        vpsllq  ymm3, ymm0, 3
+        mov     qword ptr [rsi+32], r11
+        vpsllq  ymm4, ymm1, 3
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        vpsllq  ymm5, ymm2, 3
+        mov     qword ptr [rsi+16], r10
+        vmovdqu [rdi+3200], ymm3
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vmovdqu [rdi+3232], ymm4
+        mulx    r11, r8, qword ptr [r15+0]
+        mulx    r12, r9, qword ptr [r15+8]
+        vmovdqu [rdi+3264], ymm5
+        mulx    r13, r10, qword ptr [r15+16]
+        vpaddq  ymm6, ymm3, ymm4
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, qword ptr [r15+0]
+        vmovdqu [rdi+3296], ymm6
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm6, ymm3, ymm5
+        mulx    rbx, rax, qword ptr [r15+8]
+        vmovdqu [rdi+3328], ymm6
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm6, ymm4, ymm5
+        add     rdx, rdx
+        vmovdqu [rdi+3360], ymm6
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r8, rax
+        vmovdqu ymm0, [rdi+1536]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+16]
+        vmovdqu ymm1, [rdi+1568]
+        mulx    rbx, rax, qword ptr [r15+0]
+        vmovdqu ymm2, [rdi+1600]
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqa ymm4, ymm0
+        add     rdx, rdx
+        vpsllq  ymm3, ymm4, 1
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r8, rax
+        vpaddq  ymm0, ymm0, ymm3
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+16]
+        vpsllq  ymm3, ymm4, 3
+        add     r9, rax
+        vpaddq  ymm0, ymm0, ymm3
+        adc     r12, rbx
+        mov     qword ptr [rsi+64], r8
+        vpsllq  ymm3, ymm4, 4
+        mov     qword ptr [rsi+96], r11
+        vpaddq  ymm0, ymm0, ymm3
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vmovdqa ymm4, ymm1
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpsllq  ymm3, ymm4, 1
+        add     rsi, 256
+        vpaddq  ymm1, ymm1, ymm3
+        mov     rdx, qword ptr [r14+32]
+        mulx    r11, r8, qword ptr [r15+32]
+        vpsllq  ymm3, ymm4, 3
+        mulx    r12, r9, qword ptr [r15+40]
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    r13, r10, qword ptr [r15+48]
+        mov     rdx, qword ptr [r14+40]
+        vpsllq  ymm3, ymm4, 4
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r9, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r12, rbx
+        vmovdqa ymm4, ymm2
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r10, rax
+        vpsllq  ymm3, ymm4, 1
+        adc     r13, rbx
+        vpaddq  ymm2, ymm2, ymm3
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpsllq  ymm3, ymm4, 3
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm2, ymm2, ymm3
+        mov     rdx, qword ptr [r14+48]
+        vpsllq  ymm3, ymm4, 4
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r10, rax
+        vpaddq  ymm2, ymm2, ymm3
+        adc     r13, rbx
+        add     rdx, rdx
+        vpaddq  ymm0, ymm0, [rdi+6144]
+        mulx    rbx, rax, qword ptr [r15+40]
+        vpaddq  ymm1, ymm1, [rdi+6176]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm2, ymm2, [rdi+6208]
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpsrlq  ymm3, ymm0, 58
+        add     r9, rax
+        adc     r12, rbx
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsrlq  ymm4, ymm1, 58
+        mov     qword ptr [rsi-120], r9
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vpsrlq  ymm5, ymm2, 58
+        mov     qword ptr [rsi-80], r13
+        vpand   ymm2, ymm2, [rdi+5888]
+        mov     rdx, qword ptr [r14+64]
+        mulx    r11, r8, qword ptr [r15+64]
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    r12, r9, qword ptr [r15+72]
+        mulx    r13, r10, qword ptr [r15+80]
+        vpaddq  ymm2, ymm2, ymm4
+        mov     rdx, qword ptr [r14+72]
+        vpermq  ymm5, ymm5, 0xd2
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        adc     r12, rbx
+        vpaddq  ymm0, ymm0, ymm5
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r10, rax
+        vmovdqu [rdi+1728], ymm0
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu [rdi+1760], ymm1
+        mulx    rbx, rax, qword ptr [r15+80]
+        vmovdqu [rdi+1792], ymm2
+        add     r8, rax
+        adc     r11, rbx
+        vpsllq  ymm3, ymm0, 3
+        mov     rdx, qword ptr [r14+80]
+        vpsllq  ymm4, ymm1, 3
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r10, rax
+        vpsllq  ymm5, ymm2, 3
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu [rdi+3968], ymm3
+        mulx    rbx, rax, qword ptr [r15+72]
+        vmovdqu [rdi+4000], ymm4
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+4032], ymm5
+        mulx    rbx, rax, qword ptr [r15+80]
+        vpaddq  ymm6, ymm3, ymm4
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu [rdi+4064], ymm6
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpaddq  ymm6, ymm3, ymm5
+        mov     qword ptr [rsi-56], r9
+        vmovdqu [rdi+4096], ymm6
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+4128], ymm6
+        lea     r14, [rdi+3488]
+        lea     r15, [rdi+3296]
+        lea     rsi, [rdi+4480]
+        vmovdqu ymm6, [rdi+5504]
+        mov     rdx, qword ptr [r14-96]
+        mulx    r11, r8, qword ptr [r15-96]
+        mulx    r12, r9, qword ptr [r15-88]
+        vpsrlq  ymm6, ymm6, 6
+        mulx    r13, r10, qword ptr [r15-80]
+        mov     rdx, qword ptr [r14-88]
+        vmovdqu ymm7, [rdi+5568]
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm7, ymm7, 6
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r10, rax
+        vmovdqu ymm8, [rdi+5632]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-80]
+        vpsrlq  ymm8, ymm8, 6
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm9, [rdi+5696]
+        mov     rdx, qword ptr [r14-80]
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r10, rax
+        vpsrlq  ymm9, ymm9, 6
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu ymm10, [rdi+5760]
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r8, rax
+        adc     r11, rbx
+        vpsrlq  ymm10, ymm10, 6
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        vmovdqu ymm11, [rdi+5824]
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsrlq  ymm11, ymm11, 6
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vpsubq  ymm2, ymm10, ymm6
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14-64]
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    r11, r8, qword ptr [r15-64]
+        mulx    r12, r9, qword ptr [r15-56]
+        vpaddq  ymm2, ymm2, ymm7
+        mulx    r13, r10, qword ptr [r15-48]
+        mov     rdx, qword ptr [r14-56]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpaddq  ymm2, ymm2, [rdi+5728]
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm2, ymm2, [rdi+5536]
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r10, rax
+        adc     r13, rbx
+        vpsubq  ymm2, ymm2, [rdi+5600]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-48]
+        vmovdqu ymm3, [rdi+5664]
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-48]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15-64]
+        add     r10, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-56]
+        vpaddq  ymm2, ymm2, ymm3
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm1, ymm9, ymm6
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm1, ymm1, ymm7
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpaddq  ymm1, ymm1, [rdi+5536]
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpaddq  ymm3, ymm8, [rdi+5856]
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        vpsubq  ymm3, ymm3, [rdi+5600]
+        mulx    r11, r8, qword ptr [r15-32]
+        mulx    r12, r9, qword ptr [r15-24]
+        mulx    r13, r10, qword ptr [r15-16]
+        vpsubq  ymm3, ymm3, [rdi+5664]
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpermq  ymm3, ymm3, 0xd2
+        add     r9, rax
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-24]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm1, ymm1, ymm3
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-16]
+        add     r8, rax
+        vpsubq  ymm3, ymm11, ymm7
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-16]
+        vpsubq  ymm3, ymm3, ymm8
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm3, ymm3, [rdi+5792]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-24]
+        vpsubq  ymm3, ymm3, [rdi+5536]
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpsubq  ymm3, ymm3, [rdi+5664]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm3, ymm3, [rdi+5600]
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        vpermq  ymm3, ymm3, 0xd2
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        mulx    r11, r8, qword ptr [r15+0]
+        vpaddq  ymm0, ymm6, ymm3
+        mulx    r12, r9, qword ptr [r15+8]
+        mulx    r13, r10, qword ptr [r15+16]
+        mov     rdx, qword ptr [r14+8]
+        vmovdqu ymm3, [rdi+1728]
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r9, rax
+        vpsllq  ymm3, ymm3, 2
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r10, rax
+        vpsubq  ymm0, ymm0, ymm3
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu ymm3, [rdi+1760]
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r8, rax
+        adc     r11, rbx
+        vpsllq  ymm3, ymm3, 2
+        mov     rdx, qword ptr [r14+16]
+        mulx    rbx, rax, qword ptr [r15+0]
+        vpsubq  ymm1, ymm1, ymm3
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu ymm3, [rdi+1792]
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r8, rax
+        vpsllq  ymm3, ymm3, 2
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r9, rax
+        vpsubq  ymm2, ymm2, ymm3
+        adc     r12, rbx
+        mov     qword ptr [rsi+64], r8
+        vpaddq  ymm0, ymm0, [rdi+6240]
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vpaddq  ymm1, ymm1, [rdi+6272]
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpaddq  ymm2, ymm2, [rdi+6304]
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mulx    r11, r8, qword ptr [r15+32]
+        vpsrlq  ymm3, ymm0, 58
+        mulx    r12, r9, qword ptr [r15+40]
+        mulx    r13, r10, qword ptr [r15+48]
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     rdx, qword ptr [r14+40]
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r9, rax
+        vpsrlq  ymm4, ymm1, 58
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+40]
+        vpand   ymm1, ymm1, [rdi+5888]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsrlq  ymm5, ymm2, 58
+        mulx    rbx, rax, qword ptr [r15+48]
+        add     r8, rax
+        vpand   ymm2, ymm2, [rdi+5888]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+48]
+        mulx    rbx, rax, qword ptr [r15+32]
+        vpaddq  ymm1, ymm1, ymm3
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm2, ymm2, ymm4
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r8, rax
+        vpermq  ymm5, ymm5, 0xd2
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        vpaddq  ymm0, ymm0, ymm5
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vmovdqu [rdi+1824], ymm0
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vmovdqu [rdi+1856], ymm1
+        mov     rdx, qword ptr [r14+64]
+        mulx    r11, r8, qword ptr [r15+64]
+        vmovdqu [rdi+1888], ymm2
+        mulx    r12, r9, qword ptr [r15+72]
+        mulx    r13, r10, qword ptr [r15+80]
+        mov     rdx, qword ptr [r14+72]
+        vpsllq  ymm3, ymm0, 3
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        vpsllq  ymm4, ymm1, 3
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r10, rax
+        vpsllq  ymm5, ymm2, 3
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu [rdi+4160], ymm3
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+4192], ymm4
+        mov     rdx, qword ptr [r14+80]
+        mulx    rbx, rax, qword ptr [r15+64]
+        vmovdqu [rdi+4224], ymm5
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpaddq  ymm6, ymm3, ymm4
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r8, rax
+        vmovdqu [rdi+4256], ymm6
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r9, rax
+        vpaddq  ymm6, ymm3, ymm5
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+4288], ymm6
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+4320], ymm6
+        lea     r14, [rdi+3680]
+        lea     r15, [rdi+3296]
+        lea     rsi, [rdi+4864]
+        vmovdqu ymm6, [rdi+4352]
+        mov     rdx, qword ptr [r14-96]
+        mulx    r11, r8, qword ptr [r15-96]
+        mulx    r12, r9, qword ptr [r15-88]
+        vpsrlq  ymm6, ymm6, 6
+        mulx    r13, r10, qword ptr [r15-80]
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vmovdqu ymm7, [rdi+4416]
+        add     r9, rax
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-88]
+        vpsrlq  ymm7, ymm7, 6
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu ymm8, [rdi+4480]
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r8, rax
+        adc     r11, rbx
+        vpsrlq  ymm8, ymm8, 6
+        mov     rdx, qword ptr [r14-80]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vmovdqu ymm9, [rdi+4544]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsrlq  ymm9, ymm9, 6
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm10, [rdi+4608]
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm10, ymm10, 6
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vmovdqu ymm11, [rdi+4672]
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpsrlq  ymm11, ymm11, 6
+        mov     rdx, qword ptr [r14-64]
+        mulx    r11, r8, qword ptr [r15-64]
+        vpsubq  ymm2, ymm10, ymm6
+        mulx    r12, r9, qword ptr [r15-56]
+        mulx    r13, r10, qword ptr [r15-48]
+        mov     rdx, qword ptr [r14-56]
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    rbx, rax, qword ptr [r15-64]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm2, ymm2, ymm7
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm2, ymm2, [rdi+4576]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r8, rax
+        vpsubq  ymm2, ymm2, [rdi+4384]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-48]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpsubq  ymm2, ymm2, [rdi+4448]
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu ymm3, [rdi+4512]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r8, rax
+        vpermq  ymm3, ymm3, 0xd2
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r9, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpaddq  ymm2, ymm2, ymm3
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpsubq  ymm1, ymm9, ymm6
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        mulx    r11, r8, qword ptr [r15-32]
+        vpsubq  ymm1, ymm1, ymm7
+        mulx    r12, r9, qword ptr [r15-24]
+        mulx    r13, r10, qword ptr [r15-16]
+        mov     rdx, qword ptr [r14-24]
+        vpaddq  ymm1, ymm1, [rdi+4384]
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r9, rax
+        vpaddq  ymm3, ymm8, [rdi+4704]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r10, rax
+        vpsubq  ymm3, ymm3, [rdi+4448]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-16]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r10, rax
+        adc     r13, rbx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r8, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpsubq  ymm3, ymm11, ymm7
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi+0], r8
+        vpsubq  ymm3, ymm3, ymm8
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        vpaddq  ymm3, ymm3, [rdi+4640]
+        mov     qword ptr [rsi+16], r10
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vpsubq  ymm3, ymm3, [rdi+4384]
+        mulx    r11, r8, qword ptr [r15+0]
+        mulx    r12, r9, qword ptr [r15+8]
+        mulx    r13, r10, qword ptr [r15+16]
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r9, rax
+        vpaddq  ymm3, ymm3, [rdi+4448]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vpermq  ymm3, ymm3, 0xd2
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm0, ymm6, ymm3
+        mov     rdx, qword ptr [r14+16]
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r10, rax
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+16]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm3, ymm0, 58
+        mov     qword ptr [rsi+64], r8
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     qword ptr [rsi+104], r12
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpsrlq  ymm4, ymm1, 58
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mulx    r11, r8, qword ptr [r15+32]
+        vpand   ymm1, ymm1, [rdi+5888]
+        mulx    r12, r9, qword ptr [r15+40]
+        mulx    r13, r10, qword ptr [r15+48]
+        mov     rdx, qword ptr [r14+40]
+        vpsrlq  ymm5, ymm2, 58
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r9, rax
+        adc     r12, rbx
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm1, ymm1, ymm3
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpaddq  ymm2, ymm2, ymm4
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+48]
+        vpermq  ymm5, ymm5, 0xd2
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r10, rax
+        adc     r13, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r8, rax
+        vpaddq  ymm0, ymm0, ymm5
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+48]
+        add     r9, rax
+        vmovdqu [rdi+1920], ymm0
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vmovdqu [rdi+1952], ymm1
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vmovdqu [rdi+1984], ymm2
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vpsllq  ymm3, ymm0, 3
+        mulx    r11, r8, qword ptr [r15+64]
+        mulx    r12, r9, qword ptr [r15+72]
+        mulx    r13, r10, qword ptr [r15+80]
+        vpsllq  ymm4, ymm1, 3
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        vpsllq  ymm5, ymm2, 3
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r10, rax
+        vmovdqu [rdi+3776], ymm3
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+80]
+        vmovdqu [rdi+3808], ymm4
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+3840], ymm5
+        mov     rdx, qword ptr [r14+80]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r10, rax
+        vpaddq  ymm6, ymm3, ymm4
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+72]
+        vmovdqu [rdi+3872], ymm6
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+80]
+        vpaddq  ymm6, ymm3, ymm5
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+3904], ymm6
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+3936], ymm6
+        lea     r14, [rdi+4256]
+        lea     rsi, [rdi+5248]
+        mov     rdx, qword ptr [r14-96]
+        vmovdqu ymm6, [rdi+4736]
+        mov     rcx, qword ptr [r14-88]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-80]
+        vpsrlq  ymm6, ymm6, 6
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vmovdqu ymm7, [rdi+4800]
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpsrlq  ymm7, ymm7, 6
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm8, [rdi+4864]
+        mulx    rbx, rax, qword ptr [r14-80]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm8, ymm8, 6
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, rdx
+        vmovdqu ymm9, [rdi+4928]
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        vpsrlq  ymm9, ymm9, 6
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vmovdqu ymm10, [rdi+4992]
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpsrlq  ymm10, ymm10, 6
+        mov     rdx, qword ptr [r14-64]
+        mov     rcx, qword ptr [r14-56]
+        add     rcx, rcx
+        vmovdqu ymm11, [rdi+5056]
+        mov     r15, qword ptr [r14-48]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpsrlq  ymm11, ymm11, 6
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpsubq  ymm2, ymm10, ymm6
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpsubq  ymm2, ymm2, ymm8
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-48]
+        add     r9, rax
+        vpaddq  ymm2, ymm2, ymm7
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-56]
+        vpaddq  ymm2, ymm2, [rdi+4960]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        vpsubq  ymm2, ymm2, [rdi+4768]
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vpsubq  ymm2, ymm2, [rdi+4832]
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vmovdqu ymm3, [rdi+4896]
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        mov     rcx, qword ptr [r14-24]
+        vpermq  ymm3, ymm3, 0xd2
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-16]
+        add     r15, r15
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpaddq  ymm2, ymm2, ymm3
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpsubq  ymm1, ymm9, ymm6
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-16]
+        vpsubq  ymm1, ymm1, ymm7
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-24]
+        vpaddq  ymm1, ymm1, [rdi+4768]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vpaddq  ymm3, ymm8, [rdi+5088]
+        adc     r13, rbx
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        vpsubq  ymm3, ymm3, [rdi+4832]
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vpermq  ymm3, ymm3, 0xd2
+        mov     rcx, qword ptr [r14+8]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+16]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpsubq  ymm3, ymm11, ymm7
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm3, ymm3, ymm8
+        mulx    rbx, rax, qword ptr [r14+16]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm3, ymm3, [rdi+5024]
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, rdx
+        vpsubq  ymm3, ymm3, [rdi+4768]
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi+64], r8
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vpaddq  ymm3, ymm3, [rdi+4832]
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpermq  ymm3, ymm3, 0xd2
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mov     rcx, qword ptr [r14+40]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+48]
+        add     r15, r15
+        vpaddq  ymm0, ymm6, ymm3
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14+48]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+40]
+        vpsrlq  ymm3, ymm0, 58
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vpand   ymm0, ymm0, [rdi+5888]
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsrlq  ymm4, ymm1, 58
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vpsrlq  ymm5, ymm2, 58
+        mov     rcx, qword ptr [r14+72]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+80]
+        vpand   ymm2, ymm2, [rdi+5888]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        vpermq  ymm5, ymm5, 0xd2
+        mulx    rbx, rax, qword ptr [r14+80]
+        add     r9, rax
+        adc     r12, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, rdx
+        vpaddq  ymm0, ymm0, ymm5
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+2016], ymm0
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vmovdqu [rdi+2048], ymm1
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+2080], ymm2
+        lea     r14, [rdi+4064]
+        lea     r15, [rdi+3872]
+        lea     rsi, [rdi+5632]
+        vmovdqu ymm6, [rdi+5120]
+        mov     rdx, qword ptr [r14-96]
+        mulx    r11, r8, qword ptr [r15-96]
+        mulx    r12, r9, qword ptr [r15-88]
+        vpsrlq  ymm6, ymm6, 6
+        mulx    r13, r10, qword ptr [r15-80]
+        mov     rdx, qword ptr [r14-88]
+        vmovdqu ymm7, [rdi+5184]
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm7, ymm7, 6
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu ymm8, [rdi+5248]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-80]
+        vpsrlq  ymm8, ymm8, 6
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-80]
+        vmovdqu ymm9, [rdi+5312]
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r10, rax
+        vpsrlq  ymm9, ymm9, 6
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-88]
+        vmovdqu ymm10, [rdi+5376]
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-80]
+        vpsrlq  ymm10, ymm10, 6
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu ymm11, [rdi+5440]
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vpsrlq  ymm11, ymm11, 6
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vpsubq  ymm2, ymm10, ymm6
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14-64]
+        mulx    r11, r8, qword ptr [r15-64]
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    r12, r9, qword ptr [r15-56]
+        mulx    r13, r10, qword ptr [r15-48]
+        mov     rdx, qword ptr [r14-56]
+        vpaddq  ymm2, ymm2, ymm7
+        mulx    rbx, rax, qword ptr [r15-64]
+        add     r9, rax
+        vpaddq  ymm2, ymm2, [rdi+5344]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r10, rax
+        vpsubq  ymm2, ymm2, [rdi+5152]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-48]
+        vpsubq  ymm2, ymm2, [rdi+5216]
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm3, [rdi+5280]
+        mov     rdx, qword ptr [r14-48]
+        mulx    rbx, rax, qword ptr [r15-64]
+        add     r10, rax
+        vpermq  ymm3, ymm3, 0xd2
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm2, ymm2, ymm3
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm1, ymm9, ymm6
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpsubq  ymm1, ymm1, ymm7
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpaddq  ymm1, ymm1, [rdi+5152]
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        vpaddq  ymm3, ymm8, [rdi+5472]
+        mulx    r11, r8, qword ptr [r15-32]
+        mulx    r12, r9, qword ptr [r15-24]
+        mulx    r13, r10, qword ptr [r15-16]
+        vpsubq  ymm3, ymm3, [rdi+5216]
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r9, rax
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-24]
+        vpermq  ymm3, ymm3, 0xd2
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    rbx, rax, qword ptr [r15-16]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm1, ymm1, ymm3
+        mov     rdx, qword ptr [r14-16]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpsubq  ymm3, ymm11, ymm7
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsubq  ymm3, ymm3, ymm8
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r8, rax
+        vpaddq  ymm3, ymm3, [rdi+5408]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-16]
+        add     r9, rax
+        vpsubq  ymm3, ymm3, [rdi+5152]
+        adc     r12, rbx
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        vpaddq  ymm3, ymm3, [rdi+5216]
+        mov     qword ptr [rsi+16], r10
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    r11, r8, qword ptr [r15+0]
+        mulx    r12, r9, qword ptr [r15+8]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    r13, r10, qword ptr [r15+16]
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, qword ptr [r15+0]
+        vpaddq  ymm0, ymm6, ymm3
+        add     r9, rax
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vpsubq  ymm0, ymm0, [rdi+1920]
+        add     r10, rax
+        adc     r13, rbx
+        vpsubq  ymm1, ymm1, [rdi+1952]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r8, rax
+        vpsubq  ymm2, ymm2, [rdi+1984]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+16]
+        vmovdqu ymm4, [rdi+2016]
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r10, rax
+        adc     r13, rbx
+        vpsllq  ymm3, ymm4, 3
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r8, rax
+        vpsubq  ymm0, ymm0, ymm3
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+16]
+        vpsllq  ymm3, ymm4, 4
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi+64], r8
+        vpsubq  ymm0, ymm0, ymm3
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vmovdqu ymm4, [rdi+2048]
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpsllq  ymm3, ymm4, 3
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mulx    r11, r8, qword ptr [r15+32]
+        vpsubq  ymm1, ymm1, ymm3
+        mulx    r12, r9, qword ptr [r15+40]
+        mulx    r13, r10, qword ptr [r15+48]
+        vpsllq  ymm3, ymm4, 4
+        mov     rdx, qword ptr [r14+40]
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r9, rax
+        vpsubq  ymm1, ymm1, ymm3
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r10, rax
+        vmovdqu ymm4, [rdi+2080]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsllq  ymm3, ymm4, 3
+        mulx    rbx, rax, qword ptr [r15+48]
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm2, ymm2, ymm3
+        mov     rdx, qword ptr [r14+48]
+        mulx    rbx, rax, qword ptr [r15+32]
+        vpsllq  ymm3, ymm4, 4
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsubq  ymm2, ymm2, ymm3
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm0, ymm0, [rdi+6528]
+        mulx    rbx, rax, qword ptr [r15+48]
+        add     r9, rax
+        vpaddq  ymm1, ymm1, [rdi+6560]
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpaddq  ymm2, ymm2, [rdi+6592]
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vpsrlq  ymm3, ymm0, 58
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vpand   ymm0, ymm0, [rdi+5888]
+        mulx    r11, r8, qword ptr [r15+64]
+        mulx    r12, r9, qword ptr [r15+72]
+        mulx    r13, r10, qword ptr [r15+80]
+        vpsrlq  ymm4, ymm1, 58
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, qword ptr [r15+64]
+        vpand   ymm1, ymm1, [rdi+5888]
+        add     r9, rax
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+72]
+        vpsrlq  ymm5, ymm2, 58
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r8, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+80]
+        mulx    rbx, rax, qword ptr [r15+64]
+        vpaddq  ymm2, ymm2, ymm4
+        add     r10, rax
+        adc     r13, rbx
+        vpermq  ymm5, ymm5, 0xd2
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r8, rax
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r9, rax
+        vpaddq  ymm0, ymm0, ymm5
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+768], ymm0
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vmovdqu [rdi+800], ymm1
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+832], ymm2
+        lea     r14, [rdi+3488]
+        lea     r15, [rdi+3104]
+        vmovdqu ymm0, [rdi+2016]
+        lea     rsi, [rdi+4480]
+        vmovdqu ymm1, [rdi+2048]
+        mov     rdx, qword ptr [r14-96]
+        mulx    r11, r8, qword ptr [r15-96]
+        vmovdqu ymm2, [rdi+2080]
+        mulx    r12, r9, qword ptr [r15-88]
+        vmovdqa ymm4, ymm0
+        mulx    r13, r10, qword ptr [r15-80]
+        vpsllq  ymm0, ymm4, 2
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vpsllq  ymm3, ymm4, 3
+        add     r9, rax
+        vpaddq  ymm0, ymm0, ymm3
+        adc     r12, rbx
+        vmovdqa ymm4, ymm1
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r10, rax
+        vpsllq  ymm1, ymm4, 2
+        adc     r13, rbx
+        vpsllq  ymm3, ymm4, 3
+        add     rdx, rdx
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r8, rax
+        vmovdqa ymm4, ymm2
+        adc     r11, rbx
+        vpsllq  ymm2, ymm4, 2
+        mov     rdx, qword ptr [r14-80]
+        vpsllq  ymm3, ymm4, 3
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r10, rax
+        vpaddq  ymm2, ymm2, ymm3
+        adc     r13, rbx
+        vpsubq  ymm0, ymm0, [rdi+768]
+        add     rdx, rdx
+        vpsubq  ymm1, ymm1, [rdi+800]
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r8, rax
+        vpsubq  ymm2, ymm2, [rdi+832]
+        adc     r11, rbx
+        vpaddq  ymm0, ymm0, [rdi+5952]
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        vpaddq  ymm1, ymm1, [rdi+5984]
+        adc     r12, rbx
+        vpaddq  ymm2, ymm2, [rdi+6016]
+        mov     qword ptr [rsi-128], r8
+        vpsrlq  ymm3, ymm0, 58
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     qword ptr [rsi-88], r12
+        vpsrlq  ymm4, ymm1, 58
+        mov     qword ptr [rsi-112], r10
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14-64]
+        vpsrlq  ymm5, ymm2, 58
+        mulx    r11, r8, qword ptr [r15-64]
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    r12, r9, qword ptr [r15-56]
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    r13, r10, qword ptr [r15-48]
+        mov     rdx, qword ptr [r14-56]
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpermq  ymm5, ymm5, 0xd2
+        add     r9, rax
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-56]
+        vpaddq  ymm0, ymm0, ymm5
+        add     r10, rax
+        vmovdqu [rdi+2112], ymm0
+        adc     r13, rbx
+        vmovdqu [rdi+2144], ymm1
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-48]
+        vmovdqu [rdi+2176], ymm2
+        add     r8, rax
+        vpsllq  ymm3, ymm0, 3
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-48]
+        vpsllq  ymm4, ymm1, 3
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpsllq  ymm5, ymm2, 3
+        add     r10, rax
+        vmovdqu [rdi+2816], ymm3
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu [rdi+2848], ymm4
+        mulx    rbx, rax, qword ptr [r15-56]
+        vmovdqu [rdi+2880], ymm5
+        add     r8, rax
+        vpaddq  ymm6, ymm3, ymm4
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-48]
+        vmovdqu [rdi+2912], ymm6
+        add     r9, rax
+        vpaddq  ymm6, ymm3, ymm5
+        adc     r12, rbx
+        vmovdqu [rdi+2944], ymm6
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-56], r9
+        vmovdqu [rdi+2976], ymm6
+        mov     qword ptr [rsi-24], r12
+        vmovdqu ymm6, [rdi+5504]
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vpsrlq  ymm6, ymm6, 6
+        mov     rdx, qword ptr [r14-32]
+        vmovdqu ymm7, [rdi+5568]
+        mulx    r11, r8, qword ptr [r15-32]
+        vpsrlq  ymm7, ymm7, 6
+        mulx    r12, r9, qword ptr [r15-24]
+        mulx    r13, r10, qword ptr [r15-16]
+        vmovdqu ymm8, [rdi+5632]
+        mov     rdx, qword ptr [r14-24]
+        vpsrlq  ymm8, ymm8, 6
+        mulx    rbx, rax, qword ptr [r15-32]
+        vmovdqu ymm9, [rdi+5696]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm9, ymm9, 6
+        mulx    rbx, rax, qword ptr [r15-24]
+        vmovdqu ymm10, [rdi+5760]
+        add     r10, rax
+        adc     r13, rbx
+        vpsrlq  ymm10, ymm10, 6
+        add     rdx, rdx
+        vmovdqu ymm11, [rdi+5824]
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpsrlq  ymm11, ymm11, 6
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm2, ymm10, ymm6
+        mov     rdx, qword ptr [r14-16]
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpaddq  ymm2, ymm2, ymm7
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm2, ymm2, [rdi+5728]
+        add     rdx, rdx
+        vpsubq  ymm2, ymm2, [rdi+5536]
+        mulx    rbx, rax, qword ptr [r15-24]
+        vpsubq  ymm2, ymm2, [rdi+5600]
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm3, [rdi+5664]
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpermq  ymm3, ymm3, 0xd2
+        add     r9, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r12, rbx
+        mov     qword ptr [rsi+0], r8
+        vpaddq  ymm2, ymm2, ymm3
+        mov     qword ptr [rsi+32], r11
+        vpsubq  ymm1, ymm9, ymm6
+        mov     qword ptr [rsi+8], r9
+        vpsubq  ymm1, ymm1, ymm7
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        vpaddq  ymm1, ymm1, [rdi+5536]
+        mov     qword ptr [rsi+48], r13
+        vpaddq  ymm3, ymm8, [rdi+5856]
+        mov     rdx, qword ptr [r14+0]
+        mulx    r11, r8, qword ptr [r15+0]
+        vpsubq  ymm3, ymm3, [rdi+5600]
+        mulx    r12, r9, qword ptr [r15+8]
+        vpsubq  ymm3, ymm3, [rdi+5664]
+        mulx    r13, r10, qword ptr [r15+16]
+        vpermq  ymm3, ymm3, 0xd2
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, qword ptr [r15+0]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r9, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r12, rbx
+        vpsubq  ymm3, ymm11, ymm7
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r10, rax
+        vpsubq  ymm3, ymm3, ymm8
+        adc     r13, rbx
+        vpaddq  ymm3, ymm3, [rdi+5792]
+        add     rdx, rdx
+        vpsubq  ymm3, ymm3, [rdi+5536]
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r8, rax
+        vpsubq  ymm3, ymm3, [rdi+5664]
+        adc     r11, rbx
+        vpaddq  ymm3, ymm3, [rdi+5600]
+        mov     rdx, qword ptr [r14+16]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r10, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r13, rbx
+        vpaddq  ymm0, ymm6, ymm3
+        add     rdx, rdx
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r8, rax
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        adc     r11, rbx
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r9, rax
+        vpsrlq  ymm3, ymm0, 58
+        adc     r12, rbx
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     qword ptr [rsi+64], r8
+        vpsrlq  ymm4, ymm1, 58
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     qword ptr [rsi+104], r12
+        vpsrlq  ymm5, ymm2, 58
+        mov     qword ptr [rsi+80], r10
+        vpand   ymm2, ymm2, [rdi+5888]
+        mov     qword ptr [rsi+112], r13
+        add     rsi, 256
+        vpaddq  ymm1, ymm1, ymm3
+        mov     rdx, qword ptr [r14+32]
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    r11, r8, qword ptr [r15+32]
+        vpermq  ymm5, ymm5, 0xd2
+        mulx    r12, r9, qword ptr [r15+40]
+        mulx    r13, r10, qword ptr [r15+48]
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mov     rdx, qword ptr [r14+40]
+        vpaddq  ymm0, ymm0, ymm5
+        mulx    rbx, rax, qword ptr [r15+32]
+        vmovdqu [rdi+2208], ymm0
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu [rdi+2240], ymm1
+        mulx    rbx, rax, qword ptr [r15+40]
+        vmovdqu [rdi+2272], ymm2
+        add     r10, rax
+        vmovdqu ymm0, [rdi+768]
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu ymm1, [rdi+800]
+        mulx    rbx, rax, qword ptr [r15+48]
+        vmovdqu ymm2, [rdi+832]
+        add     r8, rax
+        vmovdqa ymm4, ymm0
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+48]
+        vpsllq  ymm3, ymm4, 1
+        mulx    rbx, rax, qword ptr [r15+32]
+        vpaddq  ymm0, ymm0, ymm3
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqa ymm4, ymm1
+        add     rdx, rdx
+        vpsllq  ymm3, ymm4, 1
+        mulx    rbx, rax, qword ptr [r15+40]
+        vpaddq  ymm1, ymm1, ymm3
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqa ymm4, ymm2
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpsllq  ymm3, ymm4, 1
+        add     r9, rax
+        vpaddq  ymm2, ymm2, ymm3
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        vpaddq  ymm0, ymm0, [rdi+6144]
+        mov     qword ptr [rsi-96], r11
+        vpaddq  ymm1, ymm1, [rdi+6176]
+        mov     qword ptr [rsi-120], r9
+        vpaddq  ymm2, ymm2, [rdi+6208]
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vpsrlq  ymm3, ymm0, 58
+        mov     qword ptr [rsi-80], r13
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     rdx, qword ptr [r14+64]
+        vpsrlq  ymm4, ymm1, 58
+        mulx    r11, r8, qword ptr [r15+64]
+        mulx    r12, r9, qword ptr [r15+72]
+        vpand   ymm1, ymm1, [rdi+5888]
+        mulx    r13, r10, qword ptr [r15+80]
+        vpsrlq  ymm5, ymm2, 58
+        mov     rdx, qword ptr [r14+72]
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r12, rbx
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r10, rax
+        vpermq  ymm5, ymm5, 0xd2
+        adc     r13, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     rdx, rdx
+        vpaddq  ymm0, ymm0, ymm5
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r8, rax
+        vmovdqu [rdi+2304], ymm0
+        adc     r11, rbx
+        vmovdqu [rdi+2336], ymm1
+        mov     rdx, qword ptr [r14+80]
+        vmovdqu [rdi+2368], ymm2
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r10, rax
+        vpsllq  ymm3, ymm0, 3
+        adc     r13, rbx
+        vpsllq  ymm4, ymm1, 3
+        add     rdx, rdx
+        vpsllq  ymm5, ymm2, 3
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r8, rax
+        vmovdqu [rdi+3584], ymm3
+        adc     r11, rbx
+        vmovdqu [rdi+3616], ymm4
+        mulx    rbx, rax, qword ptr [r15+80]
+        vmovdqu [rdi+3648], ymm5
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm6, ymm3, ymm4
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+3680], ymm6
+        mov     qword ptr [rsi-32], r11
+        vpaddq  ymm6, ymm3, ymm5
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vmovdqu [rdi+3712], ymm6
+        mov     qword ptr [rsi-48], r10
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+3744], ymm6
+        lea     r14, [rdi+4256]
+        lea     r15, [rdi+2912]
+        lea     rsi, [rdi+4864]
+        vmovdqu ymm0, [rdi+2112]
+        mov     rdx, qword ptr [r14-96]
+        mulx    r11, r8, qword ptr [r15-96]
+        vmovdqu ymm1, [rdi+2144]
+        mulx    r12, r9, qword ptr [r15-88]
+        mulx    r13, r10, qword ptr [r15-80]
+        vmovdqu ymm2, [rdi+2176]
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vpaddq  ymm0, ymm0, [rdi+1920]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm1, ymm1, [rdi+1952]
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r10, rax
+        vpaddq  ymm2, ymm2, [rdi+1984]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpaddq  ymm0, ymm0, [rdi+6144]
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm1, ymm1, [rdi+6176]
+        mov     rdx, qword ptr [r14-80]
+        mulx    rbx, rax, qword ptr [r15-96]
+        vpaddq  ymm2, ymm2, [rdi+6208]
+        add     r10, rax
+        adc     r13, rbx
+        vpsrlq  ymm3, ymm0, 58
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-88]
+        vpand   ymm0, ymm0, [rdi+5888]
+        add     r8, rax
+        adc     r11, rbx
+        vpsrlq  ymm4, ymm1, 58
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        vpand   ymm1, ymm1, [rdi+5888]
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        vpsrlq  ymm5, ymm2, 58
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vpand   ymm2, ymm2, [rdi+5888]
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpaddq  ymm1, ymm1, ymm3
+        mov     rdx, qword ptr [r14-64]
+        mulx    r11, r8, qword ptr [r15-64]
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    r12, r9, qword ptr [r15-56]
+        mulx    r13, r10, qword ptr [r15-48]
+        vpermq  ymm5, ymm5, 0xd2
+        mov     rdx, qword ptr [r14-56]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm0, ymm0, ymm5
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r10, rax
+        vmovdqu [rdi+2400], ymm0
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu [rdi+2432], ymm1
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r8, rax
+        vmovdqu [rdi+2464], ymm2
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-48]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpsllq  ymm3, ymm0, 3
+        add     r10, rax
+        adc     r13, rbx
+        vpsllq  ymm4, ymm1, 3
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-56]
+        vpsllq  ymm5, ymm2, 3
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+3200], ymm3
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r9, rax
+        vmovdqu [rdi+3232], ymm4
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+3264], ymm5
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vpaddq  ymm6, ymm3, ymm4
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+3296], ymm6
+        mov     rdx, qword ptr [r14-32]
+        mulx    r11, r8, qword ptr [r15-32]
+        vpaddq  ymm6, ymm3, ymm5
+        mulx    r12, r9, qword ptr [r15-24]
+        mulx    r13, r10, qword ptr [r15-16]
+        vmovdqu [rdi+3328], ymm6
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpaddq  ymm6, ymm4, ymm5
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu [rdi+3360], ymm6
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r10, rax
+        vmovdqu ymm6, [rdi+4352]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsrlq  ymm6, ymm6, 6
+        mulx    rbx, rax, qword ptr [r15-16]
+        add     r8, rax
+        vmovdqu ymm7, [rdi+4416]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-16]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpsrlq  ymm7, ymm7, 6
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu ymm8, [rdi+4480]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-24]
+        vpsrlq  ymm8, ymm8, 6
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm9, [rdi+4544]
+        mulx    rbx, rax, qword ptr [r15-16]
+        add     r9, rax
+        vpsrlq  ymm9, ymm9, 6
+        adc     r12, rbx
+        mov     qword ptr [rsi+0], r8
+        vmovdqu ymm10, [rdi+4608]
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        vpsrlq  ymm10, ymm10, 6
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        vmovdqu ymm11, [rdi+4672]
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        mulx    r11, r8, qword ptr [r15+0]
+        vpsrlq  ymm11, ymm11, 6
+        mulx    r12, r9, qword ptr [r15+8]
+        mulx    r13, r10, qword ptr [r15+16]
+        vpsubq  ymm2, ymm10, ymm6
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, qword ptr [r15+0]
+        vpsubq  ymm2, ymm2, ymm8
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm2, ymm2, ymm7
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r10, rax
+        vpaddq  ymm2, ymm2, [rdi+4576]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsubq  ymm2, ymm2, [rdi+4384]
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r8, rax
+        vpsubq  ymm2, ymm2, [rdi+4448]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+16]
+        mulx    rbx, rax, qword ptr [r15+0]
+        vmovdqu ymm3, [rdi+4512]
+        add     r10, rax
+        adc     r13, rbx
+        vpermq  ymm3, ymm3, 0xd2
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm2, ymm2, ymm3
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r9, rax
+        vpsubq  ymm1, ymm9, ymm6
+        adc     r12, rbx
+        mov     qword ptr [rsi+64], r8
+        vpsubq  ymm1, ymm1, ymm7
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        vpaddq  ymm1, ymm1, [rdi+4384]
+        mov     qword ptr [rsi+104], r12
+        mov     qword ptr [rsi+80], r10
+        vpaddq  ymm3, ymm8, [rdi+4704]
+        mov     qword ptr [rsi+112], r13
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        vpsubq  ymm3, ymm3, [rdi+4448]
+        mulx    r11, r8, qword ptr [r15+32]
+        mulx    r12, r9, qword ptr [r15+40]
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        mulx    r13, r10, qword ptr [r15+48]
+        mov     rdx, qword ptr [r14+40]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r9, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+40]
+        vpaddq  ymm1, ymm1, ymm3
+        add     r10, rax
+        adc     r13, rbx
+        vpsubq  ymm3, ymm11, ymm7
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpsubq  ymm3, ymm3, ymm8
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm3, ymm3, [rdi+4640]
+        mov     rdx, qword ptr [r14+48]
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r10, rax
+        vpsubq  ymm3, ymm3, [rdi+4384]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r8, rax
+        vpaddq  ymm3, ymm3, [rdi+4448]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpermq  ymm3, ymm3, 0xd2
+        add     r9, rax
+        adc     r12, rbx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpaddq  ymm0, ymm6, ymm3
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        mulx    r11, r8, qword ptr [r15+64]
+        mulx    r12, r9, qword ptr [r15+72]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        mulx    r13, r10, qword ptr [r15+80]
+        mov     rdx, qword ptr [r14+72]
+        vpsrlq  ymm3, ymm0, 58
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        vpand   ymm0, ymm0, [rdi+5888]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+72]
+        vpsrlq  ymm4, ymm1, 58
+        add     r10, rax
+        adc     r13, rbx
+        vpand   ymm1, ymm1, [rdi+5888]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+80]
+        vpsrlq  ymm5, ymm2, 58
+        add     r8, rax
+        adc     r11, rbx
+        vpand   ymm2, ymm2, [rdi+5888]
+        mov     rdx, qword ptr [r14+80]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r10, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r13, rbx
+        add     rdx, rdx
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r8, rax
+        vpermq  ymm5, ymm5, 0xd2
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+80]
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm0, ymm0, ymm5
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vmovdqu [rdi+480], ymm0
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vmovdqu [rdi+512], ymm1
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+544], ymm2
+        lea     r14, [rdi+2912]
+        lea     r15, [rdi+3296]
+        lea     rsi, [rdi+5248]
+        vmovdqu ymm6, [rdi+4736]
+        mov     rdx, qword ptr [r14-96]
+        mulx    r11, r8, qword ptr [r15-96]
+        mulx    r12, r9, qword ptr [r15-88]
+        vpsrlq  ymm6, ymm6, 6
+        mulx    r13, r10, qword ptr [r15-80]
+        mov     rdx, qword ptr [r14-88]
+        vmovdqu ymm7, [rdi+4800]
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm7, ymm7, 6
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r10, rax
+        vmovdqu ymm8, [rdi+4864]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-80]
+        vpsrlq  ymm8, ymm8, 6
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm9, [rdi+4928]
+        mov     rdx, qword ptr [r14-80]
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r10, rax
+        vpsrlq  ymm9, ymm9, 6
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu ymm10, [rdi+4992]
+        mulx    rbx, rax, qword ptr [r15-88]
+        add     r8, rax
+        adc     r11, rbx
+        vpsrlq  ymm10, ymm10, 6
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        vmovdqu ymm11, [rdi+5056]
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsrlq  ymm11, ymm11, 6
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vpsubq  ymm2, ymm10, ymm6
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14-64]
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    r11, r8, qword ptr [r15-64]
+        mulx    r12, r9, qword ptr [r15-56]
+        vpaddq  ymm2, ymm2, ymm7
+        mulx    r13, r10, qword ptr [r15-48]
+        mov     rdx, qword ptr [r14-56]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpaddq  ymm2, ymm2, [rdi+4960]
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm2, ymm2, [rdi+4768]
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r10, rax
+        adc     r13, rbx
+        vpsubq  ymm2, ymm2, [rdi+4832]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-48]
+        vmovdqu ymm3, [rdi+4896]
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-48]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15-64]
+        add     r10, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-56]
+        vpaddq  ymm2, ymm2, ymm3
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm1, ymm9, ymm6
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm1, ymm1, ymm7
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpaddq  ymm1, ymm1, [rdi+4768]
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpaddq  ymm3, ymm8, [rdi+5088]
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        vpsubq  ymm3, ymm3, [rdi+4832]
+        mulx    r11, r8, qword ptr [r15-32]
+        mulx    r12, r9, qword ptr [r15-24]
+        mulx    r13, r10, qword ptr [r15-16]
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpermq  ymm3, ymm3, 0xd2
+        add     r9, rax
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-24]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm1, ymm1, ymm3
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-16]
+        add     r8, rax
+        vpsubq  ymm3, ymm11, ymm7
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-16]
+        vpsubq  ymm3, ymm3, ymm8
+        mulx    rbx, rax, qword ptr [r15-32]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm3, ymm3, [rdi+5024]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-24]
+        vpsubq  ymm3, ymm3, [rdi+4768]
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm3, ymm3, [rdi+4832]
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        vpermq  ymm3, ymm3, 0xd2
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        mulx    r11, r8, qword ptr [r15+0]
+        vpaddq  ymm0, ymm6, ymm3
+        mulx    r12, r9, qword ptr [r15+8]
+        mulx    r13, r10, qword ptr [r15+16]
+        mov     rdx, qword ptr [r14+8]
+        vmovdqu ymm3, [rdi+2208]
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r9, rax
+        vpsllq  ymm3, ymm3, 2
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r10, rax
+        vpsubq  ymm0, ymm0, ymm3
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu ymm3, [rdi+2240]
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r8, rax
+        adc     r11, rbx
+        vpsllq  ymm3, ymm3, 2
+        mov     rdx, qword ptr [r14+16]
+        mulx    rbx, rax, qword ptr [r15+0]
+        vpsubq  ymm1, ymm1, ymm3
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu ymm3, [rdi+2272]
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r8, rax
+        vpsllq  ymm3, ymm3, 2
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r9, rax
+        vpsubq  ymm2, ymm2, ymm3
+        adc     r12, rbx
+        mov     qword ptr [rsi+64], r8
+        vpaddq  ymm0, ymm0, [rdi+6240]
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vpaddq  ymm1, ymm1, [rdi+6272]
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpaddq  ymm2, ymm2, [rdi+6304]
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mulx    r11, r8, qword ptr [r15+32]
+        vpsrlq  ymm3, ymm0, 58
+        mulx    r12, r9, qword ptr [r15+40]
+        mulx    r13, r10, qword ptr [r15+48]
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     rdx, qword ptr [r14+40]
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r9, rax
+        vpsrlq  ymm4, ymm1, 58
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+40]
+        vpand   ymm1, ymm1, [rdi+5888]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsrlq  ymm5, ymm2, 58
+        mulx    rbx, rax, qword ptr [r15+48]
+        add     r8, rax
+        vpand   ymm2, ymm2, [rdi+5888]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+48]
+        mulx    rbx, rax, qword ptr [r15+32]
+        vpaddq  ymm1, ymm1, ymm3
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm2, ymm2, ymm4
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r8, rax
+        vpermq  ymm5, ymm5, 0xd2
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        vpaddq  ymm0, ymm0, ymm5
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vmovdqu [rdi+384], ymm0
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vmovdqu [rdi+416], ymm1
+        mov     rdx, qword ptr [r14+64]
+        mulx    r11, r8, qword ptr [r15+64]
+        vmovdqu [rdi+448], ymm2
+        mulx    r12, r9, qword ptr [r15+72]
+        mulx    r13, r10, qword ptr [r15+80]
+        mov     rdx, qword ptr [r14+72]
+        vpsllq  ymm3, ymm0, 3
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        vpsllq  ymm4, ymm1, 3
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r10, rax
+        vpsllq  ymm5, ymm2, 3
+        adc     r13, rbx
+        add     rdx, rdx
+        vmovdqu [rdi+3968], ymm3
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+4000], ymm4
+        mov     rdx, qword ptr [r14+80]
+        mulx    rbx, rax, qword ptr [r15+64]
+        vmovdqu [rdi+4032], ymm5
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpaddq  ymm6, ymm3, ymm4
+        mulx    rbx, rax, qword ptr [r15+72]
+        add     r8, rax
+        vmovdqu [rdi+4064], ymm6
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r9, rax
+        vpaddq  ymm6, ymm3, ymm5
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+4096], ymm6
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+4128], ymm6
+        lea     r14, [rdi+4064]
+        lea     rsi, [rdi+5632]
+        vmovdqu ymm0, [rdi+1824]
+        mov     rdx, qword ptr [r14-96]
+        mov     rcx, qword ptr [r14-88]
+        vmovdqu ymm1, [rdi+1856]
+        add     rcx, rcx
+        vmovdqu ymm2, [rdi+1888]
+        mov     r15, qword ptr [r14-80]
+        add     r15, r15
+        vpaddq  ymm0, ymm0, [rdi+384]
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm1, ymm1, [rdi+416]
+        mulx    r13, r10, r15
+        vpaddq  ymm2, ymm2, [rdi+448]
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpaddq  ymm0, ymm0, [rdi+6144]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm1, ymm1, [rdi+6176]
+        mulx    rbx, rax, qword ptr [r14-80]
+        vpaddq  ymm2, ymm2, [rdi+6208]
+        add     r9, rax
+        adc     r12, rbx
+        vpsrlq  ymm3, ymm0, 58
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, rdx
+        vpand   ymm0, ymm0, [rdi+5888]
+        add     r10, rax
+        vpsrlq  ymm4, ymm1, 58
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        vpand   ymm1, ymm1, [rdi+5888]
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vpsrlq  ymm5, ymm2, 58
+        mov     qword ptr [rsi-88], r12
+        vpand   ymm2, ymm2, [rdi+5888]
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpaddq  ymm1, ymm1, ymm3
+        mov     rdx, qword ptr [r14-64]
+        mov     rcx, qword ptr [r14-56]
+        vpaddq  ymm2, ymm2, ymm4
+        add     rcx, rcx
+        vpermq  ymm5, ymm5, 0xd2
+        mov     r15, qword ptr [r14-48]
+        add     r15, r15
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm0, ymm0, ymm5
+        mulx    r13, r10, r15
+        vmovdqu [rdi+2496], ymm0
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vmovdqu [rdi+2528], ymm1
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+2560], ymm2
+        mulx    rbx, rax, qword ptr [r14-48]
+        vpsllq  ymm3, ymm0, 3
+        add     r9, rax
+        adc     r12, rbx
+        vpsllq  ymm4, ymm1, 3
+        mov     rdx, qword ptr [r14-56]
+        mulx    rbx, rax, rdx
+        vpsllq  ymm5, ymm2, 3
+        add     r10, rax
+        vmovdqu [rdi+3776], ymm3
+        adc     r13, rbx
+        mov     qword ptr [rsi-64], r8
+        vmovdqu [rdi+3808], ymm4
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vmovdqu [rdi+3840], ymm5
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm6, ymm3, ymm4
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+3872], ymm6
+        mov     rdx, qword ptr [r14-32]
+        mov     rcx, qword ptr [r14-24]
+        vpaddq  ymm6, ymm3, ymm5
+        add     rcx, rcx
+        vmovdqu [rdi+3904], ymm6
+        mov     r15, qword ptr [r14-16]
+        add     r15, r15
+        vpaddq  ymm6, ymm4, ymm5
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vmovdqu [rdi+3936], ymm6
+        mulx    r13, r10, r15
+        vmovdqu ymm6, [rdi+5120]
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpsrlq  ymm6, ymm6, 6
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm7, [rdi+5184]
+        mulx    rbx, rax, qword ptr [r14-16]
+        vpsrlq  ymm7, ymm7, 6
+        add     r9, rax
+        adc     r12, rbx
+        vmovdqu ymm8, [rdi+5248]
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, rdx
+        vpsrlq  ymm8, ymm8, 6
+        add     r10, rax
+        vmovdqu ymm9, [rdi+5312]
+        adc     r13, rbx
+        mov     qword ptr [rsi+0], r8
+        vpsrlq  ymm9, ymm9, 6
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        vmovdqu ymm10, [rdi+5376]
+        mov     qword ptr [rsi+40], r12
+        vpsrlq  ymm10, ymm10, 6
+        mov     qword ptr [rsi+16], r10
+        mov     qword ptr [rsi+48], r13
+        vmovdqu ymm11, [rdi+5440]
+        mov     rdx, qword ptr [r14+0]
+        mov     rcx, qword ptr [r14+8]
+        vpsrlq  ymm11, ymm11, 6
+        add     rcx, rcx
+        vpsubq  ymm2, ymm10, ymm6
+        mov     r15, qword ptr [r14+16]
+        add     r15, r15
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm2, ymm2, ymm7
+        mulx    r13, r10, r15
+        vpaddq  ymm2, ymm2, [rdi+5344]
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpsubq  ymm2, ymm2, [rdi+5152]
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm2, ymm2, [rdi+5216]
+        mulx    rbx, rax, qword ptr [r14+16]
+        vmovdqu ymm3, [rdi+5280]
+        add     r9, rax
+        adc     r12, rbx
+        vpermq  ymm3, ymm3, 0xd2
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, rdx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r10, rax
+        vpaddq  ymm2, ymm2, ymm3
+        adc     r13, rbx
+        mov     qword ptr [rsi+64], r8
+        vpsubq  ymm1, ymm9, ymm6
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        vpsubq  ymm1, ymm1, ymm7
+        mov     qword ptr [rsi+104], r12
+        vpaddq  ymm1, ymm1, [rdi+5152]
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpaddq  ymm3, ymm8, [rdi+5472]
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        vpsubq  ymm3, ymm3, [rdi+5216]
+        mov     rcx, qword ptr [r14+40]
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+48]
+        vpermq  ymm3, ymm3, 0xd2
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    r12, r9, rcx
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpsubq  ymm3, ymm11, ymm7
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpsubq  ymm3, ymm3, ymm8
+        adc     r11, rbx
+        vpaddq  ymm3, ymm3, [rdi+5408]
+        mulx    rbx, rax, qword ptr [r14+48]
+        add     r9, rax
+        vpsubq  ymm3, ymm3, [rdi+5152]
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+40]
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        mulx    rbx, rax, rdx
+        vpaddq  ymm3, ymm3, [rdi+5216]
+        add     r10, rax
+        adc     r13, rbx
+        vpermq  ymm3, ymm3, 0xd2
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     qword ptr [rsi-120], r9
+        vpaddq  ymm0, ymm6, ymm3
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        mov     rcx, qword ptr [r14+72]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+80]
+        vpsrlq  ymm3, ymm0, 58
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpand   ymm0, ymm0, [rdi+5888]
+        mulx    r12, r9, rcx
+        vpsrlq  ymm4, ymm1, 58
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpand   ymm1, ymm1, [rdi+5888]
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpsrlq  ymm5, ymm2, 58
+        adc     r11, rbx
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    rbx, rax, qword ptr [r14+80]
+        add     r9, rax
+        vpaddq  ymm1, ymm1, ymm3
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+72]
+        vpaddq  ymm2, ymm2, ymm4
+        mulx    rbx, rax, rdx
+        vpermq  ymm5, ymm5, 0xd2
+        add     r10, rax
+        adc     r13, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpaddq  ymm0, ymm0, ymm5
+        mov     qword ptr [rsi-56], r9
+        vmovdqu [rdi+2592], ymm0
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vmovdqu [rdi+2624], ymm1
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+2656], ymm2
+        lea     r14, [rdi+3872]
+        lea     rsi, [rdi+4480]
+        mov     rdx, qword ptr [r14-96]
+        vmovdqu ymm6, [rdi+5504]
+        mov     rcx, qword ptr [r14-88]
+        add     rcx, rcx
+        vpsrlq  ymm6, ymm6, 6
+        mov     r15, qword ptr [r14-80]
+        add     r15, r15
+        vmovdqu ymm7, [rdi+5568]
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpsrlq  ymm7, ymm7, 6
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vmovdqu ymm8, [rdi+5632]
+        add     r8, rax
+        adc     r11, rbx
+        vpsrlq  ymm8, ymm8, 6
+        mulx    rbx, rax, qword ptr [r14-80]
+        add     r9, rax
+        vmovdqu ymm9, [rdi+5696]
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-88]
+        vpsrlq  ymm9, ymm9, 6
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vmovdqu ymm10, [rdi+5760]
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsrlq  ymm10, ymm10, 6
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vmovdqu ymm11, [rdi+5824]
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpsrlq  ymm11, ymm11, 6
+        mov     rdx, qword ptr [r14-64]
+        mov     rcx, qword ptr [r14-56]
+        vpsubq  ymm2, ymm10, ymm6
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-48]
+        add     r15, r15
+        vpsubq  ymm2, ymm2, ymm8
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        vpaddq  ymm2, ymm2, ymm7
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        vpaddq  ymm2, ymm2, [rdi+5728]
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpsubq  ymm2, ymm2, [rdi+5536]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-48]
+        vpsubq  ymm2, ymm2, [rdi+5600]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-56]
+        vmovdqu ymm3, [rdi+5664]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        vpermq  ymm3, ymm3, 0xd2
+        adc     r13, rbx
+        mov     qword ptr [rsi-64], r8
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        vpaddq  ymm2, ymm2, ymm3
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpsubq  ymm1, ymm9, ymm6
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        mov     rcx, qword ptr [r14-24]
+        vpsubq  ymm1, ymm1, ymm7
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-16]
+        vpaddq  ymm1, ymm1, [rdi+5536]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpaddq  ymm3, ymm8, [rdi+5856]
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpsubq  ymm3, ymm3, [rdi+5600]
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpsubq  ymm3, ymm3, [rdi+5664]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-16]
+        vpermq  ymm3, ymm3, 0xd2
+        add     r9, rax
+        adc     r12, rbx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, rdx
+        vpaddq  ymm1, ymm1, ymm3
+        add     r10, rax
+        adc     r13, rbx
+        vpsubq  ymm3, ymm11, ymm7
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        vpsubq  ymm3, ymm3, ymm8
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        vpaddq  ymm3, ymm3, [rdi+5792]
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        vpsubq  ymm3, ymm3, [rdi+5536]
+        mov     rcx, qword ptr [r14+8]
+        add     rcx, rcx
+        vpsubq  ymm3, ymm3, [rdi+5664]
+        mov     r15, qword ptr [r14+16]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpaddq  ymm3, ymm3, [rdi+5600]
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpermq  ymm3, ymm3, 0xd2
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r8, rax
+        adc     r11, rbx
+        vpaddq  ymm0, ymm6, ymm3
+        mulx    rbx, rax, qword ptr [r14+16]
+        add     r9, rax
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, rdx
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        mov     qword ptr [rsi+64], r8
+        mov     qword ptr [rsi+96], r11
+        vpsrlq  ymm3, ymm0, 58
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpsrlq  ymm4, ymm1, 58
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mov     rcx, qword ptr [r14+40]
+        vpand   ymm1, ymm1, [rdi+5888]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+48]
+        vpsrlq  ymm5, ymm2, 58
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpand   ymm2, ymm2, [rdi+5888]
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vpaddq  ymm1, ymm1, ymm3
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        vpaddq  ymm2, ymm2, ymm4
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14+48]
+        vpermq  ymm5, ymm5, 0xd2
+        add     r9, rax
+        adc     r12, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mov     rdx, qword ptr [r14+40]
+        mulx    rbx, rax, rdx
+        vpaddq  ymm0, ymm0, ymm5
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu [rdi+288], ymm0
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vmovdqu [rdi+320], ymm1
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        vmovdqu [rdi+352], ymm2
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        vpsllq  ymm3, ymm0, 4
+        mov     rcx, qword ptr [r14+72]
+        add     rcx, rcx
+        vpsllq  ymm4, ymm1, 4
+        mov     r15, qword ptr [r14+80]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        vpsllq  ymm5, ymm2, 4
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        vmovdqu [rdi+3392], ymm3
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        vmovdqu [rdi+3424], ymm4
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu [rdi+3456], ymm5
+        mulx    rbx, rax, qword ptr [r14+80]
+        add     r9, rax
+        vpaddq  ymm6, ymm3, ymm4
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, rdx
+        vmovdqu [rdi+3488], ymm6
+        add     r10, rax
+        adc     r13, rbx
+        vpaddq  ymm6, ymm3, ymm5
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vmovdqu [rdi+3520], ymm6
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vpaddq  ymm6, ymm4, ymm5
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+3552], ymm6
+        lea     r14, [rdi+3680]
+        lea     r15, [rdi+3488]
+        lea     rsi, [rdi+4864]
+        vmovdqu ymm6, [rdi+4352]
+        mov     rdx, qword ptr [r14-96]
+        mulx    r11, r8, qword ptr [r15-96]
+        vpsrlq  ymm6, ymm6, 6
+        mulx    r12, r9, qword ptr [r15-88]
+        mulx    r13, r10, qword ptr [r15-80]
+        vmovdqu ymm7, [rdi+4416]
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r9, rax
+        vpsrlq  ymm7, ymm7, 6
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-88]
+        vmovdqu ymm8, [rdi+4480]
+        add     r10, rax
+        adc     r13, rbx
+        vpsrlq  ymm8, ymm8, 6
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r8, rax
+        vmovdqu ymm9, [rdi+4544]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-80]
+        vpsrlq  ymm9, ymm9, 6
+        mulx    rbx, rax, qword ptr [r15-96]
+        add     r10, rax
+        vmovdqu ymm10, [rdi+4608]
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-88]
+        vpsrlq  ymm10, ymm10, 6
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm11, [rdi+4672]
+        mulx    rbx, rax, qword ptr [r15-80]
+        add     r9, rax
+        vpsrlq  ymm11, ymm11, 6
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        vpsubq  ymm2, ymm10, ymm6
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        vpsubq  ymm2, ymm2, ymm8
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpaddq  ymm2, ymm2, ymm7
+        mov     rdx, qword ptr [r14-64]
+        mulx    r11, r8, qword ptr [r15-64]
+        mulx    r12, r9, qword ptr [r15-56]
+        vpaddq  ymm2, ymm2, [rdi+4576]
+        mulx    r13, r10, qword ptr [r15-48]
+        mov     rdx, qword ptr [r14-56]
+        vpsubq  ymm2, ymm2, [rdi+4384]
+        mulx    rbx, rax, qword ptr [r15-64]
+        add     r9, rax
+        vpsubq  ymm2, ymm2, [rdi+4448]
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15-56]
+        add     r10, rax
+        vmovdqu ymm3, [rdi+4512]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    rbx, rax, qword ptr [r15-48]
+        add     r8, rax
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14-48]
+        mulx    rbx, rax, qword ptr [r15-64]
+        vpaddq  ymm2, ymm2, ymm3
+        add     r10, rax
+        adc     r13, rbx
+        vpsubq  ymm1, ymm9, ymm6
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-56]
+        vpsubq  ymm1, ymm1, ymm7
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-48]
+        vpaddq  ymm1, ymm1, [rdi+4384]
+        add     r9, rax
+        adc     r12, rbx
+        vpaddq  ymm3, ymm8, [rdi+4704]
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vpsubq  ymm3, ymm3, [rdi+4448]
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        vpermq  ymm3, ymm3, 0xd2
+        mulx    r11, r8, qword ptr [r15-32]
+        mulx    r12, r9, qword ptr [r15-24]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        mulx    r13, r10, qword ptr [r15-16]
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpaddq  ymm1, ymm1, ymm3
+        add     r9, rax
+        adc     r12, rbx
+        vpsubq  ymm3, ymm11, ymm7
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r10, rax
+        vpsubq  ymm3, ymm3, ymm8
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpaddq  ymm3, ymm3, [rdi+4640]
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm3, ymm3, [rdi+4384]
+        mov     rdx, qword ptr [r14-16]
+        mulx    rbx, rax, qword ptr [r15-32]
+        vpsubq  ymm3, ymm3, [rdi+4512]
+        add     r10, rax
+        adc     r13, rbx
+        add     rdx, rdx
+        vpaddq  ymm3, ymm3, [rdi+4448]
+        mulx    rbx, rax, qword ptr [r15-24]
+        add     r8, rax
+        vpermq  ymm3, ymm3, 0xd2
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15-16]
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        add     r9, rax
+        adc     r12, rbx
+        mov     qword ptr [rsi+0], r8
+        vpaddq  ymm0, ymm6, ymm3
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        vpsubq  ymm0, ymm0, [rdi+768]
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        vpsubq  ymm1, ymm1, [rdi+800]
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        mulx    r11, r8, qword ptr [r15+0]
+        vpsubq  ymm2, ymm2, [rdi+832]
+        mulx    r12, r9, qword ptr [r15+8]
+        mulx    r13, r10, qword ptr [r15+16]
+        vpsubq  ymm0, ymm0, [rdi+1920]
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, qword ptr [r15+0]
+        vpsubq  ymm1, ymm1, [rdi+1952]
+        add     r9, rax
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+8]
+        vpsubq  ymm2, ymm2, [rdi+1984]
+        add     r10, rax
+        adc     r13, rbx
+        vmovdqu ymm4, [rdi+2016]
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+16]
+        vpsllq  ymm3, ymm4, 3
+        add     r8, rax
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+16]
+        vpsubq  ymm0, ymm0, ymm3
+        mulx    rbx, rax, qword ptr [r15+0]
+        add     r10, rax
+        vpsllq  ymm3, ymm4, 4
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsubq  ymm0, ymm0, ymm3
+        mulx    rbx, rax, qword ptr [r15+8]
+        add     r8, rax
+        adc     r11, rbx
+        vmovdqu ymm4, [rdi+2048]
+        mulx    rbx, rax, qword ptr [r15+16]
+        add     r9, rax
+        vpsllq  ymm3, ymm4, 3
+        adc     r12, rbx
+        mov     qword ptr [rsi+64], r8
+        vpsubq  ymm1, ymm1, ymm3
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        vpsllq  ymm3, ymm4, 4
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        vpsubq  ymm1, ymm1, ymm3
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        vmovdqu ymm4, [rdi+2080]
+        mulx    r11, r8, qword ptr [r15+32]
+        mulx    r12, r9, qword ptr [r15+40]
+        mulx    r13, r10, qword ptr [r15+48]
+        vpsllq  ymm3, ymm4, 3
+        mov     rdx, qword ptr [r14+40]
+        mulx    rbx, rax, qword ptr [r15+32]
+        vpsubq  ymm2, ymm2, ymm3
+        add     r9, rax
+        adc     r12, rbx
+        vpsllq  ymm3, ymm4, 4
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r10, rax
+        adc     r13, rbx
+        vpsubq  ymm2, ymm2, ymm3
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+48]
+        vpsubq  ymm0, ymm0, [rdi+288]
+        add     r8, rax
+        adc     r11, rbx
+        vpsubq  ymm1, ymm1, [rdi+320]
+        mov     rdx, qword ptr [r14+48]
+        mulx    rbx, rax, qword ptr [r15+32]
+        add     r10, rax
+        vpsubq  ymm2, ymm2, [rdi+352]
+        adc     r13, rbx
+        add     rdx, rdx
+        vpsubq  ymm0, ymm0, [rdi+2592]
+        mulx    rbx, rax, qword ptr [r15+40]
+        add     r8, rax
+        vpsubq  ymm1, ymm1, [rdi+2624]
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r15+48]
+        add     r9, rax
+        vpsubq  ymm2, ymm2, [rdi+2656]
+        adc     r12, rbx
+        mov     qword ptr [rsi-128], r8
+        vpaddq  ymm0, ymm0, [rdi+6624]
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        vpaddq  ymm1, ymm1, [rdi+6656]
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        vpaddq  ymm2, ymm2, [rdi+6688]
+        mov     rdx, qword ptr [r14+64]
+        mulx    r11, r8, qword ptr [r15+64]
+        vpsrlq  ymm3, ymm0, 58
+        mulx    r12, r9, qword ptr [r15+72]
+        mulx    r13, r10, qword ptr [r15+80]
+        vpand   ymm0, ymm0, [rdi+5888]
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r9, rax
+        vpsrlq  ymm4, ymm1, 58
+        adc     r12, rbx
+        mulx    rbx, rax, qword ptr [r15+72]
+        vpand   ymm1, ymm1, [rdi+5888]
+        add     r10, rax
+        adc     r13, rbx
+        vpsrlq  ymm5, ymm2, 58
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r8, rax
+        vpand   ymm2, ymm2, [rdi+5888]
+        adc     r11, rbx
+        mov     rdx, qword ptr [r14+80]
+        vpaddq  ymm1, ymm1, ymm3
+        mulx    rbx, rax, qword ptr [r15+64]
+        add     r10, rax
+        vpaddq  ymm2, ymm2, ymm4
+        adc     r13, rbx
+        add     rdx, rdx
+        mulx    rbx, rax, qword ptr [r15+72]
+        vpermq  ymm5, ymm5, 0xd2
+        add     r8, rax
+        adc     r11, rbx
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        mulx    rbx, rax, qword ptr [r15+80]
+        add     r9, rax
+        vpaddq  ymm0, ymm0, ymm5
+        adc     r12, rbx
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        vmovdqu [rdi+2688], ymm0
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        vmovdqu [rdi+2720], ymm1
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu [rdi+2752], ymm2
+        vmovdqu ymm0, [rdi+2688]
+        vmovdqu ymm1, [rdi+2720]
+        vmovdqu ymm2, [rdi+2752]
+        vpand   ymm3, ymm1, [rdi+6720]
+        vpand   ymm4, ymm2, [rdi+6720]
+        vpermq  ymm5, ymm0, 0xc9
+        vpand   ymm5, ymm5, [rdi+6720]
+        vpsrlq  ymm0, ymm0, 1
+        vpsrlq  ymm1, ymm1, 1
+        vpsrlq  ymm2, ymm2, 1
+        vpsllq  ymm3, ymm3, 57
+        vpsllq  ymm4, ymm4, 57
+        vpsllvq ymm5, ymm5, [rdi+6752]
+        vpaddq  ymm0, ymm0, ymm3
+        vpaddq  ymm1, ymm1, ymm4
+        vpaddq  ymm2, ymm2, ymm5
+        vmovdqu [rdi], ymm0
+        vmovdqu [rdi+32], ymm1
+        vmovdqu [rdi+64], ymm2
+        vpsllq  ymm3, ymm0, 3
+        vpsllq  ymm4, ymm1, 3
+        vpsllq  ymm5, ymm2, 3
+        vmovdqu [rdi+3008], ymm3
+        vmovdqu [rdi+3040], ymm4
+        vmovdqu [rdi+3072], ymm5
+        vpaddq  ymm6, ymm3, ymm4
+        vmovdqu [rdi+3104], ymm6
+        vpaddq  ymm6, ymm3, ymm5
+        vmovdqu [rdi+3136], ymm6
+        vpaddq  ymm6, ymm4, ymm5
+        vmovdqu [rdi+3168], ymm6
+        lea     r14, [rdi+3104]
+        lea     rsi, [rdi+5248]
+        mov     rdx, qword ptr [r14-96]
+        mov     rcx, qword ptr [r14-88]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-80]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-80]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-88]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14-64]
+        mov     rcx, qword ptr [r14-56]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-48]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-48]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-56]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        mov     rdx, qword ptr [r14-32]
+        mov     rcx, qword ptr [r14-24]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14-16]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14-16]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14-24]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi+0], r8
+        mov     qword ptr [rsi+32], r11
+        mov     qword ptr [rsi+8], r9
+        mov     qword ptr [rsi+40], r12
+        mov     qword ptr [rsi+16], r10
+        mov     qword ptr [rsi+48], r13
+        mov     rdx, qword ptr [r14+0]
+        mov     rcx, qword ptr [r14+8]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+16]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14+16]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+8]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi+64], r8
+        mov     qword ptr [rsi+96], r11
+        mov     qword ptr [rsi+72], r9
+        mov     qword ptr [rsi+104], r12
+        mov     qword ptr [rsi+80], r10
+        mov     qword ptr [rsi+112], r13
+        add     rsi, 256
+        mov     rdx, qword ptr [r14+32]
+        mov     rcx, qword ptr [r14+40]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+48]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14+48]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+40]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-128], r8
+        mov     qword ptr [rsi-96], r11
+        mov     qword ptr [rsi-120], r9
+        mov     qword ptr [rsi-88], r12
+        mov     qword ptr [rsi-112], r10
+        mov     qword ptr [rsi-80], r13
+        mov     rdx, qword ptr [r14+64]
+        mov     rcx, qword ptr [r14+72]
+        add     rcx, rcx
+        mov     r15, qword ptr [r14+80]
+        add     r15, r15
+        mulx    r11, r8, rdx
+        mulx    r12, r9, rcx
+        mulx    r13, r10, r15
+        mov     rdx, r15
+        mulx    rbx, rax, rcx
+        add     r8, rax
+        adc     r11, rbx
+        mulx    rbx, rax, qword ptr [r14+80]
+        add     r9, rax
+        adc     r12, rbx
+        mov     rdx, qword ptr [r14+72]
+        mulx    rbx, rax, rdx
+        add     r10, rax
+        adc     r13, rbx
+        mov     qword ptr [rsi-64], r8
+        mov     qword ptr [rsi-32], r11
+        mov     qword ptr [rsi-56], r9
+        mov     qword ptr [rsi-24], r12
+        mov     qword ptr [rsi-48], r10
+        mov     qword ptr [rsi-16], r13
+        vmovdqu ymm6, [rdi+5120]
+        vpsrlq  ymm6, ymm6, 6
+        vmovdqu ymm7, [rdi+5184]
+        vpsrlq  ymm7, ymm7, 6
+        vmovdqu ymm8, [rdi+5248]
+        vpsrlq  ymm8, ymm8, 6
+        vmovdqu ymm9, [rdi+5312]
+        vpsrlq  ymm9, ymm9, 6
+        vmovdqu ymm10, [rdi+5376]
+        vpsrlq  ymm10, ymm10, 6
+        vmovdqu ymm11, [rdi+5440]
+        vpsrlq  ymm11, ymm11, 6
+        vpsubq  ymm2, ymm10, ymm6
+        vpsubq  ymm2, ymm2, ymm8
+        vpaddq  ymm2, ymm2, ymm7
+        vpaddq  ymm2, ymm2, [rdi+5344]
+        vpsubq  ymm2, ymm2, [rdi+5152]
+        vpsubq  ymm2, ymm2, [rdi+5216]
+        vmovdqu ymm3, [rdi+5280]
+        vpermq  ymm3, ymm3, 0xd2
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        vpaddq  ymm2, ymm2, ymm3
+        vpsubq  ymm1, ymm9, ymm6
+        vpsubq  ymm1, ymm1, ymm7
+        vpaddq  ymm1, ymm1, [rdi+5152]
+        vpaddq  ymm3, ymm8, [rdi+5472]
+        vpsubq  ymm3, ymm3, [rdi+5216]
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        vpermq  ymm3, ymm3, 0xd2
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        vpaddq  ymm1, ymm1, ymm3
+        vpsubq  ymm3, ymm11, ymm7
+        vpsubq  ymm3, ymm3, ymm8
+        vpaddq  ymm3, ymm3, [rdi+5408]
+        vpsubq  ymm3, ymm3, [rdi+5152]
+        vpsubq  ymm3, ymm3, [rdi+5280]
+        vpaddq  ymm3, ymm3, [rdi+5216]
+        vpermq  ymm3, ymm3, 0xd2
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        vpaddq  ymm0, ymm6, ymm3
+        vpaddq  ymm0, ymm0, [rdi+6048]
+        vpaddq  ymm1, ymm1, [rdi+6080]
+        vpaddq  ymm2, ymm2, [rdi+6112]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi+96], ymm0
+        vmovdqu [rdi+128], ymm1
+        vmovdqu [rdi+160], ymm2
+        vmovdqu ymm6, [rdi+4736]
+        vpsrlq  ymm6, ymm6, 6
+        vmovdqu ymm7, [rdi+4800]
+        vpsrlq  ymm7, ymm7, 6
+        vmovdqu ymm8, [rdi+4864]
+        vpsrlq  ymm8, ymm8, 6
+        vmovdqu ymm9, [rdi+4928]
+        vpsrlq  ymm9, ymm9, 6
+        vmovdqu ymm10, [rdi+4992]
+        vpsrlq  ymm10, ymm10, 6
+        vmovdqu ymm11, [rdi+5056]
+        vpsrlq  ymm11, ymm11, 6
+        vpsubq  ymm2, ymm10, ymm6
+        vpsubq  ymm2, ymm2, ymm8
+        vpaddq  ymm2, ymm2, ymm7
+        vpaddq  ymm2, ymm2, [rdi+4960]
+        vpsubq  ymm2, ymm2, [rdi+4768]
+        vpsubq  ymm2, ymm2, [rdi+4832]
+        vmovdqu ymm3, [rdi+4896]
+        vpermq  ymm3, ymm3, 0xd2
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        vpaddq  ymm2, ymm2, ymm3
+        vpsubq  ymm1, ymm9, ymm6
+        vpsubq  ymm1, ymm1, ymm7
+        vpaddq  ymm1, ymm1, [rdi+4768]
+        vpaddq  ymm3, ymm8, [rdi+5088]
+        vpsubq  ymm3, ymm3, [rdi+4832]
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        vpermq  ymm3, ymm3, 0xd2
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        vpaddq  ymm1, ymm1, ymm3
+        vpsubq  ymm3, ymm11, ymm7
+        vpsubq  ymm3, ymm3, ymm8
+        vpaddq  ymm3, ymm3, [rdi+5024]
+        vpsubq  ymm3, ymm3, [rdi+4768]
+        vpsubq  ymm3, ymm3, [rdi+4896]
+        vpaddq  ymm3, ymm3, [rdi+4832]
+        vpermq  ymm3, ymm3, 0xd2
+        vpsllvq ymm3, ymm3, [rdi+5920]
+        vpaddq  ymm0, ymm6, ymm3
+        vmovdqu ymm3, [rdi+96]
+        vpsllq  ymm3, ymm3, 1
+        vpsubq  ymm0, ymm0, ymm3
+        vmovdqu ymm3, [rdi+128]
+        vpsllq  ymm3, ymm3, 1
+        vpsubq  ymm1, ymm1, ymm3
+        vmovdqu ymm3, [rdi+160]
+        vpsllq  ymm3, ymm3, 1
+        vpsubq  ymm2, ymm2, ymm3
+        vpaddq  ymm0, ymm0, [rdi+6336]
+        vpaddq  ymm1, ymm1, [rdi+6368]
+        vpaddq  ymm2, ymm2, [rdi+6400]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi+192], ymm0
+        vmovdqu [rdi+224], ymm1
+        vmovdqu [rdi+256], ymm2
+        mov     r14, 58
+        lea     r15, [rbp+2032]
         CFI_RET
 
-S2N_BN_SIZE_DIRECTIVE(Lp521_jscalarmul_add)
+S2N_BN_SIZE_DIRECTIVE(Lp521_jscalarmul_hadd)
+
+// ****************************************************************************
+// Local routine: the picked entry (x, y) (V5J slots) to H-form at hb + 576, one
+// carry pass.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_hentry)
+
+        .balign 64
+Lp521_jscalarmul_hentry:
+        CFI_START
+        lea     rdi, [rbp+8639]
+        and     rdi, -64
+        mov     rax, qword ptr [rbp+432]
+        mov     qword ptr [rdi+576], rax
+        mov     rax, qword ptr [rbp+440]
+        mov     qword ptr [rdi+608], rax
+        mov     rax, qword ptr [rbp+448]
+        mov     qword ptr [rdi+640], rax
+        mov     rax, qword ptr [rbp+456]
+        mov     qword ptr [rdi+584], rax
+        mov     rax, qword ptr [rbp+464]
+        mov     qword ptr [rdi+616], rax
+        mov     rax, qword ptr [rbp+472]
+        mov     qword ptr [rdi+648], rax
+        mov     rax, qword ptr [rbp+480]
+        mov     qword ptr [rdi+592], rax
+        mov     rax, qword ptr [rbp+488]
+        mov     qword ptr [rdi+624], rax
+        mov     rax, qword ptr [rbp+496]
+        mov     qword ptr [rdi+656], rax
+        vmovdqu ymm0, [rdi+576]
+        vmovdqu ymm1, [rdi+608]
+        vmovdqu ymm2, [rdi+640]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi+576], ymm0
+        vmovdqu [rdi+608], ymm1
+        vmovdqu [rdi+640], ymm2
+        mov     rax, qword ptr [rbp+504]
+        mov     qword ptr [rdi+672], rax
+        mov     rax, qword ptr [rbp+512]
+        mov     qword ptr [rdi+704], rax
+        mov     rax, qword ptr [rbp+520]
+        mov     qword ptr [rdi+736], rax
+        mov     rax, qword ptr [rbp+528]
+        mov     qword ptr [rdi+680], rax
+        mov     rax, qword ptr [rbp+536]
+        mov     qword ptr [rdi+712], rax
+        mov     rax, qword ptr [rbp+544]
+        mov     qword ptr [rdi+744], rax
+        mov     rax, qword ptr [rbp+552]
+        mov     qword ptr [rdi+688], rax
+        mov     rax, qword ptr [rbp+560]
+        mov     qword ptr [rdi+720], rax
+        mov     rax, qword ptr [rbp+568]
+        mov     qword ptr [rdi+752], rax
+        vmovdqu ymm0, [rdi+672]
+        vmovdqu ymm1, [rdi+704]
+        vmovdqu ymm2, [rdi+736]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi+672], ymm0
+        vmovdqu [rdi+704], ymm1
+        vmovdqu [rdi+736], ymm2
+        mov     r14, 58
+        lea     r15, [rbp+2032]
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp521_jscalarmul_hentry)
 
 // ****************************************************************************
 // Local routine: field multiplication z = a * x mod p_521 in radix 2^58
@@ -9820,6 +13311,493 @@ Lp521_jscalarmul_tosat:
         CFI_RET
 
 S2N_BN_SIZE_DIRECTIVE(Lp521_jscalarmul_tosat)
+
+// ****************************************************************************
+// Local routine: the constants of the hybrid kernels at hb + CONST, then the
+// start state (V5J slots) to H-form at hb + 0, one carry pass.
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_hstart)
+
+        .balign 64
+Lp521_jscalarmul_hstart:
+        CFI_START
+        lea     rdi, [rbp+8639]
+        and     rdi, -64
+        mov     rax, 0x3ffffffffffffff
+        mov     qword ptr [rdi+5888], rax
+        mov     rax, 0x3ffffffffffffff
+        mov     qword ptr [rdi+5896], rax
+        mov     rax, 0x3ffffffffffffff
+        mov     qword ptr [rdi+5904], rax
+        mov     qword ptr [rdi+5912], 0
+        mov     qword ptr [rdi+5920], 1
+        mov     qword ptr [rdi+5928], 0
+        mov     qword ptr [rdi+5936], 0
+        mov     qword ptr [rdi+5944], 0
+        mov     rax, 0x7fffffffffffffc
+        mov     qword ptr [rdi+5952], rax
+        mov     rax, 0x7fffffffffffffe
+        mov     qword ptr [rdi+5960], rax
+        mov     rax, 0x7fffffffffffffe
+        mov     qword ptr [rdi+5968], rax
+        mov     qword ptr [rdi+5976], 0
+        mov     rax, 0x7fffffffffffffe
+        mov     qword ptr [rdi+5984], rax
+        mov     rax, 0x7fffffffffffffe
+        mov     qword ptr [rdi+5992], rax
+        mov     rax, 0x7fffffffffffffe
+        mov     qword ptr [rdi+6000], rax
+        mov     qword ptr [rdi+6008], 0
+        mov     rax, 0x7fffffffffffffe
+        mov     qword ptr [rdi+6016], rax
+        mov     rax, 0x7fffffffffffffe
+        mov     qword ptr [rdi+6024], rax
+        mov     rax, 0x7fffffffffffffe
+        mov     qword ptr [rdi+6032], rax
+        mov     qword ptr [rdi+6040], 0
+        mov     rax, 0x13fffffffffffff6
+        mov     qword ptr [rdi+6048], rax
+        mov     rax, 0x13fffffffffffffb
+        mov     qword ptr [rdi+6056], rax
+        mov     rax, 0x13fffffffffffffb
+        mov     qword ptr [rdi+6064], rax
+        mov     qword ptr [rdi+6072], 0
+        mov     rax, 0x13fffffffffffffb
+        mov     qword ptr [rdi+6080], rax
+        mov     rax, 0x13fffffffffffffb
+        mov     qword ptr [rdi+6088], rax
+        mov     rax, 0x13fffffffffffffb
+        mov     qword ptr [rdi+6096], rax
+        mov     qword ptr [rdi+6104], 0
+        mov     rax, 0x13fffffffffffffb
+        mov     qword ptr [rdi+6112], rax
+        mov     rax, 0x13fffffffffffffb
+        mov     qword ptr [rdi+6120], rax
+        mov     rax, 0x13fffffffffffffb
+        mov     qword ptr [rdi+6128], rax
+        mov     qword ptr [rdi+6136], 0
+        mov     rax, 0x3fffffffffffffe
+        mov     qword ptr [rdi+6144], rax
+        mov     rax, 0x3ffffffffffffff
+        mov     qword ptr [rdi+6152], rax
+        mov     rax, 0x3ffffffffffffff
+        mov     qword ptr [rdi+6160], rax
+        mov     qword ptr [rdi+6168], 0
+        mov     rax, 0x3ffffffffffffff
+        mov     qword ptr [rdi+6176], rax
+        mov     rax, 0x3ffffffffffffff
+        mov     qword ptr [rdi+6184], rax
+        mov     rax, 0x3ffffffffffffff
+        mov     qword ptr [rdi+6192], rax
+        mov     qword ptr [rdi+6200], 0
+        mov     rax, 0x3ffffffffffffff
+        mov     qword ptr [rdi+6208], rax
+        mov     rax, 0x3ffffffffffffff
+        mov     qword ptr [rdi+6216], rax
+        mov     rax, 0x3ffffffffffffff
+        mov     qword ptr [rdi+6224], rax
+        mov     qword ptr [rdi+6232], 0
+        mov     rax, 0x23ffffffffffffee
+        mov     qword ptr [rdi+6240], rax
+        mov     rax, 0x23fffffffffffff7
+        mov     qword ptr [rdi+6248], rax
+        mov     rax, 0x23fffffffffffff7
+        mov     qword ptr [rdi+6256], rax
+        mov     qword ptr [rdi+6264], 0
+        mov     rax, 0x23fffffffffffff7
+        mov     qword ptr [rdi+6272], rax
+        mov     rax, 0x23fffffffffffff7
+        mov     qword ptr [rdi+6280], rax
+        mov     rax, 0x23fffffffffffff7
+        mov     qword ptr [rdi+6288], rax
+        mov     qword ptr [rdi+6296], 0
+        mov     rax, 0x23fffffffffffff7
+        mov     qword ptr [rdi+6304], rax
+        mov     rax, 0x23fffffffffffff7
+        mov     qword ptr [rdi+6312], rax
+        mov     rax, 0x23fffffffffffff7
+        mov     qword ptr [rdi+6320], rax
+        mov     qword ptr [rdi+6328], 0
+        mov     rax, 0x1bfffffffffffff2
+        mov     qword ptr [rdi+6336], rax
+        mov     rax, 0x1bfffffffffffff9
+        mov     qword ptr [rdi+6344], rax
+        mov     rax, 0x1bfffffffffffff9
+        mov     qword ptr [rdi+6352], rax
+        mov     qword ptr [rdi+6360], 0
+        mov     rax, 0x1bfffffffffffff9
+        mov     qword ptr [rdi+6368], rax
+        mov     rax, 0x1bfffffffffffff9
+        mov     qword ptr [rdi+6376], rax
+        mov     rax, 0x1bfffffffffffff9
+        mov     qword ptr [rdi+6384], rax
+        mov     qword ptr [rdi+6392], 0
+        mov     rax, 0x1bfffffffffffff9
+        mov     qword ptr [rdi+6400], rax
+        mov     rax, 0x1bfffffffffffff9
+        mov     qword ptr [rdi+6408], rax
+        mov     rax, 0x1bfffffffffffff9
+        mov     qword ptr [rdi+6416], rax
+        mov     qword ptr [rdi+6424], 0
+        mov     rax, 0x43ffffffffffffde
+        mov     qword ptr [rdi+6432], rax
+        mov     rax, 0x43ffffffffffffef
+        mov     qword ptr [rdi+6440], rax
+        mov     rax, 0x43ffffffffffffef
+        mov     qword ptr [rdi+6448], rax
+        mov     qword ptr [rdi+6456], 0
+        mov     rax, 0x43ffffffffffffef
+        mov     qword ptr [rdi+6464], rax
+        mov     rax, 0x43ffffffffffffef
+        mov     qword ptr [rdi+6472], rax
+        mov     rax, 0x43ffffffffffffef
+        mov     qword ptr [rdi+6480], rax
+        mov     qword ptr [rdi+6488], 0
+        mov     rax, 0x43ffffffffffffef
+        mov     qword ptr [rdi+6496], rax
+        mov     rax, 0x43ffffffffffffef
+        mov     qword ptr [rdi+6504], rax
+        mov     rax, 0x43ffffffffffffef
+        mov     qword ptr [rdi+6512], rax
+        mov     qword ptr [rdi+6520], 0
+        mov     rax, 0x77ffffffffffffc4
+        mov     qword ptr [rdi+6528], rax
+        mov     rax, 0x77ffffffffffffe2
+        mov     qword ptr [rdi+6536], rax
+        mov     rax, 0x77ffffffffffffe2
+        mov     qword ptr [rdi+6544], rax
+        mov     qword ptr [rdi+6552], 0
+        mov     rax, 0x77ffffffffffffe2
+        mov     qword ptr [rdi+6560], rax
+        mov     rax, 0x77ffffffffffffe2
+        mov     qword ptr [rdi+6568], rax
+        mov     rax, 0x77ffffffffffffe2
+        mov     qword ptr [rdi+6576], rax
+        mov     qword ptr [rdi+6584], 0
+        mov     rax, 0x77ffffffffffffe2
+        mov     qword ptr [rdi+6592], rax
+        mov     rax, 0x77ffffffffffffe2
+        mov     qword ptr [rdi+6600], rax
+        mov     rax, 0x77ffffffffffffe2
+        mov     qword ptr [rdi+6608], rax
+        mov     qword ptr [rdi+6616], 0
+        mov     rax, 0x83ffffffffffffbe
+        mov     qword ptr [rdi+6624], rax
+        mov     rax, 0x83ffffffffffffdf
+        mov     qword ptr [rdi+6632], rax
+        mov     rax, 0x83ffffffffffffdf
+        mov     qword ptr [rdi+6640], rax
+        mov     qword ptr [rdi+6648], 0
+        mov     rax, 0x83ffffffffffffdf
+        mov     qword ptr [rdi+6656], rax
+        mov     rax, 0x83ffffffffffffdf
+        mov     qword ptr [rdi+6664], rax
+        mov     rax, 0x83ffffffffffffdf
+        mov     qword ptr [rdi+6672], rax
+        mov     qword ptr [rdi+6680], 0
+        mov     rax, 0x83ffffffffffffdf
+        mov     qword ptr [rdi+6688], rax
+        mov     rax, 0x83ffffffffffffdf
+        mov     qword ptr [rdi+6696], rax
+        mov     rax, 0x83ffffffffffffdf
+        mov     qword ptr [rdi+6704], rax
+        mov     qword ptr [rdi+6712], 0
+        mov     qword ptr [rdi+6720], 1
+        mov     qword ptr [rdi+6728], 1
+        mov     qword ptr [rdi+6736], 1
+        mov     qword ptr [rdi+6744], 0
+        mov     qword ptr [rdi+6752], 57
+        mov     qword ptr [rdi+6760], 57
+        mov     qword ptr [rdi+6768], 56
+        mov     qword ptr [rdi+6776], 0
+        mov     rax, qword ptr [rbp+0]
+        mov     qword ptr [rdi], rax
+        mov     rax, qword ptr [rbp+8]
+        mov     qword ptr [rdi+32], rax
+        mov     rax, qword ptr [rbp+16]
+        mov     qword ptr [rdi+64], rax
+        mov     rax, qword ptr [rbp+24]
+        mov     qword ptr [rdi+8], rax
+        mov     rax, qword ptr [rbp+32]
+        mov     qword ptr [rdi+40], rax
+        mov     rax, qword ptr [rbp+40]
+        mov     qword ptr [rdi+72], rax
+        mov     rax, qword ptr [rbp+48]
+        mov     qword ptr [rdi+16], rax
+        mov     rax, qword ptr [rbp+56]
+        mov     qword ptr [rdi+48], rax
+        mov     rax, qword ptr [rbp+64]
+        mov     qword ptr [rdi+80], rax
+        vmovdqu ymm0, [rdi]
+        vmovdqu ymm1, [rdi+32]
+        vmovdqu ymm2, [rdi+64]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi], ymm0
+        vmovdqu [rdi+32], ymm1
+        vmovdqu [rdi+64], ymm2
+        mov     rax, qword ptr [rbp+72]
+        mov     qword ptr [rdi+96], rax
+        mov     rax, qword ptr [rbp+80]
+        mov     qword ptr [rdi+128], rax
+        mov     rax, qword ptr [rbp+88]
+        mov     qword ptr [rdi+160], rax
+        mov     rax, qword ptr [rbp+96]
+        mov     qword ptr [rdi+104], rax
+        mov     rax, qword ptr [rbp+104]
+        mov     qword ptr [rdi+136], rax
+        mov     rax, qword ptr [rbp+112]
+        mov     qword ptr [rdi+168], rax
+        mov     rax, qword ptr [rbp+120]
+        mov     qword ptr [rdi+112], rax
+        mov     rax, qword ptr [rbp+128]
+        mov     qword ptr [rdi+144], rax
+        mov     rax, qword ptr [rbp+136]
+        mov     qword ptr [rdi+176], rax
+        vmovdqu ymm0, [rdi+96]
+        vmovdqu ymm1, [rdi+128]
+        vmovdqu ymm2, [rdi+160]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi+96], ymm0
+        vmovdqu [rdi+128], ymm1
+        vmovdqu [rdi+160], ymm2
+        mov     rax, qword ptr [rbp+144]
+        mov     qword ptr [rdi+192], rax
+        mov     rax, qword ptr [rbp+152]
+        mov     qword ptr [rdi+224], rax
+        mov     rax, qword ptr [rbp+160]
+        mov     qword ptr [rdi+256], rax
+        mov     rax, qword ptr [rbp+168]
+        mov     qword ptr [rdi+200], rax
+        mov     rax, qword ptr [rbp+176]
+        mov     qword ptr [rdi+232], rax
+        mov     rax, qword ptr [rbp+184]
+        mov     qword ptr [rdi+264], rax
+        mov     rax, qword ptr [rbp+192]
+        mov     qword ptr [rdi+208], rax
+        mov     rax, qword ptr [rbp+200]
+        mov     qword ptr [rdi+240], rax
+        mov     rax, qword ptr [rbp+208]
+        mov     qword ptr [rdi+272], rax
+        vmovdqu ymm0, [rdi+192]
+        vmovdqu ymm1, [rdi+224]
+        vmovdqu ymm2, [rdi+256]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi+192], ymm0
+        vmovdqu [rdi+224], ymm1
+        vmovdqu [rdi+256], ymm2
+        mov     rax, qword ptr [rbp+216]
+        mov     qword ptr [rdi+288], rax
+        mov     rax, qword ptr [rbp+224]
+        mov     qword ptr [rdi+320], rax
+        mov     rax, qword ptr [rbp+232]
+        mov     qword ptr [rdi+352], rax
+        mov     rax, qword ptr [rbp+240]
+        mov     qword ptr [rdi+296], rax
+        mov     rax, qword ptr [rbp+248]
+        mov     qword ptr [rdi+328], rax
+        mov     rax, qword ptr [rbp+256]
+        mov     qword ptr [rdi+360], rax
+        mov     rax, qword ptr [rbp+264]
+        mov     qword ptr [rdi+304], rax
+        mov     rax, qword ptr [rbp+272]
+        mov     qword ptr [rdi+336], rax
+        mov     rax, qword ptr [rbp+280]
+        mov     qword ptr [rdi+368], rax
+        vmovdqu ymm0, [rdi+288]
+        vmovdqu ymm1, [rdi+320]
+        vmovdqu ymm2, [rdi+352]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi+288], ymm0
+        vmovdqu [rdi+320], ymm1
+        vmovdqu [rdi+352], ymm2
+        mov     rax, qword ptr [rbp+288]
+        mov     qword ptr [rdi+384], rax
+        mov     rax, qword ptr [rbp+296]
+        mov     qword ptr [rdi+416], rax
+        mov     rax, qword ptr [rbp+304]
+        mov     qword ptr [rdi+448], rax
+        mov     rax, qword ptr [rbp+312]
+        mov     qword ptr [rdi+392], rax
+        mov     rax, qword ptr [rbp+320]
+        mov     qword ptr [rdi+424], rax
+        mov     rax, qword ptr [rbp+328]
+        mov     qword ptr [rdi+456], rax
+        mov     rax, qword ptr [rbp+336]
+        mov     qword ptr [rdi+400], rax
+        mov     rax, qword ptr [rbp+344]
+        mov     qword ptr [rdi+432], rax
+        mov     rax, qword ptr [rbp+352]
+        mov     qword ptr [rdi+464], rax
+        vmovdqu ymm0, [rdi+384]
+        vmovdqu ymm1, [rdi+416]
+        vmovdqu ymm2, [rdi+448]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi+384], ymm0
+        vmovdqu [rdi+416], ymm1
+        vmovdqu [rdi+448], ymm2
+        mov     rax, qword ptr [rbp+360]
+        mov     qword ptr [rdi+480], rax
+        mov     rax, qword ptr [rbp+368]
+        mov     qword ptr [rdi+512], rax
+        mov     rax, qword ptr [rbp+376]
+        mov     qword ptr [rdi+544], rax
+        mov     rax, qword ptr [rbp+384]
+        mov     qword ptr [rdi+488], rax
+        mov     rax, qword ptr [rbp+392]
+        mov     qword ptr [rdi+520], rax
+        mov     rax, qword ptr [rbp+400]
+        mov     qword ptr [rdi+552], rax
+        mov     rax, qword ptr [rbp+408]
+        mov     qword ptr [rdi+496], rax
+        mov     rax, qword ptr [rbp+416]
+        mov     qword ptr [rdi+528], rax
+        mov     rax, qword ptr [rbp+424]
+        mov     qword ptr [rdi+560], rax
+        vmovdqu ymm0, [rdi+480]
+        vmovdqu ymm1, [rdi+512]
+        vmovdqu ymm2, [rdi+544]
+        vpsrlq  ymm3, ymm0, 58
+        vpand   ymm0, ymm0, [rdi+5888]
+        vpsrlq  ymm4, ymm1, 58
+        vpand   ymm1, ymm1, [rdi+5888]
+        vpsrlq  ymm5, ymm2, 58
+        vpand   ymm2, ymm2, [rdi+5888]
+        vpaddq  ymm1, ymm1, ymm3
+        vpaddq  ymm2, ymm2, ymm4
+        vpermq  ymm5, ymm5, 0xd2
+        vpsllvq ymm5, ymm5, [rdi+5920]
+        vpaddq  ymm0, ymm0, ymm5
+        vmovdqu [rdi+480], ymm0
+        vmovdqu [rdi+512], ymm1
+        vmovdqu [rdi+544], ymm2
+        mov     r14, 58
+        lea     r15, [rbp+2032]
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp521_jscalarmul_hstart)
+
+// ****************************************************************************
+// Local routine: Y, Z and X3 in H-form back to V5J slots (plain copies).
+// ****************************************************************************
+
+S2N_BN_FUNCTION_TYPE_DIRECTIVE(Lp521_jscalarmul_hstout)
+
+        .balign 64
+Lp521_jscalarmul_hstout:
+        CFI_START
+        lea     rdi, [rbp+8639]
+        and     rdi, -64
+        mov     rax, qword ptr [rdi+384]
+        mov     qword ptr [rbp+288], rax
+        mov     rax, qword ptr [rdi+416]
+        mov     qword ptr [rbp+296], rax
+        mov     rax, qword ptr [rdi+448]
+        mov     qword ptr [rbp+304], rax
+        mov     rax, qword ptr [rdi+392]
+        mov     qword ptr [rbp+312], rax
+        mov     rax, qword ptr [rdi+424]
+        mov     qword ptr [rbp+320], rax
+        mov     rax, qword ptr [rdi+456]
+        mov     qword ptr [rbp+328], rax
+        mov     rax, qword ptr [rdi+400]
+        mov     qword ptr [rbp+336], rax
+        mov     rax, qword ptr [rdi+432]
+        mov     qword ptr [rbp+344], rax
+        mov     rax, qword ptr [rdi+464]
+        mov     qword ptr [rbp+352], rax
+        mov     rax, qword ptr [rdi+480]
+        mov     qword ptr [rbp+360], rax
+        mov     rax, qword ptr [rdi+512]
+        mov     qword ptr [rbp+368], rax
+        mov     rax, qword ptr [rdi+544]
+        mov     qword ptr [rbp+376], rax
+        mov     rax, qword ptr [rdi+488]
+        mov     qword ptr [rbp+384], rax
+        mov     rax, qword ptr [rdi+520]
+        mov     qword ptr [rbp+392], rax
+        mov     rax, qword ptr [rdi+552]
+        mov     qword ptr [rbp+400], rax
+        mov     rax, qword ptr [rdi+496]
+        mov     qword ptr [rbp+408], rax
+        mov     rax, qword ptr [rdi+528]
+        mov     qword ptr [rbp+416], rax
+        mov     rax, qword ptr [rdi+560]
+        mov     qword ptr [rbp+424], rax
+        mov     rax, qword ptr [rdi+768]
+        mov     qword ptr [rbp+1512], rax
+        mov     rax, qword ptr [rdi+800]
+        mov     qword ptr [rbp+1520], rax
+        mov     rax, qword ptr [rdi+832]
+        mov     qword ptr [rbp+1528], rax
+        mov     rax, qword ptr [rdi+776]
+        mov     qword ptr [rbp+1536], rax
+        mov     rax, qword ptr [rdi+808]
+        mov     qword ptr [rbp+1544], rax
+        mov     rax, qword ptr [rdi+840]
+        mov     qword ptr [rbp+1552], rax
+        mov     rax, qword ptr [rdi+784]
+        mov     qword ptr [rbp+1560], rax
+        mov     rax, qword ptr [rdi+816]
+        mov     qword ptr [rbp+1568], rax
+        mov     rax, qword ptr [rdi+848]
+        mov     qword ptr [rbp+1576], rax
+        vzeroupper
+        mov     r14, 58
+        lea     r15, [rbp+2032]
+        CFI_RET
+
+S2N_BN_SIZE_DIRECTIVE(Lp521_jscalarmul_hstout)
 
 // ****************************************************************************
 // Local copy of bignum_mod_n521_9_alt

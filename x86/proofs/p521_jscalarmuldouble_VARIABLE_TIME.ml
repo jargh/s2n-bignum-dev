@@ -7,16 +7,17 @@
 (* Double scalar multiplication for NIST P-521 in plain Jacobian             *)
 (* coordinates, not constant-time: given a point P and scalars n and m,      *)
 (* compute n * P + m * G for the standard generator G. One doubling chain    *)
-(* over the 522 wNAF positions in the radix-2^58 slope coordinates of        *)
-(* p521_jscalarmul (through a byte-identical copy of its routines blob,      *)
-(* whose theorems are used), with width-7 digits of n and the table of odd   *)
-(* multiples of P at a common scale F, and width-10 digits of m with a       *)
-(* static table of the 256 odd multiples G, 3 * G, ..., 511 * G in affine    *)
-(* coordinates, each entry brought to F by two multiplications. The cases    *)
-(* outside the chain (P at infinity, the top position 0, an exceptional      *)
-(* addition, whose result z = 0 is tested once after the chain) are handed   *)
-(* to a copy of the previous version of this function, by a tail jump with   *)
-(* the original arguments; it uses the first 32 table entries.               *)
+(* over the 522 wNAF positions in the radix-2^58 slope coordinates of the    *)
+(* previous p521_jscalarmul (through a byte-identical copy of its routines   *)
+(* blob, whose theorems x86/proofs/utils/p521_jscalarmuldouble_routines.ml   *)
+(* gives), with width-7 digits of n and the table of odd multiples of P at a *)
+(* common scale F, and width-10 digits of m with a static table of the 256   *)
+(* odd multiples G, 3 * G, ..., 511 * G in affine coordinates, each entry    *)
+(* brought to F by two multiplications. The cases outside the chain (P at    *)
+(* infinity, the top position 0, an exceptional addition, whose result z = 0 *)
+(* is tested once after the chain) are handed to a copy of the previous      *)
+(* version of this function, by a tail jump with the original arguments; it  *)
+(* uses the first 32 table entries.                                          *)
 (* ========================================================================= *)
 
 needs "x86/proofs/base.ml";;
@@ -37,7 +38,7 @@ needs "x86/proofs/bignum_sqr_p521.ml";;
 needs "x86/proofs/consttime.ml";;
 needs "common/p521_scalarmuldouble.ml";;
 needs "x86/proofs/utils/p521_scalarmuldouble_common.ml";;
-needs "x86/proofs/p521_jscalarmul.ml";;
+needs "x86/proofs/utils/p521_jscalarmuldouble_routines.ml";;
 needs "x86/proofs/utils/p521_jscalarmuldouble_chain.ml";;
 
 (* ------------------------------------------------------------------------- *)
