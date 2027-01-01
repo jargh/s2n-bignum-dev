@@ -61,7 +61,11 @@ grep '\[' /tmp/all_instructions | grep -vi '^lea'  >/tmp/fullmemory_instructions
 echo '.intel_syntax noprefix' >/tmp/register_instructions
 egrep -vi '^(j[a-z]*|call|ret|push|pop)([[:space:]]|$)' /tmp/other_instructions | grep -vwi rsp | grep -vwi rip | sort | uniq  >>/tmp/register_instructions
 echo '.intel_syntax noprefix' >/tmp/memory_instructions
-sed -e 's/\[.*\]/MEMORY_CELL/' /tmp/fullmemory_instructions | grep -vwi rsp | grep -vwi rip | grep -vwi movs | sort | uniq | sed -e 's/MEMORY_CELL/[rsp+32]/' >>/tmp/memory_instructions
+# Alignment padding inside functions (.balign) is assembled as long NOPs,
+# which objdump prints with redundant prefixes, e.g. "data16 cs nop WORD PTR".
+# The assembler rejects those lines ("same type of prefix used twice"), and
+# they are padding rather than instructions of interest, so drop them.
+sed -e 's/\[.*\]/MEMORY_CELL/' /tmp/fullmemory_instructions | grep -vwi rsp | grep -vwi rip | grep -vwi movs | grep -v '^data16' | sort | uniq | sed -e 's/MEMORY_CELL/[rsp+32]/' >>/tmp/memory_instructions
 
 # Now turn them into the syntax for the simulator OCaml input
 
