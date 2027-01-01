@@ -1416,6 +1416,7 @@ extern void p521_jscalarmulbase_alt(uint64_t res[27],const uint64_t scalar[9]);
 
 /* Jacobian form double scalar multiplication for P-521, scalar * point + bscalar * G, variable time */
 /* NOT constant-time: run time and memory accesses depend on the inputs, for public data only */
+/* On x86 the non-alt form also requires AVX2 (the _alt form needs neither BMI/ADX nor AVX2) */
 /* Inputs scalar[9], point[27], bscalar[9]; output res[27] */
 extern void p521_jscalarmuldouble_VARIABLE_TIME(uint64_t res[27],const uint64_t scalar[9],const uint64_t point[27],const uint64_t bscalar[9]);
 extern void p521_jscalarmuldouble_VARIABLE_TIME_alt(uint64_t res[27],const uint64_t scalar[9],const uint64_t point[27],const uint64_t bscalar[9]);

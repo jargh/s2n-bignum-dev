@@ -5,9 +5,9 @@
 
 (* ========================================================================= *)
 (* The mathematics of x86 p521_jscalarmuldouble_VARIABLE_TIME                *)
-(* (machine-independent): one doubling chain in the slope coordinates of the *)
-(* previous p521_jscalarmul (v5j_state, the routines dbl and add, in         *)
-(* x86/proofs/utils/p521_jscalarmuldouble_routines.ml) for                   *)
+(* (machine-independent): one doubling chain in the slope coordinates of     *)
+(* p521_jscalarmul (v5j_state, the let-chains of its doubling and merged     *)
+(* addition, in x86/proofs/utils/p521_jscalarmul_routines.ml) for the result *)
 (* n * P + m * G, with the wNAF digits of common/p521_scalarmuldouble.ml     *)
 (* (width 7 for n', 10 for m', each multiplied by (-1)^i and by the sign of  *)
 (* its flip) stored as signed 16-bit halves of one dword per position, the   *)
@@ -23,7 +23,7 @@ needs "EC/jacobian.ml";;
 needs "EC/nistp521.ml";;
 needs "Library/isum.ml";;
 needs "common/p521_scalarmuldouble.ml";;
-needs "x86/proofs/utils/p521_jscalarmuldouble_routines.ml";;
+needs "x86/proofs/utils/p521_jscalarmul_routines.ml";;
 
 prioritize_int();;
 

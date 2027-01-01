@@ -2221,7 +2221,7 @@ int main(int argc, char *argv[])
   timingtest(all,"p521_jscalarmul_alt",call_p521_jscalarmul_alt);
   timingtest(bmi && avx2,"p521_jscalarmulbase",call_p521_jscalarmulbase);
   timingtest(all,"p521_jscalarmulbase_alt",call_p521_jscalarmulbase_alt);
-  timingtest(bmi,"p521_jscalarmuldouble_VARIABLE_TIME",call_p521_jscalarmuldouble_VARIABLE_TIME);
+  timingtest(bmi && avx2,"p521_jscalarmuldouble_VARIABLE_TIME",call_p521_jscalarmuldouble_VARIABLE_TIME);
   timingtest(all,"p521_jscalarmuldouble_VARIABLE_TIME_alt",call_p521_jscalarmuldouble_VARIABLE_TIME_alt);
   timingtest(bmi,"secp256k1_jadd",call_secp256k1_jadd);
   timingtest(all,"secp256k1_jadd_alt",call_secp256k1_jadd_alt);

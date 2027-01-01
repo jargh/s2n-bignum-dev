@@ -21575,7 +21575,7 @@ int main(int argc, char *argv[])
   functionaltest(all,"p521_jscalarmul_alt",test_p521_jscalarmul_alt);
   functionaltest(bmi && avx2,"p521_jscalarmulbase",test_p521_jscalarmulbase);
   functionaltest(all,"p521_jscalarmulbase_alt",test_p521_jscalarmulbase_alt);
-  functionaltest(bmi,"p521_jscalarmuldouble_VARIABLE_TIME",test_p521_jscalarmuldouble_VARIABLE_TIME);
+  functionaltest(bmi && avx2,"p521_jscalarmuldouble_VARIABLE_TIME",test_p521_jscalarmuldouble_VARIABLE_TIME);
   functionaltest(all,"p521_jscalarmuldouble_VARIABLE_TIME_alt",test_p521_jscalarmuldouble_VARIABLE_TIME_alt);
   functionaltest(bmi,"secp256k1_jadd",test_secp256k1_jadd);
   functionaltest(all,"secp256k1_jadd_alt",test_secp256k1_jadd_alt);

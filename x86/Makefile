@@ -583,11 +583,14 @@ P521_SCALARMULBASE_PROOF_UTILS = proofs/utils/p521_scalarmulbase_common.ml \
 P521_COMB4_PROOF_UTILS = ../common/p521_comb4_common.ml \
                          ../common/p521_signed_comb.ml
 
-# The radix-2^58 proof p521_jscalarmul uses the hint-driven method of
-# x86/proofs/utils/p521_radix58.ml, its hybrid MULX / AVX2 layer in
-# x86/proofs/utils/p521_hybrid58.ml (and the curve facts in
+# The radix-2^58 proof p521_jscalarmul loads the proofs of its local
+# routines and the mathematics of its chain in
+# x86/proofs/utils/p521_jscalarmul_routines.ml, which use the hint-driven
+# method of x86/proofs/utils/p521_radix58.ml, its hybrid MULX / AVX2 layer
+# in x86/proofs/utils/p521_hybrid58.ml (and the curve facts in
 # common/p521_signed_comb.ml).
-P521_JSCALARMUL_PROOF_UTILS = proofs/utils/p521_radix58.ml \
+P521_JSCALARMUL_PROOF_UTILS = proofs/utils/p521_jscalarmul_routines.ml \
+                              proofs/utils/p521_radix58.ml \
                               proofs/utils/p521_hybrid58.ml \
                               ../common/p521_signed_comb.ml
 
@@ -608,15 +611,13 @@ P384_JSCALARMULDOUBLE_PROOF_UTILS = \
     $(P384_JSCALARMUL_PROOF_UTILS)
 
 # The double scalar multiplication p521_jscalarmuldouble_VARIABLE_TIME also
-# runs a copy of the routines of the previous (integer radix-2^58)
-# p521_jscalarmul, whose proofs (with their mathematics) are in
-# x86/proofs/utils/p521_jscalarmuldouble_routines.ml, and uses the chain
-# mathematics in x86/proofs/utils/p521_jscalarmuldouble_chain.ml.
+# runs a copy of the routines of p521_jscalarmul, whose proofs (with their
+# mathematics, in x86/proofs/utils/p521_jscalarmul_routines.ml, from the
+# object of p521_jscalarmul) it loads, and uses the chain mathematics in
+# x86/proofs/utils/p521_jscalarmuldouble_chain.ml.
 P521_JSCALARMULDOUBLE_PROOF_UTILS = \
     proofs/utils/p521_jscalarmuldouble_chain.ml \
-    proofs/utils/p521_jscalarmuldouble_routines.ml \
-    proofs/utils/p521_radix58.ml \
-    ../common/p521_signed_comb.ml
+    $(P521_JSCALARMUL_PROOF_UTILS)
 
 curve25519/curve25519_x25519.native: curve25519/bignum_inv_p25519.native
 curve25519/curve25519_x25519_alt.native: curve25519/bignum_inv_p25519_alt.native
@@ -705,7 +706,7 @@ p521/p521_jscalarmulbase_alt.native: $(P521_SCALARMULBASE_PROOF_UTILS) \
     p521/bignum_mul_p521_alt.native p521/bignum_sqr_p521_alt.native
 p521/p521_jscalarmuldouble_VARIABLE_TIME.native: \
     $(P521_SCALARMULDOUBLE_PROOF_UTILS) $(P521_JSCALARMULDOUBLE_PROOF_UTILS) \
-    p521/p521_jdouble.native \
+    p521/p521_jscalarmul.native p521/p521_jdouble.native \
     p521/bignum_inv_p521.native p521/bignum_mod_n521_9.native \
     p521/bignum_mod_n521_9_alt.native p521/bignum_mod_p521_9.native \
     p521/bignum_optneg_p521.native \
